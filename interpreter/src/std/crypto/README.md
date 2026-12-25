@@ -53,8 +53,7 @@ once when the key is made ([choices 3330 to 3334](../../../../design/decisions/2
 The second and the third are not proven. They are held to the vectors of NIST and of Wycheproof and to the
 answers of the proven code, and their time to not depending on a key or a text:
 [`tests/timing/constant_time.sg`](../../../tests/timing/constant_time.sg) measures it as dudect does, in a
-release build, with and without the instructions, over keys, texts and tags made before any of them is timed. A
-debug build makes no such promise. The tests of the
+release build, with and without the instructions. A debug build makes no such promise. The tests of the
 interpreter run every program a second time with the instructions left unused (`SG_HARDWARE=none`), so the
 third is run on a machine that has them.
 
