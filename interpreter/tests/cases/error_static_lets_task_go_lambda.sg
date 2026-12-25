@@ -1,0 +1,23 @@
+// The lambda is written in the value of the static, and lets the task go itself (4355).
+int one(int n) {
+    return n
+}
+
+int add(Task<int> task, int n) {
+    return task.wait() + n
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+static nint Ready = List<int> { 0, 1, 9 }.map(id => {
+    if id > 5 {
+        return find(id)
+    }
+    return add(Task.run(one, 1), try find(id))
+}).length()
+
+void main() {
+    print(Ready)
+}

@@ -1,0 +1,10 @@
+error: a program with no name is not waited for at this `exit`
+  `exit` ends this program at once, and leaves the other one running
+  --> error_process_in_hand_exit.sg:14:65
+ 14 |     return Ok(try await finish(try command.start(), find(id) ?? exit(3)))
+    |                                                                 ^^^^^^^
+  it comes from here:
+  --> error_process_in_hand_exit.sg:14:32
+ 14 |     return Ok(try await finish(try command.start(), find(id) ?? exit(3)))
+    |                                ^^^^^^^^^^^^^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the program after it

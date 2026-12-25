@@ -277,7 +277,9 @@ error: `out` is not closed at this `return`, so an error writing its buffer woul
   hint: `try out.close()`; to drop the error on purpose, `_ = out.close()`
 ```
 
-An exit with an error (`try`) lets the writer go: it writes its block as it ends.
+An exit with an error (`try`) lets the writer go: it writes its block as it ends. A line that is left without one
+is held to the same rule for a writer it has opened or given on: `try put(out, find(id) ?? return Ok(0))` is an error
+at the `return`, since `put` has not begun and nobody would close `out`.
 
 ### One file, read and written
 

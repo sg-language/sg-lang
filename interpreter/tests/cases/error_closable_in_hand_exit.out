@@ -1,0 +1,10 @@
+error: a `Upload` with no name is not closed at this `exit`, so the error its `close` gives would be lost
+  `exit` ends the program at once, and nothing is closed or disposed of
+  --> error_closable_in_hand_exit.sg:19:49
+ 19 |     print(send(Upload { parts = 0 }, find(0) ?? exit(3)))
+    |                                                 ^^^^^^^
+  it comes from here:
+  --> error_closable_in_hand_exit.sg:19:16
+ 19 |     print(send(Upload { parts = 0 }, find(0) ?? exit(3)))
+    |                ^^^^^^^^^^^^^^^^^^^^
+  hint: compute what may leave on a line of its own first, and make the `Upload` after it

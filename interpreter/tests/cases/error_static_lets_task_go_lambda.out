@@ -1,0 +1,5 @@
+error: the value of the static `Ready` is found where it is first used, and this `try` waits for a task with no name, which it lets go
+  a task that finds the value of a static never waits, so every task that reads the static meanwhile goes on
+  --> error_static_lets_task_go_lambda.sg:18:34
+ 18 |     return add(Task.run(one, 1), try find(id))
+    |                                  ^^^^^^^^^^^^

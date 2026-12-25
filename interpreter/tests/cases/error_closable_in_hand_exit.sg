@@ -1,0 +1,20 @@
+// A type of the program that is closed, and an `exit` in the line that holds one (4356).
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+struct Upload : IClosable {
+    int parts
+
+    Result<int, string> close(this) {
+        return this.parts > 0 ? Ok(this.parts) : Error("nothing was sent")
+    }
+}
+
+int send(Upload upload, int n) {
+    return (upload.close() ?? 0) + n
+}
+
+void main() {
+    print(send(Upload { parts = 0 }, find(0) ?? exit(3)))
+}

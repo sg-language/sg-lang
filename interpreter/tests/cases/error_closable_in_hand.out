@@ -1,0 +1,9 @@
+error: `out` is not closed at this `return`, so an error writing its buffer would be lost
+  --> error_closable_in_hand.sg:14:30
+ 14 |     try put(out, find(id) ?? return Ok(7))
+    |                              ^^^^^^^^^^^^
+  it is given on here, and what takes it has not begun:
+  --> error_closable_in_hand.sg:14:13
+ 14 |     try put(out, find(id) ?? return Ok(7))
+    |             ^^^
+  hint: compute what may leave on a line of its own first, and open the writer after it

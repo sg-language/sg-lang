@@ -1,7 +1,9 @@
 //! A `lock` block does not wait: inside it there is no other `lock`, no `wait`, and no call of
 //! a function that does one of these, followed through the calls. A task that holds a lock
 //! then waits for no other lock, task or channel, and these cannot deadlock one another; a
-//! read or a write in the block may still wait for its other end (choices 3156, 3159).
+//! read or a write in the block may still wait for its other end (choices 3156, 3159). A way out
+//! with an error that lets a task go waits for it (choice 357), so it is held to the same: in the
+//! block, for a task made there, and in a function that is called there (choice 4355).
 //!
 //! An async function does not hold its thread: inside it there is no `wait`, no input or
 //! output that holds the thread until it is done, and no call of a function that does one of
@@ -37,8 +39,8 @@ enum How {
     Atomic,
 }
 
-/// A way out with an error, from code that is not async, that lets a task go and waits for it
-/// there (choices 357, 4353), as the checker found it.
+/// A way out with an error that lets a task go and waits for it there (choices 357, 4353), as the
+/// checker found it.
 #[derive(Clone)]
 pub struct LetGo {
     /// The expression it is found by in a body: the `try`, or the `Error(...)` of a `return`.
@@ -48,6 +50,9 @@ pub struct LetGo {
     pub word: &'static str,
     /// The task, as a message names it.
     pub what: String,
+    /// The task that was made, or given on, in the `lock` block around the way out: it is waited
+    /// for before the lock is given back (choice 4355).
+    pub locked: Option<String>,
 }
 
 /// Why a function waits, or holds its thread.
@@ -87,7 +92,8 @@ struct Body {
     /// The first thing written in it that holds the thread until it is done: a `wait`, input
     /// or output that is not async. What it is, for the message.
     holds: Option<(Span, String)>,
-    /// The first way out with an error in it that lets a task go, which holds the thread too.
+    /// The first way out with an error in it that lets a task go: it waits, and holds the thread
+    /// where the function is not async.
     let_go: Option<LetGo>,
     /// The async functions it awaits by name, with where.
     awaits: Vec<(String, Span)>,
@@ -237,6 +243,8 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     for (name, scan) in &scans {
         if let Some((span, lock)) = scan.itself {
             waits.insert(name.to_string(), Why::Itself(span, lock));
+        } else if let Some(left) = &scan.let_go {
+            waits.insert(name.to_string(), Why::LetsGo(left.clone()));
         }
     }
     loop {
@@ -260,7 +268,7 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     }
 
     for (_, body) in &bodies[..own] {
-        locks_in(body, &waits, &taken, &exports, &mut finder)?;
+        locks_in(body, &waits, &let_go, &taken, &exports, &mut finder)?;
     }
     // What the language's own functions read that changes while no `lock` block ends: the
     // conditions of `when` do not call them.
@@ -292,7 +300,7 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
         static_waits(decl, &scans[decl.init.as_str()], &waits, &taken, &exports)?;
     }
     for test in &prog.tests {
-        locks_in(&test.body, &waits, &taken, &exports, &mut finder)?;
+        locks_in(&test.body, &waits, &let_go, &taken, &exports, &mut finder)?;
     }
 
     // Which functions hold their thread, found the same way. An async function never does
@@ -307,7 +315,7 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     for (name, scan) in &scans {
         if let Some((span, what)) = &scan.holds {
             holds.insert(name.to_string(), Why::Holds(*span, what.clone()));
-        } else if let Some(left) = &scan.let_go {
+        } else if let Some(left) = scan.let_go.as_ref().filter(|_| !asyncs.contains(name)) {
             holds.insert(name.to_string(), Why::LetsGo(left.clone()));
         }
     }
@@ -1308,7 +1316,14 @@ pub(crate) fn walk_expr<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr), lock
 }
 
 /// Finds every `lock` block in a body and refuses what waits inside it.
-fn locks_in(block: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn locks_in(
+    block: &Block,
+    waits: &HashMap<String, Why>,
+    let_go: &HashMap<(usize, usize), &LetGo>,
+    taken: &[(String, usize, Ty, Given)],
+    exports: &[String],
+    finder: &mut Finder,
+) -> Res<()> {
     let mut error = None;
     each_lock(block, &mut |stmt| {
         let StmtKind::Lock { when, body, .. } = &stmt.kind else { unreachable!("a `lock` statement") };
@@ -1317,7 +1332,7 @@ fn locks_in(block: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize
             if let Some(when) = when {
                 let cond = vec![Stmt { kind: StmtKind::Expr((**when).clone()), span: when.span }];
                 // The condition cannot be moved before or after the block: no hint says so.
-                error = inside(&cond, waits, taken, exports, finder).err().map(|mut diag| {
+                error = inside(&cond, waits, let_go, taken, exports, finder).err().map(|mut diag| {
                     if diag.hint.as_deref().is_some_and(|hint| hint.ends_with("before the block or after it")) {
                         diag.hint = None;
                     }
@@ -1326,7 +1341,7 @@ fn locks_in(block: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize
             }
         }
         if error.is_none() {
-            error = inside(body, waits, taken, exports, finder).err();
+            error = inside(body, waits, let_go, taken, exports, finder).err();
         }
     });
     error.map_or(Ok(()), Err)
@@ -1389,7 +1404,14 @@ fn arms_in<'a>(expr: &'a Expr, arms: &mut Vec<&'a Block>) {
 }
 
 /// What waits inside the body of one `lock` block, as an error.
-fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn inside(
+    body: &Block,
+    waits: &HashMap<String, Why>,
+    let_go: &HashMap<(usize, usize), &LetGo>,
+    taken: &[(String, usize, Ty, Given)],
+    exports: &[String],
+    finder: &mut Finder,
+) -> Res<()> {
     let mut error: Option<Diag> = None;
     let mut nested = None;
     finder.begin();
@@ -1408,6 +1430,12 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                     _ => "do it before the block or after it",
                 };
                 error = Some(explained(diag, &call.name, waits).note(NO_WAIT).hint(hint));
+                return;
+            }
+            // The way out waits for what it lets go before the lock is given back (choice 4355).
+            if let Some(LetGo { at, word, locked: Some(what), .. }) = let_go.get(&(expr.span.start, expr.span.end)) {
+                let diag = Diag::error(*at, format!("this `{word}` waits for {what}, which it lets go, and a `lock` block does not wait"));
+                error = Some(diag.note(NO_WAIT).hint(LEAVE_FIRST));
                 return;
             }
             error = match &expr.kind {
@@ -1539,7 +1567,11 @@ fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, ta
             };
             explained(Diag::error(span, format!("the value of the static `{name}` is found where it is first used, and {what} {}, which waits", could_be(target))), target, waits)
         }
-        Why::Holds(..) | Why::LetsGo(_) => unreachable!("a function waits by itself or through a call"),
+        // In a lambda written in the value: only a function leaves with an error.
+        Why::LetsGo(LetGo { at, word, what, .. }) => {
+            Diag::error(*at, format!("the value of the static `{name}` is found where it is first used, and this `{word}` waits for {what}, which it lets go"))
+        }
+        Why::Holds(..) => unreachable!("what holds the thread is found apart"),
     };
     Err(diag.note("a task that finds the value of a static never waits, so every task that reads the static meanwhile goes on"))
 }
