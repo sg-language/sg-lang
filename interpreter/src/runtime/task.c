@@ -2366,11 +2366,13 @@ static void sg_heap_down(sg_heap* h, int64_t i) {
     }
     sg_heap_set(h, i, d);
 }
-/* Puts a delay, whose `due` is written, in the heap: whether it is the first to end. */
+/* Puts a delay, whose `due` is written, in the heap: whether it is the first to end. The heap begins with
+   room for 16: every thread has one, and grown from 4 each left a page in every size of block it went
+   through, which held a service of eight cores 2 MB more. */
 static bool sg_heap_put(sg_heap* h, sg_delay* d) {
     d->order = h->order++;
     if (!h->all) SG_KEPT(1);
-    if (h->len == h->cap) h->all = sg_grow(h->all, &h->cap, sizeof *h->all, _Alignof(__typeof__(*h->all)));
+    if (h->len == h->cap) h->all = sg_reserve(h->all, &h->cap, 16, sizeof *h->all, _Alignof(__typeof__(*h->all)));
     sg_heap_set(h, h->len, d);
     h->len++;
     sg_heap_up(h, h->len - 1);
