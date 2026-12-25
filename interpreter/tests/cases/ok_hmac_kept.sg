@@ -1,0 +1,43 @@
+// A key of HMAC kept for many texts (choice 4360): `HmacSha256(key).of(data)` gives what
+// `Hmac.sha256(key, data)` gives, and so for SHA-384 and SHA-512, for keys shorter than a block, of one
+// block and longer than one, and data around the ends of a block; what one text gives does not depend on
+// the texts before it. The first tags are those of RFC 4231. A key is written as `***`, and moves.
+
+struct Sender {
+    string name
+    HmacSha256 signer
+}
+
+void main() {
+    var signer = HmacSha256("Jefe".asBytes())
+    print(Hex.encode(signer.of("what do ya want for nothing?".asBytes())))
+    print(Hex.encode(HmacSha384("Jefe".asBytes()).of("what do ya want for nothing?".asBytes())))
+    print(Hex.encode(HmacSha512("Jefe".asBytes()).of("what do ya want for nothing?".asBytes())))
+
+    var bytes = byte[400]
+    for i in 0..400 {
+        bytes[i] = (byte)((i * 7 + 5) % 256)
+    }
+    nint same = 0
+    nint tried = 0
+    for size in (List<nint> { 0, 1, 20, 63, 64, 65, 127, 128, 129, 200 }) {
+        var key = bytes[0..size]
+        var short = HmacSha256.create(key)
+        var middle = HmacSha384.create(key)
+        var long = HmacSha512.create(key)
+        // Forwards and back, so that a text comes after a longer one and after a shorter one.
+        var lengths = List<nint> { 0, 1, 55, 56, 64, 111, 112, 128, 150, 128, 112, 111, 64, 56, 55, 1, 0 }
+        for length in lengths {
+            var data = bytes[200..200 + length]
+            tried += 3
+            same += short.of(data) == Hmac.sha256(key, data) ? 1 : 0
+            same += middle.of(data) == Hmac.sha384(key, data) ? 1 : 0
+            same += long.of(data) == Hmac.sha512(key, data) ? 1 : 0
+        }
+    }
+    print($"{same} of {tried} as with the key given each time")
+
+    var sender = Sender { name = "alice", signer = signer }
+    print($"{sender.name}: {sender.signer}, {HmacSha384(bytes[..48])}, {HmacSha512(bytes[..64])}")
+    print(Bytes.equalInConstantTime(sender.signer.of(bytes[..100]), Hmac.sha256("Jefe".asBytes(), bytes[..100])))
+}

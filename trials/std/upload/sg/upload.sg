@@ -102,9 +102,9 @@ struct Answer {
 }
 
 // Whether the signature is that of the body under the key.
-bool isSigned(read byte[] key, read string signature, read byte[] body) {
+bool isSigned(read HmacSha256 signer, read string signature, read byte[] body) {
     var sent = Hex.decode(signature.stripPrefix("sha256=") ?? return false) ?? return false
-    return Bytes.equalInConstantTime(Hmac.sha256(key, body), sent)
+    return Bytes.equalInConstantTime(signer.of(body), sent)
 }
 
 // The document a body is, or why it is none.
@@ -165,9 +165,9 @@ Answer accepted(ref Compression packer, long upload, read Document document, lon
     return Answer { status = 201, entries = count, text = text, id = id, packed = packed(ref packer, kept) }
 }
 
-Answer answered(ref Compression packer, read byte[] key, read string signature, List<byte> body, long upload) {
+Answer answered(ref Compression packer, read HmacSha256 signer, read string signature, List<byte> body, long upload) {
     long bytes = body.length()
-    if !isSigned(key, signature, body) {
+    if !isSigned(signer, signature, body) {
         return refused(ref packer, upload, Refusal.NotSigned, bytes, "")
     }
     var hash = Sha256.of(body)
@@ -204,12 +204,14 @@ void serve(long count, read Inbox inbox) {
     long text = 0
     ulong ids = 0
     long bytes = 0
+    // Both are kept from one upload to the next, as a service keeps them.
+    var signer = HmacSha256(inbox.key)
     var packer = Gzip.compression(6)
     for upload in 0..count {
         var request = read inbox.requests[(nint)(upload % inbox.requests.length())]
         // Received: a body is bytes of its own, as a server reads it from a connection.
         var body = inbox.bodies[request.body].clone()
-        var answer = answered(ref packer, inbox.key, request.signature, body, upload)
+        var answer = answered(ref packer, signer, request.signature, body, upload)
         answers[statuses.indexOf(answer.status) ?? panic("a status is one of five")] += 1
         entries += answer.entries
         text += answer.text

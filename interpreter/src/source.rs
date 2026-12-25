@@ -259,9 +259,9 @@ pub static STD_MODULES: &[StdModule] = &[
         files: &[
             ("hash/checksum.sg", include_str!("std/hash/checksum.sg"), &["Crc32", "Adler32"]),
             ("hash/hash.sg", include_str!("std/hash/hash.sg"), &["Sha256", "Sha384", "Sha512", "Bytes"]),
-            ("hash/hmac.sg", include_str!("std/hash/hmac.sg"), &["Hmac", "Hkdf"]),
+            ("hash/hmac.sg", include_str!("std/hash/hmac.sg"), &["Hmac", "HmacSha256", "HmacSha384", "HmacSha512", "Hkdf"]),
         ],
-        types: &["Crc32", "Adler32", "Sha256", "Sha384", "Sha512", "Hmac", "Hkdf", "Bytes"],
+        types: &["Crc32", "Adler32", "Sha256", "Sha384", "Sha512", "Hmac", "HmacSha256", "HmacSha384", "HmacSha512", "Hkdf", "Bytes"],
     },
     StdModule {
         name: "crypto",

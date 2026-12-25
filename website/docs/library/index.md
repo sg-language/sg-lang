@@ -24,7 +24,7 @@ it can say, for example, that `name.trim()` alone does nothing.
 | `std.files` | Folders and paths: `Directory`, `DirectoryWalk`, `DirectoryWatcher`, `Path`, `FileInfo`, `MappedFile` |
 | `std.os` | Other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals` |
 | `std.net` | The network beyond a TCP connection: `SocketAddress`, `UdpSocket`, `UdpOptions`, `Multicast` |
-| `std.hash` | SHA-2, HMAC and HKDF (`Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
+| `std.hash` | SHA-2, HMAC and HKDF (`Sha256`, `Sha384`, `Sha512`, `Hmac`, `HmacSha256`, `HmacSha384`, `HmacSha512`, `Hkdf`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
 | `std.crypto` | A message sealed under a key (`ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`), signed and checked (`PrivateKey`, `PublicKey`, `Signature`, `ISigner`), and a secret two sides come to (`X25519`, `P256`, `P384`) |
 | `std.unicode` | The general category of a character (`UnicodeCategory`) and the normal forms (`Unicode`) |
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
@@ -123,7 +123,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Programs and the system](./process.md): `Command`, `Process`, `Pipeline`, `ExitStatus`, `Terminal`, `RawMode`, `TerminalSize`, `OperatingSystem`, `Environment` and `Signals`.
 - [Shells and terminals](./shells.md): groups and sessions, a job in front at the terminal, `ProcessChange`, and a program at a pseudo terminal of its own.
 - [CRC-32 and Adler-32](./checksum.md): `Crc32`, the checksum of gzip, PNG and ZIP, and `Adler32`, that of zlib.
-- [SHA-2, HMAC and HKDF](./hash.md): `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` and `Bytes.equalInConstantTime`.
+- [SHA-2, HMAC and HKDF](./hash.md): `Sha256`, `Sha384`, `Sha512`, `Hmac`, `HmacSha256`, `HmacSha384`, `HmacSha512`, `Hkdf` and `Bytes.equalInConstantTime`.
 - [Encryption](./crypto.md): `ChaCha20Poly1305`, `Aes128Gcm` and `Aes256Gcm`, a message sealed under a key and opened only when nothing of it was changed, and `CryptoError`.
 - [Signatures and key exchange](./signatures.md): `PrivateKey`, `PublicKey` and `Signature`, a message signed by one key and checked by another, `ISigner`, a key that is not in the program, and `X25519`, `P256` and `P384`, a secret two sides come to over the open network.
 - [Certificates](./certificates.md): `Certificate`, `Roots` and `CertificateError`, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts or Mozilla's.

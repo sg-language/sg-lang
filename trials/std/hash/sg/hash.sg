@@ -78,12 +78,14 @@ Result<void, IoError> hmac(read string path) {
     for i in 0..32 {
         key[i] = (byte)i
     }
+    // The key is taken in once, as a program that signs many texts under it does.
+    var signer = HmacSha256(key)
     var reader = try File.open(path)
     string line = ""
     long lines = 0
     var all = byte[32]
     while try reader.readLine(ref line) {
-        var tag = Hmac.sha256(key, line.asBytes())
+        var tag = signer.of(line.asBytes())
         for i in 0..32 {
             all[i] ^= tag[i]
         }

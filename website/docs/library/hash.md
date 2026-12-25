@@ -1,6 +1,6 @@
 ---
 title: SHA-2, HMAC and HKDF
-description: Sha256, Sha384 and Sha512, Hmac, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards.
+description: Sha256, Sha384 and Sha512, Hmac and HmacSha256, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards.
 sidebar_position: 11
 ---
 
@@ -33,6 +33,8 @@ libsodium.
 | `byte[32] Hmac.sha256(read byte[] key, read byte[] data)` | The HMAC-SHA-256 of `data` under `key`; a key longer than 64 bytes is hashed first, as the RFC says |
 | `byte[48] Hmac.sha384(read byte[] key, read byte[] data)` | The HMAC-SHA-384; a key longer than 128 bytes is hashed first |
 | `byte[64] Hmac.sha512(read byte[] key, read byte[] data)` | The HMAC-SHA-512; a key longer than 128 bytes is hashed first |
+| `HmacSha256 HmacSha256(read byte[] key)`, `HmacSha384 HmacSha384(read byte[] key)`, `HmacSha512 HmacSha512(read byte[] key)` | A key taken in once, for many texts |
+| `byte[32] signer.of(read byte[] data)` | The tag of `data` under that key, what `Hmac.sha256` gives; 48 bytes of an `HmacSha384` and 64 of an `HmacSha512` |
 | `void Hkdf.sha256(read byte[] secret, read byte[] salt, read byte[] info, ref byte[] target)` | Fills `target` with bytes made from the secret, the salt and the text that says what they are for; `Hkdf.sha384` and `Hkdf.sha512` do the same with their hash |
 | `byte[32] Hkdf.sha256Extract(read byte[] salt, read byte[] secret)` | The first step alone: a key of the length of the hash; `sha384Extract` gives 48 bytes and `sha512Extract` 64 |
 | `void Hkdf.sha256Expand(read byte[] key, read byte[] info, ref byte[] target)` | The second step alone: fills `target` from such a key; `sha384Expand` and `sha512Expand` likewise |
@@ -141,6 +143,30 @@ true
 false
 ```
 
+A program that signs or checks many texts under one key keeps the key: `HmacSha256(key)` takes it in once, where
+`Hmac.sha256` does so in each call, and `of` gives the tag of a text. For a text of up to 55 bytes that is half
+of the work; for one of many kilobytes it hardly counts. The kept key is not copied, is printed as `***`, and is
+wiped where it ends.
+
+```sg
+void main() {
+    var signer = HmacSha256("a key both sides hold".asBytes())
+    for message in (List<string> { "amount=100&to=alice", "amount=5&to=bob" }) {
+        var tag = signer.of(message.asBytes())
+        print($"{message}: {Hex.encode(tag[..8])}...")
+    }
+    print(signer)
+}
+```
+
+It prints:
+
+```text
+amount=100&to=alice: 8f7a986a127a3d3f...
+amount=5&to=bob: ad39f4cc3457e4b9...
+***
+```
+
 ## Keys made from a secret
 
 Two sides that share one secret (what a key exchange gave them, a key from a setting) need more than one
@@ -187,7 +213,7 @@ longer target is a mistake in the program, and a panic. The secret is not a pass
 hash made slow on purpose.
 
 `Hmac` and `Hkdf` wipe what they make from a key on the way (the key padded to a block, the inner hash, the
-key of the first step) before they return. The keys a program holds are its own to wipe, with
+key of the first step) before they return, and `HmacSha256`, `HmacSha384` and `HmacSha512` where they end. The keys a program holds are its own to wipe, with
 `Memory.zeroSecurely`.
 
 ## The processor's own instructions

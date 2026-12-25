@@ -181,6 +181,9 @@ HashSet	library type	Types of the library	a type of the library, in Collections	
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+HmacSha256	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
+HmacSha384	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+HmacSha512	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
@@ -386,7 +389,7 @@ Programs and the system	module	Modules of the library	Command, Process, Pipeline
 Random numbers	module	Modules of the library	Random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
 Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
 Secrets	module	Modules of the library	Secret, a text the program keeps hidden, written as *** wherever it is written and its bytes written over with zeros where it ends		https://sg-lang.org/library/secret
-SHA-2, HMAC and HKDF	module	Modules of the library	Sha256, Sha384 and Sha512, Hmac, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards		https://sg-lang.org/library/hash
+SHA-2, HMAC and HKDF	module	Modules of the library	Sha256, Sha384 and Sha512, Hmac and HmacSha256, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards		https://sg-lang.org/library/hash
 Shells and terminals	module	Modules of the library	groups and sessions, a job put in front at the terminal, what became of a program with waitChange, and a program started at a pseudo terminal of its own		https://sg-lang.org/library/shells
 Signatures and key exchange	module	Modules of the library	PrivateKey, PublicKey and Signature, a message signed by one key and checked by another, and X25519 and P256, a secret two sides come to over the open network		https://sg-lang.org/library/signatures
 Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast, the time to live, the buffers, a shared port and multicast of a datagram socket		https://sg-lang.org/library/netoptions
