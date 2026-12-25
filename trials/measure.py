@@ -21,6 +21,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/files std/process
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
+    python3 trials/measure.py std/mirror std/runner
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
@@ -45,7 +46,9 @@ without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
 build (1845); `backup` is given a folder that is not there yet, and what it writes into it is opened by Python and held to
 the input, with its manifest and its log (4320); what `std/files` writes, names, modes and bytes, is held to be the same in every build, in a
-folder of the system's own for what need not stay, where its inputs lie too (4321); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+folder of the system's own for what need not stay, where its inputs lie too (4321); there also lies what `std/mirror` keeps the same as
+another folder, from run to run as such a program finds it, held by Python to that folder and to a manifest of its own, and what `std/runner` has
+its jobs write (4325); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -55,7 +58,7 @@ UTF-8, which each language answers its own way), which every program is given, a
 which none is (1799); a case marked `crowded` has a thousand variables more, one of them of 4 KB (4322). The work of
 `std/command_line` is over in microseconds, so a case marked `1000 starts` starts its program so many times, one after
 another, and shows the time of all of them and the mean of their memory; one marked `refused` must end with the code of a wrong
-use (4322). A trial written in SG
+use (4322), and one marked `exit 1` with 1, as a program does whose work in part failed (4325). A trial written in SG
 alone, as every trial is from slice 180 on, has no `go/` and no `rust/`: it is measured against the C program
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
@@ -404,6 +407,40 @@ FILES_FOLDERS = {
     "narrow": (8_000, 0, 200),
     "small-narrow": (100, 0, 200),
 }
+# The folders of `std/mirror` (choice 4325), which lie there too: how many files, the least and the most bytes of one, and of how many files one
+# holds something else in `new` than in `old`, and of how many one is in `old` alone and one in `new` alone (0 for none). Those with no numbers
+# are written out in `mirror_input`.
+MIRROR_FOLDERS = {
+    "site": (50_000, 200, 8_000, 25, 100),
+    "small-site": (500, 0, 8_000, 25, 100),
+    "films": (40, 12_500_000, 12_500_000, 40, 0),
+    "small-films": (4, 1_000_000, 1_000_000, 4, 0),
+    "turned": None,
+    "no-manifest": None,
+    "leads-out": None,
+}
+# The folders of `std/runner` (choice 4325): `jobs.txt`, with how many jobs. The others are written out in `JOBS`.
+JOBS_FOLDERS = {"build": 2_000, "small-build": 100, "suite": 400, "small-suite": 40}
+JOBS = {
+    "rough-jobs": """# Jobs that end in every way there is, and what needs them.
+last: first ; echo at the end
+bad: first ; cat first.log missing.txt
+
+after-bad: first bad ; echo never
+after-both: after-bad ; echo never
+first:;printenv RUNNER_JOB
+absent: first ; sg-no-such-program now
+late: first ; sleep 60
+killed: ; sh -c kill${IFS}-9${IFS}$$
+silent: ; false
+zeros: ; sh -c head${IFS}-c${IFS}20000${IFS}/dev/zero;exit${IFS}3
+latin: ; sh -c printf${IFS}'caf\\351';exit${IFS}4
+""",
+    "round-jobs": "first: ; true\none: first two ; true\ntwo: one ; true\n",
+    "unmet-jobs": "one: two ; true\n",
+    "twice-jobs": "one: ; true\none: ; true\n",
+    "no-jobs": "one: ; true\nnot a job\n",
+}
 # Words of three writings, two of them past ASCII.
 MANY_WORDS = "şehir çağrı ığdır größe naïve 日本 東京都 注文番号 заказ доставка сегодня the order was sent".split()
 
@@ -465,6 +502,146 @@ def files_input(name):
     return folder
 
 
+def system_input(name):
+    """A folder the trials of the system read, made the first time it is needed."""
+    return mirror_input(name) if name in MIRROR_FOLDERS else files_input(name) if name in FILES_FOLDERS else jobs_input(name)
+
+
+def mirror_files(folder, excluded, below=""):
+    """The names of the files of a folder but those passed over, in the order the programs of `std/mirror` meet them: by the bytes of the names
+    in each folder."""
+    for entry in sorted(os.scandir(folder / below), key=lambda one: os.fsencode(one.name)):
+        if entry.name not in excluded:
+            if entry.is_dir(follow_symlinks=False):
+                yield from mirror_files(folder, excluded, f"{below}{entry.name}/")
+            elif entry.is_file(follow_symlinks=False):
+                yield below + entry.name
+
+
+def mirror_manifest(folder, names):
+    return "".join(f"{hashlib.sha256((folder / name).read_bytes()).hexdigest()}  {name}\n" for name in names)
+
+
+def mirror_input(name):
+    """The folder `name` of `std/mirror`: `old` and `new`, two versions of a folder, and `copy`, which is as `old` is, with its manifest
+    `copy.sha256` beside it. A program is told to follow `new` and then `old`, and so leaves the copy as it found it."""
+    folder = FILES_DIR / name
+    if folder.exists():
+        return folder
+    partial = FILES_DIR / f"{name}.part"
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+
+    def write(version, path, data):
+        file = partial / version / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(data)
+        return file
+
+    if name == "turned":
+        # A file that becomes a folder and a folder that becomes a file, names past ASCII, a file that is empty, and one that comes to be so.
+        for version, held in (("old", {"a": "1", "b/c.txt": "2", "b/d/e.txt": "3", "şehir/日本.txt": "4", "empty": "", "f f/g  g": "5", "h": "6"}),
+                              ("new", {"a/x/y": "1", "a/x.txt": "2", "b": "3", "şehir/日本.txt": "4", "empty": "7", "f f/g  g": "", "h": "6"})):
+            for path, text in held.items():
+                write(version, path, text.encode())
+            (partial / version / "a link").symlink_to("h")
+        shutil.copytree(partial / "old", partial / "copy", ignore=shutil.ignore_patterns("a link"))
+    elif name in ("no-manifest", "leads-out"):
+        write("old", "kept.txt", b"kept\n")
+        write("copy", "kept.txt", b"kept\n")
+    else:
+        count, least, most, changed, gone = MIRROR_FOLDERS[name]
+        rng = random.Random(name)
+        films = name.endswith("films")
+        text = b"" if films else some_text(rng, 1 << 20, "", "\n")
+        for n, path in enumerate([f"{n // 10}/film-{n}.mp4" for n in range(count)] if films else files_paths("project", count, rng)):
+            size = rng.randint(least, most)
+            start = 0 if films else rng.randrange(len(text) - most)
+            data = rng.randbytes(size) if films else text[start:start + size]
+            if not gone or n % gone != 11:
+                write("copy", path, data)
+                old = write("old", path, data)
+                if n % changed != 3 and (not gone or n % gone != 7):
+                    # The programs only read it, so it need not be there twice.
+                    (partial / "new" / path).parent.mkdir(parents=True, exist_ok=True)
+                    os.link(old, partial / "new" / path)
+            if n % changed == 3:
+                # One byte is another one, and the size is the same.
+                data = data[:size // 2] + (b"*" if data[size // 2:size // 2 + 1] == b"#" else b"#") + data[size // 2 + 1:]
+            if n % changed == 3 or gone and n % gone == 11:
+                write("new", path, data)
+        if not films:
+            # What the programs are told to pass over.
+            for n in range(100):
+                for version in ("old", "new"):
+                    write(version, f".git/objects/{n % 10}/{n}", b"an object\n")
+    names = list(mirror_files(partial / "copy", ()))
+    manifest = {"no-manifest": "no line of a manifest\n",
+                "leads-out": f"{hashlib.sha256(b'kept').hexdigest()}  ../old/kept.txt\n"}.get(name) or mirror_manifest(partial / "copy", names)
+    (partial / "copy.sha256").write_text(manifest, encoding="utf-8")
+    partial.rename(folder)
+    return folder
+
+
+def mirror_holds(args):
+    """Whether the copy of `std/mirror` is what the last folder it was told to follow holds, by name, by mode and by byte, with the manifest Python
+    makes of that, no folder that is empty and nothing left beside it. A copy that is not is taken away, with the folders it is of, which are then
+    made anew."""
+    words = [Path(word) for word in args if not word.startswith("--")]
+    copy, source, manifest = words[0], words[-1], Path(f"{words[0]}.sha256")
+    names = list(mirror_files(source, {word.removeprefix("--exclude=") for word in args}))
+    above = {str(folder) for name in names for folder in Path(name).parents} - {"."}
+    same = (copy.is_dir() and manifest.is_file() and not Path(f"{copy}.new").exists() and list(mirror_files(copy, ())) == names
+            and {str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_dir()} == above
+            and manifest.read_text(encoding="utf-8") == mirror_manifest(source, names) == mirror_manifest(copy, names)
+            and all((copy / name).stat().st_mode == (source / name).stat().st_mode for name in names))
+    if copy == FILES_DIR / "out":
+        remove(copy)
+        remove(manifest)
+    elif not same:
+        shutil.rmtree(copy.parent)
+    return same
+
+
+def jobs_input(name):
+    """A folder of `std/runner`: the jobs in `jobs.txt`, and for `suite` what they print in `output.txt`."""
+    folder = FILES_DIR / name
+    if folder.exists():
+        return folder
+    partial = FILES_DIR / f"{name}.part"
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    text = JOBS.get(name)
+    if not text:
+        count = JOBS_FOLDERS[name]
+        rng = random.Random(name)
+        if name.endswith("suite"):
+            (partial / "output.txt").write_bytes(some_text(rng, 20_000 if name.startswith("small-") else 1_000_000, "ok ", "\n"))
+            failing = set(rng.sample(range(count), count // 4))
+            before = count // 4
+            lines = [f"suite-{n}: {f'suite-{n - before} ' if n >= before else ''}; cat {folder / 'output.txt'}{f' missing-{n}.txt' if n in failing else ''}"
+                     for n in range(count)]
+        else:
+            configured, compiled, linked = max(count // 50, 1), count * 4 // 5, count * 4 // 25
+
+            def line(job, needs):
+                return f"{job}: {' '.join(needs)} ; cat {' '.join(f'{need}.log' for need in needs)}"
+
+            lines = [f"configure-{n}: ; printenv RUNNER_JOB" for n in range(configured)]
+            for n in range(compiled):
+                before = [f"compile-{rng.randrange(n)}"] if n and rng.random() < 0.5 else []
+                lines.append(line(f"compile-{n}", [f"configure-{rng.randrange(configured)}", *before]))
+            for n in range(linked):
+                lines.append(line(f"link-{n}", [f"compile-{one}" for one in rng.sample(range(compiled), 5)]))
+            for n in range(count - configured - compiled - linked):
+                lines.append(line(f"test-{n}", [f"link-{one}" for one in rng.sample(range(linked), 4)]))
+        rng.shuffle(lines)
+        text = "".join(f"{line}\n" for line in lines)
+    (partial / "jobs.txt").write_text(text, encoding="utf-8")
+    partial.rename(folder)
+    return folder
+
+
 def many_words(rng, size, words):
     """About `size` bytes of lines of words in many writings, from the first to the last of `words` in each, drawn from `rng` a megabyte at a time."""
     megabyte = [" ".join(rng.choices(MANY_WORDS, k=rng.randint(*words))) for _ in range(1_000_000 // (9 * words[1]) + 1)]
@@ -476,7 +653,7 @@ def many_words(rng, size, words):
 
 
 def left_behind(out):
-    """What a program of `std/files` wrote, a file or a folder, and takes it away: how many names there are and the SHA-256 of all of them, of
+    """What a program of `std/files` or a job of `std/runner` wrote, a file or a folder, and takes it away: how many names there are and the SHA-256 of all of them, of
     their modes and of what they hold."""
     if not out.exists():
         return b"nothing there"
@@ -2223,6 +2400,48 @@ TRIALS_CASES = {
             ("300 runs stopped by a limit of 10 ms", ["limit", "300", "10", "60"], None),
         ],
     },
+    "std/mirror": {
+        "check": [
+            ("a site of 495 files, copied", ["{files-out}", "{small-site}/new", "--exclude=.git"], None, "mirror"),
+            ("a site that changed, and changed back", ["{small-site}/copy", "{small-site}/new", "{small-site}/old", "--exclude=.git", "--verbose"], None, "mirror"),
+            ("what would change", ["{small-site}/copy", "{small-site}/new", "--exclude=.git", "--dry-run", "--verbose"], None),
+            ("4 films, one of them another", ["{small-films}/copy", "{small-films}/new", "{small-films}/old", "--verbose"], None, "mirror"),
+            ("files that become folders and folders that become files", ["{turned}/copy", "{turned}/new", "{turned}/old", "--verbose"], None, "mirror"),
+            ("the same twice", ["{files-out}", "{turned}/new", "{turned}/new", "--verbose"], None, "mirror"),
+            ("a manifest that is none", ["{no-manifest}/copy", "{no-manifest}/old"], None),
+            ("a manifest that leads out of the folder", ["{leads-out}/copy", "{leads-out}/old"], None),
+            ("a missing folder", ["{no-manifest}/copy", "missing"], None),
+            ("a wrong use", ["{no-manifest}/copy"], None),
+        ],
+        "measure": [
+            ("a site of 49,500 files, two versions", ["{site}/copy", "{site}/new", "{site}/old", "--exclude=.git"], None, "mirror"),
+        ],
+        "closing": [
+            ("40 films of 12.5 MB, one of them another, two versions", ["{films}/copy", "{films}/new", "{films}/old"], None, "mirror"),
+        ],
+    },
+    "std/runner": {
+        "check": [
+            ("100 jobs of a build", ["--jobs", "8", "{small-build}/jobs.txt", "{files-out}"], None, "written"),
+            ("100 jobs of a build, one at a time", ["-j1", "{small-build}/jobs.txt", "{files-out}"], None, "written"),
+            ("40 suites, one in four failing", ["--jobs", "8", "{small-suite}/jobs.txt", "{files-out}"], None, "written"),
+            ("40 suites, 20 lines of each that fails", ["--jobs", "8", "--tail", "20", "{small-suite}/jobs.txt", "{files-out}"], None, "written"),
+            ("jobs that end in every way", ["--jobs", "3", "--timeout", "1", "{rough-jobs}/jobs.txt", "{files-out}"], None, "written"),
+            ("jobs that wait for each other", ["--jobs", "2", "{round-jobs}/jobs.txt", "{files-out}"], None, "written"),
+            ("a job that needs one there is not", ["--jobs", "2", "{unmet-jobs}/jobs.txt", "{files-out}"], None, "written"),
+            ("two jobs of one name", ["--jobs", "2", "{twice-jobs}/jobs.txt", "{files-out}"], None, "written"),
+            ("a line that is no job", ["--jobs", "2", "{no-jobs}/jobs.txt", "{files-out}"], None, "written"),
+            ("no jobs", ["--jobs", "2", "{empty}", "{files-out}"], None, "written"),
+            ("a missing file of jobs", ["--jobs", "2", "missing.txt", "{files-out}"], None, "written"),
+            ("a wrong use", ["--jobs", "0", "{empty}", "{files-out}"], None, "written"),
+        ],
+        "measure": [
+            ("2,000 jobs of a build, 8 at once", ["--jobs", "8", "{build}/jobs.txt", "{files-out}"], None, "written"),
+        ],
+        "closing": [
+            ("400 suites that write 1 MB, one in four failing, 8 at once", ["--jobs", "8", "{suite}/jobs.txt", "{files-out}"], None, "written", "exit 1"),
+        ],
+    },
     "std/crypto": {
         "check": [
             *((f"1 MB in pieces of {size}, {cipher}", ["aead", cipher, size, "1"], None)
@@ -2704,7 +2923,8 @@ def expand(words, trial):
     words = [str(OUT / "kv" / "store") + w[len("{kvdir}"):] if w.startswith("{kvdir}") else w for w in words]
     words = [str(kv_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in KV_INPUTS else w for w in words]
     words = [str(core_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in CORE_INPUTS else w for w in words]
-    words = [str(files_input(w[1:w.index("}")])) + w[w.index("}") + 1:] if w.startswith("{") and w[1:].split("}")[0] in FILES_FOLDERS else w
+    folders = {**FILES_FOLDERS, **MIRROR_FOLDERS, **JOBS_FOLDERS, **JOBS}
+    words = [str(system_input(w[1:w.index("}")])) + w[w.index("}") + 1:] if w.startswith("{") and w[1:].split("}")[0] in folders else w
              for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
@@ -2752,12 +2972,16 @@ def kv_prepare(kind):
 
 
 def prepare(kind, args):
-    """What a case needs before each run: the folder of `kv`, or nothing at all where `backup` and `std/files` will write their own."""
+    """What a case needs before each run: the folder of `kv`, or nothing at all where `backup`, `std/files` and the jobs of `std/runner` will write
+    their own, and `std/mirror` where it does not keep one it was given."""
     if kind and kind[0] == "kv":
         kv_prepare(kind)
-    elif kind in (["backup"], ["written"]):
+    elif kind == ["backup"] or "written" in kind:
         FILES_DIR.mkdir(exist_ok=True)
         remove(Path(args[-1]))
+    elif kind == ["mirror"] and args[0] == str(FILES_DIR / "out"):
+        remove(FILES_DIR / "out")
+        remove(FILES_DIR / "out.sha256")
 
 
 def kv_log():
@@ -2956,6 +3180,7 @@ def verify(kind, args, error):
     `first`: `{out}` is the first entry of the archive;
     `log`: the standard error is lines of a log, held to what they say, and their size is told;
     `backup`: `{out}` is a folder with the parts of the file, the manifest Python makes of them, and a line of the log for each;
+    `mirror`: the first folder is what the last one is, and its manifest says so;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
@@ -2966,6 +3191,8 @@ def verify(kind, args, error):
     if kind == "stderr":
         words = error.split()
         return b"", words[-1].decode() if words else "?"
+    if kind == "mirror":
+        return f"what it wrote opens to its input: {mirror_holds(args)}".encode(), None
     out = Path(args[-1])
     if not out.exists():
         return b"nothing written", "-"
@@ -3071,7 +3298,7 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
         code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))[:2]
         if kind and kind[0] == "kv":
             output += kv_log()
-        elif kind == ["written"]:
+        elif "written" in kind:
             output += left_behind(Path(args[-1]))
         elif kind == ["own"]:
             output = b""
@@ -3142,13 +3369,13 @@ def measure(trial, built, cases, runs, seed):
                     case["fails"].append(build)
                     builds.remove(build)
                     continue
-                if code != (2 if "refused" in kind else 0):
+                if code != (2 if "refused" in kind else 1 if "exit 1" in kind else 0):
                     sys.exit(f"  FAILED {trial} / {name}: {build} gave exit {code}")
                 if errors:
                     errors.clear()
                 if turn > 0:
                     case["runs"].append({"round": turn, "build": build, **used})
-        if kind in (["backup"], ["written"]):
+        if kind == ["backup"] or "written" in kind:
             remove(Path(args[-1]))
         case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
         for build in built:

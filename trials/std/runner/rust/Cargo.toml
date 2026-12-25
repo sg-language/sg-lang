@@ -1,0 +1,11 @@
+[package]
+name = "runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `tokio` for the programs that run at once and their limit, and `clap` for the command line and the variable that stands in for
+# an option (choice 4325).
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1.55.0", features = ["process", "rt-multi-thread", "time"] }

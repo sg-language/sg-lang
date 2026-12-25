@@ -4201,6 +4201,172 @@ fn the_trial_of_backup() {
     }
 }
 
+/// The program that keeps a folder the same as another (choice 4325), run small, interpreted and compiled: a file becomes a folder and
+/// a folder a file, one of the same length holds something else, and the copy, its manifest and what is printed say so; with `--dry-run`
+/// nothing changes; what a run that was stopped left is made up for; and a manifest that is none, or that leads out of the copy, is refused.
+#[test]
+fn the_trial_of_mirror() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_mirror");
+    let (source, built) = std_trial(&dir, "mirror");
+    let old = [("a.txt", "one"), ("b/c.txt", "two"), ("b/d/e.txt", "three"), ("şehir/日本.txt", "four"), ("skip/x", "no")];
+    let new = [("a.txt/x", "one"), ("b", "two"), ("empty", ""), ("şehir/日本.txt", "for!"), ("skip/x", "no")];
+    for (version, held) in [("old", &old[..]), ("new", &new)] {
+        for (name, text) in held {
+            let path = dir.join(version).join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+    let manifest = "\
+7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed  a.txt/x
+3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3  b
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty
+85400027fb823a8d4537785f458a4e200c2ca2b187cd0866f87ec141b456cbbd  şehir/日本.txt
+";
+    let changes = "- a.txt\n- b/c.txt\n- b/d/e.txt\n+ a.txt/x\n+ b\n+ empty\n~ şehir/日本.txt\n";
+    let counts = "files 4\nbytes 10\nsame 0\nnew 3\nchanged 1\ngone 3\npassed over 1\n";
+    let again = "files 4\nbytes 10\nsame 4\nnew 0\nchanged 0\ngone 0\npassed over 1\n";
+    // The names of the files and folders below a folder, in order, with `/` between them.
+    fn below(folder: &Path, above: &str, names: &mut Vec<String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap()).collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = format!("{above}{}", entry.file_name().into_string().unwrap());
+            names.push(name.clone());
+            if entry.path().is_dir() {
+                below(&entry.path(), &format!("{name}/"), names);
+            }
+        }
+    }
+    for (way, first) in [("interpreted", vec![source.as_str()]), ("compiled", vec![])] {
+        let run = |args: &[&str]| {
+            let mut command = if way == "compiled" { Command::new(&built) } else { Command::new(env!("CARGO_BIN_EXE_sg")) };
+            command.args(&first).args(args).current_dir(&dir);
+            ran(&command.stdin(Stdio::null()).finished())
+        };
+        let says = |args: &[&str], expected: String| assert_eq!(run(args), (0, expected, String::new()), "{args:?}, {way}");
+        // The copy, and its manifest beside it.
+        let (copy, listed) = (format!("{way}-copy"), dir.join(format!("{way}-copy.sha256")));
+        let made = "+ a.txt\n+ b/c.txt\n+ b/d/e.txt\n+ şehir/日本.txt\nfiles 4\nbytes 15\nsame 0\nnew 4\nchanged 0\ngone 0\npassed over 1\n";
+        says(&["-v", "--exclude", "skip", &copy, "old"], made.to_string());
+        let before = std::fs::read_to_string(&listed).unwrap();
+        says(&["-nvx", "skip", &copy, "new"], format!("{changes}{counts}"));
+        assert_eq!((std::fs::read_to_string(&listed).unwrap(), dir.join(&copy).join("b/d/e.txt").exists()), (before, true), "{way}");
+        says(&["-v", &copy, "new", "new", "--exclude=skip"], format!("{changes}{counts}{again}"));
+        assert_eq!(std::fs::read_to_string(&listed).unwrap(), manifest, "{way}");
+        let mut names = Vec::new();
+        below(&dir.join(&copy), "", &mut names);
+        assert_eq!(names, ["a.txt", "a.txt/x", "b", "empty", "şehir", "şehir/日本.txt"], "{way}");
+        for (name, text) in &new[..4] {
+            assert_eq!(std::fs::read_to_string(dir.join(&copy).join(name)).unwrap(), *text, "{name}, {way}");
+        }
+        // As a run that was stopped leaves it: a file half copied beside the copy, and one deleted that the manifest still has.
+        std::fs::write(dir.join(format!("{copy}.new")), "half").unwrap();
+        std::fs::remove_file(dir.join(&copy).join("b")).unwrap();
+        says(&["-x", "skip", &copy, "old"], "files 4\nbytes 15\nsame 0\nnew 3\nchanged 1\ngone 3\npassed over 1\n".to_string());
+        assert!(!dir.join(format!("{copy}.new")).exists(), "{way}");
+        assert_eq!(std::fs::read_to_string(dir.join(&copy).join("b/d/e.txt")).unwrap(), "three", "{way}");
+        // The arguments, the exit code, and what the error holds.
+        let refused: [(&str, &[&str], i32, &str); 5] = [
+            ("not a line\n", &[&copy, "old"], 1, "line 1: not a SHA-256"),
+            (&format!("{}  ../old/a.txt\n", "0".repeat(64)), &[&copy, "old"], 1, "../old/a.txt"),
+            ("", &[&copy, "missing"], 1, "missing"),
+            ("", &[&copy], 2, "source"),
+            ("", &["--exclud=x", &copy, "old"], 2, "--exclude"),
+        ];
+        for (held, args, code, why) in refused {
+            std::fs::write(&listed, held).unwrap();
+            let (exit, printed, error) = run(args);
+            assert_eq!((exit, printed.as_str()), (code, ""), "{args:?}, {way}: {error}");
+            assert!(error.contains(why), "{args:?}, {way}: {error}");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("old/a.txt")).unwrap(), "one", "{way}");
+    }
+}
+
+/// The program that runs jobs which wait for one another (choice 4325), run small, interpreted and compiled: each job reads what those
+/// before it wrote, one that fails has the end of its log shown and what needs it is skipped, one that is not done in time is stopped,
+/// and jobs that wait for each other are refused before any is started.
+#[test]
+fn the_trial_of_runner() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_runner");
+    let (source, built) = std_trial(&dir, "runner");
+    // `printenv`, `echo`, `cat`, `sh`, `true` and `sleep` are programs of Linux and macOS.
+    if cfg!(windows) {
+        return;
+    }
+    let jobs = "\
+# What is made last stands first.
+last: first second ; cat first.log second.log
+first: ; printenv RUNNER_JOB
+
+second:first;echo one two
+bad: second ; sh -c echo${IFS}found;echo${IFS}lost;exit${IFS}3
+after: bad last ; echo never
+absent: first ; sg-no-such-program now
+";
+    let files = [
+        ("jobs.txt", jobs),
+        ("slow.txt", "slow: ; sleep 600\nnext: slow ; true\n"),
+        ("round.txt", "first: ; true\none: first two ; true\ntwo: one ; true\n"),
+        ("unmet.txt", "one: two ; true\n"),
+        ("twice.txt", "one: ; true\none: ; true\n"),
+        ("none.txt", "one: ; true\nnot a job\n"),
+        ("path.txt", "../one: ; true\n"),
+    ];
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let ended = |at_once: &str| {
+        format!(
+            "bad exited with code 3\n  | lost\nabsent was not started\n  | sg-no-such-program cannot be started\n\
+             jobs 6, {at_once} at once\npassed 3\nfailed 2\nskipped 1\nbytes 76\n"
+        )
+    };
+    for (way, first) in [("interpreted", vec![source.as_str()]), ("compiled", vec![])] {
+        let run = |args: &[&str], at_once: &str| {
+            let mut command = if way == "compiled" { Command::new(&built) } else { Command::new(env!("CARGO_BIN_EXE_sg")) };
+            command.args(&first).args(args).env("RUNNER_JOBS", at_once).current_dir(&dir);
+            ran(&command.stdin(Stdio::null()).finished())
+        };
+        let logs = |name: &str| format!("{way}/{name}");
+        for at_once in ["1", "4"] {
+            assert_eq!(run(&["--tail", "1", "jobs.txt", &logs(at_once)], at_once), (1, ended(at_once), String::new()), "{way}");
+            let log = |name: &str| std::fs::read_to_string(dir.join(way).join(at_once).join(name)).unwrap();
+            assert_eq!((log("last.log"), log("bad.log")), ("first\none two\n".to_string(), "found\nlost\n".to_string()), "{way}");
+            assert_eq!(std::fs::read_dir(dir.join(way).join(at_once)).unwrap().count(), 5, "{way}");
+        }
+        assert_eq!(run(&["-j2", "--tail=0", "jobs.txt", &logs("option")], "4").1.lines().nth(2), Some("jobs 6, 2 at once"), "{way}");
+        let late = "slow was stopped after 1 s\njobs 2, 4 at once\npassed 0\nfailed 1\nskipped 1\nbytes 0\n";
+        assert_eq!(run(&["--timeout", "1", "slow.txt", &logs("slow")], "4"), (1, late.to_string(), String::new()), "{way}");
+        // The arguments, the variable, the exit code, and what the error holds.
+        let refused: [(&[&str], &str, i32, &str); 10] = [
+            (&["round.txt", "refused"], "4", 1, "one waits for itself, or for jobs that do"),
+            (&["unmet.txt", "refused"], "4", 1, "one needs two, which is no job"),
+            (&["twice.txt", "refused"], "4", 1, "two jobs named one"),
+            (&["none.txt", "refused"], "4", 1, "none.txt, line 2: not `NAME: NEEDS ; COMMAND`"),
+            (&["path.txt", "refused"], "4", 1, "path.txt, line 1: not `NAME: NEEDS ; COMMAND`"),
+            (&["missing.txt", "refused"], "4", 1, "missing.txt"),
+            (&["jobs.txt", "refused", "--jobs", "0"], "4", 2, "usage: "),
+            (&["jobs.txt", "refused", "--timeout", "soon"], "4", 2, "usage: "),
+            (&["jobs.txt", "refused"], "many", 2, "usage: "),
+            (&["jobs.txt"], "4", 2, "logs"),
+        ];
+        for (args, at_once, code, why) in refused {
+            let (exit, printed, error) = run(args, at_once);
+            assert_eq!((exit, printed.as_str()), (code, ""), "{args:?}, {way}: {error}");
+            assert!(error.contains(why), "{args:?}, {way}: {error}");
+        }
+        assert!(!dir.join("refused").exists(), "{way}");
+    }
+}
+
 /// The program that receives documents (choice 4320), run small, interpreted and compiled: two whole ones, of which one has the
 /// most entries that are let in, and one body for each way an upload is refused. The signatures are Python's `hmac`, and so are the
 /// sums that are printed, from the bytes of the same bodies.
