@@ -437,4 +437,6 @@ program uses the types, so a reading always comes with its meaning.
 To wait, an async function awaits `Task.delay(ms)`, and a deadline is `CancellationSource.after(ms)`: see
 [Tasks](./tasks.md). Neither a `const` nor the condition of `lock ... when` may read the clock.
 
-A moment seen in a time zone costs more than one in UTC, since the C library is asked each time.
+On Linux the file of the time zone is read once, when a program first asks for it: a zone set while the program runs is
+seen when it starts again. On macOS and Windows the system is asked each time, and a moment in the time zone costs more
+than one in UTC.

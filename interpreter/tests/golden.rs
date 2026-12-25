@@ -3437,6 +3437,166 @@ void main() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED, "compiled: {}", String::from_utf8_lossy(&run.stderr));
 }
 
+/// The file of a time zone as compiled code reads it once on Linux (`runtime/zone.c`, choice 4371; `-DSG_OWN_ZONE` has it
+/// do so on macOS too), held to the C library, which the interpreter asks each time: every change of the clocks from 1700
+/// to 2262, to the second. The zones of the system come first, in a program that ends where it would ask the C library,
+/// so that none is left to it unseen; then what such a file does not hold, and files spoiled in one place, which are.
+#[cfg(unix)]
+#[test]
+fn time_zones_read_once() {
+    const PROGRAM: &str = r#"
+int offsetAt(long seconds) {
+    return (int)DateTime.fromUnixSeconds(seconds).toLocal().offset().seconds()
+}
+
+// Every change of the offset between 1700 and 2262 that a walk by twenty days sees, to the second, and the offsets of
+// moments in between.
+void main() {
+    long at = -8520336000
+    int offset = offsetAt(at)
+    print($"at first {offset}")
+    long sum = 0
+    while at < 9214646400 {
+        long next = at + 1728000
+        int then = offsetAt(next)
+        sum = (sum * 31 + then) % 1000000007
+        if then != offset {
+            long low = at
+            long high = next
+            while high - low > 1 {
+                long middle = low + (high - low) / 2
+                if offsetAt(middle) == offset {
+                    low = middle
+                } else {
+                    high = middle
+                }
+            }
+            offset = offsetAt(high)
+            print($"{DateTime.fromUnixSeconds(high)} {offset}")
+            next = high
+        }
+        at = next
+    }
+    print($"sum {sum}")
+}
+"#;
+    const NAMES: &[&str] = &[
+        "Europe/Istanbul", "America/New_York", "Australia/Lord_Howe", "Europe/Dublin", "Africa/Casablanca", "America/Nuuk", "Asia/Gaza",
+        "Pacific/Apia", "Asia/Kolkata", "Antarctica/Troll", "Etc/GMT-14", "UTC",
+    ];
+    let database = Path::new("/usr/share/zoneinfo");
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("time-zones-read-once");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let source = work.join("main.sg");
+    std::fs::write(&source, PROGRAM).unwrap();
+
+    // (the zone, whether the C library is not asked)
+    let mut zones: Vec<(String, bool)> = Vec::new();
+    for name in NAMES {
+        // macOS does not take an hour below zero in a rule, as Nuuk's has, and stops changing its clocks after 2037.
+        if database.join(name).exists() && !(cfg!(target_os = "macos") && *name == "America/Nuuk") {
+            zones.push((name.to_string(), true));
+        }
+    }
+    if zones.is_empty() {
+        eprintln!("no time zones in {}: only the rules written out are tested", database.display());
+    } else {
+        zones.push((":Europe/Istanbul".to_string(), true));
+        zones.push((database.join("Asia/Kolkata").display().to_string(), true));
+    }
+    zones.push((String::new(), true));
+    for rule in ["CET-1CEST,M3.5.0,M10.5.0/3", "<+03>-3", "nowhere/at/all", "/", "."] {
+        zones.push((rule.to_string(), false));
+    }
+    if let Ok(file) = std::fs::read(database.join("America/New_York")) {
+        // The second block, of moments in 8 bytes, and the rule after it.
+        let four = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let second = 44 + four(32) * 5 + four(36) * 6 + four(40) + four(28) * 8 + four(24) + four(20);
+        let (count, moments) = (four(second + 32), second + 44);
+        let rule = file[..file.len() - 1].iter().rposition(|&byte| byte == b'\n').unwrap() + 1;
+        let with = |at: usize, bytes: &[u8]| {
+            let mut spoiled = file.clone();
+            spoiled[at..at + bytes.len()].copy_from_slice(bytes);
+            spoiled
+        };
+        let ruled = |text: &str| [&file[..rule], text.as_bytes(), b"\n"].concat();
+        let spoiled = [
+            ("empty", Vec::new()),
+            ("three-bytes", file[..3].to_vec()),
+            ("one-head", file[..44].to_vec()),
+            ("one-block", file[..second].to_vec()),
+            ("half", file[..moments + count * 4].to_vec()),
+            ("no-rule", file[..rule].to_vec()),
+            ("no-end", file[..file.len() - 1].to_vec()),
+            ("other", with(second, b"TZxx")),
+            ("old", with(4, &[0])),
+            ("many", with(second + 32, &[0xff; 4])),
+            ("no-types", with(second + 36, &[0; 4])),
+            ("no-such-type", with(moments + count * 8 + 3, &[200])),
+            ("backwards", with(moments + 8, &file[moments + 16..moments + 24])),
+            ("days-of-the-year", ruled("EST5EDT,J70,J300")),
+            ("no-days", ruled("EST5EDT")),
+            ("month-13", ruled("EST5EDT,M13.2.0,M11.1.0")),
+            ("more", ruled("EST5EDT,M3.2.0,M11.1.0,M12.1.0")),
+        ];
+        for (name, bytes) in spoiled {
+            let path = work.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            zones.push((path.display().to_string(), false));
+        }
+        // Rules a file may hold, which are read: hours past a day and below zero, one offset, minutes and seconds. At
+        // the last moment of its list, which says something else, glibc goes by the rule and macOS by the list.
+        let rules = [
+            ("hours", "<-03>3:30<-02>1:15:30,M2.5.6/26:30:15,M10.1.3/0"),
+            ("one-offset", "<+0545>-5:45"),
+            ("south", "AEST-10AEDT,M10.1.0,M4.1.0/3"),
+            ("below-zero", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0"),
+        ];
+        for (name, rule) in rules {
+            let path = work.join(name);
+            std::fs::write(&path, ruled(rule)).unwrap();
+            if cfg!(target_os = "linux") {
+                zones.push((path.display().to_string(), true));
+            }
+        }
+    }
+
+    let code = sg::emit_c(PROGRAM, "main.sg", true).unwrap();
+    let asked = "    time_t at = (time_t)seconds;\n";
+    assert_eq!(code.matches(asked).count(), 1, "the call of the C library is written in another way");
+    let sanitized = std::env::var_os("SG_NO_SANITIZERS").is_none();
+    let programs = in_parallel(&[(true, code.replace(asked, "    abort();\n    time_t at = (time_t)seconds;\n")), (false, code.clone())], |(alone, code)| {
+        let stem = if *alone { "alone" } else { "both" };
+        let (c_file, binary) = (work.join(format!("{stem}.c")), work.join(stem));
+        std::fs::write(&c_file, code).unwrap();
+        let mut cc = c_command();
+        cc.args(["-std=c11", "-O1", "-DSG_OWN_ZONE"]);
+        if sanitized {
+            cc.arg(SANITIZED_DEBUG).args(sanitizer_flags(&work));
+        } else {
+            cc.args(warnings(""));
+        }
+        let built = cc.arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected it:\n{}", String::from_utf8_lossy(&built.stderr));
+        binary
+    });
+    let failures: Vec<String> = in_parallel(&zones, |(zone, alone)| {
+        let said = |command: &mut std::process::Command| {
+            let run = command.env("TZ", zone).env("ASAN_OPTIONS", "detect_leaks=0").output().unwrap();
+            format!("{}{}{:?}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), run.status.code())
+        };
+        let expected = said(std::process::Command::new(env!("CARGO_BIN_EXE_sg")).arg(&source));
+        let actual = said(&mut std::process::Command::new(&programs[usize::from(!alone)]));
+        let first = expected.lines().zip(actual.lines()).find(|(one, other)| one != other);
+        (expected != actual).then(|| format!("TZ={zone}: {first:?}, {} lines and {}", expected.lines().count(), actual.lines().count()))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "the C library first, then the file read once:\n{}", failures.join("\n"));
+}
+
 /// `examples/shutdown` sent real signals from outside, as Ctrl-C and `kill` send them, interpreted
 /// and compiled (also under the thread sanitizer): with no connection, the first signal ends it;
 /// with one open, it stops taking connections and serves that one to its end; a second signal cuts

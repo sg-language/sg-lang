@@ -112,11 +112,10 @@
   folded (2550). Not published to the Marketplace or Open VSX: that comes with the
   preview. A panic of the checker is caught and shown as one error, but no program is known that makes one, so
   that way is not tested.
-- **Of the hundred-and-fourteenth slice**: the offset of the system's time zone is read again at each call
-  (`toLocal`, `local`), each a call of the C library (`localtime_r`), which on glibc takes a lock; a cache of
-  the rules is a candidate if a program that converts many moments asks for it. On Windows the exact zone of
-  a run cannot be set from outside, so only `ok_time_offset`, which checks the zone of the machine against
-  itself, runs there (1310).
+- **Of the hundred-and-fourteenth slice**: on macOS and Windows the offset of the system's time zone is asked again at
+  each call (`toLocal`, `local`); on Linux compiled code reads the file of the zone once (choice 4371), and the
+  interpreter asks the C library. On Windows the exact zone of a run cannot be set from outside, so only
+  `ok_time_offset`, which checks the zone of the machine against itself, runs there (1310).
 - **Of the count of waiting tasks (193)**: compiled code shows the wait of the task started last on a thread of
   its own, as the interpreter does; where only async tasks wait, at several places, the place is the last wait of a
   task on one of the threads of the pool, which may not be the interpreter's. A wait for a thread of input and
