@@ -5,8 +5,8 @@
 
 use crate::interp::Value;
 
-/// `Entropy.fill(ref bytes)`: the random bytes of the system, as compiled code reads them
-/// (`arc4random_buf` on macOS and the BSDs, `getrandom` on Linux). `false` if the system gave none.
+/// `Entropy.fill(ref bytes)`: the random bytes of the system (`arc4random_buf` on macOS and the BSDs,
+/// `getrandom` on Linux, as the C library makes the call). `false` if the system gave none.
 pub(crate) fn entropy(bytes: &mut [u8]) -> bool {
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
     {

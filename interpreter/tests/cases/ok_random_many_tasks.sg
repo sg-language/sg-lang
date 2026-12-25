@@ -1,0 +1,75 @@
+// The system's random bytes asked for by many threads at once and one after another (choice 4346): on Linux each
+// thread that asks more than three times has a place of its own for the state the kernel keeps, given back when the
+// thread ends and taken by the next. Whatever thread draws them, no two numbers are the same, and a draw of any
+// length is filled to its last byte.
+
+const int Tasks = 24
+const int Draws = 500
+
+List<ulong> draws(int count) {
+    var numbers = List<ulong>()
+    for _ in 0..count {
+        numbers.add(SecureRandom.nextUlong())
+    }
+    return numbers
+}
+
+// How many of 24 tasks' numbers are not in `seen` yet, which takes them in.
+int fresh(ref HashSet<ulong> seen, int count) {
+    var tasks = List<Task<List<ulong>>>()
+    for _ in 0..Tasks {
+        tasks.add(Task.run(draws, count))
+    }
+    var fresh = 0
+    for numbers in Task.whenAll(tasks).wait() {
+        for number in numbers {
+            if seen.add(number) {
+                fresh += 1
+            }
+        }
+    }
+    return fresh
+}
+
+void main() {
+    var seen = HashSet<ulong>()
+    // Threads that ask too seldom for a place, some that take one, and more after those have ended.
+    print($"three each: {fresh(ref seen, 3)}")
+    for _ in 0..3 {
+        print($"many each: {fresh(ref seen, Draws)}")
+    }
+
+    // Lengths around those the kernel makes at once, each followed by a byte that nobody may touch.
+    var whole = true
+    for length in 1..200 {
+        var bytes = byte[256]
+        var filled = byte[256]
+        // Every byte is other than zero in one of 64 draws, short of a chance of 1 in 2^512.
+        for _ in 0..64 {
+            SecureRandom.fill(ref bytes[..length])
+            for i in 0..length {
+                filled[i] = filled[i] | bytes[i]
+            }
+            whole = whole && bytes[length] == 0
+        }
+        for i in 0..length {
+            whole = whole && filled[i] != 0
+        }
+    }
+    print($"filled to the last byte and no further: {whole}")
+
+    // Half the bits of a megabyte are ones, within a hundredth.
+    var large = byte[1_000_000]
+    SecureRandom.fill(ref large)
+    var ones = 0
+    for b in large {
+        ones += b.countOnes()
+    }
+    print($"a megabyte: {ones > 3_920_000 && ones < 4_080_000}")
+
+    var ids = HashSet<Uuid>()
+    for _ in 0..1000 {
+        _ = ids.add(Uuid.newV4())
+    }
+    print($"ids: {ids.length()}")
+}

@@ -35,8 +35,8 @@
 //! `IDisposable` struct has a byte that a move sets, and its drop calls its `dispose` first when the
 //! byte is not set (see `struct_decl`). The clock is the language's own module, written in SG and
 //! compiled as a module of the program is; only its two readings are C (see `CLOCK_RUNTIME`). So are
-//! random numbers; only the random bytes of the system are C (`sg_entropy`, which the key of a hash
-//! table is drawn with too). So are folders, paths and the environment (`Directory`, `FileInfo`,
+//! random numbers; only the random bytes of the system are C (see `RANDOM_RUNTIME`; the key of a hash
+//! table is drawn with `sg_entropy`). So are folders, paths and the environment (`Directory`, `FileInfo`,
 //! `Path`, `Environment`); the calls of the system under them, and `File.delete`, `File.move`,
 //! `File.replace` and `File.copy`, are C (see `FILES_RUNTIME`), and so is the running of another
 //! program under `Command` and `Process` (see `PROCESS_RUNTIME`, with the reader of a pipe in
@@ -363,6 +363,16 @@ const SORT_RUNTIME: &str = concat!("\n", include_str!("runtime/sort.c"));
 /// `/sys/fs/cgroup`, at its own level and each above it); on macOS those on line; on Windows the
 /// processors of its affinity, or every active one of every group where it has the whole system's.
 const PROCESSORS_RUNTIME: &str = concat!("\n", include_str!("runtime/processors.c"));
+
+/// The random bytes a program asks for (`Entropy.fill`), on Linux without a call into the system
+/// (choice 4346). Since 6.11 the kernel lends each program `getrandom` as code of its own, in the
+/// vDSO, which makes the bytes in the thread that asks, with the generator and the seeds of the
+/// kernel, and which the kernel tells to seed anew when it does itself, after a fork, and when a
+/// machine goes on from a copy of its memory. glibc calls it since 2.41, where this part is
+/// `sg_entropy` alone (built with `-DSG_OWN_RANDOM` it does it all the same, for its test); before
+/// that, and in musl, each call goes into the kernel. A kernel that lends none is asked as before,
+/// and so are the seeds the runtime draws itself, the key of the hash tables among them.
+const RANDOM_RUNTIME: &str = concat!("\n", include_str!("runtime/random.c"));
 
 /// The two clocks the language's own module reads (`System.monotonic()`, `System.wall()`): the
 /// nanoseconds of the monotonic clock, and of the clock of the system since 1970.
@@ -1328,6 +1338,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("processors") {
         out.push_str(PROCESSORS_RUNTIME);
+    }
+    if emitter.made.contains("random") {
+        out.push_str(RANDOM_RUNTIME);
     }
     if emitter.made.contains("hardware hash") {
         out.push_str(HARDWARE_HASH_RUNTIME);
@@ -19694,6 +19707,7 @@ impl<'a> Emitter<'a> {
                 }
                 // `Entropy.fill(ref bytes)`: the system's random bytes into the slice.
                 Callee::Entropy => {
+                    self.made.insert("random".to_string());
                     let want = Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))));
                     let before = self.mark();
                     let value = self.first_as(&args[0], &want, head)?;
@@ -19701,7 +19715,7 @@ impl<'a> Emitter<'a> {
                     let (values, names) = self.in_order(vec![part])?;
                     let loc = self.loc(expr.span);
                     let temp = self.temp();
-                    Ok(sequence(&names, format!("({{ __auto_type {temp} = {}; sg_entropy({temp}.ptr, {temp}.len, {loc}); }})", values[0])))
+                    Ok(sequence(&names, format!("({{ __auto_type {temp} = {}; sg_random_fill({temp}.ptr, {temp}.len, {loc}); }})", values[0])))
                 }
                 // `Memory.zeroSecurely(ref key)`: zeros over the window, kept by the C compiler.
                 Callee::Memory(MemoryCall::ZeroSecurely) => {
