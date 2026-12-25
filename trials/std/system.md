@@ -1,7 +1,7 @@
 # std: the system
 
 The modules of `std` that ask the system for what it keeps and what it runs, each alone, in SG, Go and Rust: `files`, with its folders
-(choice 4321), and `path`, `environment` and `command_line` (choice 4322).
+(choice 4321), `path`, `environment` and `command_line` (choice 4322), and `process` (choices 4047, 4323).
 The modules of [text and data](README.md) and those of [bytes](bytes.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -13,13 +13,16 @@ The modules of [text and data](README.md) and those of [bytes](bytes.md) have pa
 - **Many small files are not one large one.** With one the bytes count; with many the opening, the asking and the closing do. So each stands here for itself.
 - **A path is made for every file and every page asked for**, a variable and a command line are read when a program begins. They are small, and stand here because each is in every program, and because a tool that
   is started a thousand times by a script pays for its beginning a thousand times.
+- **Builds, editors, runners of tests and deployments are programs that start programs.** The one started costs the same whoever starts it, so what is measured is the way there: how it is begun beside a large program, how its
+  output comes back, and how many are waited for at once.
 - **Each is the call people know**: that of Go's library and of Rust's, or of the package or crate nearly every program takes where the library has none, written as its documentation shows it, with nothing
   tuned.
-- They are in [`measure.py`](../measure.py), `std/files`, `std/path`, `std/environment` and `std/command_line`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/files`, `std/path`, `std/environment`, `std/command_line` and `std/process`, with their inputs.
 
 **What had been seen before.** Of `files` nothing: no case of it had been run in any of the three languages when it was put here, but to see that they say the same and to choose how many times each does its work.
 Paths pushed and joined, a variable read and a usual command line were run in SG and Rust on 23 November 2026, the last two for their memory alone; what they told is in [the library](../../benchmarks/library.md). Those
-of paths have other names in them since, and `inside` is new, as are all three in Go. **The second inputs** are not run while SG is mended (choice 4057).
+of paths have other names in them since, and `inside` is new, as are all three in Go. Five of the first inputs of `process` were run in all three languages on 22 December 2026, before Go and Rust were told to leave the errors where
+they are; its `pipeline` and `limit` are new. **The second inputs** are not run while SG is mended (choice 4057).
 
 ## files
 
@@ -135,6 +138,40 @@ The parts are drawn from lists in the program, by the same small generator from 
 - **Each checks as much as its library does.** `clap` and SG look for the option that was meant, when one is not known; `lexopt` and `pflag` do not, but `pflag` writes the whole help beside the error, where the others write a few lines.
 - **The help is each library's own**, so only the exit code of `--help` is held to be the same.
 
+## process
+
+`Command`, `Process` and `Pipeline` of `std.os`; `os/exec` in Go; `std::process` in Rust, and `tokio::process` where many are awaited or one has a limit. The programs started are those of the system, `true`, `echo`,
+`cat`, `head`, `wc` and `sleep`, the same files for the three languages.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `run` | A program started and waited for, one after another | A build that calls a compiler, a hook, a script: what a start costs by itself | `true`, 2,000 times | The same by a program that holds 1 GB: a system that copies the program to start another (`fork`) pays for each page of it, and one that is told what to start (`posix_spawn`) does not |
+| `output` | The same, and what it wrote taken as text | `git rev-parse HEAD`, a version, a list: most programs are run to be asked something | `echo` with a line, 2,000 times | 1 MB in many writings from `cat`, 1,000 times: how a text grows whose length nobody knows before, and the look whether it is UTF-8 |
+| `many` | `output` from many tasks at once, each waiting for its own | A build with `-j`, a runner of tests | 8,000 lines, 8 tasks | 8,000 lines, 64 tasks, more than there are cores: the waiting is left |
+| `read` | What a program writes, read while it runs | The log of a build, a dump of a database, a film being converted | 8 GB, 64 KB at a time | 1 GB of a log by its lines, as whoever follows a build reads it |
+| `pipe` | Bytes given to a program and read back from it at the same time | A filter, a compressor, a formatter of code. Who writes all of it before reading any waits for ever | 4 GB through `cat`, 64 KB at a time | 4 GB, 4 KB at a time: many small writes, which must not each go to the system |
+| `pipeline` **new** | Three programs joined by pipes, and what the last wrote taken | `a \| b \| c` of a shell, without the shell | `head`, `cat` and `wc` over 100 bytes, 1,000 times: three starts, two pipes, three ends | 1 GB through the three, 4 times: the bytes go from one to the next, and should cost the program that joined them nothing |
+| `limit` **new** | A program that may run only so long, and is stopped after that | A test that hangs, a tool called by a server: whoever starts programs of others needs it, and it is what is forgotten | `sleep 0`, 2,000 times, with 10 seconds that none of them needs: what the limit costs when all is well | `sleep 60`, 300 times, with 10 milliseconds: each is stopped and waited for until it is gone |
+
+**The builds.** Go has one. Rust has one, and the same [tuned](../../benchmarks/method.md). Both count.
+
+**Whom it favours, and what to know.**
+
+- **The programs started are in the numbers.** The system counts the time of the processor of a program with that of those it started and waited for, and gives as memory that of the largest among them. It is the same amount for each
+  language, and makes the ratios smaller than they would be without it: most of `pipe` is `cat`.
+- **Each leaves to the program the streams it does not take.** SG does so by itself. Go gives a program the null device where nothing is said, and `Output` of Go and `output` of Rust read the errors as well, through a pipe
+  more, so both are told to leave them, or SG would win by doing less.
+- **SG looks whether what it takes as text is UTF-8, as Rust's program does**, and Go does not.
+- **A read takes what the pipe holds in Go and Rust, and fills its 64 KB in SG** (`readBytes`; `readSome` gives what is there). Where the pieces are of 4 KB Go and Rust have 64 KB before the pipe, on both ways, which SG has by itself.
+- **On macOS the runtime of `tokio` has four threads**, and by itself it would have one for each core. The system refuses some of the starts there when more than eight or so come in the same moment, from Rust's program in nearly every run
+  of 16 tasks or 64; with four it ended every time, and 8 tasks were done no later (choice 4324). Go and SG start theirs without that. On Linux nothing is set.
+- **`many` and `limit` wait without a thread in SG and in `tokio`**, and Go's goroutines do so by themselves. In `limit` Go's program is the example of `CommandContext`, and Rust's is a `timeout` around `wait`, with `kill` after it, which
+  waits until the program is gone, as SG and Go do. A `timeout` around `output` with `kill_on_drop` would be shorter and leave that to later.
+- **With 10 milliseconds for each, 300 runs take three seconds in any language.** What can differ is how late the program is stopped and what the waiting costs the processor.
+
+**Left out:** groups, sessions and a terminal for a program (`newGroup`, `newSession`, `terminal`), which a shell needs once for each job; a program let go of (`detach`); the signals a program listens for, which come once; and a
+folder or variables of its own for the program started, which the system is told in the same call.
+
 ## Running
 
 ```sh
@@ -143,4 +180,4 @@ python3 trials/measure.py std/files --closing  # the second inputs
 python3 trials/measure.py std/files --check    # only that every build says the same
 ```
 
-`std/path`, `std/environment` and `std/command_line` in the place of `std/files` do the same.
+`std/path`, `std/environment`, `std/command_line` and `std/process` in the place of `std/files` do the same.
