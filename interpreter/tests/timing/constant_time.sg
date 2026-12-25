@@ -22,14 +22,24 @@
 // measured is a sum of bytes that stops at the first one that differs, and the program fails
 // where it finds no difference in it.
 //
-// What is done before a measurement is the same instructions for both classes: the class is
-// multiplied in, never branched on. A processor reads its clock while what came before is still
-// under way, so a branch on the class there, guessed wrong for one class more than for the
-// other, is time counted to what is measured.
+// What is measured is made before any of it is timed, as dudect makes it: the secrets, texts, tags
+// and keys of `Batch` measurements first, then the measurements one after the other, with nothing
+// between two of them that depends on a class. A processor reads its clock while what came before is
+// still under way, so what one class writes or does just before the clock is time counted to what is
+// measured. One byte of a tag changed there, the first for one class and the last for the other,
+// was read by `open` 60 ns later for the first on one processor (Azure's Cobalt 100, the write
+// still on its way), and made a difference of 0.6 ns on another (AMD's EPYC 9V74) though a few
+// hundred numbers were drawn in between, where `open` over tags made ahead has none (0.000 ns, give
+// or take 0.003).
 //
 // The machine is not quiet, and what disturbs it falls on both classes alike: a difference found
 // is measured again, twice, with twice the measurements each time, and only one found three
-// times is a leak. A real one grows with the count.
+// times is a leak. A real one is as sure as before each time, or surer.
+//
+// A leak is `Least` long too (choice 4357): enough measurements show differences of a part of one
+// turn of the processor's clock, which no branch and no read of memory is as short as, and a
+// processor has such of its own over other data (choice 3786). One is written with its length and
+// fails nothing.
 
 // The bit of ARM64 that holds the time of an instruction to the instruction alone (DIT), which
 // `std` sets for the length of each operation on a secret and puts back after it (choice 3363):
@@ -42,8 +52,28 @@ extern {
 // The measurements of the first try.
 const nint Measurements = 100000
 
+// The measurements whose inputs are made before the first of them is timed. All of them fit in the
+// cache nearest the processor.
+const nint Batch = 64
+
 // Above this |t| the two classes do not take the same time: dudect's "probably not constant".
 const double Limit = 4.5
+
+// The least difference that is a leak, in nanoseconds: about three turns of the clock of the
+// processors this runs on, where a branch foretold wrong is some fifteen and a read that misses the
+// nearest cache is as many.
+const double Least = 1.0
+
+// How far apart the two classes are: Welch's t, and the difference of their means in nanoseconds.
+struct Difference {
+    double t
+    double length
+
+    // Whether the difference is one a leak makes: too large to be chance, and as long as `Least`.
+    bool leaks(read this) {
+        return this.t.abs() >= Limit && this.length.abs() >= Least
+    }
+}
 
 // The leak the test has to see: a sum of the bytes of `a` up to the first that differs from
 // `b`'s, each step made from the one before, so that its time is the count of the bytes that are
@@ -61,20 +91,26 @@ ulong sumUntilDifferent(read byte[] a, read byte[] b) {
     return sum
 }
 
-// What is done between the preparation of a measurement and its clock: a few hundred numbers
-// drawn, each from the one before, so that the writes of the preparation are over before
-// anything of what is measured is read. A processor does later instructions while earlier ones
-// are under way, and a read that meets a write still under way waits for it: the writes of the
-// two classes fall in different places, and the wait would be counted to what is measured.
+// Draws the class of each measurement of a batch, `count` at most, and says how many they are.
+nint drawn(nint count, ref Random random, ref List<byte> classes) {
+    nint many = count < Batch ? count : Batch
+    for _ in 0..many {
+        classes.add(random.nextBool() ? 1 : 0)
+    }
+    return many
+}
+
+// What is done between the inputs of a batch and its first clock: a few hundred numbers drawn, each
+// from the one before, so that the writes of the inputs are over before the first is read.
 void settle(ref Random random) {
     for _ in 0..256 {
         _ = random.nextUlong()
     }
 }
 
-// Welch's t over the measurements at or under `most`: the difference of the two means over the
-// spread it would have by chance.
-double welch(read List<long> times, read List<byte> classes, long most) {
+// The difference over the measurements at or under `most`: of the two means, and Welch's t, which is
+// that over the spread it would have by chance.
+Difference welch(read List<long> times, read List<byte> classes, long most) {
     var count = double[2]
     var mean = double[2]
     var spread = double[2]
@@ -89,30 +125,32 @@ double welch(read List<long> times, read List<byte> classes, long most) {
         }
     }
     if count[0] < 2.0 || count[1] < 2.0 {
-        return 0.0
+        return Difference { t = 0.0, length = 0.0 }
     }
+    double length = mean[0] - mean[1]
     double chance = spread[0] / (count[0] - 1.0) / count[0] + spread[1] / (count[1] - 1.0) / count[1]
     if chance == 0.0 {
-        return mean[0] == mean[1] ? 0.0 : 1000000.0
+        return Difference { t = length == 0.0 ? 0.0 : 1000000.0, length = length }
     }
-    return (mean[0] - mean[1]) / chance.sqrt()
+    return Difference { t = length / chance.sqrt(), length = length }
 }
 
-// The largest |t| over all the measurements and over those under four cuts: the slow ones are
-// the machine's interruptions, and a leak hidden under them shows once they are cut away.
-double worst(read List<long> times, read List<byte> classes) {
+// The difference with the largest |t| over all the measurements and over those under four cuts: the
+// slow ones are the machine's interruptions, and a leak hidden under them shows once they are cut
+// away. One that is a leak goes before one that is not.
+Difference worst(read List<long> times, read List<byte> classes) {
     var sorted = List<long>()
     for time in times {
         sorted.add(time)
     }
     sorted.sort()
     nint all = sorted.length()
-    double found = welch(times, classes, long.MaxValue).abs()
+    var found = welch(times, classes, long.MaxValue)
     var cuts = int[4] { 50, 75, 90, 97 }
     for percent in cuts {
-        double t = welch(times, classes, sorted[all * percent / 100]).abs()
-        if t > found {
-            found = t
+        var under = welch(times, classes, sorted[all * percent / 100])
+        if under.leaks() == found.leaks() ? under.t.abs() > found.t.abs() : under.leaks() {
+            found = under
         }
     }
     return found
@@ -125,87 +163,113 @@ double worst(read List<long> times, read List<byte> classes) {
 void compared(bool leaking, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
     var a = byte[256]
     random.fill(ref a)
-    var b = byte[256]
+    var others = List<byte[256]>()
+    var sums = List<ulong>()
     nint last = leaking ? 15 : 255
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        b.copyFrom(a)
-        nint at = last * class
-        b[at] = b[at] ^ 1
-        bool same = false
-        ulong sums = 0
-        settle(ref random)
-        var start = Instant.now()
-        for _ in 0..8 {
-            if leaking {
-                sums = sums.wrappingAdd(sumUntilDifferent(a, b))
-            } else if Bytes.equalInConstantTime(a, b) {
-                same = true
-            }
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        others.clear()
+        sums.clear()
+        for i in 0..many {
+            var b = a
+            nint at = last * classes[first + i]
+            b[at] = b[at] ^ 1
+            others.add(b)
         }
-        long took = start.elapsed().nanoseconds()
+        bool same = false
+        settle(ref random)
+        for i in 0..many {
+            ulong sum = 0
+            var start = Instant.now()
+            for _ in 0..8 {
+                if leaking {
+                    sum = sum.wrappingAdd(sumUntilDifferent(a, others[i]))
+                } else if Bytes.equalInConstantTime(a, others[i]) {
+                    same = true
+                }
+            }
+            times.add(start.elapsed().nanoseconds())
+            sums.add(sum)
+        }
         if same {
             panic("bytes that differ compared the same")
         }
-        if leaking && sums != sumUntilDifferent(a[0..at], a[0..at]).wrappingMultiply(8) {
-            panic("the sum of the bytes before the first that differs is not their sum")
+        for i in 0..many {
+            nint at = last * classes[first + i]
+            if leaking && sums[i] != sumUntilDifferent(a[0..at], a[0..at]).wrappingMultiply(8) {
+                panic("the sum of the bytes before the first that differs is not their sum")
+            }
         }
-        times.add(took)
-        classes.add(class)
     }
+}
+
+// A secret of 32 bytes: zeros for class 0, random bytes for class 1.
+byte[32] zerosOrRandom(byte class, ref Random random) {
+    var secret = byte[32]
+    random.fill(ref secret)
+    byte kept = class * 255
+    for i in 0..32 {
+        secret[i] = secret[i] & kept
+    }
+    return secret
 }
 
 // Times the making of a key: class 0 from zeros, class 1 from random bytes.
 void keyMade(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
-    var drawn = byte[32]
-    var secret = byte[32]
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        random.fill(ref drawn)
-        byte kept = class * 255
-        for i in 0..32 {
-            secret[i] = drawn[i] & kept
+    var secrets = List<byte[32]>()
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        secrets.clear()
+        for i in 0..many {
+            secrets.add(zerosOrRandom(classes[first + i], ref random))
         }
         settle(ref random)
-        var start = Instant.now()
-        var key = Aes256Gcm(secret)
-        long took = start.elapsed().nanoseconds()
-        times.add(took)
-        classes.add(class)
-        _ = read key
+        for i in 0..many {
+            var start = Instant.now()
+            var key = Aes256Gcm(secrets[i])
+            times.add(start.elapsed().nanoseconds())
+            _ = read key
+        }
     }
 }
 
 // Times `seal`: with `ofKey`, class 0 under a key of zeros and class 1 under a random one;
-// without, one key, and class 0 a text of zeros, class 1 a random one.
+// without, keys of one secret, and class 0 a text of zeros, class 1 a random one.
 void sealed(bool ofKey, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
-    var drawn = byte[64]
     var secret = byte[32]
-    var plain = byte[64]
+    random.fill(ref secret)
+    var keys = List<Aes256Gcm>()
+    var texts = List<byte[64]>()
     var nonce = byte[12]
     var extra = byte[13]
     var place = byte[80]
-    random.fill(ref secret)
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        random.fill(ref drawn)
-        byte kept = class * 255
-        if ofKey {
-            for i in 0..32 {
-                secret[i] = drawn[i] & kept
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        texts.clear()
+        for i in 0..many {
+            var text = byte[64]
+            if ofKey {
+                keys.add(Aes256Gcm(zerosOrRandom(classes[first + i], ref random)))
+            } else {
+                keys.add(Aes256Gcm(secret))
+                random.fill(ref text)
+                byte kept = classes[first + i] * 255
+                for at in 0..64 {
+                    text[at] = text[at] & kept
+                }
             }
-        } else {
-            for i in 0..64 {
-                plain[i] = drawn[i] & kept
-            }
+            texts.add(text)
         }
-        var key = Aes256Gcm(secret)
         settle(ref random)
-        var start = Instant.now()
-        key.seal(nonce, plain, extra, ref place)
-        long took = start.elapsed().nanoseconds()
-        times.add(took)
-        classes.add(class)
+        for i in 0..many {
+            var start = Instant.now()
+            keys[i].seal(nonce, texts[i], extra, ref place)
+            times.add(start.elapsed().nanoseconds())
+        }
     }
 }
 
@@ -216,85 +280,92 @@ void refused(nint count, ref Random random, ref List<long> times, ref List<byte>
     var secret = byte[16]
     var nonce = byte[12]
     var whole = byte[16]
-    var changed = byte[16]
+    var messages = List<byte[16]>()
     var opened = List<byte>()
     random.fill(ref secret)
     var key = Aes128Gcm(secret)
     key.seal(nonce, "".asBytes(), "".asBytes(), ref whole)
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        changed.copyFrom(whole)
-        nint at = 15 * class
-        changed[at] = changed[at] ^ 1
-        settle(ref random)
-        var start = Instant.now()
-        bool invalid = key.open(nonce, changed, "".asBytes(), ref opened) is Error(Invalid)
-        long took = start.elapsed().nanoseconds()
-        if !invalid {
-            panic("a message with its tag changed was opened")
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        messages.clear()
+        for i in 0..many {
+            var changed = whole
+            nint at = 15 * classes[first + i]
+            changed[at] = changed[at] ^ 1
+            messages.add(changed)
         }
-        times.add(took)
-        classes.add(class)
+        settle(ref random)
+        for i in 0..many {
+            var start = Instant.now()
+            bool invalid = key.open(nonce, messages[i], "".asBytes(), ref opened) is Error(Invalid)
+            times.add(start.elapsed().nanoseconds())
+            if !invalid {
+                panic("a message with its tag changed was opened")
+            }
+        }
     }
 }
 
 // Times `sign` of ECDSA over P-256: class 0 under the key 1, class 1 under a random one. A
 // signature takes thousands of times what the others do, so it is measured a tenth as often.
 void signed(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
-    var drawn = byte[32]
-    var secret = byte[32]
+    var keys = List<PrivateKey>()
     var message = "a message".asBytes()
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        random.fill(ref drawn)
-        byte kept = class * 255
-        for i in 0..32 {
-            secret[i] = drawn[i] & kept
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        for i in 0..many {
+            var secret = zerosOrRandom(classes[first + i], ref random)
+            secret[31] = secret[31] | (1 - classes[first + i])
+            keys.add(PrivateKey.ecdsaP256(secret) ?? panic("a random key of P-256 is one but once in 2^32 draws"))
         }
-        secret[31] = secret[31] | (1 - class)
-        var key = PrivateKey.ecdsaP256(secret) ?? panic("a random key of P-256 is one but once in 2^32 draws")
         settle(ref random)
-        var start = Instant.now()
-        var signature = key.sign(Signature.EcdsaP256Sha256, message) ?? panic("a key of ECDSA signs by ECDSA")
-        long took = start.elapsed().nanoseconds()
-        times.add(took)
-        classes.add(class)
-        _ = read signature
+        for i in 0..many {
+            var start = Instant.now()
+            var signature = keys[i].sign(Signature.EcdsaP256Sha256, message) ?? panic("a key of ECDSA signs by ECDSA")
+            times.add(start.elapsed().nanoseconds())
+            _ = read signature
+        }
     }
 }
 
-// Times `sign` of ECDSA over P-384 (`publicKey` where `ofPublic`): class 0 under the key 1, class
-// 1 under a random one, a tenth as often as the others.
+// Times `sign` of ECDSA over P-384 (`publicKey` where `ofPublic`): class 0 under one key, class 1
+// under a random one, a tenth as often as the others.
 void signed384(bool ofPublic, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
     // The fixed key, drawn once for the measurement: random bytes, which a processor does not
     // work on faster than on others.
     var fixed = byte[48]
     random.fill(ref fixed)
-    var drawn = byte[48]
-    var secret = byte[48]
+    var keys = List<PrivateKey>()
     var message = "a message".asBytes()
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
-        random.fill(ref drawn)
-        byte kept = class * 255
-        for i in 0..48 {
-            secret[i] = (drawn[i] & kept) | (fixed[i] & ~kept)
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        for i in 0..many {
+            var secret = byte[48]
+            random.fill(ref secret)
+            byte kept = classes[first + i] * 255
+            for at in 0..48 {
+                secret[at] = (secret[at] & kept) | (fixed[at] & ~kept)
+            }
+            keys.add(PrivateKey.ecdsaP384(secret) ?? panic("a random key of P-384 is one but once in 2^190 draws"))
         }
-        var key = PrivateKey.ecdsaP384(secret) ?? panic("a random key of P-384 is one but once in 2^190 draws")
         settle(ref random)
-        var start = Instant.now()
-        if ofPublic {
-            var made = key.publicKey()
-            long took = start.elapsed().nanoseconds()
-            times.add(took)
-            _ = read made
-        } else {
-            var signature = key.sign(Signature.EcdsaP384Sha384, message) ?? panic("a key of ECDSA signs by ECDSA")
-            long took = start.elapsed().nanoseconds()
-            times.add(took)
-            _ = read signature
+        for i in 0..many {
+            var start = Instant.now()
+            if ofPublic {
+                var made = keys[i].publicKey()
+                times.add(start.elapsed().nanoseconds())
+                _ = read made
+            } else {
+                var signature = keys[i].sign(Signature.EcdsaP384Sha384, message) ?? panic("a key of ECDSA signs by ECDSA")
+                times.add(start.elapsed().nanoseconds())
+                _ = read signature
+            }
         }
-        classes.add(class)
     }
 }
 
@@ -366,26 +437,36 @@ const string RsaSecond = """
 
 // Times `sign` of RSA-2048 with PKCS #1 v1.5: class 0 under the first key, class 1 under the
 // second, one message. A signature takes about a millisecond, so it is measured a fiftieth as
-// often as the others.
+// often as the others. A key takes five times as long to read as to sign with, so eight of each are
+// read once, one after the other in turn, and which of the eight signs is drawn: with one of each,
+// the class would say where in memory the key is.
 void signedRsa(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
     var keys = List<PrivateKey>()
-    keys.add(PrivateKey.fromPem(RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the first key of RSA is read"))
-    keys.add(PrivateKey.fromPem(RsaSecond.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the second key of RSA is read"))
+    for _ in 0..8 {
+        keys.add(PrivateKey.fromPem(RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the first key of RSA is read"))
+        keys.add(PrivateKey.fromPem(RsaSecond.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the second key of RSA is read"))
+    }
+    var signing = List<nint>()
     var message = "a message".asBytes()
-    for _ in 0..count {
-        byte class = random.nextBool() ? 1 : 0
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        signing.clear()
+        for i in 0..many {
+            signing.add(2 * random.nextInt(0, 8) + classes[first + i])
+        }
         settle(ref random)
-        var start = Instant.now()
-        var signature = keys[class].sign(Signature.RsaPkcs1Sha256, message) ?? panic("a key of RSA signs by RSA")
-        long took = start.elapsed().nanoseconds()
-        times.add(took)
-        classes.add(class)
-        _ = read signature
+        for i in 0..many {
+            var start = Instant.now()
+            var signature = keys[signing[i]].sign(Signature.RsaPkcs1Sha256, message) ?? panic("a key of RSA signs by RSA")
+            times.add(start.elapsed().nanoseconds())
+            _ = read signature
+        }
     }
 }
 
-// The largest |t| of one thing measured `count` times.
-double measured(nint what, nint count, ref Random random) {
+// The difference of one thing measured `count` times.
+Difference measured(nint what, nint count, ref Random random) {
     var times = List<long>()
     var classes = List<byte>()
     // The first measurements warm the processor up and are not counted.
@@ -439,9 +520,9 @@ void main(List<string> args) {
     var random = Random.fromSystem()
     var names = string[10] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key" }
     bool failed = false
-    double control = measured(0, measurements, ref random)
-    print($"{names[0]}: |t| = {control:F1}")
-    if control < 10.0 {
+    var control = measured(0, measurements, ref random)
+    print($"{names[0]}: |t| = {control.t.abs():F1}, a difference of {control.length.abs():F1} ns")
+    if control.t.abs() < 10.0 || !control.leaks() {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
@@ -449,10 +530,10 @@ void main(List<string> args) {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
-            double t = measured(what, count, ref random)
+            var found = measured(what, count, ref random)
             nint shown = what == 9 ? count / 50 : what >= 6 ? count / 10 : count
-            print($"{names[what]}: |t| = {t:F1} over {shown} measurements")
-            if t < Limit {
+            print($"{names[what]}: |t| = {found.t.abs():F1}, a difference of {found.length.abs():F2} ns, over {shown} measurements")
+            if !found.leaks() {
                 leaks = false
                 break
             }
