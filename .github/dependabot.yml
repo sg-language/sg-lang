@@ -98,6 +98,7 @@ updates:
       - /trials/std/encoding/rust
       - /trials/std/files/rust
       - /trials/std/hash/rust
+      - /trials/std/identity/rust
       - /trials/std/import/rust
       - /trials/std/json/rust
       - /trials/std/json_typed/rust
@@ -134,6 +135,7 @@ updates:
       - /trials/std/compression/go
       - /trials/std/crypto/go
       - /trials/std/decimal/go
+      - /trials/std/identity/go
       - /trials/std/import/go
       - /trials/std/log/go
       - /trials/std/mirror/go

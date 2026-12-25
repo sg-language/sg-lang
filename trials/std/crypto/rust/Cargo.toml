@@ -5,13 +5,14 @@ edition = "2024"
 publish = false
 
 # `ring`, and once more `aws-lc-rs`, which has `ring`'s calls over AWS's library of C and assembly:
-# the two rustls takes its arithmetic from.
+# the two rustls takes its arithmetic from, and `rustls-webpki`, by which it checks a chain of certificates.
 [features]
 default = ["ring"]
-ring = ["dep:ring"]
-aws-lc-rs = ["dep:aws-lc-rs"]
+ring = ["dep:ring", "rustls-webpki/ring"]
+aws-lc-rs = ["dep:aws-lc-rs", "rustls-webpki/aws-lc-rs"]
 
 [dependencies]
 ring = { version = "0.17.14", optional = true }
 aws-lc-rs = { version = "1.20.0", optional = true }
 rustls-pki-types = { version = "1", features = ["std"] }
+rustls-webpki = { version = "0.103", default-features = false, features = ["std"] }

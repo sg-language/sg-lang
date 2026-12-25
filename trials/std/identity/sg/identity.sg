@@ -1,0 +1,282 @@
+// `identity`: what a service of identities does, with no network and on one thread (choice 4335): it issues tokens
+// (JWT, RFC 7519) to the accounts of a site, and holds each token that comes back to its key and its claims.
+//
+//     identity KEYS ACCOUNTS COUNT CHECKS EVERY    COUNT tokens issued, to the accounts in turn, each checked CHECKS times;
+//                                                  with EVERY above 0 one in EVERY is not good
+//
+// KEYS has a line for each key: its name, ES256 or RS256, and the files of its private and of its public key, beside KEYS. The
+// tokens are signed with them in turn, as they are found some time after a new key was brought in. ACCOUNTS has an object of
+// JSON on each line. `../../../measure.py` makes both.
+//
+// A token is good when its header names a key that is held and the algorithm of that key, its signature is one, and its claims
+// are for this service, from this issuer and not over. Of those that are not good each fourth has a signature that was changed,
+// a time that is over, a key nobody holds, and another service it is for.
+//
+// What is printed is how many tokens were issued and their bytes, how many checks found one good, how many of these
+// allow writing, and how many were refused for each reason. A file that cannot be read is told on the standard error,
+// with exit code 1; a wrong use, with 2.
+
+const string Issuer = "https://accounts.example.com"
+const string Audience = "https://api.example.com"
+
+struct Account : IDecodable {
+    string id
+    string name
+    string email
+    List<string> roles
+    string scope
+}
+
+struct Header : IEncodable, IDecodable {
+    string alg
+    string typ
+    string kid
+}
+
+struct Claims : IEncodable, IDecodable {
+    string iss
+    string aud
+    string sub
+    long iat
+    long exp
+    string name
+    string email
+    List<string> roles
+    string scope
+}
+
+struct Key {
+    string id
+    string algorithm
+    PrivateKey secret
+    PublicKey open
+}
+
+// Why a token is refused, or that it is not.
+enum Verdict : ICopyable, IEquatable {
+    Good
+    BadSignature
+    Over
+    UnknownKey
+    NotForUs
+    NoToken
+}
+
+void fail(read string what) {
+    printError($"identity: {what}")
+    exit(1)
+}
+
+string textOf(read string path) {
+    return match File.readText(path) {
+        Ok(text) => text
+        Error(e) => {
+            fail($"{e}".toString())
+            panic("ended")
+        }
+    }
+}
+
+Signature wayOf(read Key key) {
+    return key.algorithm == "ES256" ? Signature.EcdsaP256Sha256 : Signature.RsaPkcs1Sha256
+}
+
+// JWT writes the two numbers of ES256 side by side, 32 bytes each (RFC 7518, section 3.4), and `std.crypto` as DER: a SEQUENCE of
+// two INTEGERs, each with no zero before it but one that keeps it positive.
+byte[64] sideBySide(read byte[] der) {
+    var pair = byte[64]
+    nint at = 2
+    for number in 0..2 {
+        nint length = der[at + 1]
+        nint start = at + 2
+        at = start + length
+        if length == 33 {
+            start += 1
+            length = 32
+        }
+        nint end = number * 32 + 32
+        pair[end - length..end].copyFrom(der[start..start + length])
+    }
+    return pair
+}
+
+List<byte> derOf(read byte[] pair) {
+    var der = List<byte>.withCapacity(72)
+    der.add(0x30)
+    der.add(0)
+    for number in 0..2 {
+        nint start = number * 32
+        nint end = start + 32
+        while start < end - 1 && pair[start] == 0 {
+            start += 1
+        }
+        bool high = pair[start] >= 128
+        der.add(2)
+        der.add((byte)(end - start + (high ? 1 : 0)))
+        if high {
+            der.add(0)
+        }
+        der.addAll(pair[start..end])
+    }
+    der[1] = (byte)(der.length() - 2)
+    return der
+}
+
+string issue(read Key key, read string id, read Claims claims) {
+    var header = Header { alg = key.algorithm.clone(), typ = "JWT", kid = id.clone() }
+    var head = Json.encode(header) ?? panic("a header is JSON")
+    var body = Json.encode(claims) ?? panic("claims are JSON")
+    string token = $"{Base64.encodeUrl(head.asBytes())}.{Base64.encodeUrl(body.asBytes())}".toString()
+    var signature = key.secret.sign(wayOf(key), token.asBytes()) ?? panic("the key signs")
+    if key.algorithm == "ES256" {
+        var pair = sideBySide(signature)
+        token.write($".{Base64.encodeUrl(pair)}")
+    } else {
+        token.write($".{Base64.encodeUrl(signature)}")
+    }
+    return token
+}
+
+Verdict check(read List<Key> keys, read string token, long now, ref bool writes) {
+    nint first = token.indexOf('.') ?? return Verdict.NoToken
+    nint last = token.lastIndexOf('.') ?? return Verdict.NoToken
+    if first == last {
+        return Verdict.NoToken
+    }
+    var head = Base64.decodeUrl(token[..first]) ?? return Verdict.NoToken
+    var header = Json.decodeBytes<Header>(head) ?? return Verdict.NoToken
+    var signature = Base64.decodeUrl(token[last + 1..]) ?? return Verdict.BadSignature
+    for key in read keys {
+        if key.id != header.kid {
+            continue
+        }
+        if key.algorithm != header.alg {
+            return Verdict.BadSignature
+        }
+        if key.algorithm == "ES256" {
+            if signature.length() != 64 {
+                return Verdict.BadSignature
+            }
+            signature = derOf(signature)
+        }
+        if key.open.verify(wayOf(key), token[..last].asBytes(), signature) is Error(_) {
+            return Verdict.BadSignature
+        }
+        var body = Base64.decodeUrl(token[first + 1..last]) ?? return Verdict.NoToken
+        var claims = Json.decodeBytes<Claims>(body) ?? return Verdict.NoToken
+        if claims.exp <= now {
+            return Verdict.Over
+        }
+        if claims.aud != Audience || claims.iss != Issuer {
+            return Verdict.NotForUs
+        }
+        writes = false
+        for word in claims.scope.split(' ') {
+            if word == "orders:write" {
+                writes = true
+            }
+        }
+        return Verdict.Good
+    }
+    return Verdict.UnknownKey
+}
+
+List<Key> keysOf(read string path) {
+    var folder = Path.parent(path)
+    var keys = List<Key>()
+    var text = textOf(path)
+    for line in text.lines() {
+        var words = List<string>()
+        for word in line.split(' ') {
+            words.add(word.clone())
+        }
+        if words.length() != 4 || (words[1] != "ES256" && words[1] != "RS256") {
+            fail($"{path}: a line is a name, ES256 or RS256, and two files".toString())
+        }
+        var secret = PrivateKey.fromPem(textOf(Path.join(folder, words[2])))
+        var open = PublicKey.fromPem(textOf(Path.join(folder, words[3])))
+        match secret {
+            Ok(mine) => match open {
+                Ok(theirs) => keys.add(Key { id = words[0].clone(), algorithm = words[1].clone(), secret = mine, open = theirs })
+                Error(e) => fail($"{words[3]}: {e}".toString())
+            }
+            Error(e) => fail($"{words[2]}: {e}".toString())
+        }
+    }
+    return keys
+}
+
+// The claims of the token `i`, and the name of the key it says, where it is one that is not good.
+Claims claimsOf(read Account account, long now, bool over, bool elsewhere) {
+    return Claims {
+        iss = Issuer.clone(), aud = elsewhere ? "https://shop.example.com" : Audience.clone(), sub = account.id.clone(),
+        iat = over ? now - 7200 : now, exp = over ? now - 3600 : now + 3600,
+        name = account.name.clone(), email = account.email.clone(), roles = account.roles.clone(), scope = account.scope.clone()
+    }
+}
+
+void usage() {
+    printError("usage: identity KEYS ACCOUNTS COUNT CHECKS EVERY")
+    exit(2)
+}
+
+void main(List<string> args) {
+    if args.length() != 5 {
+        usage()
+    }
+    long count = long.parse(args[2]) ?? -1
+    long checks = long.parse(args[3]) ?? -1
+    long every = long.parse(args[4]) ?? -1
+    if count < 0 || checks < 0 || every < 0 {
+        usage()
+    }
+    var keys = keysOf(args[0])
+    var accounts = List<Account>()
+    var text = textOf(args[1])
+    for line in text.lines() {
+        match Json.decode<Account>(line) {
+            Ok(account) => accounts.add(account)
+            Error(e) => fail($"{args[1]}: {e}".toString())
+        }
+    }
+    if keys.length() == 0 || accounts.length() == 0 {
+        fail("no key or no account")
+    }
+    long bytes = 0
+    long good = 0
+    long writing = 0
+    long signatures = 0
+    long over = 0
+    long unknown = 0
+    long elsewhere = 0
+    for i in 0..count {
+        // 0 for a good one, else 1 to 4.
+        long fault = every > 0 && i % every == every - 1 ? i / every % 4 + 1 : 0
+        var key = read keys[(nint)(i % keys.length())]
+        var account = read accounts[(nint)(i % accounts.length())]
+        var claims = claimsOf(account, DateTime.now().unixSeconds(), fault == 2, fault == 4)
+        var token = issue(key, fault == 3 ? "2020-01" : read key.id, claims)
+        if fault == 1 {
+            nint at = (token.lastIndexOf('.') ?? 0) + 1
+            var other = token[at..at + 1] == "A" ? "B" : "A"
+            token = $"{token[..at]}{other}{token[at + 1..]}".toString()
+        }
+        bytes += token.length()
+        for _ in 0..checks {
+            bool writes = false
+            match check(keys, token, DateTime.now().unixSeconds(), ref writes) {
+                Good => {
+                    good += 1
+                    writing += writes ? 1 : 0
+                }
+                BadSignature => signatures += 1
+                Over => over += 1
+                UnknownKey => unknown += 1
+                NotForUs => elsewhere += 1
+                NoToken => fail("a token that is none")
+            }
+        }
+    }
+    print($"tokens {count}\nbytes {bytes}\ngood {good}\nthat may write {writing}")
+    print($"refused: signature {signatures}, over {over}, key {unknown}, not for us {elsewhere}")
+}

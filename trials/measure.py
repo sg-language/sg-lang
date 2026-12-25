@@ -95,6 +95,7 @@ import os
 import platform
 import random
 import re
+import resource
 import shutil
 import statistics
 import subprocess
@@ -262,7 +263,7 @@ UNICODE_SEED = 1
 SECOND_SEED = 2
 TIME_SEED = 1
 ADDRESS_SEED = 1
-# What `std/crypto` signs with and `std/tls` serves with, made once by `openssl` (choice 4046).
+# What `std/crypto` signs and checks with and `std/tls` serves with, made once by `openssl` (choices 4046, 4333).
 KEYS_DIR = OUT / "keys"
 URL_SEED = 1
 DECIMAL_SEED = 1
@@ -2446,47 +2447,112 @@ TRIALS_CASES = {
     "std/crypto": {
         "check": [
             *((f"1 MB in pieces of {size}, {cipher}", ["aead", cipher, size, "1"], None)
-              for cipher in ("aes128", "aes256", "chacha20") for size in ("64", "16384")),
-            *((f"100 secrets, {curve}", ["agree", curve, "100"], None) for curve in ("x25519", "p256")),
-            *((f"{way} 100, {kind}", [way, kind, "100", f"{{keys/{kind}.pem}}"], None)
-              for way in ("sign", "verify") for kind in ("ed25519", "p256", "rsa")),
-            ("a missing key", ["sign", "rsa", "1", "missing.pem"], None),
+              for cipher in ("aes128", "aes256", "chacha20") for size in ("64", "100", "1400", "16384")),
+            *((f"100 secrets, {curve}", ["agree", curve, "100"], None) for curve in ("x25519", "p256", "p384")),
+            *((f"{do} 100 of {size} bytes, {way} with {key}", [do, way, size, "100", f"{{keys/{key}.pem}}"], None)
+              for do in ("sign", "verify") for size in ("8", "64", "1000")
+              for way, key in (("ed25519", "ed25519"), ("p256", "p256"), ("p384", "p384"), ("pss", "rsa"), ("pkcs1", "rsa"), ("pkcs1", "rsa-4096"))),
+            ("100 keys of P-256", ["keys", "100", "{keys/p256.pem}"], None),
+            ("101 keys of four kinds", ["keys", "101", "{keys/rsa.pem}", "{keys/ed25519.pem}", "{keys/rsa-pkcs1.pem}", "{keys/p384.pem}"], None),
+            ("100 chains of sites", ["chain", "100", "{keys/chains/roots.pem}", "{keys/chains/web.txt}"], None),
+            ("100 chains of RSA, some not good", ["chain", "100", "{keys/chains/roots.pem}", "{keys/chains/large.txt}"], None),
+            ("a missing key", ["sign", "pss", "64", "1", "missing.pem"], None),
             ("a wrong use", ["agree", "p521", "1"], None),
+            ("a message too short for its number", ["sign", "p256", "7", "1", "{keys/p256.pem}"], None),
         ],
         "measure": [
             ("4 GB in pieces of 16 KB, AES-128-GCM", ["aead", "aes128", "16384", "4096"], None),
             ("4 GB in pieces of 16 KB, AES-256-GCM", ["aead", "aes256", "16384", "4096"], None),
-            ("1 GB in pieces of 16 KB, ChaCha20-Poly1305", ["aead", "chacha20", "16384", "1024"], None),
+            ("512 MB in pieces of 16 KB, ChaCha20-Poly1305", ["aead", "chacha20", "16384", "512"], None),
             ("256 MB in pieces of 64 bytes, AES-128-GCM", ["aead", "aes128", "64", "256"], None),
             ("10,000 secrets of X25519", ["agree", "x25519", "10000"], None),
-            ("5,000 secrets of P-256", ["agree", "p256", "5000"], None),
-            ("50,000 signatures of Ed25519", ["sign", "ed25519", "50000", "{keys/ed25519.pem}"], None),
-            ("20,000 signatures of P-256", ["sign", "p256", "20000", "{keys/p256.pem}"], None),
-            ("2,000 signatures of RSA-2048", ["sign", "rsa", "2000", "{keys/rsa.pem}"], None),
-            ("50,000 signatures of Ed25519 checked", ["verify", "ed25519", "50000", "{keys/ed25519.pem}"], None),
-            ("10,000 signatures of P-256 checked", ["verify", "p256", "10000", "{keys/p256.pem}"], None),
-            ("50,000 signatures of RSA-2048 checked", ["verify", "rsa", "50000", "{keys/rsa.pem}"], None),
+            ("2,000 secrets of P-256", ["agree", "p256", "2000"], None),
+            ("50,000 signatures of Ed25519", ["sign", "ed25519", "64", "50000", "{keys/ed25519.pem}"], None),
+            ("10,000 signatures of P-256", ["sign", "p256", "64", "10000", "{keys/p256.pem}"], None),
+            ("2,000 signatures of P-384", ["sign", "p384", "64", "2000", "{keys/p384.pem}"], None),
+            ("1,000 signatures of RSA-2048, PSS", ["sign", "pss", "64", "1000", "{keys/rsa.pem}"], None),
+            ("30,000 signatures of Ed25519 checked", ["verify", "ed25519", "64", "30000", "{keys/ed25519.pem}"], None),
+            ("4,000 signatures of P-256 checked", ["verify", "p256", "64", "4000", "{keys/p256.pem}"], None),
+            ("2,000 signatures of P-384 checked", ["verify", "p384", "64", "2000", "{keys/p384.pem}"], None),
+            ("25,000 signatures of RSA-2048 checked, PSS", ["verify", "pss", "64", "25000", "{keys/rsa.pem}"], None),
+            ("5,000 keys of P-256 read", ["keys", "5000", "{keys/p256.pem}"], None),
+            ("800 chains of sites checked", ["chain", "800", "{keys/chains/roots.pem}", "{keys/chains/web.txt}"], None),
+        ],
+        "closing": [
+            ("1 GB in pieces of 1,400 bytes, AES-128-GCM", ["aead", "aes128", "1400", "1024"], None),
+            ("1 GB in pieces of 1,400 bytes, AES-256-GCM", ["aead", "aes256", "1400", "1024"], None),
+            ("256 MB in pieces of 1,400 bytes, ChaCha20-Poly1305", ["aead", "chacha20", "1400", "256"], None),
+            ("128 MB in pieces of 100 bytes, ChaCha20-Poly1305", ["aead", "chacha20", "100", "128"], None),
+            ("500 secrets of P-384", ["agree", "p384", "500"], None),
+            ("30,000 signatures of Ed25519, messages of 1,000 bytes", ["sign", "ed25519", "1000", "30000", "{keys/ed25519.pem}"], None),
+            ("8,000 signatures of P-256, messages of 1,000 bytes", ["sign", "p256", "1000", "8000", "{keys/p256.pem}"], None),
+            ("1,500 signatures of P-384, messages of 1,000 bytes", ["sign", "p384", "1000", "1500", "{keys/p384.pem}"], None),
+            ("200 signatures of RSA-4096, PKCS #1", ["sign", "pkcs1", "1000", "200", "{keys/rsa-4096.pem}"], None),
+            ("20,000 signatures of Ed25519 checked, messages of 1,000 bytes", ["verify", "ed25519", "1000", "20000", "{keys/ed25519.pem}"], None),
+            ("3,000 signatures of P-256 checked, messages of 1,000 bytes", ["verify", "p256", "1000", "3000", "{keys/p256.pem}"], None),
+            ("1,500 signatures of P-384 checked, messages of 1,000 bytes", ["verify", "p384", "1000", "1500", "{keys/p384.pem}"], None),
+            ("5,000 signatures of RSA-4096 checked, PKCS #1", ["verify", "pkcs1", "1000", "5000", "{keys/rsa-4096.pem}"], None),
+            ("1,000 keys of four kinds read", ["keys", "1000", "{keys/rsa.pem}", "{keys/ed25519.pem}", "{keys/rsa-pkcs1.pem}", "{keys/p384.pem}"], None),
+            ("2,000 chains of RSA checked, one in five not good", ["chain", "2000", "{keys/chains/roots.pem}", "{keys/chains/large.txt}"], None),
         ],
     },
     "std/tls": {
         "check": [
             ("100 handshakes", ["handshakes", "{keys}", "100", "1"], None),
             ("101 handshakes of 8 clients", ["handshakes", "{keys}", "101", "8"], None),
+            ("101 handshakes of 8 clients, RSA", ["handshakes", "{keys/rsa}", "101", "8"], None),
+            ("echo, 1 byte", ["echo", "{keys}", "1", "8", "100"], None),
             ("echo, 64 bytes", ["echo", "{keys}", "64", "8", "100"], None),
             ("echo, 100 KB", ["echo", "{keys}", "100000", "2", "20"], None),
             ("100 connections at once", ["echo", "{keys}", "64", "100", "10"], None),
-            ("4 MB in pieces of 4 KB", ["stream", "{keys}", "4", "4096"], None),
-            ("4 MB in pieces of 1 MB", ["stream", "{keys}", "4", "1048576"], None),
+            ("4 MB in pieces of 4 KB", ["stream", "{keys}", "4", "4096", "1"], None),
+            ("4 MB in pieces of 1,000 bytes", ["stream", "{keys}", "4", "1000", "1"], None),
+            ("4 MB in pieces of 1 MB, 5 connections at once", ["stream", "{keys}", "4", "1048576", "5"], None),
+            ("100 silent connections", ["idle", "{keys}", "100", "1"], None),
+            ("50 connections silent after 100,000 bytes", ["idle", "{keys}", "50", "100000"], None),
+            ("101 requests with no TLS", ["refused", "{keys}", "101", "4", "http"], None),
+            ("101 clients of another protocol", ["refused", "{keys}", "101", "4", "protocol"], None),
             ("no certificates", ["echo", "missing", "64", "1", "1"], None),
             ("a wrong use", ["echo", "{keys}", "0", "8", "100"], None),
         ],
         "measure": [
-            ("5,000 handshakes one after another", ["handshakes", "{keys}", "5000", "1"], None),
-            ("16,000 handshakes of 16 clients", ["handshakes", "{keys}", "16000", "16"], None),
+            ("1,500 handshakes one after another", ["handshakes", "{keys}", "1500", "1"], None),
+            ("4,000 handshakes of 16 clients", ["handshakes", "{keys}", "4000", "16"], None),
             ("echo, 64 bytes", ["echo", "{keys}", "64", "8", "20000"], None),
             ("echo, 16 KB", ["echo", "{keys}", "16384", "8", "20000"], None),
             ("1,000 connections at once", ["echo", "{keys}", "64", "1000", "100"], None),
-            ("4 GB in pieces of 16 KB", ["stream", "{keys}", "4096", "16384"], None),
+            ("2 GB in pieces of 16 KB", ["stream", "{keys}", "2048", "16384", "1"], None),
+            ("512 MB in pieces of 16 KB on each of 8 connections", ["stream", "{keys}", "512", "16384", "8"], None),
+            ("5,000 silent connections", ["idle", "{keys}", "5000", "1"], None),
+            ("10,000 requests with no TLS, 16 clients", ["refused", "{keys}", "10000", "16", "http"], None),
+        ],
+        "closing": [
+            ("1,000 handshakes one after another, RSA", ["handshakes", "{keys/rsa}", "1000", "1"], None),
+            ("2,500 handshakes of 64 clients, RSA", ["handshakes", "{keys/rsa}", "2500", "64"], None),
+            ("echo, 1 byte", ["echo", "{keys}", "1", "8", "20000"], None),
+            ("echo, 100 KB", ["echo", "{keys}", "100000", "8", "4000"], None),
+            ("4,000 connections at once", ["echo", "{keys}", "64", "4000", "25"], None),
+            ("1 GB in pieces of 1,000 bytes", ["stream", "{keys}", "1024", "1000", "1"], None),
+            ("64 MB in pieces of 64 KB on each of 64 connections", ["stream", "{keys}", "64", "65536", "64"], None),
+            ("1,000 connections silent after 1 MB", ["idle", "{keys}", "1000", "1000000"], None),
+            ("5,000 clients of another protocol, 16 at once", ["refused", "{keys}", "5000", "16", "protocol"], None),
+        ],
+    },
+    "std/identity": {
+        "check": [
+            ("200 tokens of ES256, each checked 3 times", ["{keys/identity/es256.txt}", "{keys/identity/accounts.txt}", "200", "3", "0"], None),
+            ("200 of ES256, one in 4 not good", ["{keys/identity/es256.txt}", "{keys/identity/accounts.txt}", "200", "3", "4"], None),
+            ("200 of RS256, one in 4 not good, many roles", ["{keys/identity/rs256.txt}", "{keys/identity/many-roles.txt}", "200", "3", "4"], None),
+            ("no tokens", ["{keys/identity/es256.txt}", "{keys/identity/accounts.txt}", "0", "3", "0"], None),
+            ("a missing file", ["missing", "{keys/identity/accounts.txt}", "1", "1", "0"], None),
+            ("a wrong use", ["{keys/identity/es256.txt}", "{keys/identity/accounts.txt}", "often", "1", "0"], None),
+        ],
+        "measure": [
+            ("500 tokens of ES256, each checked 10 times", ["{keys/identity/es256.txt}", "{keys/identity/accounts.txt}", "500", "10", "0"], None),
+        ],
+        "closing": [
+            ("500 of RS256 with many roles, each checked 20 times, one in 4 not good",
+             ["{keys/identity/rs256.txt}", "{keys/identity/many-roles.txt}", "500", "20", "4"], None),
         ],
     },
     "std/log": {
@@ -2935,25 +3001,103 @@ def expand(words, trial):
             for w in words]
 
 
+def make_keys(folder):
+    """What `std/crypto` signs and checks with and what `std/tls` serves with, all of it by `openssl` (choices 4046, 4333):
+    a key of each kind; a root with the chain and the key of `server.example.com` under it, over P-256 here and of RSA in `rsa/`;
+    in `chains/` 140 roots, as many as a system trusts, with two lists of chains, each line the name a client asks for and
+    the file with what the server sends; and in `identity/` the keys and the accounts of `std/identity`."""
+    def openssl(*words):
+        run(["openssl", *words], cwd=folder)
+    def key(name, *kind):
+        openssl("genpkey", *kind, "-out", f"{name}.pem")
+        return f"{name}.pem"
+    def curve(name):
+        return "-algorithm", "EC", "-pkeyopt", f"ec_paramgen_curve:{name}"
+    def rsa(bits):
+        return "-algorithm", "RSA", "-pkeyopt", f"rsa_keygen_bits:{bits}"
+    def root(file, name, its_key):
+        openssl("req", "-x509", "-new", "-key", its_key, "-days", "3650", "-subj", f"/CN={name}", "-addext", "basicConstraints=critical,CA:TRUE",
+                "-addext", "keyUsage=critical,keyCertSign", "-out", file)
+        return file
+    def signed(file, name, its_key, by, by_key, *extensions):
+        openssl("req", "-new", "-key", its_key, "-subj", f"/CN={name}", "-out", "asked.csr")
+        (folder / "extensions").write_text("\n".join(extensions) + "\n")
+        openssl("x509", "-req", "-in", "asked.csr", "-CA", by, "-CAkey", by_key, "-CAcreateserial", "-days", "3650", "-extfile", "extensions",
+                "-out", file)
+        return file
+    def server(names):
+        return (f"subjectAltName={','.join(f'DNS:{name}' for name in names)}", "basicConstraints=critical,CA:FALSE",
+                "keyUsage=critical,digitalSignature", "extendedKeyUsage=serverAuth")
+    def between(below):
+        return f"basicConstraints=critical,CA:TRUE,pathlen:{below}", "keyUsage=critical,keyCertSign", "extendedKeyUsage=serverAuth"
+    def text(*files):
+        return "".join((folder / file).read_text() for file in files)
+    key("ed25519", "-algorithm", "ed25519")
+    p256, p384, small, large = key("p256", *curve("P-256")), key("p384", *curve("P-384")), key("rsa", *rsa(2048)), key("rsa-4096", *rsa(4096))
+    # The older form of a key of RSA, which many a file still has.
+    openssl("rsa", "-in", small, "-traditional", "-out", "rsa-pkcs1.pem")
+    (folder / "rsa").mkdir()
+    for place, kind in (("", curve("P-256")), ("rsa/", rsa(2048))):
+        root_key, own = key(f"{place}root-key", *kind), key(f"{place}key", *kind)
+        root(f"{place}root.pem", "The root of a trial", root_key)
+        signed(f"{place}chain.pem", "server.example.com", own, f"{place}root.pem", root_key, *server(["server.example.com"]))
+    # As the certificates of most sites are today: the site's own over P-256, one of P-384 above it, and a root of P-384.
+    chains = folder / "chains"
+    chains.mkdir()
+    root("chains/web-root.pem", "A root over P-384", p384)
+    web_key = key("chains/web-key", *curve("P-384"))
+    signed("chains/web-between.pem", "One that signs for sites", web_key, "chains/web-root.pem", p384, *between(0))
+    lines = []
+    for number in range(16):
+        name = f"site-{number}.example.com"
+        signed("chains/own.pem", name, p256, "chains/web-between.pem", web_key, *server([name, f"www.{name}"]))
+        (chains / f"web-{number}.pem").write_text(text("chains/own.pem", "chains/web-between.pem"))
+        lines.append(f"{name} web-{number}.pem")
+    (chains / "web.txt").write_text("\n".join(lines) + "\n")
+    # All of RSA, two between the server's and the root, and a certificate for a hundred names, as a company or a network of delivery has.
+    # Of ten that ask, one asks for a name that is not among them, and one is shown a chain to a root nobody trusts.
+    names = [f"service-{number}.example.org" for number in range(100)]
+    lines = [f"{names[-1 - 11 * number]} large.pem" for number in range(8)] + ["service-100.example.org large.pem", f"{names[-1]} strange.pem"]
+    for kind in ("large", "strange"):
+        root(f"chains/{kind}-root.pem", f"A {kind} root of RSA", large)
+        first, second = key(f"chains/{kind}-first", *rsa(2048)), key(f"chains/{kind}-second", *rsa(2048))
+        signed("chains/first.pem", f"The {kind} first", first, f"chains/{kind}-root.pem", large, *between(1))
+        signed("chains/second.pem", f"The {kind} second", second, "chains/first.pem", first, *between(0))
+        signed("chains/own.pem", names[0], small, "chains/second.pem", second, *server(names))
+        (chains / f"{kind}.pem").write_text(text("chains/own.pem", "chains/second.pem", "chains/first.pem"))
+    (chains / "large.txt").write_text("\n".join(lines) + "\n")
+    # The others a system trusts: two in three of RSA. Nobody signs with them, so two keys do for all.
+    others = [root("chains/other.pem", f"Another root, number {number}", small if number % 3 else p384) and text("chains/other.pem") for number in range(138)]
+    (chains / "roots.pem").write_text("".join([*others[:69], text("chains/web-root.pem", "chains/large-root.pem"), *others[69:]]))
+    # What `std/identity` signs its tokens with (choice 4335): two keys of each kind, one that goes and one that came for it, and its accounts.
+    identity = folder / "identity"
+    identity.mkdir()
+    for way, kind in (("ES256", curve("P-256")), ("RS256", rsa(2048))):
+        lines = []
+        for name in ("2026-07", "2026-10"):
+            secret = f"{way.lower()}-{name}"
+            openssl("pkey", "-in", key(f"identity/{secret}", *kind), "-pubout", "-out", f"identity/{secret}-public.pem")
+            lines.append(f"{name} {way} {secret}.pem {secret}-public.pem")
+        (identity / f"{way.lower()}.txt").write_text("\n".join(lines) + "\n")
+    rng = random.Random("identity")
+    for file, most in (("accounts.txt", 3), ("many-roles.txt", 60)):
+        accounts = []
+        for number in range(1000):
+            first, last = rng.choice(["Ada", "Émile", "Grace", "Jürgen", "Linus", "Ömer", "Søren", "Zoë"]), rng.choice(["Çelik", "Hopper", "Núñez", "Smith", "Weiß"])
+            scope = "openid profile orders:read" + rng.choice(["", " orders:write"])
+            accounts.append(json.dumps({"id": f"{rng.getrandbits(128):032x}", "name": f"{first} {last}", "email": f"user{number}@example.com",
+                                        "roles": [f"group-{rng.randrange(1000):03d}" for _ in range(rng.randrange(most // 3, most + 1))], "scope": scope},
+                                       ensure_ascii=False))
+        (identity / file).write_text("\n".join(accounts) + "\n")
+
+
 def keys_word(word):
-    """A file of `KEYS_DIR`, or the folder itself for `{keys}`: a key of each kind, and a root with the
-    chain and the key of `server.example.com` under it, all over P-256 (choice 4046)."""
-    if not (KEYS_DIR / "chain.pem").exists():
+    """A file of `KEYS_DIR`, or the folder itself for `{keys}`, made at the first use (see `make_keys`)."""
+    if not (KEYS_DIR / "identity" / "many-roles.txt").exists():
         fresh = Path(tempfile.mkdtemp(dir=OUT))
-        def openssl(*words):
-            run(["openssl", *words], cwd=fresh)
-        curve = ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"]
-        openssl("genpkey", "-algorithm", "ed25519", "-out", "ed25519.pem")
-        openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.pem")
-        for name in ("p256", "root-key", "key"):
-            openssl("genpkey", *curve, "-out", f"{name}.pem")
-        openssl("req", "-x509", "-new", "-key", "root-key.pem", "-days", "3650", "-subj", "/CN=The root of a trial",
-                "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign", "-out", "root.pem")
-        openssl("req", "-new", "-key", "key.pem", "-subj", "/CN=server.example.com", "-out", "asked.pem")
-        (fresh / "extensions").write_text("subjectAltName=DNS:server.example.com\nbasicConstraints=critical,CA:FALSE\n"
-                                          "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
-        openssl("x509", "-req", "-in", "asked.pem", "-CA", "root.pem", "-CAkey", "root-key.pem", "-CAcreateserial",
-                "-days", "3650", "-extfile", "extensions", "-out", "chain.pem")
+        make_keys(fresh)
+        if KEYS_DIR.exists():
+            shutil.rmtree(KEYS_DIR)
         fresh.rename(KEYS_DIR)
     return str(KEYS_DIR / word.strip("{}").removeprefix("keys").lstrip("/"))
 
@@ -3586,6 +3730,15 @@ def self_test():
     print("the arithmetic of the tables holds")
 
 
+def allow_open_files():
+    """5,000 connections of `std/tls`, both sides in one program, are 10,000 open files, and many a shell allows 1,024. Go raises that
+    by itself as far as the system lets it, so the others get it raised too (choice 4334)."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
+    if soft != resource.RLIM_INFINITY and soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trials", nargs="*", help="the trials to run (all when none)")
@@ -3623,6 +3776,8 @@ def main():
     all_ok = True
     for trial in trials:
         cases = TRIALS_CASES[trial]
+        if trial == "std/tls":
+            allow_open_files()
         built = build(trial, a.only == "sg", tuned=not a.check)
         notes = {}
         measured_cases = cases["closing" if a.closing else "measure"]

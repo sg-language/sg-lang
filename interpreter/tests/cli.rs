@@ -3901,7 +3901,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     assert!(taken.0 == 0 && taken.1.starts_with(&format!("lines {lines}\n")), "{taken:?}");
 }
 
-/// The trials of `std.crypto` and `std.tls` (choices 4042 and 4046), run small, compiled, and the
+/// The trials of `std.crypto` and `std.tls` and the program of tokens (choices 4042, 4046, 4333 to 4335), run small, compiled, and the
 /// quick ones interpreted: each prints what its versions in Go and in Rust print. The keys and the
 /// certificates are those of `ok_tls_cut_write`.
 #[test]
@@ -3918,26 +3918,50 @@ fn the_trials_of_crypto_and_tls() {
     for (file, name) in [("root.pem", "root"), ("chain.pem", "p256"), ("key.pem", "p256 key")] {
         std::fs::write(dir.join(file), part(name)).unwrap();
     }
+    // The public key of `key.pem`, and what the programs read beside it: names and chains, a key of tokens, an account.
+    let open = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiwTaXgLu8oRkWeuQWvuBlISQz+OI\n\
+                aRDCSuueif2kshUrKLJdD+xH7hgg1034uAgnPNgb298/WGulBbjXK543jg==\n-----END PUBLIC KEY-----\n";
+    let account = "{\"id\":\"a1\",\"name\":\"Ömer\",\"email\":\"o@example.com\",\"roles\":[\"staff\"],\"scope\":\"orders:read orders:write\"}\n";
+    let texts = [
+        ("open.pem", open),
+        ("list.txt", "server.example.com chain.pem\nother.example.com chain.pem\n"),
+        ("keys.txt", "new ES256 key.pem open.pem\n"),
+        ("accounts.txt", account),
+    ];
+    for (file, text) in texts {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
     let agreed = "TLS 1.3, AES-128-GCM, X25519 true\n";
     let echoed = format!("bytes 5120\nsum 360\n{agreed}");
     let opened = format!("bytes 9\nsum 0\n{agreed}");
     let streamed = format!("bytes 1048576\nsum 1687552\n{agreed}");
+    let twice = format!("bytes 2096000\nsum 4375138\n{agreed}");
+    let held = format!("bytes 20000\nsum 20\n{agreed}");
+    let tokens = "tokens 8\nbytes 3336\ngood 8\nthat may write 8\nrefused: signature 2, over 2, key 2, not for us 2\n";
     // The trial, its arguments, whether it is interpreted too, its exit code and what it prints.
-    let cases: [(&str, &[&str], bool, i32, &str); 11] = [
+    let cases: [(&str, &[&str], bool, i32, &str); 19] = [
         ("crypto", &["aead", "aes128", "65536", "1"], true, 0, "pieces 16\ntags 1816\nsum 2040\n"),
         ("crypto", &["aead", "aes256", "65536", "1"], false, 0, "pieces 16\ntags 1946\nsum 2040\n"),
         ("crypto", &["aead", "chacha20", "65536", "1"], true, 0, "pieces 16\ntags 2156\nsum 2040\n"),
         ("crypto", &["agree", "x25519", "3"], true, 0, "secrets 3\nthe same 3\n"),
         ("crypto", &["agree", "p256", "3"], true, 0, "secrets 3\nthe same 3\n"),
-        ("crypto", &["sign", "p256", "3", "key.pem"], true, 0, "signatures 3\nthe last one good true\n"),
-        ("crypto", &["verify", "p256", "3", "key.pem"], true, 0, "signatures 3\ngood 3\nof another message false\n"),
-        ("crypto", &["sign", "rsa", "1", "none.pem"], true, 1, ""),
+        ("crypto", &["agree", "p384", "1"], false, 0, "secrets 1\nthe same 1\n"),
+        ("crypto", &["sign", "p256", "64", "3", "key.pem"], true, 0, "signatures 3\nthe last one good true\n"),
+        ("crypto", &["verify", "p256", "1000", "3", "key.pem"], true, 0, "signatures 3\ngood 3\nof another message false\n"),
+        ("crypto", &["sign", "pss", "64", "1", "none.pem"], true, 1, ""),
+        ("crypto", &["keys", "3", "key.pem"], true, 0, "keys 3\nbytes 273\nsum 1047\n"),
+        ("crypto", &["chain", "3", "root.pem", "list.txt"], true, 0, "chains 3\ngood 2\n"),
         ("tls", &["handshakes", ".", "9", "4"], true, 0, &opened),
         ("tls", &["echo", ".", "64", "8", "10"], false, 0, &echoed),
-        ("tls", &["stream", ".", "1", "4096"], false, 0, &streamed),
+        ("tls", &["stream", ".", "1", "4096", "1"], false, 0, &streamed),
+        ("tls", &["stream", ".", "1", "1000", "2"], false, 0, &twice),
+        ("tls", &["idle", ".", "20", "1000"], false, 0, &held),
+        ("tls", &["refused", ".", "9", "4", "http"], true, 0, "connections 9\nrefused 9\n"),
+        ("tls", &["refused", ".", "9", "4", "protocol"], false, 0, "connections 9\nrefused 9\n"),
+        ("identity", &["keys.txt", "accounts.txt", "8", "2", "2"], true, 0, tokens),
     ];
     let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
-        let built: Vec<_> = ["crypto", "tls"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        let built: Vec<_> = ["crypto", "tls", "identity"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
         built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
     });
     for (trial, args, both, code, expected) in cases {
