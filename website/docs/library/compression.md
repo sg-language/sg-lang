@@ -360,13 +360,41 @@ are built on them.
 |---|---|
 | `void write(ref this, read byte[] data)` | Compresses `data`; a panic after `finish` |
 | `void flush(ref this)` | Compresses all that was written and ends the block at a whole byte, as a writer's `flush` |
-| `void finish(ref this)` | Ends the stream; nothing is written after it |
+| `void finish(ref this)` | Ends the stream; nothing is written after it but by a `reset` |
+| `void reset(ref this)` | Begins a new stream at the same level, wherever the one before was left; what was not taken of that one is let go of |
 | `List<byte> take(ref this)` | The bytes compressed since the last `take` |
 | `bool isFinished(read this)` | Whether `finish` ended the stream |
 
 A `Decompression` holds what it was given and has not opened, and the 32 KB of what it opened that the format may
 reach back into; the limit counts what it opens, as the reader's does. A `Compression` keeps what it compressed
 until `take`; at levels 1 to 9 its bytes are those of compressing all of it at once.
+
+Setting a compressor up costs more than a small text does, so a program that compresses many of them keeps one
+`Compression`, about 240 KB, and calls `reset` between two:
+
+```sg
+Result<void, CompressError> main() {
+    var packer = Gzip.compression(6)
+    for i in 1..4 {
+        packer.write($"answer {i}".toString().asBytes())
+        packer.finish()
+        var packed = packer.take()
+        packer.reset()
+        print(string.fromUtf8(try Gzip.decompress(packed, 100)) ?? "not text")
+    }
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+answer 1
+answer 2
+answer 3
+```
+
+Both sides of a protocol, a message at a time:
 
 ```sg
 Result<void, CompressError> main() {

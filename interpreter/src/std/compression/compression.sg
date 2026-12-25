@@ -247,6 +247,16 @@ public struct Compression {
         this.finished = true
     }
 
+    // Begins a new stream at the same level, wherever the one before was left (choice 4359): what
+    // was not taken of it is let go of, and the memory of the compressor is kept, so many small
+    // texts are compressed without setting one up for each.
+    public void reset(ref this) {
+        deflateRestart(ref this.state)
+        deflateHead(ref this.state)
+        this.flushed = false
+        this.finished = false
+    }
+
     // The bytes compressed since the last `take`, which it lets go of.
     public List<byte> take(ref this) {
         return this.state.out.replace(List<byte>())
@@ -1007,33 +1017,39 @@ DeflateState deflateNew(int format, int level, nint size) {
         totalIn = 0
     }
     initBlock(ref s)
-    if format == DeflateZlib {
+    deflateHead(ref s)
+    return s
+}
+
+// The bytes in front of a stream of zlib or gzip.
+void deflateHead(ref DeflateState s) {
+    if s.format == DeflateZlib {
         int flags = 3
-        if level < 2 {
+        if s.level < 2 {
             flags = 0
-        } else if level < 6 {
+        } else if s.level < 6 {
             flags = 1
-        } else if level == 6 {
+        } else if s.level == 6 {
             flags = 2
         }
         int header = (8 + (7 << 4)) << 8 | flags << 6
         header += 31 - header % 31
         s.out.add((byte)(header >> 8))
         s.out.add((byte)(header & 255))
-    } else if format == DeflateGzip {
+    } else if s.format == DeflateGzip {
         byte extra = 0
-        if level == 9 {
+        if s.level == 9 {
             extra = 2
-        } else if level < 2 {
+        } else if s.level < 2 {
             extra = 4
         }
         s.out.addAll(byte[10] { 0x1F, 0x8B, 8, 0, 0, 0, 0, 0, extra, 255 })
     }
-    return s
 }
 
-// zlib's deflateReset, for DEFLATE alone: the state made ready for a new stream at its level, its
-// buffers kept (a zip archive compresses each entry so). The hash is emptied; what the window and
+// zlib's deflateReset, without the bytes in front of zlib's and gzip's streams (`deflateHead`):
+// the state made ready for a new stream at its level, its buffers kept (a zip archive compresses
+// each entry so). The hash is emptied; what the window and
 // the chains still hold of the stream before is never reached from the hash, so the bytes are
 // those of a new state.
 //
