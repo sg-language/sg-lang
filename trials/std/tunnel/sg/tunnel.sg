@@ -1,0 +1,214 @@
+// `tunnel`: a proxy that takes TLS off at the door (choice 4350). A visitor speaks TLS 1.3 with it, and it
+// carries the bytes to a service that speaks none, and those of the service back, both ways at once, without
+// looking at them:
+//
+//     tunnel CERTS CONNECTIONS CLIENTS ROUNDS REQUEST ANSWER
+//
+// CLIENTS tasks open CONNECTIONS connections in all, one after another each, and on each ask ROUNDS times
+// with REQUEST bytes and wait for ANSWER bytes. The visitors, the tunnel and the service are tasks of one
+// program and meet over the loopback. CERTS is a folder with the root (`root.pem`), the tunnel's chain
+// (`chain.pem`) and its key (`key.pem`).
+//
+// The service ends a connection after its last answer, the tunnel passes the end on, and the visitor closes
+// after it, so the ports of the visitors are free again (choice 1684). A wrong use is told on the standard
+// error, with exit code 2; a failure, with 1.
+
+void usage() {
+    printError("usage: tunnel CERTS CONNECTIONS CLIENTS ROUNDS REQUEST ANSWER")
+    exit(2)
+}
+
+// What the visitors do on each connection.
+struct Work : ICopyable {
+    long rounds
+    nint request
+    nint answer
+}
+
+struct Counts : ICopyable {
+    long bytes
+    long sum
+    bool agreed
+}
+
+// A failure of TLS ends the program: the trial has none.
+IoError ended(read TlsError e) {
+    printError($"tunnel: {e}")
+    exit(1)
+}
+
+// ---- the tunnel
+
+// Carries what comes from one side to the other, and its end after it.
+async Result<void, IoError> carry(IReadHalf* from, IWriteHalf* to) {
+    var buffer = List<byte>.repeat(0, 16384)
+    while true {
+        var n = try await from.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return await to.closeAsync()
+        }
+        try await to.writeBytesAsync(buffer[..n])
+    }
+}
+
+async Result<void, IoError> tunnel(TcpStream tcp, shared TlsServerOptions options, string service) {
+    var tls = match await TlsStream.acceptAsync(tcp, options) {
+        Ok(made) => made
+        Error(e) => return Error(ended(e))
+    }
+    var inside = (try await TcpStream.connectAsync(service)).split()
+    var visitor = tls.split()
+    var asks = carry(visitor.reader, inside.writer)
+    var answers = carry(inside.reader, visitor.writer)
+    try await answers
+    return await asks
+}
+
+// ---- the service behind it, which knows nothing of TLS
+
+async Result<void, IoError> answer(TcpStream tcp, Work work) {
+    var stream = tcp
+    var asked = List<byte>.repeat(0, work.request)
+    var page = List<byte>.repeat(0, work.answer)
+    for i in 0..work.answer {
+        page[i] = (byte)(i * 31 + 7 & 255)
+    }
+    for _ in 0..work.rounds {
+        nint got = 0
+        while got < work.request {
+            var n = try await stream.readBytesAsync(ref asked[got..])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        page[0] = asked[work.request - 1]
+        try await stream.writeBytesAsync(page[..])
+    }
+    try stream.closeSending()
+    // The visitor asks for no more: what comes now is its end.
+    if try await stream.readBytesAsync(ref asked[..]) != 0 {
+        return Error(IoError.InvalidData)
+    }
+    return Ok()
+}
+
+// ---- those who listen
+
+// Each takes the connections of one of the two listeners. No more than one of each client is open, so of so
+// many tasks one has ended: it is let go.
+async Result<void, IoError> openTunnels(TcpListener listener, shared TlsServerOptions options, string service, long connections, int clients) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..connections {
+        tasks.add(tunnel(try await listener.acceptAsync(), share options, service.clone()))
+        if tasks.length() > clients * 2 + 16 {
+            try await Task.whenAny(ref tasks)
+        }
+    }
+    while tasks.length() > 0 {
+        try await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> serve(TcpListener listener, long connections, int clients, Work work) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..connections {
+        tasks.add(answer(try await listener.acceptAsync(), work))
+        if tasks.length() > clients * 2 + 16 {
+            try await Task.whenAny(ref tasks)
+        }
+    }
+    while tasks.length() > 0 {
+        try await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+// ---- the visitors
+
+async Result<Counts, IoError> visit(string address, shared TlsClientOptions options, long connections, Work work) {
+    var all = Counts { bytes = 0, sum = 0, agreed = true }
+    var question = List<byte>.repeat(7, work.request)
+    var page = List<byte>.repeat(0, work.answer)
+    for _ in 0..connections {
+        var tcp = try await TcpStream.connectAsync(address)
+        var tls = match await TlsStream.connectAsync(tcp, "server.example.com", options) {
+            Ok(made) => made
+            Error(e) => return Error(ended(e))
+        }
+        all.agreed = all.agreed && tls.version() == TlsVersion.Tls13 && tls.cipher() == TlsCipher.Aes128Gcm && tls.group() == TlsGroup.X25519
+        for round in 0..work.rounds {
+            question[work.request - 1] = (byte)(round & 255)
+            try await tls.writeBytesAsync(question[..])
+            nint got = 0
+            while got < work.answer {
+                var n = try await tls.readBytesAsync(ref page[got..])
+                if n == 0 {
+                    return Error(IoError.ConnectionReset)
+                }
+                got += n
+            }
+            all.sum += (long)page[0] + page[work.answer - 1]
+            all.bytes += got
+        }
+        if try await tls.readBytesAsync(ref page[..]) != 0 {
+            return Error(IoError.InvalidData)
+        }
+        try await tls.closeAsync()
+    }
+    return Ok(all)
+}
+
+async Result<Counts, IoError> run(string certs, long connections, int clients, Work work) {
+    var certificate = match await TlsCertificate.fromPemFilesAsync($"{certs}/chain.pem".toString(), $"{certs}/key.pem".toString()) {
+        Ok(made) => made
+        Error(e) => panic($"the tunnel's certificate: {ended(e)}")
+    }
+    var options = new shared TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+    var root = try await File.readTextAsync($"{certs}/root.pem".toString())
+    var mine = new shared TlsClientOptions { roots = Roots.fromPem(root) ?? panic("the root is a certificate") }
+    var inside = try TcpListener.bind("127.0.0.1:0")
+    var door = try TcpListener.bind("127.0.0.1:0")
+    var service = $"127.0.0.1:{inside.port()}".toString()
+    var address = $"127.0.0.1:{door.port()}".toString()
+    var serving = serve(inside, connections, clients, work)
+    var tunnels = openTunnels(door, options, service, connections, clients)
+    var visiting = List<Task<Result<Counts, IoError>>>()
+    for i in 0..clients {
+        visiting.add(visit(address.clone(), share mine, connections / clients + (i < connections % clients ? 1 : 0), work))
+    }
+    var all = Counts { bytes = 0, sum = 0, agreed = true }
+    while visiting.length() > 0 {
+        var one = try await Task.whenAny(ref visiting)
+        all.bytes += one.bytes
+        all.sum += one.sum
+        all.agreed = all.agreed && one.agreed
+    }
+    try await tunnels
+    try await serving
+    return Ok(all)
+}
+
+// The number at `args[at]`, from 1 to `most`.
+long number(read List<string> args, nint at, long most) {
+    long n = long.parse(args[at]) ?? -1
+    if n < 1 || n > most {
+        usage()
+    }
+    return n
+}
+
+async void main(List<string> args) {
+    if args.length() != 6 {
+        usage()
+    }
+    var work = Work { rounds = number(args, 3, 1000000000), request = (nint)number(args, 4, 16777216), answer = (nint)number(args, 5, 16777216) }
+    match await run(args[0].clone(), number(args, 1, 1000000000), (int)number(args, 2, 1000), work) {
+        Ok(all) => print($"bytes {all.bytes}\nsum {all.sum}\nTLS 1.3, AES-128-GCM, X25519 {all.agreed}")
+        Error(e) => {
+            printError($"tunnel: {e}")
+            exit(1)
+        }
+    }
+}

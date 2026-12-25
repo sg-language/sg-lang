@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), and so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335):
+[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), and so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335, 4350):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -53,6 +53,7 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256, P-384 and RSA made and checked, keys read from their files, chains of certificates held to 140 roots; SG, Go and Rust | choices 4046, 4333 |
 | [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 2 GB one way, 512 MB on each of eight connections, 5,000 connections that say nothing, 10,000 that never spoke TLS; SG, Go and Rust | choices 4046, 4334 |
 | [std/identity](std/identity) | Five hundred tokens (JWT) issued to the accounts of a site and each checked ten times, in memory; SG, Go and Rust | choice 4335 |
+| [std/tunnel](std/tunnel) | A proxy that takes TLS off at the door and carries both ways at once to a service that speaks none: 100 visitors, each asking 400 times for a page of 16 KB; SG, Go and Rust | choice 4350 |
 | [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; orders read and answered in memory; SG, Go and Rust | choices 4047, 4302 |
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choices 4047, 4307 |
 | [std/import](std/import) | 1 GB of orders in JSON, one a line, read, checked and summed by day and currency, the wrong ones counted; eight modules of `std` at once; SG, Go and Rust | choice 4310 |

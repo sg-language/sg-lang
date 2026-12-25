@@ -113,6 +113,7 @@ updates:
       - /trials/std/streams/rust
       - /trials/std/time/rust
       - /trials/std/tls/rust
+      - /trials/std/tunnel/rust
       - /trials/std/unicode/rust
       - /trials/std/upload/rust
       - /trials/std/url/rust
