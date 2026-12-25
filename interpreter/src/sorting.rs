@@ -3,6 +3,10 @@
 //! counts or panics does so at the same place in both, and one that puts its values in no one order
 //! leaves the same items in the same places. What the sort is and why is told at `SORT_RUNTIME` in
 //! `emit_c.rs`; a change here is made there too, and the other way round.
+//!
+//! Compiled code has a way of its own for numbers and for items that are `alike` (`sg_sort_numbers`,
+//! `sg_sort_here`): those have a `compare` that does nothing a program sees, and equal items that
+//! cannot be told apart, so that this sort leaves the same list.
 
 /// As many items as this are put in order by insertion alone.
 const FEW: usize = 20;

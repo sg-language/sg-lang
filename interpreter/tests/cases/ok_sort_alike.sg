@@ -1,0 +1,127 @@
+// `sort` of items that cannot be told apart when neither goes before the other: texts, and values
+// whose `compare` looks at every field. Compiled code puts them in order where they are, and the
+// list is to be what `sortBy`, which keeps equal items in their order, makes of it: whatever order
+// they come in, in a list just too short and just long enough for each of its ways. A `compare` that
+// leaves a field out says nothing of it, so there equal items keep their order in `sort` too.
+struct Order : IComparable, IEquatable, IClonable {
+    string customer
+    int day
+    ulong number
+
+    public int compare(read this, read Order other) {
+        var first = this.customer.compare(other.customer)
+        if first != 0 {
+            return first
+        }
+        // The latest day first.
+        var second = other.day.compare(this.day)
+        return second != 0 ? second : this.number.compare(other.number)
+    }
+}
+
+// Too large to be held on the stack by the tens.
+struct Wide : IComparable, IEquatable, IClonable {
+    Order order
+    string first
+    string second
+
+    public int compare(read this, read Wide other) {
+        var order = this.order.compare(other.order)
+        if order != 0 {
+            return order
+        }
+        var first = this.first.compare(other.first)
+        return first != 0 ? first : this.second.compare(other.second)
+    }
+}
+
+struct Entry : IComparable, IClonable {
+    int key
+    int place
+
+    public int compare(read this, read Entry other) {
+        return this.key.compare(other.key)
+    }
+}
+
+long next(ref long seed) {
+    seed = seed * 48271 % 2147483647
+    return seed
+}
+
+List<int> keys(read string shape, int count) {
+    long seed = count + 1
+    var keys = List<int>()
+    for i in 0..count {
+        var drawn = (int)(next(ref seed) % 1000000)
+        keys.add(match shape {
+            "drawn" => drawn
+            "few" => drawn % 5
+            "equal" => 1
+            "up" => i
+            "down" => count - i
+            "nearly" => i % 50 == 25 ? drawn % count : i
+            "two" => i < count / 2 ? i : i - count / 2
+            _ => i < count / 10 * 9 ? i : drawn % count
+        })
+    }
+    return keys
+}
+
+void told<T>(ref List<T> items) where T : IComparable, IEquatable, IClonable {
+    var compared = items.clone()
+    compared.sortBy((a, b) => a.compare(b))
+    items.sort()
+    assert(items == compared)
+}
+
+string name(int key) {
+    return $"the customer number {key:d6}".toString()
+}
+
+Order order(int key) {
+    return Order { customer = name(key / 100), day = key / 10 % 10, number = (ulong)(key % 10) }
+}
+
+void main() {
+    for shape in (List<string> { "drawn", "few", "equal", "up", "down", "nearly", "two", "tail" }) {
+        for count in (List<int> { 0, 1, 2, 20, 21, 33, 100, 1000, 2000 }) {
+            var drawn = keys(shape, count)
+            var texts = List<string>()
+            var ids = List<Uuid>()
+            var moments = List<DateTime>()
+            var orders = List<Order>()
+            var wide = List<Wide>()
+            var entries = List<Entry>()
+            var place = 0
+            for key in drawn {
+                texts.add(name(key))
+                var bytes = byte[16]
+                bytes[4..8].copyFrom(key.toBigEndian())
+                bytes[15] = (byte)(key % 7)
+                ids.add(Uuid.fromBytes(bytes))
+                moments.add(DateTime.fromUnixSeconds((long)key * 1000))
+                orders.add(order(key))
+                if count <= 1000 {
+                    wide.add(Wide { order = order(key / 3), first = name(key % 3), second = "the same" })
+                }
+                entries.add(Entry { key = key, place = place })
+                place += 1
+            }
+            told(ref texts)
+            told(ref ids)
+            told(ref moments)
+            told(ref orders)
+            told(ref wide)
+            entries.sort()
+            for i in 1..count {
+                var a = read entries[i - 1]
+                var b = read entries[i]
+                assert(a.key < b.key || a.key == b.key && a.place < b.place)
+            }
+            if count == 1000 {
+                print($"{shape}: {texts[333]}, {ids[333]}, {moments[333]}, {orders[333].number}, {wide[333].first}, {entries[333].place}")
+            }
+        }
+    }
+}

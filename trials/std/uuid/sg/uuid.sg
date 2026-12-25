@@ -10,7 +10,8 @@
 //     uuid read COUNT mixed    four is no id. `late`: in small letters and in capitals by turns, and one in two
 //     uuid read COUNT late     wrong in its last character alone
 //     uuid sort COUNT v4       COUNT ids of version 4 put in order. `v7`: of version 7, as several machines
-//     uuid sort COUNT v7       made them, nearly in order already
+//     uuid sort COUNT v7       made them, nearly in order already. `owners`: the ids of 1,000 owners, each many
+//     uuid sort COUNT owners   times over
 //
 // The random bits of an id made are not the same in each language, so `v4` and `v7` print whether
 // they look random, the bits set lying within six standard deviations of half, whether each id
@@ -225,11 +226,21 @@ Uuid later(ref SplitMix random, long i) {
     return Uuid.fromBytes(bytes)
 }
 
-void sort(long count, bool nearly) {
+void sort(long count, read string form) {
     var random = SplitMix { state = 1 }
+    var owners = List<Uuid>.withCapacity(1000)
+    for _ in 0..(form == "owners" ? 1000 : 0) {
+        owners.add(drawn(ref random))
+    }
     var ids = List<Uuid>.withCapacity((nint)count)
     for i in 0..count {
-        ids.add(nearly ? later(ref random, i) : drawn(ref random))
+        if form == "v7" {
+            ids.add(later(ref random, i))
+        } else if form == "owners" {
+            ids.add(owners[(nint)(random.next() % 1000)])
+        } else {
+            ids.add(drawn(ref random))
+        }
     }
     ids.sort()
     print($"ids {count}")
@@ -255,14 +266,14 @@ void main(List<string> args) {
         write(count, batches)
     } else if args[0] == "read" && (args[2] == "good" || args[2] == "mixed" || args[2] == "late") {
         parse(count, args[2])
-    } else if args[0] == "sort" && (args[2] == "v4" || args[2] == "v7") {
-        sort(count, args[2] == "v7")
+    } else if args[0] == "sort" && (args[2] == "v4" || args[2] == "v7" || args[2] == "owners") {
+        sort(count, args[2])
     } else {
         wrong()
     }
 }
 
 void wrong() {
-    printError("usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7")
+    printError("usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7|owners")
     exit(2)
 }

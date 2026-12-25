@@ -3791,7 +3791,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
                   \"https://shop.example.com/\" \"curl/8.11.0\"\n";
     std::fs::write(dir.join("access.log"), access).unwrap();
     std::fs::write(dir.join("words.txt"), "Größe STRAßE güneş GÜNEŞ Москва МОСКВА 日本 123\n").unwrap();
-    let cases: [(&str, &[&str], i32, &str); 54] = [
+    let cases: [(&str, &[&str], i32, &str); 55] = [
         ("uuid", &["v4", "1000", "alone"], 0, "ids 1000\nnamed true\nbits near half true\n"),
         ("uuid", &["v4", "1500", "batches"], 0, "ids 1500\nnamed true\nbits near half true\n"),
         ("uuid", &["v7", "1000", "alone"], 0, "ids 1000\nnamed true\nin time true\nbits near half true\n"),
@@ -3803,6 +3803,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
         ("uuid", &["read", "1000", "late"], 0, "ids 1000\nrefused 500\nsum 67337\n"),
         ("uuid", &["sort", "1", "v4"], 0, "ids 1\nSORTED"),
         ("uuid", &["sort", "40", "v7"], 0, "ids 40\nNEARLY"),
+        ("uuid", &["sort", "1", "owners"], 0, "ids 1\nOWNER"),
         ("uuid", &["v5", "1", "alone"], 2, ""),
         ("uuid", &["read", "1", "batches"], 2, ""),
         ("url", &["parse", "urls.txt"], 0, "addresses 3\nhosts 23\nports 8966\npaths 8\nqueries 3\nfragments 3\n"),
@@ -3853,6 +3854,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
         ("regex", &["hostile", "^(.*)(.*)(.*)a$", "1000"], 0, "letters 1000\nmatched true\nwith another at its end false\n"),
     ];
     let sorted = "910a2dec-8902-4cc1-beeb-8da1658eec67\n".repeat(10);
+    let owner = "40d6824e-2ef3-4c17-879e-2e2256feff0c\n".repeat(10);
     // Ids of version 7 made by machines whose clocks are not one: every fourth of the 40, in order.
     let nearly = "01a2a747-5682-7746-94d7-973c5c2a449c\n01a2a747-5684-77a8-aac2-ce17a5794a3b\n01a2a747-5685-799f-8c43-407dc177b6f7\n\
                   01a2a747-5687-7084-962b-1967c90789ba\n01a2a747-5687-79ee-a263-183773ef6508\n01a2a747-5688-70f3-85a2-e18941c3936b\n\
@@ -3873,7 +3875,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     });
     for (trial, args, code, expected) in cases {
         let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
-        let expected = expected.replace("SORTED", &sorted).replace("NEARLY", nearly);
+        let expected = expected.replace("SORTED", &sorted).replace("NEARLY", nearly).replace("OWNER", &owner);
         let mut words = vec![source.as_str()];
         words.extend_from_slice(args);
         let interpreted = ran(&sg(&dir, &words));

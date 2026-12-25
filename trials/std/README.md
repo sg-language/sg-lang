@@ -208,7 +208,7 @@ Names of 128 bits: `Uuid` of `std.uuid`, `uuid` of Go's library, the crate `uuid
 | `v7` | An id that begins with the time | The key of a row, in the order rows are made | One after another | The same lists |
 | `write` | An id written as text | Every answer, log and address that names a row | Into a text of 36 characters, made empty for each | 1,000 with commas into one text, as a query with `IN (...)` or a list in an answer has them |
 | `read` | An id read from its text | Every request that names one | 1,024 good texts in turn, small letters | Half of them wrong in their last character alone, in small letters and in capitals by turns: what a refusal costs that shows only at the end |
-| `sort` | Ids put in order | Rows brought together from several places | 5,000,000 of version 4: no order at all | 10,000,000 of version 7 from machines whose clocks are a few milliseconds apart: nearly in order, as such rows are |
+| `sort` | Ids put in order | Rows brought together from several places | 5,000,000 of version 4: no order at all | 10,000,000 that name one of 1,000 owners, as a column of the rows of an order or a message does: each many times over |
 
 The ids of `write`, `read` and `sort` are made by each program, the same in all. Those of `v4` and `v7` differ from run to run, so
 each program says whether they name their version, whether their bits look random and whether their time is right.
@@ -383,6 +383,11 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
   ([4374](../../design/decisions/2026-12-25.md#an-address-checked-as-it-is-made)). The one planned, names and states in letters past ASCII, was
   run once by mistake, in all three languages, as the making of an address began to be made quicker. It stays among the checks. The new one was
   chosen, and not run at its size, after most of that work was done.
+- **`uuid sort`** has another second input since 25 December 2026
+  ([4379](../../design/decisions/2026-12-25.md#a-sort-with-no-room-beside-the-list)). The one planned, 10,000,000 ids of version 7 nearly in
+  order, was run by mistake with 5,000,000 of them, in all three languages, as the sort began to be made quicker. It stays among the checks. The
+  new one was chosen, and not run at its size, before the sort was merged; that a sort of few different values got quicker was known by then
+  from a program of our own.
 - **`time format` and `time local`** had fractions of a second that end in a zero until 24 December 2026, one in ten. The last digit of
   those is 1 since then, for Go's sake (above). `decimal`, `time` and `date` are told which of two inputs they have, and the other first
   inputs are the same as before.
