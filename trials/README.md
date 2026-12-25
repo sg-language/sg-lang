@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316-4320), and so have [those of the system](std/system.md) (choices 4321, 4322):
+[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), and so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -50,8 +50,9 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choices 4042, 4306 |
 | [std/decimal](std/decimal) | Ten million amounts read, a hundred million additions, twenty million lines of an invoice with their tax rounded, ten million divisions, twenty million written; SG, Go and Rust | choices 4042, 4307 |
 | [std/regex](std/regex) | Every match in a text of 100 MB, its words in many writings, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choices 4042, 4304 |
-| [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256 and RSA made and checked; SG, Go and Rust | choice 4046 |
-| [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
+| [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256, P-384 and RSA made and checked, keys read from their files, chains of certificates held to 140 roots; SG, Go and Rust | choices 4046, 4333 |
+| [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 2 GB one way, 512 MB on each of eight connections, 5,000 connections that say nothing, 10,000 that never spoke TLS; SG, Go and Rust | choices 4046, 4334 |
+| [std/identity](std/identity) | Five hundred tokens (JWT) issued to the accounts of a site and each checked ten times, in memory; SG, Go and Rust | choice 4335 |
 | [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; orders read and answered in memory; SG, Go and Rust | choices 4047, 4302 |
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choices 4047, 4307 |
 | [std/import](std/import) | 1 GB of orders in JSON, one a line, read, checked and summed by day and currency, the wrong ones counted; eight modules of `std` at once; SG, Go and Rust | choice 4310 |
@@ -121,8 +122,8 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   into a file, and `measure.py` opens each one with Python and holds it to the input before anything is
   timed; the size each wrote is printed under its table. What is too large for the output and must be
   the same everywhere (Base64, a normal form) goes into a file too, held to what Python makes of the input.
-- The keys `std/crypto` signs with and the certificates `std/tls` serves with are made by `openssl` the first
-  time they are needed, into `trials/target/keys`, and kept nowhere else (choice 4046).
+- The keys `std/crypto` and `std/identity` sign with, the chains of certificates and what `std/tls` serves with are made by `openssl` the first
+  time they are needed, into `trials/target/keys`, and kept nowhere else (choices 4046, 4333).
 - What a log writes on the standard error goes into a file; each line is held to its form and the
   messages, in the order of their text, must be the same everywhere. Where the numbers drawn differ
   (Zig's generator is another), the programs print only whether they look random (1669, 1670). Every

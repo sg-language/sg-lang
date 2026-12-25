@@ -1,21 +1,27 @@
-// `crypto`: the ciphers, the agreements and the signatures of `std.crypto` measured (choices 4042 to
-// 4046). Four ways of using it:
+// `crypto`: the ciphers, the agreements, the signatures, the keys and the chains of certificates of `std.crypto` and `std.tls`
+// measured (choices 4042 to 4046, 4333). Six ways of using it:
 //
 //     crypto aead CIPHER SIZE MEGABYTES   MEGABYTES megabytes sealed and opened again, SIZE bytes at
 //                                         a time; CIPHER is aes128, aes256 or chacha20
 //     crypto agree CURVE COUNT            COUNT secrets agreed on, each by two keys made for it;
-//                                         CURVE is x25519 or p256
-//     crypto sign KIND COUNT KEY          COUNT messages of 64 bytes signed by the key of the file
-//                                         KEY; KIND is ed25519, p256 or rsa
-//     crypto verify KIND COUNT KEY        COUNT signatures of 64 such messages checked, in turn
+//                                         CURVE is x25519, p256 or p384
+//     crypto sign WAY SIZE COUNT KEY      COUNT messages of SIZE bytes signed by the key of the file
+//                                         KEY; WAY is ed25519, p256, p384, pss or pkcs1, the last two of RSA
+//     crypto verify WAY SIZE COUNT KEY    COUNT signatures of 64 such messages checked, in turn
+//     crypto keys COUNT KEY...            COUNT private keys read from PEM, the files in turn, and the
+//                                         public key of each written as DER
+//     crypto chain COUNT ROOTS LIST       COUNT chains of certificates read from the bytes a server sends and
+//                                         held to a name and to the roots of the file ROOTS; each line of LIST
+//                                         is a name and the file of a chain, beside LIST
 //
 // `aead` prints how many pieces there were, a sum over their tags and one over what was opened;
 // `agree` how many secrets both sides had; `sign` whether the last signature is one, since those of
-// ECDSA and RSA differ from run to run; `verify` how many were good, and that a message changed is
-// not. A key that cannot be read is told on the standard error, with exit code 1; a wrong use, with 2.
+// ECDSA and PSS differ from run to run; `verify` how many were good, and that a message changed is
+// not; `keys` the bytes of the public keys and a sum over some of them; `chain` how many were good. A
+// file that cannot be read is told on the standard error, with exit code 1; a wrong use, with 2.
 
 void usage() {
-    printError("usage: crypto aead aes128|aes256|chacha20 SIZE MEGABYTES | agree x25519|p256 COUNT | sign ed25519|p256|rsa COUNT KEY | verify ed25519|p256|rsa COUNT KEY")
+    printError("usage: crypto aead aes128|aes256|chacha20 SIZE MEGABYTES | agree x25519|p256|p384 COUNT | sign|verify ed25519|p256|p384|pss|pkcs1 SIZE COUNT KEY | keys COUNT KEY... | chain COUNT ROOTS LIST")
     exit(2)
 }
 
@@ -130,14 +136,46 @@ void agreeP256(long count) {
     print($"secrets {count}\nthe same {same}")
 }
 
-// A message of 64 bytes, the first eight of them its number.
-byte[64] message(long number) {
-    var bytes = byte[64](7)
+// A key of P-384: a secret of random bytes, drawn again when it is past the order of the curve.
+P384 drawn384() {
+    var secret = byte[48]
+    while true {
+        SecureRandom.fill(ref secret)
+        match P384.create(secret) {
+            Ok(key) => return key
+            Error(_) => {}
+        }
+    }
+}
+
+void agreeP384(long count) {
+    long same = 0
+    var here = byte[48]
+    var there = byte[48]
+    for _ in 0..count {
+        var mine = drawn384()
+        var theirs = drawn384()
+        var myValue = mine.publicValue()
+        var theirValue = theirs.publicValue()
+        if mine.agree(theirValue, ref here) is Error(e) {
+            fail(e)
+        }
+        if theirs.agree(myValue, ref there) is Error(e) {
+            fail(e)
+        }
+        if here == there {
+            same += 1
+        }
+    }
+    print($"secrets {count}\nthe same {same}")
+}
+
+// The message `number`, whose first eight bytes are its number.
+void number(ref List<byte> message, long number) {
     var first = number.toBigEndian()
     for i in 0..8 {
-        bytes[i] = first[i]
+        message[i] = first[i]
     }
-    return bytes
 }
 
 List<byte> signed(read PrivateKey key, Signature way, read byte[] text) {
@@ -150,29 +188,135 @@ List<byte> signed(read PrivateKey key, Signature way, read byte[] text) {
     }
 }
 
-void sign(read PrivateKey key, Signature way, long count) {
+void sign(read PrivateKey key, Signature way, nint size, long count) {
+    var message = List<byte>.repeat(7, size)
     var last = List<byte>()
     for i in 0..count {
-        last = signed(key, way, message(i))
+        number(ref message, i)
+        last = signed(key, way, message)
     }
-    bool good = count == 0 || key.publicKey().verify(way, message(count - 1), last) is Ok
+    bool good = count == 0 || key.publicKey().verify(way, message, last) is Ok
     print($"signatures {count}\nthe last one good {good}")
 }
 
-void verify(read PrivateKey key, Signature way, long count) {
+void verify(read PrivateKey key, Signature way, nint size, long count) {
     var open = key.publicKey()
+    var messages = List<List<byte>>.withCapacity(65)
     var signatures = List<List<byte>>.withCapacity(64)
-    for i in 0..64 {
-        signatures.add(signed(key, way, message(i)))
+    for i in 0..65 {
+        var message = List<byte>.repeat(7, size)
+        number(ref message, i)
+        if i < 64 {
+            signatures.add(signed(key, way, message))
+        }
+        messages.add(message)
     }
     long good = 0
     for i in 0..count {
-        if open.verify(way, message(i % 64), signatures[(nint)(i % 64)]) is Ok {
+        nint at = (nint)(i % 64)
+        if open.verify(way, messages[at], signatures[at]) is Ok {
             good += 1
         }
     }
-    bool changed = open.verify(way, message(64), signatures[0]) is Ok
+    bool changed = open.verify(way, messages[64], signatures[0]) is Ok
     print($"signatures {count}\ngood {good}\nof another message {changed}")
+}
+
+// The text of a file, or the end of the program.
+string textOf(read string path) {
+    return match File.readText(path) {
+        Ok(text) => text
+        Error(e) => {
+            printError($"crypto: {e}")
+            exit(1)
+            panic("ended")
+        }
+    }
+}
+
+PrivateKey keyOf(read string pem) {
+    return match PrivateKey.fromPem(pem) {
+        Ok(key) => key
+        Error(e) => {
+            fail(e)
+            panic("ended")
+        }
+    }
+}
+
+void keys(read List<string> texts, long count) {
+    long bytes = 0
+    long sum = 0
+    for i in 0..count {
+        var key = keyOf(texts[(nint)(i % texts.length())])
+        var open = key.publicKey().toDer()
+        bytes += open.length()
+        sum += (long)open[open.length() / 2] + open[open.length() - 1]
+    }
+    print($"keys {count}\nbytes {bytes}\nsum {sum}")
+}
+
+// A chain as a server sends it, the certificate of its own first, and the name the client asked for.
+struct Asked {
+    string name
+    List<List<byte>> chain
+}
+
+List<Certificate> certificatesOf(read string path) {
+    return match Certificate.fromPem(textOf(path)) {
+        Ok(found) => found
+        Error(e) => {
+            printError($"crypto: {path}: {e}")
+            exit(1)
+            panic("ended")
+        }
+    }
+}
+
+// What a client does with the certificates of a server: read, then held to the name, the time and the roots.
+bool trusted(read Roots roots, read Asked asked) {
+    var chain = List<Certificate>.withCapacity(asked.chain.length())
+    for der in read asked.chain {
+        match Certificate.fromDer(der) {
+            Ok(certificate) => chain.add(certificate)
+            Error(_) => return false
+        }
+    }
+    return roots.check(chain, asked.name, DateTime.now()) is Ok
+}
+
+void chains(read string rootsPath, read string listPath, long count) {
+    var roots = match Roots.fromPem(textOf(rootsPath)) {
+        Ok(found) => found
+        Error(e) => {
+            printError($"crypto: {e}")
+            exit(1)
+            panic("ended")
+        }
+    }
+    var folder = Path.parent(listPath)
+    var all = List<Asked>()
+    var list = textOf(listPath)
+    for line in list.lines() {
+        nint space = line.indexOf(" ") ?? line.length()
+        if space == line.length() {
+            continue
+        }
+        var chain = List<List<byte>>()
+        for certificate in read certificatesOf(Path.join(folder, line[space + 1..])) {
+            chain.add(certificate.toDer())
+        }
+        all.add(Asked { name = line[..space].clone(), chain = chain })
+    }
+    long good = 0
+    if all.length() > 0 {
+        for i in 0..count {
+            if trusted(roots, all[(nint)(i % all.length())]) {
+                good += 1
+            }
+        }
+    }
+    print($"chains {count}\ngood {good}")
 }
 
 void main(List<string> args) {
@@ -193,45 +337,66 @@ void main(List<string> args) {
         }
         return
     }
-    long count = args.length() > 2 ? long.parse(args[2]) ?? -1 : -1
-    if count < 0 {
+    if args.length() == 3 && args[0] == "agree" {
+        long count = long.parse(args[2]) ?? -1
+        if count < 0 {
+            usage()
+        }
+        if args[1] == "x25519" {
+            agreeX25519(count)
+        } else if args[1] == "p256" {
+            agreeP256(count)
+        } else if args[1] == "p384" {
+            agreeP384(count)
+        } else {
+            usage()
+        }
+        return
+    }
+    if args.length() >= 3 && args[0] == "keys" {
+        long count = long.parse(args[1]) ?? -1
+        if count < 0 {
+            usage()
+        }
+        var texts = List<string>()
+        for path in args[2..] {
+            texts.add(textOf(path))
+        }
+        keys(texts, count)
+        return
+    }
+    if args.length() == 4 && args[0] == "chain" {
+        long count = long.parse(args[1]) ?? -1
+        if count < 0 {
+            usage()
+        }
+        chains(args[2], args[3], count)
+        return
+    }
+    if args.length() != 5 || (args[0] != "sign" && args[0] != "verify") {
         usage()
     }
-    if args.length() == 3 && args[0] == "agree" && args[1] == "x25519" {
-        agreeX25519(count)
-        return
-    }
-    if args.length() == 3 && args[0] == "agree" && args[1] == "p256" {
-        agreeP256(count)
-        return
-    }
-    if args.length() != 4 || (args[0] != "sign" && args[0] != "verify") {
+    long size = long.parse(args[2]) ?? -1
+    long count = long.parse(args[3]) ?? -1
+    if size < 8 || size > 1048576 || count < 0 {
         usage()
     }
     var way = Signature.Ed25519
     if args[1] == "p256" {
         way = Signature.EcdsaP256Sha256
-    } else if args[1] == "rsa" {
+    } else if args[1] == "p384" {
+        way = Signature.EcdsaP384Sha384
+    } else if args[1] == "pss" {
         way = Signature.RsaPssSha256
+    } else if args[1] == "pkcs1" {
+        way = Signature.RsaPkcs1Sha256
     } else if args[1] != "ed25519" {
         usage()
     }
-    var pem = match File.readText(args[3]) {
-        Ok(text) => text
-        Error(e) => {
-            printError($"crypto: {args[3]}: {e}")
-            exit(1)
-            panic("ended")
-        }
-    }
-    match PrivateKey.fromPem(pem) {
-        Ok(key) => {
-            if args[0] == "sign" {
-                sign(key, way, count)
-            } else {
-                verify(key, way, count)
-            }
-        }
-        Error(e) => fail(e)
+    var key = keyOf(textOf(args[4]))
+    if args[0] == "sign" {
+        sign(key, way, (nint)size, count)
+    } else {
+        verify(key, way, (nint)size, count)
     }
 }

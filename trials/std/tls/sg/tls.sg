@@ -1,20 +1,27 @@
-// `tls`: TLS 1.3 of `std.tls` measured (choices 4042 to 4046). Everything runs in one program, over
+// `tls`: TLS 1.3 of `std.tls` measured (choices 4042 to 4046, 4334). Everything runs in one program, over
 // the loopback: the server and its clients are tasks of it. CERTS is a folder with the root
-// (`root.pem`), the server's chain (`chain.pem`) and its key (`key.pem`), of ECDSA over P-256:
+// (`root.pem`), the server's chain (`chain.pem`) and its key (`key.pem`), of ECDSA over P-256 or of RSA:
 //
 //     tls handshakes CERTS COUNT CLIENTS      CLIENTS tasks open COUNT connections in all, one after
 //                                             another each, every one with a whole handshake, a byte
 //                                             sent and taken back, and both sides closed
-//     tls echo CERTS SIZE CLIENTS ROUNDS      CLIENTS connections, each sending SIZE bytes and
-//                                             waiting for them to come back, ROUNDS times
-//     tls stream CERTS MEGABYTES SIZE         MEGABYTES megabytes sent one way, SIZE bytes at a time
+//     tls echo CERTS SIZE CLIENTS ROUNDS      CLIENTS connections, all opened first, then each sending SIZE
+//                                             bytes and waiting for them to come back, ROUNDS times
+//     tls stream CERTS MEGABYTES SIZE CONNECTIONS
+//                                             CONNECTIONS connections at once, each with MEGABYTES
+//                                             megabytes sent one way, SIZE bytes at a time
+//     tls idle CERTS CONNECTIONS BYTES        CONNECTIONS connections opened by 16 tasks, each sent BYTES
+//                                             bytes and then silent, all of them open at once
+//     tls refused CERTS COUNT CLIENTS HOW     CLIENTS tasks open COUNT connections in all that the server
+//                                             refuses: HOW is http, a request with no TLS, or protocol, a
+//                                             client that speaks none of the server's
 //
-// Every connection is TLS 1.3 with AES-128-GCM and X25519, which the last line printed says of the
-// last one; nothing is resumed. The server closes first, so the ports of the clients are free again
+// Every connection that is not refused is TLS 1.3 with AES-128-GCM and X25519, which the last line printed says of
+// all of them; nothing is resumed. The server closes first, so the ports of the clients are free again
 // (choice 1684). A wrong use is told on the standard error, with exit code 2; a failure, with 1.
 
 void usage() {
-    printError("usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | stream CERTS MEGABYTES SIZE")
+    printError("usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | stream CERTS MEGABYTES SIZE CONNECTIONS | idle CERTS CONNECTIONS BYTES | refused CERTS COUNT CLIENTS http|protocol")
     exit(2)
 }
 
@@ -122,16 +129,35 @@ async Result<Counts, IoError> ask(TlsStream<TcpStream> tls, nint size, long roun
     return Ok(counts)
 }
 
+async Result<List<TlsStream<TcpStream>>, IoError> openSome(string address, shared TlsClientOptions options, int count) {
+    var open = List<TlsStream<TcpStream>>()
+    for _ in 0..count {
+        open.add(try await opened(address.clone(), share options))
+    }
+    return Ok(open)
+}
+
 async Result<Counts, IoError> echo(string certs, nint size, int clients, long rounds) {
     var options = new shared await serverOptions(certs.clone())
     var mine = new shared try await clientOptions(certs)
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var server = serve(listener, options, clients, clients, size, rounds)
+    // All are open before the first one says a word, so that they are open at once; 16 tasks open them.
+    var opening = List<Task<Result<List<TlsStream<TcpStream>>, IoError>>>()
+    for i in 0..16 {
+        opening.add(openSome(address.clone(), share mine, clients / 16 + (i < clients % 16 ? 1 : 0)))
+    }
+    var groups = List<List<TlsStream<TcpStream>>>()
+    while opening.length() > 0 {
+        groups.add(try await Task.whenAny(ref opening))
+    }
     var asking = List<Task<Result<Counts, IoError>>>()
-    for _ in 0..clients {
-        var tls = try await opened(address.clone(), share mine)
-        asking.add(ask(tls, size, rounds))
+    while groups.length() > 0 {
+        var open = groups.removeLast() ?? panic("there is one")
+        while open.length() > 0 {
+            asking.add(ask(open.removeLast() ?? panic("there is one"), size, rounds))
+        }
     }
     var all = Counts { bytes = 0, sum = 0, agreed = true }
     while asking.length() > 0 {
@@ -197,12 +223,8 @@ async Result<void, IoError> send(string address, shared TlsClientOptions options
     return await tls.closeAsync()
 }
 
-async Result<Counts, IoError> stream(string certs, long megabytes, nint size) {
-    var options = new shared await serverOptions(certs.clone())
-    var listener = try TcpListener.bind("127.0.0.1:0")
-    var address = $"127.0.0.1:{listener.port()}".toString()
-    var sender = send(address, new shared try await clientOptions(certs), megabytes * 1048576, size)
-    var tls = try await accepted(try await listener.acceptAsync(), options)
+async Result<Counts, IoError> take(TcpStream tcp, shared TlsServerOptions options, nint size) {
+    var tls = try await accepted(tcp, options)
     var buffer = List<byte>.repeat(0, size)
     var all = Counts { bytes = 0, sum = 0, agreed = asMeant(tls) }
     while true {
@@ -218,8 +240,218 @@ async Result<Counts, IoError> stream(string certs, long megabytes, nint size) {
         all.bytes += n
     }
     try await tls.closeAsync()
-    try await sender
     return Ok(all)
+}
+
+// What all of `asking` counted, together.
+async Result<Counts, IoError> gathered(List<Task<Result<Counts, IoError>>> asking) {
+    var waiting = asking
+    var all = Counts { bytes = 0, sum = 0, agreed = true }
+    while waiting.length() > 0 {
+        var one = try await Task.whenAny(ref waiting)
+        all.bytes += one.bytes
+        all.sum += one.sum
+        all.agreed = all.agreed && one.agreed
+    }
+    return Ok(all)
+}
+
+async Result<Counts, IoError> stream(string certs, long megabytes, nint size, int connections) {
+    var options = new shared await serverOptions(certs.clone())
+    var mine = new shared try await clientOptions(certs)
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var sending = List<Task<Result<void, IoError>>>()
+    var taking = List<Task<Result<Counts, IoError>>>()
+    for _ in 0..connections {
+        sending.add(send(address.clone(), share mine, megabytes * 1048576 / size * size, size))
+        taking.add(take(try await listener.acceptAsync(), share options, size))
+    }
+    var all = try await gathered(taking)
+    while sending.length() > 0 {
+        try await Task.whenAny(ref sending)
+    }
+    return Ok(all)
+}
+
+// ---- idle: many connections that say nothing
+
+// What a client asked for, `bytes` bytes. The buffer is gone before the connection is silent.
+async Result<void, IoError> answer(ref TlsStream<TcpStream> tls, long bytes) {
+    var buffer = List<byte>.repeat(7, 16384)
+    long left = bytes
+    while left > 0 {
+        var n = left < 16384 ? (nint)left : 16384
+        try await tls.writeBytesAsync(buffer[0..n])
+        left -= n
+    }
+    return Ok()
+}
+
+// One client: a byte of it is answered, and at the next, when all the others have come, it goes.
+async Result<void, IoError> hold(TcpStream tcp, shared TlsServerOptions options, long bytes) {
+    var tls = try await accepted(tcp, options)
+    var asked = byte[1]
+    if try await tls.readBytesAsync(ref asked) == 1 {
+        try await answer(ref tls, bytes)
+        _ = try await tls.readBytesAsync(ref asked)
+    }
+    return await tls.closeAsync()
+}
+
+async Result<void, IoError> holdAll(TcpListener listener, shared TlsServerOptions options, long connections, long bytes) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..connections {
+        tasks.add(hold(try await listener.acceptAsync(), share options, bytes))
+    }
+    while tasks.length() > 0 {
+        try await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+async Result<long, IoError> received(ref TlsStream<TcpStream> tls, long bytes) {
+    var buffer = List<byte>.repeat(0, 16384)
+    long got = 0
+    while got < bytes {
+        var n = try await tls.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        got += n
+    }
+    return Ok(got)
+}
+
+struct Held {
+    List<TlsStream<TcpStream>> open
+    Counts counts
+}
+
+async Result<Held, IoError> openHeld(string address, shared TlsClientOptions options, long count, long bytes) {
+    var held = Held { open = List<TlsStream<TcpStream>>(), counts = Counts { bytes = 0, sum = 0, agreed = true } }
+    var hello = byte[1](1)
+    for _ in 0..count {
+        var tls = try await opened(address.clone(), share options)
+        try await tls.writeBytesAsync(hello)
+        held.counts.bytes += try await received(ref tls, bytes)
+        held.counts.agreed = held.counts.agreed && asMeant(tls)
+        held.open.add(tls)
+    }
+    return Ok(held)
+}
+
+async Result<Counts, IoError> idle(string certs, long connections, long bytes) {
+    var options = new shared await serverOptions(certs.clone())
+    var mine = new shared try await clientOptions(certs)
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = holdAll(listener, options, connections, bytes)
+    var opening = List<Task<Result<Held, IoError>>>()
+    for i in 0..16 {
+        opening.add(openHeld(address.clone(), share mine, connections / 16 + (i < connections % 16 ? 1 : 0), bytes))
+    }
+    var all = Counts { bytes = 0, sum = 0, agreed = true }
+    var groups = List<Held>()
+    while opening.length() > 0 {
+        var held = try await Task.whenAny(ref opening)
+        all.bytes += held.counts.bytes
+        all.sum += held.open.length()
+        all.agreed = all.agreed && held.counts.agreed
+        groups.add(held)
+    }
+    // All of them are open here, and none has anything to say.
+    var bye = byte[1](2)
+    while groups.length() > 0 {
+        var held = groups.removeLast() ?? panic("there is one")
+        while held.open.length() > 0 {
+            var tls = held.open.removeLast() ?? panic("there is one")
+            try await tls.writeBytesAsync(bye)
+            if try await tls.readBytesAsync(ref bye) != 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            try await tls.closeAsync()
+        }
+    }
+    try await server
+    return Ok(all)
+}
+
+// ---- refused: clients the server does not speak with
+
+// Whether the server refused one.
+async bool turnedAway(TcpStream tcp, shared TlsServerOptions options) {
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(tls) => {
+            _ = await tls.closeAsync()
+            return false
+        }
+        Error(_) => return true
+    }
+}
+
+async Result<long, IoError> refuseAll(TcpListener listener, shared TlsServerOptions options, long count, int clients) {
+    var tasks = List<Task<bool>>()
+    long turned = 0
+    for _ in 0..count {
+        tasks.add(turnedAway(try await listener.acceptAsync(), share options))
+        if tasks.length() > clients * 2 + 16 {
+            turned += await Task.whenAny(ref tasks) ? 1 : 0
+        }
+    }
+    while tasks.length() > 0 {
+        turned += await Task.whenAny(ref tasks) ? 1 : 0
+    }
+    return Ok(turned)
+}
+
+// A request as a browser or a bot sends it to the port of HTTPS, with no TLS; what comes back is read to its end.
+async Result<void, IoError> askPlain(string address, long count) {
+    var buffer = List<byte>.repeat(0, 1024)
+    for _ in 0..count {
+        var tcp = try await TcpStream.connectAsync(address)
+        try await tcp.writeBytesAsync("GET / HTTP/1.1\r\nHost: server.example.com\r\n\r\n".asBytes())
+        nint n = 1
+        while n > 0 {
+            n = (await tcp.readBytesAsync(ref buffer[..])) ?? 0
+        }
+    }
+    return Ok()
+}
+
+async Result<void, IoError> askStrange(string address, shared TlsClientOptions options, long count) {
+    for _ in 0..count {
+        var tcp = try await TcpStream.connectAsync(address)
+        if await TlsStream.connectAsync(tcp, "server.example.com", options) is Ok(_) {
+            return Error(IoError.InvalidInput)
+        }
+    }
+    return Ok()
+}
+
+async Result<long, IoError> refused(string certs, long count, int clients, bool plain) {
+    var spoken = await serverOptions(certs.clone())
+    spoken.protocols.add("http/1.1")
+    var strange = try await clientOptions(certs)
+    strange.protocols.add("acme-tls/1")
+    var options = new shared spoken
+    var mine = new shared strange
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = refuseAll(listener, options, count, clients)
+    var asking = List<Task<Result<void, IoError>>>()
+    for i in 0..clients {
+        long each = count / clients + (i < count % clients ? 1 : 0)
+        if plain {
+            asking.add(askPlain(address.clone(), each))
+        } else {
+            asking.add(askStrange(address.clone(), share mine, each))
+        }
+    }
+    while asking.length() > 0 {
+        try await Task.whenAny(ref asking)
+    }
+    return await server
 }
 
 // The number at `args[at]`, from 1 to `most`.
@@ -233,16 +465,28 @@ long number(read List<string> args, nint at, long most) {
 
 async void main(List<string> args) {
     Result<Counts, IoError> result = Error(IoError.ConnectionReset)
+    if args.length() == 5 && args[0] == "refused" {
+        if args[4] != "http" && args[4] != "protocol" {
+            usage()
+        }
+        long count = number(args, 2, 1000000000)
+        match await refused(args[1].clone(), count, (int)number(args, 3, 1000), args[4] == "http") {
+            Ok(turned) => print($"connections {count}\nrefused {turned}")
+            Error(e) => {
+                printError($"tls: {e}")
+                exit(1)
+            }
+        }
+        return
+    }
     if args.length() == 4 && args[0] == "handshakes" {
         result = await handshakes(args[1].clone(), number(args, 2, 1000000000), (int)number(args, 3, 1000))
     } else if args.length() == 5 && args[0] == "echo" {
         result = await echo(args[1].clone(), (nint)number(args, 2, 16777216), (int)number(args, 3, 10000), number(args, 4, 1000000000))
-    } else if args.length() == 4 && args[0] == "stream" {
-        var size = number(args, 3, 1048576)
-        if 1048576 % size != 0 {
-            usage()
-        }
-        result = await stream(args[1].clone(), number(args, 2, 1000000), (nint)size)
+    } else if args.length() == 5 && args[0] == "stream" {
+        result = await stream(args[1].clone(), number(args, 2, 1000000), (nint)number(args, 3, 1048576), (int)number(args, 4, 1000))
+    } else if args.length() == 4 && args[0] == "idle" {
+        result = await idle(args[1].clone(), number(args, 2, 10000), number(args, 3, 1000000000))
     } else {
         usage()
     }
