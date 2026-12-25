@@ -14241,8 +14241,11 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if !changed.is_empty() {
+            // `lent_places` looks at a place that starts at a name. One that starts at what a
+            // call gives (`bag.eat(bag.all()[0])`) is looked at here, as a view is.
             let lent_itself = |arg: &Expr| match &arg.kind {
-                ExprKind::Borrow { .. } | ExprKind::Method { callee: Callee::Pointer, .. } => true,
+                ExprKind::Borrow { expr, .. } => lent_path(expr).is_some() || expr.in_raw_memory(),
+                ExprKind::Method { callee: Callee::Pointer, .. } => true,
                 ExprKind::RawCast { expr, .. } => matches!(expr.kind, ExprKind::Method { callee: Callee::Pointer, .. }),
                 _ if chosen_refs(arg).is_some() => true,
                 _ => places.iter().any(|(place, _, _)| std::ptr::eq(*place, arg)),

@@ -47,6 +47,11 @@ void refill(ref List<string> xs) {
     xs.add(\"a text put back by refill, long enough for the heap\".clone())
 }
 
+void refillBeside(ref List<string> xs, read string text) {
+    refill(xs)
+    print(text)
+}
+
 int g(ref List<string> xs) {
     refill(xs)
     return 1
@@ -75,6 +80,10 @@ Word wrap(read string s) from s {
 
 read string first(read List<string> xs) from xs {
     return xs[0]
+}
+
+read List<string> whole(read List<string> xs) from xs {
+    return xs
 }
 
 void wipeHolder(ref Holder h) {
@@ -293,10 +302,14 @@ impl Borrow {
             },
             Kind::List => match self.rng.below(5) {
                 0 => format!("first({name})"),
+                // An item of what a call lends.
+                1 => format!("{word}whole({name})[0]"),
                 _ => format!("{word}{name}[0]"),
             },
             Kind::RefList => match self.rng.below(5) {
                 0 => format!("first({name})"),
+                // An item of what a call lends.
+                1 => format!("{word}whole({name})[0]"),
                 _ => format!("{word}{name}[0]"),
             },
             Kind::Shared => format!("{word}{name}[0]"),
@@ -581,6 +594,17 @@ impl Borrow {
                                 Node::block("if true {".to_string(), vec![Node::line(format!("var {moved} = {name}")), Node::line(format!("print({moved})"))])
                             }
                         }
+                    }
+                    // Beside a text of the same list as a rule, looked at after the change: an item,
+                    // what a call lends, or an item of that.
+                    9 => {
+                        let text = match self.rng.below(5) {
+                            0 => format!("{name}[0]"),
+                            1 => format!("first({name})"),
+                            2 | 3 => format!("whole({name})[0]"),
+                            _ => self.view(false)?,
+                        };
+                        Node::line(format!("refillBeside({given}, {text})"))
                     }
                     _ => Node::line(format!("refill(ref {name})")),
                 }

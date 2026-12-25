@@ -1,0 +1,175 @@
+error: `bag.all()[0]` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0]` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:95:17
+ 95 |     bag.eatItem(bag.all()[0])
+    |                 ^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:95:5
+ 95 |     bag.eatItem(bag.all()[0])
+    |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:99:13
+ 99 |     bag.eat(bag.all()[0].name)
+    |             ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:99:5
+ 99 |     bag.eat(bag.all()[0].name)
+    |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].tags[0]` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].tags[0]` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:103:13
+ 103 |     bag.eat(bag.all()[0].tags[0])
+     |             ^^^^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:103:5
+ 103 |     bag.eat(bag.all()[0].tags[0])
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.first().name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.first().name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:107:13
+ 107 |     bag.eat(bag.first().name)
+     |             ^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:107:5
+ 107 |     bag.eat(bag.first().name)
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `(bag.all())[0]` looks at `bag`, which this call is given to change
+  the call may change `bag` while `(bag.all())[0]` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:111:17
+ 111 |     bag.eatItem((bag.all())[0])
+     |                 ^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:111:5
+ 111 |     bag.eatItem((bag.all())[0])
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.names()["a"]` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.names()["a"]` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:115:13
+ 115 |     bag.eat(bag.names()["a"])
+     |             ^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:115:5
+ 115 |     bag.eat(bag.names()["a"])
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `itemsOf(bag)[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `itemsOf(bag)[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:119:13
+ 119 |     bag.eat(itemsOf(bag)[0].name)
+     |             ^^^^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:119:5
+ 119 |     bag.eat(itemsOf(bag)[0].name)
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:123:18
+ 123 |     eat(ref bag, bag.all()[0].name)
+     |                  ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:123:13
+ 123 |     eat(ref bag, bag.all()[0].name)
+     |             ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:127:18
+ 127 |     bag.eatMaybe(bag.all()[0].name)
+     |                  ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:127:5
+ 127 |     bag.eatMaybe(bag.all()[0].name)
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.counts()[0]` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.counts()[0]` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:131:19
+ 131 |     bag.eatNumber(bag.counts()[0])
+     |                   ^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:131:5
+ 131 |     bag.eatNumber(bag.counts()[0])
+     |     ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:135:21
+ 135 |     eatAny(ref bag, bag.all()[0].name)
+     |                     ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:135:16
+ 135 |     eatAny(ref bag, bag.all()[0].name)
+     |                ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag.items[0].name`, which this call is given to change
+  the call may change `bag.items[0].name` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:139:36
+ 139 |     renamed(ref bag.items[0].name, bag.all()[0].name)
+     |                                    ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:139:17
+ 139 |     renamed(ref bag.items[0].name, bag.all()[0].name)
+     |                 ^^^^^^^^^^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `other.all()[0].name` looks at `other`, which this call is given to change
+  the call may change `other` while `other.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:144:15
+ 144 |     other.eat(other.all()[0].name)
+     |               ^^^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:144:5
+ 144 |     other.eat(other.all()[0].name)
+     |     ^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `shelf.look().items[0].name` looks at what `shelf.inner()` borrows to change, and one call is not given both
+  the call may change it while `shelf.look().items[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:148:23
+ 148 |     shelf.inner().eat(shelf.look().items[0].name)
+     |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  the method is called on it here, and may change it:
+  --> error_item_of_call_given_with_ref.sg:148:5
+ 148 |     shelf.inner().eat(shelf.look().items[0].name)
+     |     ^^^^^^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `shelf.look().items[0].name` looks at `shelf.bag`, which this call is given to change
+  the call may change `shelf.bag` while `shelf.look().items[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:152:19
+ 152 |     shelf.bag.eat(shelf.look().items[0].name)
+     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:152:5
+ 152 |     shelf.bag.eat(shelf.look().items[0].name)
+     |     ^^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `bag.all()[0].name` looks at `bag`, which this call is given to change
+  the call may change `bag` while `bag.all()[0].name` is read, and it would be read from what was there
+  --> error_item_of_call_given_with_ref.sg:156:29
+ 156 |     await eatLater(ref bag, bag.all()[0].name)
+     |                             ^^^^^^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_item_of_call_given_with_ref.sg:156:24
+ 156 |     await eatLater(ref bag, bag.all()[0].name)
+     |                        ^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
