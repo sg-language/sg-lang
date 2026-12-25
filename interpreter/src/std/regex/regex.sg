@@ -4,8 +4,10 @@
 // there are no back references and no look-around, which would need it. A pattern is read into a
 // tree, the tree is made a program of a few kinds of steps (Thompson's construction), and the
 // program is run over the text by Pike's machine, which follows every way the pattern could go at
-// once, one character at a time, and keeps where the groups began and ended for each. A pattern
-// that starts with plain text is first looked for as that text.
+// once, one character at a time, and keeps where the groups began and ended for each. That is the
+// slowest way and the last resort: plain text a match must hold is looked for first, lazy DFAs find
+// where a match starts and ends, and a pass over the match finds its groups where only one way is
+// ever alive.
 //
 // The syntax is Go's: `.` `[...]` `[^...]` `|` `*` `+` `?` `{n}` `{n,}` `{n,m}` and the same
 // followed by `?` to take as little as can be, `(...)`, `(?:...)`, `(?<name>...)` and
@@ -167,8 +169,8 @@ public struct RegexMatch : ICopyable, IEquatable, IFormattable {
 public struct RegexCaptures {
     // Two for each group, -1 for a group that took no part.
     List<nint> slots
-    // The name of each group, empty for one without.
-    List<string> names
+    // The name of each group, empty for one without: the list of the `Regex`.
+    shared List<string> names
 
     // Where group `group` matched; `null` for a group that took no part, or that the pattern does
     // not have.
@@ -282,7 +284,7 @@ public struct Regex : IFormattable {
     string source
     List<RegexInst> code
     List<RegexClass> classes
-    List<string> names
+    shared List<string> names
     // Plain text every match starts with, looked for first; empty when there is none.
     string prefix
     // The whole pattern is `prefix`.
@@ -377,7 +379,7 @@ public struct Regex : IFormattable {
             source = pattern.clone(),
             code = code,
             classes = parser.classes.replace(List<RegexClass>()),
-            names = parser.names.replace(List<string>()),
+            names = new shared parser.names.replace(List<string>()),
             prefix = prefix,
             literal = literal,
             anchored = anchored,
@@ -465,9 +467,7 @@ public struct Regex : IFormattable {
         var out = string.withCapacity(text.length())
         var slots = List<nint>()
         lock this.cache as c {
-            var m = c.groups.take() ?? regexMachine(this, 2 * this.names.length())
-            regexReplaceAll(this, ref c, text, replacement, ref m, ref slots, ref out)
-            c.groups = m
+            regexReplaceAll(this, ref c, text, replacement, ref slots, ref out)
         }
         return out
     }
@@ -514,8 +514,9 @@ bool regexIsMatch(read Regex re, read byte[] text) {
     if re.fromInner {
         nint start = 0
         nint stop = 0
+        var none = List<nint>()
         lock re.cache as c {
-            fromInner = regexFromInner(re, ref c, text, 0, true, ref start, ref stop)
+            fromInner = regexFromInner(re, ref c, text, 0, true, false, ref start, ref stop, ref none)
         }
         if fromInner < 2 {
             return fromInner == 1
@@ -540,14 +541,12 @@ bool regexIsMatch(read Regex re, read byte[] text) {
 // `find` and `findBytes`.
 RegexMatch? regexFirst(read Regex re, read byte[] text) {
     if re.literal {
-        var m = regexMachine(re, 0)
-        return regexFindAt(re, text, 0, ref m)
+        return regexLiteralAt(re, text, 0)
     }
     RegexMatch? found = null
     lock re.cache as c {
-        var m = c.two.take() ?? regexMachine(re, 2)
-        found = regexNext(re, ref c, text, 0, ref m)
-        c.two = m
+        var slots = List<nint>()
+        found = regexNext(re, ref c, text, 0, ref slots)
     }
     return found
 }
@@ -556,9 +555,7 @@ RegexMatch? regexFirst(read Regex re, read byte[] text) {
 List<RegexMatch> regexEvery(read Regex re, read byte[] text) {
     var all = List<RegexMatch>()
     lock re.cache as c {
-        var m = c.two.take() ?? regexMachine(re, 2)
-        regexAll(re, ref c, text, ref m, ref all)
-        c.two = m
+        regexAll(re, ref c, text, ref all)
     }
     return all
 }
@@ -568,18 +565,12 @@ RegexCaptures? regexCaptures(read Regex re, read byte[] text) {
     var slots = List<nint>()
     bool matched = false
     lock re.cache as c {
-        var m = c.groups.take() ?? regexMachine(re, 2 * re.names.length())
-        matched = regexGroups(re, ref c, text, 0, ref m, ref slots)
-        c.groups = m
+        matched = regexGroups(re, ref c, text, 0, ref slots)
     }
     if !matched {
         return null
     }
-    var names = List<string>()
-    for name in read re.names {
-        names.add(name.clone())
-    }
-    return RegexCaptures { slots = slots, names = names }
+    return RegexCaptures { slots = slots, names = share re.names }
 }
 
 // The bytes of the character a search reads at `position`; 1 past the end and for a byte that
@@ -2290,8 +2281,8 @@ bool regexAnchored(read RegexParser p, nint node) {
 // Three DFAs, each with its own states: one says whether there is a match at all (`isMatch`); one
 // finds where the match the pattern prefers ends, its states in the order of preference so that a
 // match cuts the ways after it, as in Pike's machine; one reads the reverse program backwards from
-// that end and finds the leftmost place the match can start. Pike's machine then runs only for
-// the groups, from that start.
+// that end and finds the leftmost place the match can start. The groups are found after that, from
+// that start (4347).
 
 // A row of the table: the 128 ASCII bytes, then the end of the text.
 const nint RegexDfaWidth = 129
@@ -2354,6 +2345,8 @@ struct RegexCache {
     RegexDfa innerBack
     RegexDfa anyFrom
     RegexDfa firstFrom
+    // What finds the groups of a match in one pass (4347), used before Pike's machine.
+    RegexOne one
     // Pike's machine of a search with two slots and of one with every group's, made by the first
     // search that needs it and kept for the next (1538).
     RegexMachine? two
@@ -2404,6 +2397,7 @@ RegexCache regexCacheFor(nint size, nint backSize, nint innerBackSize, bool from
         innerBack = regexDfaFor(RegexLongestStart, innerBackSize, false),
         anyFrom = regexDfaFor(RegexAnyMatch, fromSize, true),
         firstFrom = regexDfaFor(RegexFirstEnd, fromSize, true),
+        one = regexOneEmpty(false),
         two = null,
         groups = null
     }
@@ -2872,10 +2866,12 @@ int regexCodeBefore(read byte[] bytes, nint position) {
 // ends (`any`, for `isMatch`) or where the match the pattern prefers ends. Written to `start` and
 // `end`; 0 when there is none, 1 when there is, 2 when a DFA gave up and Pike's machine is to
 // search, 3 when the inner text is next found where a forward read already went, and the search
-// is to go the usual way, so that no text is read again and again.
-int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from, bool any, ref nint start, ref nint end) {
+// is to go the usual way, so that no text is read again and again. With `grouped`, the forward read
+// is the one that finds the groups in one pass (4347) as long as it can, which adds them to `slots`.
+int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from, bool any, bool grouped, ref nint start, ref nint end, ref List<nint> slots) {
     nint at = from
     nint reached = -1
+    bool onePass = grouped
     while true {
         nint found = regexInnerAt(re, text, at)
         if found < 0 {
@@ -2889,8 +2885,15 @@ int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from,
             return 2
         }
         if s >= 0 {
-            nint e = -1
-            if any {
+            nint e = -2
+            if onePass {
+                e = regexOneRun(re, ref c.one, text, s, text.length(), ref slots)
+                reached = c.one.reached
+                onePass = e != -2
+            }
+            if onePass {
+                // `e` is said.
+            } else if any {
                 e = regexDfaForward(re, ref c.anyFrom, text, s)
                 reached = c.anyFrom.reached
             } else {
@@ -2910,12 +2913,12 @@ int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from,
     }
 }
 
-// The leftmost match from `from` that the pattern prefers, by the two DFAs, written to `found`
-// (start and end); 0 when there is none, 1 when there is, 2 when they gave up and Pike's machine is
-// to search.
-int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, ref nint start, ref nint end) {
+// The leftmost match from `from` that the pattern prefers, by the two DFAs, written to `start` and
+// `end`; 0 when there is none, 1 when there is, 2 when they gave up and Pike's machine is to search.
+// With `grouped`, its groups are added to `slots` when they are found on the way.
+int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, bool grouped, ref nint start, ref nint end, ref List<nint> slots) {
     if re.fromInner {
-        int r = regexFromInner(re, ref c, text, from, false, ref start, ref end)
+        int r = regexFromInner(re, ref c, text, from, false, grouped, ref start, ref end, ref slots)
         if r != 3 {
             return r
         }
@@ -2942,10 +2945,10 @@ int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, r
     return 1
 }
 
-// The next match from `from`, by the DFAs, or by Pike's machine `m` when they gave up.
-RegexMatch? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, ref RegexMachine m) {
+// The next match from `from`, by the DFAs, or by Pike's machine when they gave up, which writes to `slots`.
+RegexMatch? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint from, ref List<nint> slots) {
     if re.literal {
-        return regexFindAt(re, text, from, ref m)
+        return regexLiteralAt(re, text, from)
     }
     if re.foldedLiteral {
         nint at = regexInnerAt(re, text, from)
@@ -2956,23 +2959,40 @@ RegexMatch? regexNext(read Regex re, ref RegexCache c, read byte[] text, nint fr
     }
     nint start = 0
     nint end = 0
-    int found = regexDfaFind(re, ref c, text, from, ref start, ref end)
+    int found = regexDfaFind(re, ref c, text, from, false, ref start, ref end, ref slots)
+    if found == 2 {
+        slots.clear()
+        if !regexPike(re, ref c, text, from, -1, false, ref slots) {
+            return null
+        }
+        return RegexMatch { start = slots[0], end = slots[1] }
+    }
     if found == 0 {
         return null
     }
-    if found == 1 {
-        return RegexMatch { start = start, end = end }
+    return RegexMatch { start = start, end = end }
+}
+
+// The next match of a pattern that is plain text.
+RegexMatch? regexLiteralAt(read Regex re, read byte[] text, nint from) {
+    if from > text.length() {
+        return null
     }
-    return regexFindAt(re, text, from, ref m)
+    nint? at = text[from..].indexOf(re.prefix.asBytes())
+    if at is null {
+        return null
+    }
+    return RegexMatch { start = from + at, end = from + at + re.prefix.length() }
 }
 
 // The matches of `findAll` added to `all`, one after the other, none overlapping; an empty match
 // right after another match is left out, as Go does.
-void regexAll(read Regex re, ref RegexCache c, read byte[] text, ref RegexMachine m, ref List<RegexMatch> all) {
+void regexAll(read Regex re, ref RegexCache c, read byte[] text, ref List<RegexMatch> all) {
     nint position = 0
     nint previousEnd = -1
+    var slots = List<nint>()
     while position <= text.length() {
-        var found = regexNext(re, ref c, text, position, ref m)
+        var found = regexNext(re, ref c, text, position, ref slots)
         if found is null {
             break
         }
@@ -2992,44 +3012,86 @@ void regexAll(read Regex re, ref RegexCache c, read byte[] text, ref RegexMachin
     }
 }
 
-// The slots of the first match from `from` added to `found`, as Rust finds them: where the match
-// starts and ends first, by the DFAs or, when they gave up, by Pike's machine with two slots,
-// which copies little; then the machine of every group's slots runs only there.
-bool regexGroups(read Regex re, ref RegexCache c, read byte[] text, nint from, ref RegexMachine m, ref List<nint> found) {
+// The slots of the first match from `from` added to `found`, as Rust finds them. A pattern that
+// matches at the start of the text alone is read from there in one pass (4347); any other first has
+// the DFAs, or Pike's machine with two slots when they gave up, find where the match starts and
+// ends, and the pass goes over the match alone. Where the pass cannot tell, Pike's machine with
+// every group's slots runs over the match.
+bool regexGroups(read Regex re, ref RegexCache c, read byte[] text, nint from, ref List<nint> found) {
+    if re.anchored {
+        if from > 0 {
+            return false
+        }
+        nint last = regexOneRun(re, ref c.one, text, 0, text.length(), ref found)
+        if last != -2 {
+            return last >= 0
+        }
+    }
     nint start = 0
     nint end = 0
-    int kind = regexDfaFind(re, ref c, text, from, ref start, ref end)
+    int kind = regexDfaFind(re, ref c, text, from, true, ref start, ref end, ref found)
     if kind == 0 {
         return false
     }
+    if kind == 1 && found.length() > 0 {
+        return true
+    }
     if kind == 2 {
-        var two = c.two.take() ?? regexMachine(re, 2)
         var bounds = List<nint>()
-        bool matched = regexSearch(re, text, from, -1, false, ref two, ref bounds)
-        c.two = two
-        if !matched {
+        if !regexPike(re, ref c, text, from, -1, false, ref bounds) {
             return false
         }
         start = bounds[0]
         end = bounds[1]
     }
-    return regexSearch(re, text, start, end, false, ref m, ref found)
+    if re.names.length() == 1 {
+        found.add(start)
+        found.add(end)
+        return true
+    }
+    if !re.anchored && regexOneRun(re, ref c.one, text, start, end, ref found) == end {
+        return true
+    }
+    found.clear()
+    return regexPike(re, ref c, text, start, end, true, ref found)
 }
 
-// The text of `replaceAll` written to `out`.
-void regexReplaceAll(read Regex re, ref RegexCache c, read string text, read string replacement, ref RegexMachine m, ref List<nint> slots, ref string out) {
+// The text of `replaceAll` written to `out`. The groups are looked for only when `replacement` names one.
+void regexReplaceAll(read Regex re, ref RegexCache c, read string text, read string replacement, ref List<nint> slots, ref string out) {
+    bool names = replacement.indexOf("$") is not null
+    bool grouped = names && re.names.length() > 1
     nint lastEnd = 0
     nint position = 0
     while position <= text.length() {
-        slots.clear()
-        if !regexGroups(re, ref c, text.asBytes(), position, ref m, ref slots) {
-            break
+        nint start = 0
+        nint end = 0
+        if grouped {
+            slots.clear()
+            if !regexGroups(re, ref c, text.asBytes(), position, ref slots) {
+                break
+            }
+            start = slots[0]
+            end = slots[1]
+        } else {
+            var found = regexNext(re, ref c, text.asBytes(), position, ref slots)
+            if found is null {
+                break
+            }
+            start = found.start
+            end = found.end
         }
-        nint start = slots[0]
-        nint end = slots[1]
         out.write(text[lastEnd..start])
         if end > lastEnd || start == 0 {
-            regexExpand(re, ref out, text, slots, replacement)
+            if !names {
+                out.write(replacement)
+            } else {
+                if !grouped {
+                    slots.clear()
+                    slots.add(start)
+                    slots.add(end)
+                }
+                regexExpand(re, ref out, text, slots, replacement)
+            }
         }
         lastEnd = end
         nint width = regexWidthAt(text.asBytes(), position)
@@ -3044,6 +3106,444 @@ void regexReplaceAll(read Regex re, ref RegexCache c, read string text, read str
     out.write(text[lastEnd..])
 }
 
+// ---- The groups in one pass (4347) ----
+// Of most patterns whose groups are asked for, only one way is ever alive: in
+// `^([0-9.]+) ([^ ]+) "([^"]*)"$` the next character always tells which step comes next. RE2 and
+// Rust's `regex` call them one-pass, and find their groups with a table: a state for each step a
+// character leads to, a move for each character, and beside the move the slots to write and the
+// assertions that must hold before it is read. RE2 and Rust hold the whole program to the rule
+// before they start. Here a state and a move are made when a text first needs them, as those of the
+// lazy DFA, so that a pattern pays for the ways its texts take; where two steps take the same
+// character the pass stops, and Pike's machine answers for that text. A pattern whose texts keep
+// meeting such places, or whose table grows past its budget, is left to Pike's machine for good.
+
+// A move: the row of the next state, 0 when the way ends; where in `saves` the slots to write
+// are, 0 for none; the assertions that must hold, a bit for each kind; and what the state it is of
+// says about a match that ends before the character.
+const long RegexOneRow = 0xFFFFFF
+const int RegexOneSaves = 24
+const int RegexOneAsserts = 48
+const long RegexOneAssertBits = (long)0x3F << 48
+// A match ends here whatever is around it; every way less preferred is gone from the state.
+const long RegexOneMatch = (long)1 << 54
+// A match ends here if its assertions hold.
+const long RegexOneMayMatch = (long)1 << 55
+// The way is less preferred than that match.
+const long RegexOneAfter = (long)1 << 56
+// The bytes the states may take, roughly.
+const nint RegexOneBudget = 1 << 20
+// A pass that has to stop counts this much against the pattern and one that does not takes 1 off;
+// at the limit the pattern is left to Pike's machine.
+const int RegexOneMiss = 4
+const int RegexOneMisses = 32
+
+struct RegexOne {
+    // Left to Pike's machine.
+    bool off
+    int misses
+    // Where the last pass stopped reading.
+    nint reached
+    // The class of each ASCII byte, those of one class being taken by the same steps, and how many
+    // classes there are: a row of the table has a move for each.
+    List<byte> classes
+    nint width
+    // The moves; -1 for one not made yet.
+    List<long> table
+    // The row of the state of each step; 0 when not made yet.
+    List<int> rows
+    // Of each state, the steps that read a character, from `first[i]` to `first[i + 1]` in the order
+    // the pattern prefers, each with its move but for the row; and the move of a match that ends there,
+    // 0 for none.
+    List<nint> first
+    List<nint> steps
+    List<long> ways
+    List<long> matches
+    // Runs of slots, each after its length.
+    List<nint> saves
+    nint used
+    // What the walk to the steps of a state needs: the ways left to follow, the slots saved so far, and for
+    // each step the state that last came by and the assertions it had to hold to.
+    List<RegexOneFrame> stack
+    List<nint> path
+    List<long> seen
+    // As many -1 as there are slots, and the slots of the last match seen when the way goes on after it.
+    List<nint> none
+    List<nint> kept
+}
+
+// A way left to follow: its step, how many slots were saved before it, and the assertions passed.
+struct RegexOneFrame : ICopyable {
+    nint pc
+    nint saved
+    long asserts
+}
+
+RegexOne regexOneEmpty(bool off) {
+    return RegexOne {
+        off = off,
+        misses = 0,
+        reached = 0,
+        classes = List<byte>(),
+        width = 0,
+        table = List<long>(),
+        rows = List<int>(),
+        first = List<nint>(),
+        steps = List<nint>(),
+        ways = List<long>(),
+        matches = List<long>(),
+        saves = List<nint>(),
+        used = 0,
+        stack = List<RegexOneFrame>(),
+        path = List<nint>(),
+        seen = List<long>(),
+        none = List<nint>(),
+        kept = List<nint>()
+    }
+}
+
+// Marks that `low` to `high` are taken apart from what is around them.
+void regexOneApart(ref bool[129] starts, nint low, nint high) {
+    if low < 128 {
+        starts[low.max(0)] = true
+    }
+    if high < 128 {
+        starts[(high + 1).max(0)] = true
+    }
+}
+
+// The classes of the ASCII bytes and the row of the state with no way on, before the first pass.
+void regexOneBegin(read Regex re, ref RegexOne one) {
+    var starts = bool[129]
+    bool categories = false
+    for inst in read re.code {
+        if inst.op == RegexOpChar {
+            regexOneApart(ref starts, inst.a, inst.a)
+        } else if inst.op == RegexOpFoldChar {
+            regexOneApart(ref starts, inst.a, inst.a)
+            regexOneApart(ref starts, inst.a - 32, inst.a - 32)
+        } else if inst.op == RegexOpAnyNotNewline {
+            regexOneApart(ref starts, '\n', '\n')
+        }
+    }
+    for set in read re.classes {
+        for i in 0..set.ranges.length() / 2 {
+            regexOneApart(ref starts, set.ranges[2 * i], set.ranges[2 * i + 1])
+        }
+        for i in 0..set.keys.length() / 2 {
+            regexOneApart(ref starts, set.keys[2 * i], set.keys[2 * i + 1])
+            regexOneApart(ref starts, (nint)set.keys[2 * i] - 32, (nint)set.keys[2 * i + 1] - 32)
+        }
+        if set.fold {
+            regexOneApart(ref starts, 'A', 'Z')
+            regexOneApart(ref starts, 'a', 'z')
+        }
+        categories = categories || set.categories != 0
+    }
+    if categories {
+        for b in 1..128 {
+            if regexCategory((char)b) != regexCategory((char)(b - 1)) {
+                starts[b] = true
+            }
+        }
+    }
+    int last = 0
+    for b in 0..128 {
+        if b > 0 && starts[b] {
+            last += 1
+        }
+        one.classes.add((byte)last)
+    }
+    one.width = last + 1
+    for _ in 0..one.width {
+        one.table.add(0)
+    }
+    for _ in 0..re.code.length() {
+        one.rows.add(0)
+        one.seen.add(0)
+    }
+    one.first.add(0)
+    one.first.add(0)
+    one.matches.add(0)
+    one.saves.add(0)
+    for _ in 0..2 * re.names.length() {
+        one.none.add(-1)
+    }
+}
+
+// Where the slots saved on the way are in `saves`, as a part of a move.
+long regexOneSaved(ref RegexOne one) {
+    if one.path.length() == 0 {
+        return 0
+    }
+    nint at = one.saves.length()
+    one.saves.add(one.path.length())
+    one.saves.addAll(one.path)
+    one.used += 8 * (one.path.length() + 1)
+    return (long)at << RegexOneSaves
+}
+
+// The row of the state a character leads to when the step after it is `pc0`, made if it is new: every
+// step that reads a character reached from there, in the order the pattern prefers. -1 when the
+// pattern is not for one pass: the table is over its budget, or a step is reached twice and the first
+// time only if an assertion holds, so that the text decides which of the two ways counts.
+int regexOneState(read Regex re, ref RegexOne one, nint pc0) {
+    nint start = pc0
+    while re.code[start].op == RegexOpJump {
+        start = re.code[start].a
+    }
+    if one.rows[start] != 0 {
+        return one.rows[start]
+    }
+    int row = (int)one.table.length()
+    long number = one.matches.length()
+    long ends = 0
+    one.stack.clear()
+    one.path.clear()
+    one.stack.add(RegexOneFrame { pc = start, saved = 0, asserts = 0 })
+    // A match that needs no assertion ends the walk: the ways left are less preferred.
+    while ends & RegexOneMatch == 0 {
+        var top = one.stack.removeLast()
+        if top is null {
+            break
+        }
+        nint pc = top.pc
+        long asserts = top.asserts
+        while one.path.length() > top.saved {
+            _ = one.path.removeLast()
+        }
+        while true {
+            if one.seen[pc] >> 6 == number {
+                if one.seen[pc] & 0x3F != 0 {
+                    return -1
+                }
+                break
+            }
+            one.seen[pc] = number << 6 | asserts
+            var inst = re.code[pc]
+            if inst.op == RegexOpJump {
+                pc = inst.a
+            } else if inst.op == RegexOpSplit {
+                one.stack.add(RegexOneFrame { pc = inst.b, saved = one.path.length(), asserts = asserts })
+                pc = inst.a
+            } else if inst.op == RegexOpSave {
+                one.path.add(inst.a)
+                pc += 1
+            } else if inst.op == RegexOpAssert {
+                asserts |= (long)1 << (int)inst.a
+                pc += 1
+            } else {
+                long way = regexOneSaved(ref one) | asserts << RegexOneAsserts
+                if inst.op == RegexOpMatch {
+                    ends = way | (asserts == 0 ? RegexOneMatch : RegexOneMayMatch)
+                } else {
+                    if ends != 0 {
+                        way |= RegexOneAfter
+                    }
+                    one.steps.add(pc)
+                    one.ways.add(way)
+                    one.used += 16
+                }
+                break
+            }
+        }
+        if one.used > RegexOneBudget {
+            return -1
+        }
+    }
+    one.used += 8 * one.width
+    if one.used > RegexOneBudget {
+        return -1
+    }
+    one.matches.add(ends)
+    one.first.add(one.steps.length())
+    for _ in 0..one.width {
+        one.table.add(-1)
+    }
+    one.rows[start] = row
+    return row
+}
+
+// The move of the state at `row` on the character `ch`; -1 when two of its steps take `ch`, or the
+// next state cannot be made.
+long regexOneMove(read Regex re, ref RegexOne one, nint row, int ch) {
+    nint state = row / one.width
+    long way = 0
+    nint taken = -1
+    for k in one.first[state]..one.first[state + 1] {
+        if regexTakes(re, re.code[one.steps[k]], ch) {
+            if taken >= 0 {
+                return -1
+            }
+            taken = one.steps[k]
+            way = one.ways[k]
+        }
+    }
+    if taken >= 0 {
+        int next = regexOneState(re, ref one, taken + 1)
+        if next < 0 {
+            // No text gets past here.
+            one.misses = RegexOneMisses
+            return -1
+        }
+        way |= next
+    }
+    long ends = one.matches[state]
+    // `\z` holds nowhere before a character.
+    if ends & (long)1 << (RegexOneAsserts + RegexEndText) == 0 {
+        way |= ends & (RegexOneMatch | RegexOneMayMatch)
+    }
+    return way
+}
+
+// Whether the assertions of a move hold at `position`.
+bool regexOneHolds(long way, read byte[] text, nint position) {
+    long asserts = way >> RegexOneAsserts & 0x3F
+    for kind in 0..6 {
+        if asserts & 1 != 0 && !regexAssert(kind, text, position) {
+            return false
+        }
+        asserts >>= 1
+        if asserts == 0 {
+            break
+        }
+    }
+    return true
+}
+
+// Follows the moves that only go on, from `at` while the text is ASCII: those with no slot to write and
+// no assertion. Where one passes the end of a match, that place is in `last` and its state in
+// `lastRow`. Stops at the first other move.
+nint regexOneGo(read long[] table, read byte[] classes, read byte[] text, nint at, nint stop, ref nint row0, ref nint last, ref nint lastRow) {
+    nint i = at
+    nint row = row0
+    while i < stop {
+        byte b = text[i]
+        if b >= 0x80 {
+            break
+        }
+        long way = table[row + classes[b]]
+        if way == row {
+            // The state stays as it is, as in `[^ ]+`: no move waits for the one before it.
+            i += 1
+            while i < stop && text[i] < 0x80 && table[row + classes[text[i]]] == row {
+                i += 1
+            }
+            continue
+        }
+        if way > RegexOneRow {
+            if way & ~(RegexOneRow | RegexOneMatch) != 0 || way == RegexOneMatch {
+                break
+            }
+            last = i
+            lastRow = row
+        } else if way <= 0 {
+            break
+        }
+        row = (nint)(way & RegexOneRow)
+        i += 1
+    }
+    row0 = row
+    return i
+}
+
+// The match the pattern prefers of those that start at `start`, in one pass over `text` up to `stop`,
+// the assertions seeing what is past it: where it ends, its slots added to `slots`; -1 when no match
+// starts there. -2 when the pass had to stop, and Pike's machine is to answer.
+nint regexOneRun(read Regex re, ref RegexOne one, read byte[] text, nint start, nint stop, ref List<nint> slots) {
+    if one.off {
+        return -2
+    }
+    if one.width == 0 {
+        regexOneBegin(re, ref one)
+    }
+    nint row = regexOneState(re, ref one, 0)
+    if row < 0 {
+        one = regexOneEmpty(true)
+        return -2
+    }
+    slots.clear()
+    slots.addAll(one.none)
+    nint last = -1
+    nint lastRow = 0
+    // The slots of the match at `last` are in `one.kept`: the way went on and wrote others.
+    nint keptAt = -1
+    nint i = start
+    while true {
+        i = regexOneGo(one.table, one.classes, text, i, stop, ref row, ref last, ref lastRow)
+        if i >= stop {
+            long ends = one.matches[row / one.width]
+            if ends != 0 && regexOneHolds(ends, text, i) {
+                last = i
+                lastRow = row
+            }
+            break
+        }
+        nint width = 1
+        int ch = text[i]
+        long way = -1
+        if ch < 0x80 {
+            way = one.table[row + one.classes[ch]]
+        } else {
+            ch = regexDecode(text, i, ref width)
+        }
+        if way == -1 {
+            way = regexOneMove(re, ref one, row, ch)
+            if way == -1 {
+                one.misses += RegexOneMiss
+                if one.misses >= RegexOneMisses {
+                    one = regexOneEmpty(true)
+                }
+                slots.clear()
+                return -2
+            }
+            if ch < 0x80 {
+                one.table[row + one.classes[ch]] = way
+            }
+        }
+        if way & (RegexOneMatch | RegexOneMayMatch) != 0 && (way & RegexOneMatch != 0 || regexOneHolds(one.matches[row / one.width], text, i)) {
+            last = i
+            lastRow = row
+            if way & RegexOneAfter != 0 {
+                break
+            }
+        }
+        if way & RegexOneRow == 0 || way & RegexOneAssertBits != 0 && !regexOneHolds(way, text, i) {
+            break
+        }
+        nint saves = (nint)(way >> RegexOneSaves & 0xFFFFFF)
+        if saves != 0 {
+            if last > keptAt {
+                one.kept.clear()
+                one.kept.addAll(slots)
+                keptAt = last
+            }
+            for k in 1..one.saves[saves] + 1 {
+                slots[one.saves[saves + k]] = i
+            }
+        }
+        row = (nint)(way & RegexOneRow)
+        i += width
+    }
+    one.reached = i
+    if one.misses > 0 {
+        one.misses -= 1
+    }
+    if last < 0 {
+        slots.clear()
+        return -1
+    }
+    if keptAt == last {
+        slots[0..].copyFrom(one.kept)
+    }
+    nint saves = (nint)(one.matches[lastRow / one.width] >> RegexOneSaves & 0xFFFFFF)
+    if saves != 0 {
+        for k in 1..one.saves[saves] + 1 {
+            slots[one.saves[saves + k]] = last
+        }
+    }
+    return last
+}
+
 // ---- Running the program: Pike's machine ----
 
 // The machine is made for this one search.
@@ -3052,22 +3552,20 @@ bool regexRun(read Regex re, read byte[] text, nint start, bool any, nint slotCo
     return regexSearch(re, text, start, -1, any, ref m, ref found)
 }
 
-RegexMatch? regexFindAt(read Regex re, read byte[] text, nint start, ref RegexMachine m) {
-    if re.literal {
-        if start > text.length() {
-            return null
-        }
-        var at = text[start..].indexOf(re.prefix.asBytes())
-        if at is null {
-            return null
-        }
-        return RegexMatch { start = start + at, end = start + at + re.prefix.length() }
+// A search by a machine of the cache, made by the first that needs it: with two slots, or with
+// `grouped` with those of every group. See `regexSearch` for `end`.
+bool regexPike(read Regex re, ref RegexCache c, read byte[] text, nint start, nint end, bool grouped, ref List<nint> found) {
+    bool matched = false
+    if grouped {
+        var m = c.groups.take() ?? regexMachine(re, 2 * re.names.length())
+        matched = regexSearch(re, text, start, end, false, ref m, ref found)
+        c.groups = m
+    } else {
+        var m = c.two.take() ?? regexMachine(re, 2)
+        matched = regexSearch(re, text, start, end, false, ref m, ref found)
+        c.two = m
     }
-    var slots = List<nint>()
-    if !regexSearch(re, text, start, -1, false, ref m, ref slots) {
-        return null
-    }
-    return RegexMatch { start = slots[0], end = slots[1] }
+    return matched
 }
 
 bool regexWordByte(byte b) {

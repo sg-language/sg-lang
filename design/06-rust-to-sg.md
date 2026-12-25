@@ -1004,7 +1004,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `Regex::new(&pattern)` | `Regex.compile(pattern)` | built | A `Result<Regex, RegexError>`; the error has the column |
 | `re.is_match(text)`, `re.find(text)` | `re.isMatch(text)`, `re.find(text)` | built | A `RegexMatch?`: `start`, `end`, `m.of(text)`. Searched by lazy DFAs, as Rust's, after an inner text every match holds; Pike's machine only for the groups |
 | `re.find_iter(text).collect()` | `re.findAll(text)` | built | A `List<RegexMatch>`; no iterator |
-| `re.captures(text)`, `caps.get(1)`, `caps.name("y")` | `re.captures(text)`, `caps.get(1)`, `caps.named("y")` | built | Found as Rust finds them: where the match starts and ends first, then Pike's machine of every group only there, copying a thread's slots once, as Rust's PikeVM (1598) |
+| `re.captures(text)`, `caps.get(1)`, `caps.name("y")` | `re.captures(text)`, `caps.get(1)`, `caps.named("y")` | built | Found as Rust finds them: where the match starts and ends first, then the groups only there, in one pass where one way at a time is alive (4347; Rust's one-pass DFA, but its states are made as texts need them), else by Pike's machine, copying a thread's slots once, as Rust's PikeVM (1598) |
 | `re.replace_all(text, "$2-$1")` | `re.replaceAll(text, "$2-$1")` | built | `$1x` is group 1 and `x`; a group the pattern lacks is a panic |
 | `re.split(text)` | `re.split(text)` | built | As Go's `Split`: a `List<string>` |
 | `\d`, `\w`, `\s` (Unicode) | `\d`, `\w`, `\s` (ASCII) | built | `\p{Nd}`, `\pL` for Unicode |

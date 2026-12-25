@@ -235,11 +235,17 @@ a state of the automaton is made the first time a search needs it and kept in th
 up to about 2 MB for each DFA; past that its states are let go and made again. Plain text that every match
 holds is looked for first, so a text without it is passed over at the speed of a search for text.
 
+The groups of `captures` and `replaceAll` are found in one pass over the match where the next character always tells
+which part of the pattern comes next, as in `^([0-9.]+) ([^ ]+) "([^"]*)"$`: a line is then taken apart at about the
+speed it is searched. Where two parts could go on with the same character, as in `^([a-z]*)([a-z0-9]*)$`, every way is
+followed at once, which takes many times as long; a class that leaves out what follows it, `[^ ]+` before a space in place
+of `.+`, keeps a pattern to one way. `replaceAll` looks for groups only when the replacement names one.
+
 What a pattern may cost is bounded before it runs: its program has at most 100,000 steps, each repetition
 counted with every copy it writes (`x*` writes its `x` once, `x{1000}` a thousand times), so a pattern above
-that is `TooLarge`, and groups nest 250 deep at most. The groups of a match take room for each thread of Pike's
-machine that is alive, not for every step of the program: a pattern of 4,000 empty groups takes a few
-kilobytes. A pattern that keeps many threads alive with many groups, such as `(a?)` written 4,000 times, still
+that is `TooLarge`, and groups nest 250 deep at most. Where the groups are not found in one pass, they take room for each
+way that is followed at once, not for every step of the program: a pattern of 4,000 empty groups takes a few
+kilobytes. A pattern that keeps many ways open with many groups, such as `(a?)` written 4,000 times, still
 takes their product, about 500 MB, as Go's `regexp` does.
 
 ## What it leaves out
