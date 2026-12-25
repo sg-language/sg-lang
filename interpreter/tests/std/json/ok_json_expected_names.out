@@ -1,0 +1,19 @@
+{"id":1,"idName":"a","homePlace":{"x":1,"xAxis":2},"otherPlaces":[{"x":3,"xAxis":4},{"x":6,"xAxis":5},{"x":0,"xAxis":0}],"isOpen":true}
+{"id":2,"idName":null,"homePlace":{"x":0,"xAxis":0},"otherPlaces":[],"isOpen":true}
+{"id":3,"idName":"b","homePlace":{"x":0,"xAxis":0},"otherPlaces":[],"isOpen":true}
+{"id":4,"idName":"c","homePlace":{"x":2,"xAxis":3},"otherPlaces":[],"isOpen":false}
+error: $.id is given twice;
+error: $.id is given twice;
+{"id":7,"idName":"e","homePlace":{"x":0,"xAxis":0},"otherPlaces":[],"isOpen":false}
+error: $.id must be a whole number; $.idName must be a string;
+error: $.id is missing;
+{"id":10,"idName":"f","homePlace":{"x":1,"xAxis":2},"otherPlaces":[{"x":1,"xAxis":3}],"isOpen":true}
+{"id":11,"idName":"g","homePlace":{"x":1,"xAxis":2},"otherPlaces":[],"isOpen":true}
+{"id":12,"idName":"h","homePlace":{"x":1,"xAxis":2},"otherPlaces":[],"isOpen":true}
+{"id":13,"idName":"i","homePlace":{"x":1,"xAxis":2},"otherPlaces":[],"isOpen":true}
+{"id":14,"idName":null,"homePlace":{"x":0,"xAxis":0},"otherPlaces":[],"isOpen":false}
+error: unexpected character '}'
+error: unexpected character '}'
+error: unexpected character ','
+error: unexpected character ','
+cut short: 107 of 107 the same

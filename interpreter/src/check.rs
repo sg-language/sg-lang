@@ -3872,6 +3872,13 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                     ExprKind::StructLit { name, .. } if !literal_of(name, &field_ty) => {
                         return Err(Diag::error(written.span, format!("expected `{field_ty}`, found `{name}`")));
                     }
+                    // Its name is noted where it is written: no literal may ever leave the field out,
+                    // and a rename of the type would then pass over it.
+                    ExprKind::StructLit { name_span, .. } => {
+                        if let Ty::Struct(full) = literal_type(&field_ty) {
+                            names.note(*name_span, || Meant::Global(full.clone()));
+                        }
+                    }
                     _ => {}
                 }
             }

@@ -877,7 +877,7 @@ public struct Json {
             variantAt = 0,
             variantSeen = false,
             variants = List<JsonTagged>(),
-            hints = nint[32],
+            hints = byte[32],
             ends = text.asBytes().length(),
             apart = false
         }
@@ -1042,7 +1042,7 @@ JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nin
         variantAt = 0,
         variantSeen = false,
         variants = List<JsonTagged>(),
-        hints = nint[32],
+        hints = byte[32],
         ends = ends,
         apart = apart
     }

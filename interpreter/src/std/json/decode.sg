@@ -53,6 +53,11 @@ JsonErrorKind jsonSameKind(read JsonErrorKind kind) {
     }
 }
 
+// What `JsonDecoder.hints` keeps after the member `index`: the place of the next one, where a byte holds it.
+byte jsonHint(nint index) {
+    return index < 255 ? (byte)(index + 1) : 0
+}
+
 // Ten to the 0 up to the 10, each a `float` that holds it exactly.
 const float[11] JsonFloatTens = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10 }
 
@@ -101,8 +106,8 @@ struct JsonDecoder<from source> : IDecoder {
     bool variantSeen
     List<JsonTagged> variants
     // Where the member after the one found last is among the names of its type, for each depth
-    // of 32: members mostly come in the order they are written (choice 3218).
-    nint[32] hints
+    // of 32: members mostly come in the order they are written (choice 3218). 0 past the 255th.
+    byte[32] hints
     // Where the value ends: the length of the bytes of a text; of a value gathered from a
     // stream, where it was found to end, which the byte after it may lie behind.
     nint ends
@@ -615,8 +620,8 @@ struct JsonDecoder<from source> : IDecoder {
             if given != JsonFound.String {
                 return Error(this.other(given, JsonWantTimeOfDay))
             }
-            string text = try this.owned()
-            match TimeOfDay.parse(text) {
+            var written = try this.written()
+            match this.s.escaped ? TimeOfDay.parse(try this.owned()) : TimeOfDay.parse(written) {
                 Ok(time) => return Ok(SpecialValue.TimeOfDay(time))
                 Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantTimeOfDay))
             }
@@ -626,8 +631,8 @@ struct JsonDecoder<from source> : IDecoder {
             if given != JsonFound.String {
                 return Error(this.other(given, JsonWantDate))
             }
-            string text = try this.owned()
-            match Date.parse(text) {
+            var written = try this.written()
+            match this.s.escaped ? Date.parse(try this.owned()) : Date.parse(written) {
                 Ok(day) => return Ok(SpecialValue.Date(day))
                 Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantDate))
             }
@@ -637,8 +642,8 @@ struct JsonDecoder<from source> : IDecoder {
             if given != JsonFound.String {
                 return Error(this.other(given, JsonWantUuid))
             }
-            string text = try this.owned()
-            match Uuid.parse(text) {
+            var written = try this.written()
+            match this.s.escaped ? Uuid.parse(try this.owned()) : Uuid.parse(written) {
                 Ok(id) => return Ok(SpecialValue.Uuid(id))
                 Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantUuid))
             }
@@ -764,6 +769,25 @@ struct JsonDecoder<from source> : IDecoder {
             if expect != JsonReadObjectFirst && expect != JsonReadObjectNext {
                 return Ok(null)
             }
+            // The member after the one found last, which most often comes next: its name with the comma, the
+            // quotes and the colon around it is held to the input as it stands, so that neither where the name
+            // ends nor which member it is has to be looked for (choice 4345).
+            nint depth = this.reader.levels & 31
+            nint next = this.hints[depth]
+            if next < names.count() {
+                var label = names.label(next, this.case).asBytes()
+                if expect == JsonReadObjectFirst {
+                    label = label[1..]
+                }
+                nint start = this.reader.at
+                nint end = start + label.length()
+                if end <= this.bytes.length() && this.bytes[start..end] == label {
+                    this.reader.at = end
+                    this.reader.expect = JsonReadObjectValue
+                    this.hints[depth] = jsonHint(next)
+                    return Ok(next)
+                }
+            }
             var found = this.reader.step<JsonFields>(this.bytes, false, ref this.s)
             if found != JsonFound.Name {
                 if found != JsonFound.EndObject {
@@ -776,9 +800,9 @@ struct JsonDecoder<from source> : IDecoder {
             }
             nint level = this.reader.levels
             var written = try this.written()
-            nint? index = this.named(names, written, this.hints[level & 31])
+            nint? index = this.named(names, written, next)
             if index is not null {
-                this.hints[level & 31] = index + 1
+                this.hints[depth] = jsonHint(index)
                 return Ok(index)
             }
             if level == this.variantAt && this.tagged(written) {
