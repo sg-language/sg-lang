@@ -812,6 +812,51 @@ const PROC_PIDLISTFDS: std::ffi::c_int = 1;
 #[cfg(target_os = "macos")]
 const FDINFO_BYTES: usize = 8;
 
+/// Closes the lowest page of the stack of this thread, as compiled code does (`sg_stack_apart` in
+/// `runtime/core.c`): stacks lie one after another, and since version 2.42 the C library of GNU parts
+/// them by nothing that Linux sees (`MADV_GUARD_INSTALL`), so they may be one piece of memory to it.
+/// Linux counts a piece at its whole length when the process forks, used or not, and refuses the
+/// fork when one is longer than memory and swap together: beside nineteen stacks of 1 GB a machine
+/// with 16 GB and 3 of swap started no program (choice 4332). When the page cannot be closed the
+/// stack stays as it was.
+#[cfg(target_os = "linux")]
+pub(crate) fn stack_apart() {
+    use std::ffi::{c_int, c_ulong, c_void};
+    /// `pthread_attr_t`, at most 64 bytes on the systems with 64 bits, with room to spare.
+    #[repr(C, align(16))]
+    struct Attributes([u8; 128]);
+    extern "C" {
+        fn pthread_self() -> c_ulong;
+        fn pthread_getattr_np(thread: c_ulong, attributes: *mut Attributes) -> c_int;
+        fn pthread_attr_getstack(attributes: *const Attributes, low: *mut *mut c_void, size: *mut usize) -> c_int;
+        fn pthread_attr_destroy(attributes: *mut Attributes) -> c_int;
+        fn mprotect(start: *mut c_void, length: usize, allowed: c_int) -> c_int;
+    }
+    const SC_PAGESIZE: c_int = 30;
+    const PROT_NONE: c_int = 0;
+    let mut attributes = Attributes([0; 128]);
+    let mut low = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: the attributes have room for what the C library writes and are given back to it. The page
+    // is the far end of the stack of this very thread, which has only begun: nothing is there yet, and
+    // no call comes that deep (`mark_stack`).
+    unsafe {
+        if pthread_getattr_np(pthread_self(), &mut attributes) != 0 {
+            return;
+        }
+        let known = pthread_attr_getstack(&attributes, &mut low, &mut size) == 0;
+        pthread_attr_destroy(&mut attributes);
+        let page = usize::try_from(sysconf(SC_PAGESIZE)).unwrap_or(0);
+        if known && page > 0 && size > 2 * page {
+            mprotect(low, page, PROT_NONE);
+        }
+    }
+}
+
+/// Only Linux counts the stacks of the other threads when a process forks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn stack_apart() {}
+
 /// Marks every descriptor from 3 up close-on-exec, in the child between `fork` and `exec`: one
 /// call of `close_range` on Linux 5.11 and later; on macOS the child asks the system which are
 /// open, into `room`, and marks those (the limit of open files may be a million, and a call for
