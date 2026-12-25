@@ -1,0 +1,14 @@
+async int work(int n) {
+    await Task.delay(1)
+    return n * 2
+}
+
+async void show(int n) {
+    print(await work(n))
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(show(1))
+    _ = (5, group)
+}

@@ -1,0 +1,81 @@
+// A tuple taken apart where it is written gives its tasks names at once (choice 4352).
+struct Name : IDisposable {
+    string text
+
+    void dispose(ref this) {
+        print($"{this.text} ends")
+    }
+}
+
+async int work(int n) {
+    await Task.delay(n)
+    print($"work {n}")
+    return n * 2
+}
+
+int busy(int n) {
+    return n + 1
+}
+
+async void show(int n) {
+    print($"shown {await work(n)}")
+}
+
+Result<int, string> refused(int n) {
+    if n > 2 {
+        return Error("too many")
+    }
+    return Ok(n)
+}
+
+string told(Result<int, string> given) {
+    return match given {
+        Ok(n) => $"gives {n}".toString()
+        Error(cause) => cause
+    }
+}
+
+async Result<int, string> both(int n) {
+    var name = Name { text = $"name {n}".toString() }
+    var (task, count) = (work(n), try refused(n))
+    print($"{name.text} waits")
+    return Ok(await task + count)
+}
+
+async Result<int, string> after(int n) {
+    var (task, count) = (work(n), 7)
+    var more = try refused(n)
+    return Ok(await task + count + more)
+}
+
+async int lists() {
+    var tasks = List<Task<int>>()
+    tasks.add(work(1))
+    var (moved, group, start) = (tasks, TaskGroup(), 100)
+    group.add(show(5))
+    moved.add(work(10))
+    var sum = start
+    for n in await Task.whenAll(moved) {
+        sum += n
+    }
+    await group.whenAll()
+    return sum
+}
+
+void notAsync() {
+    var (a, (b, n)) = (Task.run(busy, 1), (Task.run(busy, 10), 100))
+    print(a.wait() + b.wait() + n)
+}
+
+async void main() {
+    var (first, second) = (work(1), work(20))
+    print(await first + await second)
+    var ((a, b), c) = ((work(1), work(20)), 3)
+    print(await a + await b + c)
+    print(await lists())
+    await Task.run(notAsync)
+    for n in 2..4 {
+        print(told(await both(n)))
+        print(told(await after(n)))
+    }
+}

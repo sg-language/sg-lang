@@ -92,6 +92,10 @@ It prints:
 40
 ```
 
+A task is kept in a local variable, a parameter, a return value, a `List<Task<R>>` or a `TaskGroup`, and not in a
+field, a `T?` or a tuple, where nobody would see that it is not waited for. Two tasks started on one line get
+their names at once: `var (a, b) = (slow(1, 30), slow(2, 10))`.
+
 ### An exit with an error lets the tasks go
 
 The one way out that leaves a task unawaited is an error (`try`, `return Error(...)`). There the tasks

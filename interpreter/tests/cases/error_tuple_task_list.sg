@@ -1,0 +1,11 @@
+async int work(int n) {
+    await Task.delay(1)
+    return n * 2
+}
+
+async void main() {
+    var tasks = List<Task<int>>()
+    tasks.add(work(1))
+    var pair = (tasks, 5)
+    print(pair.1)
+}

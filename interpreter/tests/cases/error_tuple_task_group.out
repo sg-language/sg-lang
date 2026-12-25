@@ -1,0 +1,6 @@
+error: an item of a tuple is not a `TaskGroup`, unless the tuple is taken apart where it is written
+  every task is waited for, and the compiler sees that only where the task has a name of its own
+  --> error_tuple_task_group.sg:13:13
+ 13 |     _ = (5, group)
+    |             ^^^^^
+  hint: leave `group` under its name, outside the tuple

@@ -1,0 +1,10 @@
+async int work(int n) {
+    await Task.delay(1)
+    return n * 2
+}
+
+async void main() {
+    match (5, work(1)) {
+        (n, _) => print(n)
+    }
+}

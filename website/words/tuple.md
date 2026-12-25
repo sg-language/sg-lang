@@ -56,7 +56,8 @@ no order: `<` is not defined on it. In compiled code a tuple is a plain struct o
 item types; the names cost nothing.
 
 A tuple is not a place to write to: `(a, b) = (b, a)` is refused, and two values are exchanged with `swap(ref a,
-ref b)`. An item cannot be a borrow, and a function of C neither takes nor gives a tuple.
+ref b)`. An item cannot be a borrow, and a function of C neither takes nor gives a tuple. An item is a task only where
+the tuple is taken apart at once, `var (a, b) = (f(), g())`: every task is waited for, under a name of its own.
 
 ## Examples
 
