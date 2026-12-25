@@ -150,6 +150,10 @@ An async function awaits the tasks it lets go, so another task gets its thread m
 async holds the thread while it waits for them, so an async function cannot call it: start the task after the last
 line that may leave with an error, or make the function `async`.
 
+A `lock` block does not wait, so no exit in it lets go of a task started there, and it calls no function that lets one
+go: the task might want the very lock that is held ([`lock`](../../words/lock.md#an-exit-that-lets-a-task-go)). One
+started before the block is waited for after the lock is given back.
+
 `Task.whenAll` waits for every task and gives what each gave, errors among them. To stop at the first
 error, empty the list with `Task.whenAny` and `try`: the tasks left in it are let go.
 

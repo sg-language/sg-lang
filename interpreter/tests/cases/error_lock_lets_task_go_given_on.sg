@@ -1,0 +1,34 @@
+// The task was started before the block, and given on in it: it is let go in the block (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+Task<int> after(Task<int> task, int n) {
+    print(n)
+    return task
+}
+
+Result<int, string> start(shared locked Counter counter, int id) {
+    var tasks = List<Task<int>>()
+    var task = Task.run(raise, share counter)
+    lock counter as c {
+        c.n += 1
+        tasks.add(after(task, try check(id)))
+    }
+    return Ok(Task.whenAll(tasks).wait().sum())
+}
+
+void main() {
+    print(start(new shared locked Counter { n = 0 }, 0) ?? -1)
+}

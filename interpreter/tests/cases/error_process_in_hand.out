@@ -1,0 +1,10 @@
+error: the program in `process` is not waited for at this `return`
+  a program that is not waited for is stopped where its `Process` ends, with the signal 9
+  --> error_process_in_hand.sg:15:40
+ 15 |     return finish(process, find(id) ?? return Ok(7))
+    |                                        ^^^^^^^^^^^^
+  it is given on here, and what takes it has not begun:
+  --> error_process_in_hand.sg:15:19
+ 15 |     return finish(process, find(id) ?? return Ok(7))
+    |                   ^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the program after it

@@ -1,0 +1,33 @@
+// The lambda runs where `map` is called, in the block (4355).
+struct Counter {
+    int n
+}
+
+void raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+    }
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+void main() {
+    var counter = new shared locked Counter { n = 0 }
+    var other = share counter
+    var group = TaskGroup()
+    lock counter as c {
+        var added = List<int> { 0, 1, 9 }.map(id => {
+            if id > 5 {
+                return find(id)
+            }
+            var task = Task.run(raise, share other)
+            var n = try find(id)
+            group.add(task)
+            return n
+        })
+        c.n += (int)added.length()
+    }
+    group.whenAll().wait()
+}

@@ -1,0 +1,30 @@
+// A `test` that holds a lock does not wait for a task it lets go either (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+test "counts under the lock" {
+    var counter = new shared locked Counter { n = 0 }
+    var other = share counter
+    var tasks = List<Task<int>>()
+    lock counter as c {
+        var task = Task.run(raise, other)
+        c.n += try check(0)
+        tasks.add(task)
+    }
+    assert(Task.whenAll(tasks).wait().sum() > 0)
+}
+
+void main() {
+}

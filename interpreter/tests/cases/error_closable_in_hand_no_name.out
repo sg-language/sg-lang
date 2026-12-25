@@ -1,0 +1,9 @@
+error: a `StreamWriter` with no name is not closed at this `return`, so an error writing its buffer would be lost
+  --> error_closable_in_hand_no_name.sg:12:48
+ 12 |     try put(try File.create(path), find(id) ?? return Ok(7))
+    |                                                ^^^^^^^^^^^^
+  it comes from here:
+  --> error_closable_in_hand_no_name.sg:12:13
+ 12 |     try put(try File.create(path), find(id) ?? return Ok(7))
+    |             ^^^^^^^^^^^^^^^^^^^^^
+  hint: compute what may leave on a line of its own first, and open the writer after it

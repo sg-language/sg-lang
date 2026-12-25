@@ -463,7 +463,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `Arc<Mutex<T>>` | `shared locked T` | built | |
 | `let mut c = m.lock().unwrap(); *c += 1;` | `lock m as c { c += 1 }` | built | What it holds is reached only inside the block |
 | two locks, one after the other | `lock a as x, b as y { }` | built | Taken in a fixed order; a lock inside a lock is an error |
-| a lock held across a wait | a compile error | built | Nothing in a `lock` block waits for a lock, a task or a channel, so these cannot deadlock one another; a read or a write in it holds the lock while it waits, as a `MutexGuard` held across a read does |
+| a lock held across a wait | a compile error | built | Nothing in a `lock` block waits for a lock, a task or a channel, a task let go by a `try` there included (4355), so these cannot deadlock one another; a read or a write in it holds the lock while it waits, as a `MutexGuard` held across a read does |
 | lock poisoning | none | built | A panic stops the process |
 | `let g = cv.wait_while(m.lock().unwrap(), \|q\| q.is_empty()).unwrap();` with `cv.notify_one()` where it changes | `lock m as q when q.length() > 0 { ... }` | built | No `Condvar` and no notify: every `lock` block on the value that ends wakes those that wait. The condition is computed under the lock, may not read an atomic or the clock, and the task that is left the only owner panics instead of waiting for ever |
 | `let (g, r) = cv.wait_timeout_while(m.lock().unwrap(), d, \|q\| q.is_empty()).unwrap(); if r.timed_out() { ... }` | `lock (limit.token()) m as q when q.length() > 0 { ... } cancelled { ... }` with `var limit = CancellationSource.after(ms)` | built | The condition is looked at first; `cancelled` runs without the lock. Any token ends the wait, not only a time |
@@ -570,7 +570,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `ErrorKind::NotSeekable` | `IoError.NotSeekable` | built | Also a writer of `openAppend`; `Stdin.seek` and `seek` on the reader of a connection are compile errors, where `Stdin` has no `Seek` in Rust |
 | `tokio::io::AsyncSeekExt::seek` on a `BufWriter` | `try await writer.seekAsync(from)` | built | A reader seeks as it is in an async function, since it neither reads nor writes |
 | `writeln!(w, "{}", x)?` | `try w.writeLine(x)` | built | |
-| a `BufWriter` dropped (its error lost) | `try w.close()` | built | A writer not closed on every path is a compile error |
+| a `BufWriter` dropped (its error lost) | `try w.close()` | built | A writer not closed on every path is a compile error, one a line still holds too: `put(w, next() ?? return Ok(0))` is an error at the `return` (4356) |
 | `io::stdin()`, `io::stdout()` | `Stdin`, `Stdout`, `Stderr` | built | Into a pipe whose reader is gone, `Stdout` and `Stderr` as writers end the program as `print` and `printError` do (2055): by `SIGPIPE` on Linux and macOS; on Windows `Stdout` with 0 and `Stderr` with the error, where Rust gives `BrokenPipe` once the signal is ignored, as its runtime starts |
 | `fs::remove_file(p)` | `File.delete(p)` | built | A missing file is `NotFound`, as in Rust; a folder is `IsDirectory` on every system |
 | `fs::rename(a, b)` | `File.replace(a, b)` | built | Takes the place of `b` in one step, even while `b` is open, on Windows as Rust does too |

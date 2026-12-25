@@ -165,8 +165,9 @@ did not start: not found
 | `int Process.currentId()`, `int Process.parentId()` | The number of this program, and of the one that started it |
 | `Result<void, IoError> Process.signalId(int id, Signal signal)`, `Process.killId(int id)` | A signal, or the signal 9, to the program of that number, which need not be one this program started |
 
-A `Process` kept in a local variable is waited for on every path. One that ends without that stops its program
-with the signal 9, so nothing goes on running unseen:
+A `Process` kept in a local variable is waited for on every path, and so is one that a line has started or given on
+when a `return` further on in the line leaves it. One that ends without that stops its program with the signal 9, so
+nothing goes on running unseen:
 
 ```sg error
 Result<void, IoError> main() {
