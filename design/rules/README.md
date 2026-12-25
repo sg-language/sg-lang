@@ -24,7 +24,7 @@ of the repository, checks them before a commit.
 | [Collections](collections.md) | `List`, `HashMap`, `HashSet`, `Items`, arrays, slices and ranges, and the checks on their indexes. | 69 |
 | [Modules and packages](modules.md) | How a program is split into modules, what each one shows, and packages. | 15 |
 | [Tasks, locks and async](concurrency.md) | Tasks and the thread rule, `lock` and `locked`, async and cancellation, atomics. | 93 |
-| [Files, streams, the network and other programs](input-output.md) | Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. | 80 |
+| [Files, streams, the network and other programs](input-output.md) | Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. | 81 |
 | [C and the machine](c-and-the-machine.md) | Raw memory, calling C and being called from it, the layout of C, and programs without an operating system. | 40 |
 | [The standard library](library.md) | The language's own module, `std`: time, random numbers, checksums and hashes, and log; and the modules inside it that were packages. | 44 |
 | [The compiler and its tools](tools.md) | The back end, the `sg` command, flags of C, debugging, tests, the editor, hardening, limits, the leak report, several mistakes told at once, a file that does not read, and a declaration that is wrong. | 19 |

@@ -871,7 +871,7 @@ static int sg_reader_fill(sg_reader* r) {
         if (sg_in_terminal) sg_out_flush();
     }
     int64_t got = 0;
-    int code = sg_reader_read(r, r->block, 65536, &got);
+    int code = sg_reader_read(r, r->block, r->cap, &got);
     if (code) return code;
     r->at = 0;
     r->len = got;
