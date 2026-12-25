@@ -116,11 +116,10 @@ public struct ZipEntry : IFormattable {
 
 // Reads a zip archive: `ZipReader.open(path)`, then `entries()`, and `readBytes` or `copyTo` for each.
 public struct ZipReader {
-    ISeekableReader* source
     List<ZipEntry> list
-    // The inflater of every entry, made once: its buffers and the tables of the fixed codes are
-    // kept from one entry to the next.
-    Inflater inflater
+    // What a read changes, in a box of its own: a read takes the reader as `read`, and is given an
+    // entry the reader lends (4358).
+    shared checked ZipArchive held
 
     // The archive in the file at `path`; what is wrong in it is found here (1503).
     public Result<ZipReader, ZipError> open(read string path) {
@@ -134,9 +133,9 @@ public struct ZipReader {
     // seeks, since the directory is read from the end (a pipe is `NotSeekable`). Bytes before the
     // archive (a program that unpacks itself) are passed over.
     public Result<ZipReader, ZipError> of(ISeekableReader* source) {
-        var reader = ZipReader { source = source, list = List<ZipEntry>(), inflater = inflaterOf() }
-        try reader.readDirectory()
-        return Ok(reader)
+        var held = ZipArchive { source = source, inflater = inflaterOf() }
+        var list = try held.readDirectory()
+        return Ok(ZipReader { list = list, held = new shared checked held })
     }
 
     // The entries, in the order of the central directory, where the reader keeps them (1650).
@@ -145,7 +144,30 @@ public struct ZipReader {
     }
 
     // The bytes of `entry`; `TooLarge` when it opens into more than `limit` bytes.
-    public Result<List<byte>, ZipError> readBytes(ref this, read ZipEntry entry, nint limit) {
+    public Result<List<byte>, ZipError> readBytes(read this, read ZipEntry entry, nint limit) {
+        ref this.held as held {
+            return held.readBytes(entry, limit)
+        }
+    }
+
+    // Writes the bytes of `entry` to `target`, a block at a time; `TooLarge` when it opens into more
+    // than `limit` bytes, and then nothing is written. A `target` that reads this archive as it is
+    // written to is a panic.
+    public Result<void, ZipError> copyTo(read this, read ZipEntry entry, ref IWriter target, long limit) {
+        ref this.held as held {
+            return held.copyTo(entry, ref target, limit)
+        }
+    }
+}
+
+// The bytes of an archive that is read: where the source stands, and the inflater.
+struct ZipArchive {
+    ISeekableReader* source
+    // The inflater of every entry, made once: its buffers and the tables of the fixed codes are
+    // kept from one entry to the next.
+    Inflater inflater
+
+    Result<List<byte>, ZipError> readBytes(ref this, read ZipEntry entry, nint limit) {
         if limit < 0 {
             panic($"a limit of {limit} bytes: it is 0 or more")
         }
@@ -205,9 +227,7 @@ public struct ZipReader {
         return Ok(out)
     }
 
-    // Writes the bytes of `entry` to `target`, a block at a time; `TooLarge` when it opens into more
-    // than `limit` bytes, and then nothing is written.
-    public Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref IWriter target, long limit) {
+    Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref IWriter target, long limit) {
         if limit < 0 {
             panic($"a limit of {limit} bytes: it is 0 or more")
         }
@@ -352,7 +372,7 @@ public struct ZipReader {
     }
 
     // Finds the end of the central directory, reads the directory, and checks it (1503, 1507).
-    Result<void, ZipError> readDirectory(ref this) {
+    Result<List<ZipEntry>, ZipError> readDirectory(ref this) {
         long size = 0
         match this.source.seek(SeekFrom.End(0)) {
             Ok(end) => size = end
@@ -448,7 +468,7 @@ public struct ZipReader {
             before = 0,
             size = (long)directorySize
         }
-        this.list = List<ZipEntry>.withCapacity((nint)records)
+        var list = List<ZipEntry>.withCapacity((nint)records)
         var starts = List<long>.withCapacity((nint)records + 1)
         // Two names of one key are found by the hash of the key: the first entry of each hash is
         // kept, and a name whose hash is there is compared with that entry's by their keys. A
@@ -476,27 +496,27 @@ public struct ZipReader {
             ulong hash = keyHash(entry.name)
             nint? first = keys.get(hash)
             if first is null {
-                keys.add(hash, this.list.length())
-            } else if nameKey(entry.name) == nameKey(this.list[first].name) || !others.add(nameKey(entry.name)) {
+                keys.add(hash, list.length())
+            } else if nameKey(entry.name) == nameKey(list[first].name) || !others.add(nameKey(entry.name)) {
                 return Error(ZipError.DuplicateName(entry.name.clone()))
             }
             if entry.offset < 0 || entry.offset > directoryAt - 30 {
                 return Error(ZipError.Corrupt(position))
             }
             starts.add(entry.offset)
-            this.list.add(entry)
+            list.add(entry)
         }
         // The count of a directory that is not zip64 holds only its low 16 bits when there are more
         // entries (some writers do so): those bits must agree, as Go checks them.
-        if (wide && (ulong)this.list.length() != records) || (!wide && (ulong)this.list.length() % 65536 != records % 65536) {
+        if (wide && (ulong)list.length() != records) || (!wide && (ulong)list.length() % 65536 != records % 65536) {
             return Error(ZipError.Corrupt(endAt))
         }
         // No two entries may share bytes: in the order of their offsets, each header, name and data
         // must end before the next entry begins, the last before the directory (1491).
         starts.add(directoryAt)
         starts.sort()
-        for i in 0..this.list.length() {
-            var entry = ref this.list[i]
+        for i in 0..list.length() {
+            var entry = ref list[i]
             nint place = starts.lowerBound(entry.offset)
             long next = starts[place + 1]
             // Each part taken from the room that is left, so that no sum can overflow.
@@ -506,7 +526,7 @@ public struct ZipReader {
             }
             entry.bound = next
         }
-        return Ok()
+        return Ok(list)
     }
 }
 
@@ -523,7 +543,7 @@ struct DirectoryWindow {
 // Whether the directory has `count` bytes from `w.at` on; they are then in `w.held`. What is left
 // of the block is moved to its front and the rest read after it; a record longer than the block
 // makes it as long.
-Result<bool, ZipError> directoryHolds(ref ZipReader reader, ref DirectoryWindow w, nint count) {
+Result<bool, ZipError> directoryHolds(ref ZipArchive source, ref DirectoryWindow w, nint count) {
     if w.before + w.at + count > w.size {
         return Ok(false)
     }
@@ -541,7 +561,7 @@ Result<bool, ZipError> directoryHolds(ref ZipReader reader, ref DirectoryWindow 
         w.held = longer
     }
     nint more = (nint)((long)(w.held.length() - left)).min(w.size - w.before - left)
-    try reader.fill(ref w.held[left..left + more])
+    try source.fill(ref w.held[left..left + more])
     w.end = left + more
     return Ok(true)
 }

@@ -1,0 +1,40 @@
+// An archive is read by one call at a time: a target of `copyTo` that reads the same archive as it is
+// written to is a panic, and the read before it is not harmed (choice 4358).
+
+struct Looker : IWriter {
+    shared ZipReader zip
+    nint looked
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.looked += 1
+        print($"written {bytes.length()} bytes, and the archive is read again")
+        var again = this.zip.readBytes(this.zip.entries()[1], 100)
+        print(again is Ok(_))
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+Result<void, ZipError> main(List<string> args) {
+    var path = Path.join(args[0], "two.zip")
+    var writer = ZipWriter.create(new (File.create(path) ?? panic("cannot write")))
+    try writer.add("one.txt", "one".asBytes(), ZipMethod.Deflated, DateTime.fromUnixSeconds(0))
+    try writer.add("two.txt", "two".asBytes(), ZipMethod.Stored, DateTime.fromUnixSeconds(0))
+    try writer.close()
+    var opened = try ZipReader.open(path)
+    shared ZipReader zip = new shared opened
+    for entry in zip.entries() {
+        print($"{entry.name}: {string.fromUtf8(try zip.readBytes(entry, 100)) ?? "not text"}")
+    }
+    var looker = Looker { zip = share zip, looked = 0 }
+    try zip.copyTo(zip.entries()[0], ref looker, 100)
+    _ = looker.close()
+    return Ok()
+}

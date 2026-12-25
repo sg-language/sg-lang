@@ -35,8 +35,7 @@ Result<void, ZipError> readAll(read string path) {
     long entries = 0
     long bytes = 0
     // The reader keeps the entries and changes as it reads, so each is copied out first (1650).
-    for i in 0..zip.entries().length() {
-        var entry = zip.entries()[i].clone()
+    for entry in zip.entries() {
         var data = try zip.readBytes(entry, (nint)entry.size)
         entries += 1
         bytes += (long)data.length()
@@ -65,7 +64,7 @@ Result<void, ZipError> openMany(read string path, read string name, long count) 
             printError($"zip: {path}: no entry {name}")
             exit(1)
         }
-        var entry = zip.entries()[at].clone()
+        var entry = read zip.entries()[at]
         var opened = try zip.readBytes(entry, (nint)entry.size)
         bytes += (long)opened.length()
     }
@@ -77,7 +76,7 @@ Result<void, ZipError> openMany(read string path, read string name, long count) 
 Result<void, ZipError> copy(read string path, read string out) {
     var zip = try ZipReader.open(path)
     var target = try File.create(out)
-    var entry = zip.entries()[0].clone()
+    var entry = read zip.entries()[0]
     try zip.copyTo(entry, ref target, entry.size)
     try target.close()
     print("entries 1")

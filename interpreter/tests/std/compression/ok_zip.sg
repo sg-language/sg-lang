@@ -85,17 +85,16 @@ Result<void, ZipError> main(List<string> args) {
     print($"{bytes.length()} bytes, CRC {Crc32.of(bytes):x8}")
 
     var zip = try ZipReader.open(path)
-    // The reader keeps its entries and changes as it reads: each is copied out first (1650).
-    for i in 0..zip.entries().length() {
-        var entry = zip.entries()[i].clone()
+    // The reader keeps its entries, and lends them while it reads (1650, 4358).
+    for entry in zip.entries() {
         print($"{entry}: method {entry.method}, {entry.compressedSize} in the archive, folder {entry.isDirectory}, {entry.modified}")
         var data = try zip.readBytes(entry, 1 << 20)
         print($"  {Crc32.of(data):x8} {data[..] == body.asBytes()}")
     }
-    var deflated = zip.entries()[2].clone()
+    var deflated = read zip.entries()[2]
     print(deflated.name)
     // The limit: as many bytes as the entry is are read, one fewer is `TooLarge`.
-    print(zip.readBytes(deflated, (nint)deflated.size) is Ok(_))
+    print(zip.readBytes(zip.entries()[2], (nint)deflated.size) is Ok(_))
     match zip.readBytes(deflated, (nint)deflated.size - 1) {
         Ok(_) => print("read")
         Error(e) => print($"{e}, {e == ZipError.TooLarge}")
@@ -133,7 +132,7 @@ Result<void, ZipError> main(List<string> args) {
     var fromMemory = try inMemory.readBytes(memoryEntry, 1 << 20)
     print($"from memory: {inMemory.entries().length()} entries, {memoryEntry.name} {fromMemory.length()} {Crc32.of(fromMemory):x8}")
     var slow = try ZipReader.of(new Trickle { inner = MemoryReader(bytes.clone()), step = 7 })
-    var slowEntry = slow.entries()[2].clone()
+    var slowEntry = read slow.entries()[2]
     var slowly = try slow.readBytes(slowEntry, 1 << 20)
     print($"seven bytes at a time: {slow.entries().length()} entries, the text: {slowly[..] == body.asBytes()}")
     // `copyTo` into any writer: bytes in memory, and a compressor that writes gzip into a file.
@@ -148,6 +147,13 @@ Result<void, ZipError> main(List<string> args) {
     var gz = File.readBytes(gzPath) ?? panic("cannot read the gzip")
     var opened = Gzip.decompress(gz, 1 << 20) ?? List<byte>()
     print($"copied into gzip: {opened[..] == body.asBytes()}")
+    // A reader with more than one owner is read through each; a copy of an entry outlives it.
+    var single = try ZipReader.of(new MemoryReader(bytes.clone()))
+    shared ZipReader owned = new shared single
+    var other = share owned
+    var first = try owned.readBytes(owned.entries()[2], 1 << 20)
+    var second = try other.readBytes(owned.entries()[2], 1 << 20)
+    print($"two owners: {first == second}, {first[..] == body.asBytes()}")
     // Bytes in memory that are no archive, and an archive cut short.
     var notZip = List<byte>()
     notZip.addAll(body.asBytes())

@@ -122,7 +122,7 @@ Result<Document, Refusal> documentOf(List<byte> body) {
         return Error(Refusal.TooLarge)
     }
     nint at = archive.entries().findIndex(entry => entry.name == Text) ?? return Error(Refusal.NoText)
-    var entry = archive.entries()[at].clone()
+    var entry = read archive.entries()[at]
     var text = try archive.readBytes(entry, (nint)entry.size)
     if string.fromUtf8(text) is Error(_) {
         return Error(Refusal.NotText)
