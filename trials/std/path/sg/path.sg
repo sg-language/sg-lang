@@ -1,91 +1,192 @@
-// `path`: `std`'s paths measured (choices 1553, 1637, 1795, 1800-1802). Two ways of using them:
+// `path`: `std`'s paths measured (choices 1553, 1800, 4322). Five ways of using them:
 //
-//     path show PATH...    for each path its name, its extension, its folder and itself joined with
-//                          `more.txt`: `logs/report.txt: report.txt .txt logs logs/report.txt/more.txt`
-//     path many COUNT [WAY]
-//                          COUNT paths made from the seed 1, each joined from one to four folders and
-//                          a name, then taken apart into its name, its extension and its folder;
-//                          prints how many paths and the bytes of each kind of part. WAY is how the
-//                          parts are joined: `push`, the default, onto one text that grows in place
-//                          (`Path.push`), or `join`, each part into a new text (`Path.join`)
+//     path show PATH...         each path, its name, its extension, its folder and itself joined with `more.txt`:
+//                               `logs/report.txt: report.txt .txt logs logs/report.txt/more.txt`
+//     path safe NAME...         each name joined to `/srv/uploads`, or `refused` where it leads out of it
+//     path push COUNT SHAPE     COUNT paths, each built from its folders and a name onto one text, then taken apart into
+//                               its name, its extension and its folder
+//     path join COUNT SHAPE     the same, each part joined into a new text
+//     path inside COUNT SHAPE   COUNT names from outside, each joined to a folder it may not lead out of; one in ten does
 //
-// The paths are made by MINSTD (`x = x * 48271 % 2147483647`), the same in each language: a fifth
-// start at the root, the names are ASCII and not (`café`, `日本`), and an extension is one of six
-// or none. They are those a program meets, so the three languages read them alike; where they take
-// a path apart their own ways (`.profile`, `file.`, `logs/`) is written beside the table. A wrong
-// use is told on the standard error, with exit code 2.
+// SHAPE is `usual`, one to four folders with short names, or `deep`, eight to fifteen with long names past ASCII. The paths
+// are made by MINSTD (`x = x * 48271 % 2147483647`) from the seed 1, the same in each language, and a fifth of those built
+// start at the root. A wrong use is told on the standard error, with exit code 2.
 
-void show(read List<string> args) {
-    for k in 1..args.length() {
-        var path = read args[k]
-        var joined = Path.join(path, "more.txt")
-        print($"{path}: {Path.fileName(path)} {Path.extension(path)} {Path.parent(path)} {joined}")
+const string Usage = "usage: path show PATH... | safe NAME... | push COUNT usual|deep | join COUNT usual|deep | inside COUNT usual|deep"
+const string Uploads = "/srv/uploads"
+
+struct Shape {
+    List<string> folders
+    List<string> names
+    // The fewest folders of a path, and how many numbers of them there are.
+    long least
+    long range
+}
+
+Shape usual() {
+    return Shape {
+        folders = List<string> { "src", "lib", "docs", "tests", "assets", "build", "images", "2026", "café", "日本" },
+        names = List<string> { "report.txt", "main.rs", "index.html", "photo.jpeg", "README", "data.json", "archive.tar.gz", "notes.md", "Makefile", "app.sg", "style.css", "logo.png", "LICENSE", "table.csv", "server.go", "résumé.pdf" },
+        least = 1,
+        range = 4,
     }
 }
 
-void many(long count, bool pushed) {
-    var folders = List<string> { "src", "lib", "docs", "tests", "assets", "build", "images", "2026", "café", "日本" }
-    var names = List<string> { "report", "main", "index", "photo", "README", "data", "archive", "notes" }
-    var endings = List<string> { "", ".txt", ".tar.gz", ".rs", ".sg", ".json", ".jpeg" }
+Shape deep() {
+    return Shape {
+        folders = List<string> { "Müşteri belgeleri", "写真とビデオ", "Фотографии 2026", "données partagées", "Αρχείο εγγράφων", "projekte und pläne", "공유 문서함", "yılbaşı hazırlığı", "old backups (copy)", "مستندات العمل" },
+        names = List<string> { "rapport d'activité (final).pdf", "集合写真.jpeg", "Отчёт за год.docx", "özet tablo.xlsx", "σημειώσεις.txt", "회의록.md", "yedek kopya.tar.gz", "LIESMICH", "façade nord.png", "فاتورة.pdf", "写真一覧", "protokoll märz.txt", "план работ.csv", "ışık ölçümü.json", "naïve approach.sg", "très long titre de document.odt" },
+        least = 8,
+        range = 8,
+    }
+}
+
+// What the paths came to, held to be the same in each language.
+struct Sums {
+    long bytes
+    long names
+    long extensions
+    long withExtension
+    long folders
+
+    void take(ref this, read string path) {
+        this.bytes += path.length()
+        this.names += Path.fileName(path).length()
+        var extension = Path.extension(path)
+        this.extensions += extension.length()
+        if extension.length() > 0 {
+            this.withExtension += 1
+        }
+        this.folders += Path.parent(path).length()
+    }
+
+    void tell(read this, long count) {
+        print($"paths {count}\nbytes {this.bytes}\nnames {this.names}\nextensions {this.extensions} in {this.withExtension}\nfolders {this.folders}")
+    }
+}
+
+long next(long x) {
+    return x * 48271 % 2147483647
+}
+
+void show(read string[] paths) {
+    for path in paths {
+        print($"{path}: {Path.fileName(path)} {Path.extension(path)} {Path.parent(path)} {Path.join(path, "more.txt")}")
+    }
+}
+
+void safe(read string[] names) {
+    for name in names {
+        match Path.joinInside(Uploads, name) {
+            Ok(path) => print($"{name}: {path}")
+            Error(_) => print($"{name}: refused")
+        }
+    }
+}
+
+void push(read Shape shape, long count) {
+    var sums = Sums { bytes = 0, names = 0, extensions = 0, withExtension = 0, folders = 0 }
     long x = 1
-    long bytes = 0
-    long nameBytes = 0
-    long extensions = 0
-    long parents = 0
-    long withExtension = 0
     for _ in 0..count {
-        x = x * 48271 % 2147483647
-        long depth = 1 + x % 4
-        x = x * 48271 % 2147483647
-        // A text that grows starts with room for a path; one that is joined starts as a literal.
-        string path = ""
-        if pushed {
-            path = string.withCapacity(64)
-        }
-        if x % 5 == 0 {
-            path.write('/')
-        }
+        x = next(x)
+        long depth = shape.least + x % shape.range
+        x = next(x)
+        string path = x % 5 == 0 ? "/" : ""
         for _ in 0..depth {
-            x = x * 48271 % 2147483647
-            if pushed {
-                Path.push(ref path, folders[(nint)(x % 10)])
-            } else {
-                path = Path.join(path, folders[(nint)(x % 10)])
+            x = next(x)
+            Path.push(ref path, shape.folders[(nint)(x % 10)])
+        }
+        x = next(x)
+        Path.push(ref path, shape.names[(nint)(x % 16)])
+        sums.take(path)
+    }
+    sums.tell(count)
+}
+
+void join(read Shape shape, long count) {
+    var sums = Sums { bytes = 0, names = 0, extensions = 0, withExtension = 0, folders = 0 }
+    long x = 1
+    for _ in 0..count {
+        x = next(x)
+        long depth = shape.least + x % shape.range
+        x = next(x)
+        string path = x % 5 == 0 ? "/" : ""
+        for _ in 0..depth {
+            x = next(x)
+            path = Path.join(path, shape.folders[(nint)(x % 10)])
+        }
+        x = next(x)
+        path = Path.join(path, shape.names[(nint)(x % 16)])
+        sums.take(path)
+    }
+    sums.tell(count)
+}
+
+// A thousand names a stranger might send. One in ten leads out: by a `..` before it, by a `/` before it, or by more of
+// `..` behind its folders than there are folders.
+List<string> namesFromOutside(read Shape shape) {
+    var names = List<string>()
+    long x = 1
+    for _ in 0..1000 {
+        x = next(x)
+        long depth = shape.least + x % shape.range
+        x = next(x)
+        long way = x % 30
+        var name = way == 0 ? "../" : way == 10 ? "/" : ""
+        for _ in 0..depth {
+            x = next(x)
+            name.write($"{shape.folders[(nint)(x % 10)]}/")
+        }
+        if way == 20 {
+            for _ in 0..depth + 1 {
+                name.write("../")
             }
         }
-        x = x * 48271 % 2147483647
-        if pushed {
-            Path.push(ref path, names[(nint)(x % 8)])
-            path.write(endings[(nint)(x / 8 % 7)])
-        } else {
-            var name = $"{names[(nint)(x % 8)]}{endings[(nint)(x / 8 % 7)]}".toString()
-            path = Path.join(path, name)
-        }
-        bytes += path.length()
-        nameBytes += Path.fileName(path).length()
-        var extension = Path.extension(path)
-        extensions += extension.length()
-        if extension.length() > 0 {
-            withExtension += 1
-        }
-        parents += Path.parent(path).length()
+        x = next(x)
+        name.write(shape.names[(nint)(x % 16)])
+        names.add(name)
     }
-    print($"paths {count}\nbytes {bytes}\nnames {nameBytes}\nextensions {extensions} in {withExtension}\nfolders {parents}")
+    return names
+}
+
+void inside(read Shape shape, long count) {
+    var names = namesFromOutside(shape)
+    long refused = 0
+    long bytes = 0
+    for i in 0..count {
+        match Path.joinInside(Uploads, names[(nint)(i % 1000)]) {
+            Ok(path) => bytes += path.length()
+            Error(_) => refused += 1
+        }
+    }
+    print($"names {count}\nrefused {refused}\nbytes {bytes}")
 }
 
 void main(List<string> args) {
     if args.length() >= 2 && args[0] == "show" {
-        show(args)
+        show(args[1..])
         return
     }
-    long count = -1
-    bool known = args.length() == 2 || args.length() == 3 && (args[2] == "push" || args[2] == "join")
-    if known && args[0] == "many" {
-        count = long.parse(args[1]) ?? -1
+    if args.length() >= 2 && args[0] == "safe" {
+        safe(args[1..])
+        return
     }
-    if count < 0 {
-        printError("usage: path show PATH... | many COUNT [push | join]")
-        exit(2)
+    long count = args.length() == 3 ? long.parse(args[1]) ?? 0 : 0
+    if count > 0 && (args[2] == "usual" || args[2] == "deep") {
+        var shape = args[2] == "usual" ? usual() : deep()
+        if args[0] == "push" {
+            push(shape, count)
+            return
+        }
+        if args[0] == "join" {
+            join(shape, count)
+            return
+        }
+        if args[0] == "inside" {
+            inside(shape, count)
+            return
+        }
     }
-    many(count, args.length() == 2 || args[2] == "push")
+    printError(Usage)
+    exit(2)
 }

@@ -9,7 +9,7 @@
 # `hashsum`, the crates the
 # library is measured against, `tokio` and hyper for the servers, with `tokio-util` for the file server, a server of
 # hyper that the conformance of HTTP is compared with, `axum` and `reqwest` for `depot` (whose Go side uses only Go's
-# library), and `clap` and `lexopt` for the command line; the Zig versions
+# library), and `clap` and `lexopt` for the command line, with `pflag` in Go; the Zig versions
 # use only Zig's library and PCRE2 of the system), the Rust side of the
 # differential test of `Regex` (`interpreter/tests/std/regex/regex-suite/differ/rust`, `regex`), the
 # interpreter, which has no dependencies today and is watched for the day it gets one, and the images the tests on
@@ -128,6 +128,7 @@ updates:
   - package-ecosystem: gomod
     directories:
       - /trials/std/backup/go
+      - /trials/std/command_line/go
       - /trials/std/compression/go
       - /trials/std/crypto/go
       - /trials/std/decimal/go

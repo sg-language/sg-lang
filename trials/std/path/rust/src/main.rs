@@ -1,79 +1,186 @@
-//! `path`: `std`'s paths measured against `std::path` (choices 1553, 1637, 1795, 1800-1802). Two
-//! ways of using them:
-//!
-//!     path show PATH...    for each path its name, its extension, its folder and itself joined with
-//!                          `more.txt`: `logs/report.txt: report.txt .txt logs logs/report.txt/more.txt`
-//!     path many COUNT [WAY]
-//!                          COUNT paths made from the seed 1, each joined from one to four folders and
-//!                          a name, then taken apart into its name, its extension and its folder;
-//!                          prints how many paths and the bytes of each kind of part. WAY (`push`
-//!                          or `join`) picks one of SG's two ways; Rust has one, and takes the word
-//!                          only so that every program runs the same case
-//!
-//! The paths are made by MINSTD (`x = x * 48271 % 2147483647`), the same in each language: a fifth
-//! start at the root, the names are ASCII and not (`café`, `日本`), and an extension is one of six
-//! or none. `Path::extension` gives the extension without its `.`, which is counted as SG and Zig
-//! count it. A path is built as Rust builds one, a `PathBuf` pushed onto. A wrong use is told on the
-//! standard error, with exit code 2.
+//! `path` in Rust, on `std::path` (choices 1553, 1800, 4322). See ../../sg/path.sg for the ways of using it and what it
+//! prints. `Path::extension` gives the extension without its `.`, which is counted as SG and Go count it.
 
-use std::path::{Path, PathBuf};
-use std::process::exit;
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
 
-const FOLDERS: [&str; 10] = ["src", "lib", "docs", "tests", "assets", "build", "images", "2026", "café", "日本"];
-const NAMES: [&str; 8] = ["report", "main", "index", "photo", "README", "data", "archive", "notes"];
-const ENDINGS: [&str; 7] = ["", ".txt", ".tar.gz", ".rs", ".sg", ".json", ".jpeg"];
+const USAGE: &str = "usage: path show PATH... | safe NAME... | push COUNT usual|deep | join COUNT usual|deep | inside COUNT usual|deep";
+const UPLOADS: &str = "/srv/uploads";
 
-fn text(part: Option<&std::ffi::OsStr>) -> &str {
-    part.map_or("", |p| p.to_str().unwrap())
+struct Shape {
+    folders: [&'static str; 10],
+    names: [&'static str; 16],
+    least: u64,
+    range: u64,
 }
 
-fn show(paths: &[String]) {
-    for path in paths {
-        let p = Path::new(path);
-        let extension = p.extension().map_or(String::new(), |e| format!(".{}", e.to_str().unwrap()));
-        let parent = p.parent().map_or("", |d| d.to_str().unwrap());
-        let joined = p.join("more.txt");
-        println!("{path}: {} {extension} {parent} {}", text(p.file_name()), joined.display());
-    }
+const USUAL: Shape = Shape {
+    folders: ["src", "lib", "docs", "tests", "assets", "build", "images", "2026", "café", "日本"],
+    names: [
+        "report.txt", "main.rs", "index.html", "photo.jpeg", "README", "data.json", "archive.tar.gz", "notes.md", "Makefile", "app.sg",
+        "style.css", "logo.png", "LICENSE", "table.csv", "server.go", "résumé.pdf",
+    ],
+    least: 1,
+    range: 4,
+};
+
+const DEEP: Shape = Shape {
+    folders: [
+        "Müşteri belgeleri", "写真とビデオ", "Фотографии 2026", "données partagées", "Αρχείο εγγράφων", "projekte und pläne", "공유 문서함",
+        "yılbaşı hazırlığı", "old backups (copy)", "مستندات العمل",
+    ],
+    names: [
+        "rapport d'activité (final).pdf", "集合写真.jpeg", "Отчёт за год.docx", "özet tablo.xlsx", "σημειώσεις.txt", "회의록.md",
+        "yedek kopya.tar.gz", "LIESMICH", "façade nord.png", "فاتورة.pdf", "写真一覧", "protokoll märz.txt", "план работ.csv",
+        "ışık ölçümü.json", "naïve approach.sg", "très long titre de document.odt",
+    ],
+    least: 8,
+    range: 8,
+};
+
+#[derive(Default)]
+struct Sums {
+    bytes: usize,
+    names: usize,
+    extensions: usize,
+    with_extension: usize,
+    folders: usize,
 }
 
-fn many(count: i64) {
-    let mut x: i64 = 1;
-    let (mut bytes, mut names, mut extensions, mut parents, mut with_extension) = (0, 0, 0, 0, 0);
-    for _ in 0..count {
-        x = x * 48271 % 2147483647;
-        let depth = 1 + x % 4;
-        x = x * 48271 % 2147483647;
-        let mut path = PathBuf::from(if x % 5 == 0 { "/" } else { "" });
-        for _ in 0..depth {
-            x = x * 48271 % 2147483647;
-            path.push(FOLDERS[(x % 10) as usize]);
-        }
-        x = x * 48271 % 2147483647;
-        let name = format!("{}{}", NAMES[(x % 8) as usize], ENDINGS[(x / 8 % 7) as usize]);
-        path.push(&name);
-        bytes += path.as_os_str().len();
-        names += path.file_name().map_or(0, |n| n.len());
+impl Sums {
+    fn take(&mut self, path: &Path) {
+        self.bytes += path.as_os_str().len();
+        self.names += path.file_name().map_or(0, |name| name.len());
         if let Some(extension) = path.extension() {
-            extensions += extension.len() + 1;
-            with_extension += 1;
+            self.extensions += extension.len() + 1;
+            self.with_extension += 1;
         }
-        parents += path.parent().map_or(0, |d| d.as_os_str().len());
+        self.folders += path.parent().map_or(0, |folder| folder.as_os_str().len());
     }
-    println!("paths {count}\nbytes {bytes}\nnames {names}\nextensions {extensions} in {with_extension}\nfolders {parents}");
+
+    fn tell(&self, count: u64) {
+        println!(
+            "paths {count}\nbytes {}\nnames {}\nextensions {} in {}\nfolders {}",
+            self.bytes, self.names, self.extensions, self.with_extension, self.folders
+        );
+    }
 }
 
-fn main() {
+fn next(x: &mut u64) -> u64 {
+    *x = *x * 48271 % 2147483647;
+    *x
+}
+
+fn show(paths: &[&str]) {
+    for path in paths.iter().map(Path::new) {
+        let name = path.file_name().unwrap_or_default().display();
+        let extension = path.extension().map_or(String::new(), |extension| format!(".{}", extension.display()));
+        let folder = path.parent().unwrap_or(Path::new("")).display();
+        println!("{}: {name} {extension} {folder} {}", path.display(), path.join("more.txt").display());
+    }
+}
+
+/// `name` joined to `folder`, or nothing where it leads out of it.
+fn join_inside(folder: &Path, name: &str) -> Option<PathBuf> {
+    let stays = !name.is_empty() && Path::new(name).components().all(|part| matches!(part, Component::Normal(_)));
+    stays.then(|| folder.join(name))
+}
+
+fn safe(names: &[&str]) {
+    for name in names {
+        match join_inside(Path::new(UPLOADS), name) {
+            Some(path) => println!("{name}: {}", path.display()),
+            None => println!("{name}: refused"),
+        }
+    }
+}
+
+fn push(shape: &Shape, count: u64) {
+    let mut sums = Sums::default();
+    let mut x = 1;
+    for _ in 0..count {
+        let depth = shape.least + next(&mut x) % shape.range;
+        let mut path = PathBuf::from(if next(&mut x).is_multiple_of(5) { "/" } else { "" });
+        for _ in 0..depth {
+            path.push(shape.folders[(next(&mut x) % 10) as usize]);
+        }
+        path.push(shape.names[(next(&mut x) % 16) as usize]);
+        sums.take(&path);
+    }
+    sums.tell(count);
+}
+
+fn join(shape: &Shape, count: u64) {
+    let mut sums = Sums::default();
+    let mut x = 1;
+    for _ in 0..count {
+        let depth = shape.least + next(&mut x) % shape.range;
+        let mut path = PathBuf::from(if next(&mut x).is_multiple_of(5) { "/" } else { "" });
+        for _ in 0..depth {
+            path = path.join(shape.folders[(next(&mut x) % 10) as usize]);
+        }
+        path = path.join(shape.names[(next(&mut x) % 16) as usize]);
+        sums.take(&path);
+    }
+    sums.tell(count);
+}
+
+fn names_from_outside(shape: &Shape) -> Vec<String> {
+    let mut x = 1;
+    (0..1000)
+        .map(|_| {
+            let depth = shape.least + next(&mut x) % shape.range;
+            let way = next(&mut x) % 30;
+            let mut name = String::from(match way {
+                0 => "../",
+                10 => "/",
+                _ => "",
+            });
+            for _ in 0..depth {
+                name.push_str(shape.folders[(next(&mut x) % 10) as usize]);
+                name.push('/');
+            }
+            if way == 20 {
+                name.push_str(&"../".repeat(depth as usize + 1));
+            }
+            name.push_str(shape.names[(next(&mut x) % 16) as usize]);
+            name
+        })
+        .collect()
+}
+
+fn inside(shape: &Shape, count: u64) {
+    let names = names_from_outside(shape);
+    let folder = Path::new(UPLOADS);
+    let (mut refused, mut bytes) = (0, 0);
+    for i in 0..count {
+        match join_inside(folder, &names[(i % 1000) as usize]) {
+            Some(path) => bytes += path.as_os_str().len(),
+            None => refused += 1,
+        }
+    }
+    println!("names {count}\nrefused {refused}\nbytes {bytes}");
+}
+
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() >= 2 && args[0] == "show" {
-        show(&args[1..]);
-        return;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let count = args.get(1).and_then(|word| word.parse::<u64>().ok()).filter(|count| *count > 0);
+    let shape = match args.get(2) {
+        Some(&"usual") => Some(&USUAL),
+        Some(&"deep") => Some(&DEEP),
+        _ => None,
+    };
+    match (args.as_slice(), count, shape) {
+        (["show", paths @ ..], ..) if !paths.is_empty() => show(paths),
+        (["safe", names @ ..], ..) if !names.is_empty() => safe(names),
+        (["push", _, _], Some(count), Some(shape)) => push(shape, count),
+        (["join", _, _], Some(count), Some(shape)) => join(shape, count),
+        (["inside", _, _], Some(count), Some(shape)) => inside(shape, count),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
     }
-    let known = args.len() == 2 || args.len() == 3 && (args[2] == "push" || args[2] == "join");
-    let count = if known && args[0] == "many" { args[1].parse::<i64>().unwrap_or(-1) } else { -1 };
-    if count < 0 {
-        eprintln!("usage: path show PATH... | many COUNT [push | join]");
-        exit(2);
-    }
-    many(count);
+    ExitCode::SUCCESS
 }

@@ -1,4 +1,4 @@
-// `environment`: `std`'s variables of the environment measured (choices 1553, 1637, 1795, 1799).
+// `environment`: `std`'s variables of the environment measured (choices 1553, 1637, 1795, 1799, 4322).
 // Two ways of using them:
 //
 //     environment get NAME...          each variable as text: `NAME value` or `NAME missing`; a

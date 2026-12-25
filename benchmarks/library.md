@@ -40,8 +40,9 @@ of the server lane ([200](../design/decisions/2026-11-27.md#slice-200)).
 
 The trial `grep` measures `Regex.isMatch` already ([Programs against Rust and Zig](programs.md#grep)); `regex` gets a table of its own,
 with `findAll`, captures and replacing, in a later slice, as do `atomic`, `files`, `process` and `signals`,
-which 1637 does not name. The command line and the environment are measured for their memory and size alone,
-since their work takes microseconds (1553, 1801).
+which 1637 does not name. The tables of the command line and the environment show their memory and size alone,
+since the work of each takes microseconds (1553, 1801); their trials take the time too, of many reads and of many starts (choice 4322),
+and why each case is there is on [the page of the system](../trials/std/system.md).
 
 ## json
 
