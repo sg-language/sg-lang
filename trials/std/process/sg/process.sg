@@ -1,79 +1,101 @@
-// `process`: other programs started, fed and read (choices 4042 to 4045, 4047). Five ways of using
-// it:
+// `process`: other programs started, fed and read (choices 4042 to 4045, 4047, 4323). Eight ways of
+// using it:
 //
-//     process run COUNT            `true` run COUNT times, one after another
-//     process output COUNT         `echo` run COUNT times, one after another, and what it wrote taken
-//     process many COUNT TASKS     the same from TASKS tasks at once, awaited
-//     process read MEGABYTES       MEGABYTES megabytes that `head` writes, read from its pipe 64 KB at
-//                                  a time
-//     process pipe MEGABYTES       MEGABYTES megabytes given to `cat` 64 KB at a time and read back
-//                                  meanwhile
+//     process run COUNT MEGABYTES                `true` run COUNT times, one after another, by a program that
+//                                                holds MEGABYTES megabytes meanwhile
+//     process output COUNT [FILE]                `echo` run COUNT times, or `cat FILE`, one after another, and
+//                                                what it wrote taken as text
+//     process many COUNT TASKS                   `echo` run COUNT times from TASKS tasks at once, awaited
+//     process read MEGABYTES                     MEGABYTES megabytes that `head` writes, read from its pipe
+//                                                64 KB at a time
+//     process lines FILE                         what `cat FILE` writes, read by its lines
+//     process pipe MEGABYTES PIECE               MEGABYTES megabytes given to `cat` PIECE bytes at a time and
+//                                                read back so meanwhile
+//     process pipeline COUNT BYTES               `head -c BYTES /dev/zero | cat | wc -c` run COUNT times, one
+//                                                after another, and what the last wrote taken
+//     process limit COUNT MILLISECONDS SECONDS   `sleep SECONDS` run COUNT times, one after another, and stopped
+//                                                when it is not done after MILLISECONDS
 //
-// The programs are those of the system, found by its `PATH`, the same for each language. Each prints
-// how many runs there were and how many bytes came back. A wrong use is told on the standard error,
-// with exit code 2; a program that cannot be started or that fails, with 1.
+// The programs are those of the system, found by its `PATH`, the same for each language, and what is
+// not said to be taken stays with the streams of this program. Each way prints how many runs there
+// were and what came back. A wrong use is told on the standard error, with exit code 2; a program
+// that cannot be started or that fails, with 1.
+
+const string Usage = "usage: process run COUNT MEGABYTES | output COUNT [FILE] | many COUNT TASKS | read MEGABYTES | lines FILE | pipe MEGABYTES PIECE | pipeline COUNT BYTES | limit COUNT MILLISECONDS SECONDS"
 
 void fail(read string why) {
     printError($"process: {why}")
     exit(1)
 }
 
-void run(long count) {
+Result<void, ProcessError> run(long count, nint megabytes) {
+    var held = List<byte>.repeat(1, megabytes * 1048576)
     for _ in 0..count {
-        if Command("true").run() is Error(e) {
-            fail($"{e}".toString())
-        }
+        try Command("true").run()
     }
-    print($"runs {count}")
+    // One byte of each 4 KB is looked at, so that all of it was held until now.
+    long pages = 0
+    nint place = 0
+    while place < held.length() {
+        pages += held[place]
+        place += 4096
+    }
+    print($"runs {count}\npages {pages}")
+    return Ok()
 }
 
-void output(long count) {
+Command echo(long i) {
+    var echo = Command("echo")
+    echo.arg($"line {i}".toString())
+    return echo
+}
+
+Result<void, ProcessError> output(long count, read string file) {
     long bytes = 0
     for i in 0..count {
-        var echo = Command("echo")
-        echo.arg($"line {i}".toString())
-        match echo.output() {
-            Ok(text) => bytes += text.length()
-            Error(e) => fail($"{e}".toString())
+        var command = echo(i)
+        if file != "" {
+            command = Command("cat")
+            command.arg(file)
         }
+        var text = try command.output()
+        bytes += text.length()
     }
     print($"runs {count}\nbytes {bytes}")
+    return Ok()
 }
 
 // The runs `first`, `first + tasks`, `first + 2 * tasks` and so on up to `count`.
-async long someOf(long first, long count, long tasks) {
+async Result<long, ProcessError> someOf(long first, long count, long tasks) {
     long bytes = 0
     long i = first
     while i < count {
-        var echo = Command("echo")
-        echo.arg($"line {i}".toString())
-        match await echo.outputAsync() {
-            Ok(text) => bytes += text.length()
-            Error(e) => fail($"{e}".toString())
-        }
+        var text = try await echo(i).outputAsync()
+        bytes += text.length()
         i += tasks
     }
-    return bytes
+    return Ok(bytes)
 }
 
-async void many(long count, long tasks) {
-    var running = List<Task<long>>()
+async Result<void, ProcessError> many(long count, long tasks) {
+    var running = List<Task<Result<long, ProcessError>>>()
     for first in 0..tasks {
         running.add(someOf(first, count, tasks))
     }
     long bytes = 0
     while running.length() > 0 {
-        bytes += await Task.whenAny(ref running)
+        bytes += try await Task.whenAny(ref running)
     }
     print($"runs {count}\nbytes {bytes}")
+    return Ok()
 }
 
-// What came out of a pipe, read to its end 64 KB at a time.
-Result<long, IoError> readAll(StreamReader reader) {
-    var buffer = byte[65536]
+// What came out of a pipe, read to its end `piece` bytes at a time.
+Result<long, IoError> readAll(StreamReader reader, nint piece) {
+    var buffer = List<byte>.repeat(0, piece)
     long bytes = 0
     while true {
-        var n = try reader.readBytes(ref buffer)
+        var n = try reader.readBytes(ref buffer[..])
         if n == 0 {
             return Ok(bytes)
         }
@@ -81,71 +103,140 @@ Result<long, IoError> readAll(StreamReader reader) {
     }
 }
 
-Result<long, IoError> readFrom(long megabytes) {
+// Waits for a program that was started, which must have done its work.
+Result<void, ProcessError> ended(Process process) {
+    var status = try process.wait()
+    if !status.success() {
+        return Error(ProcessError.Failed(status))
+    }
+    return Ok()
+}
+
+Result<void, ProcessError> readFrom(long megabytes) {
     var head = Command("head")
     head.arg("-c")
     head.arg($"{megabytes * 1048576}".toString())
     head.arg("/dev/zero")
     head.pipeOutput()
     var process = try head.start()
-    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"))
-    var ended = try process.wait()
-    if !ended.success() {
-        fail($"head: {ended}".toString())
-    }
-    return Ok(bytes)
+    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"), 65536)
+    try ended(process)
+    print($"bytes {bytes}")
+    return Ok()
 }
 
-// `megabytes` megabytes written to a pipe, which is then closed.
-Result<void, IoError> feed(StreamWriter writer, long megabytes) {
-    var buffer = byte[65536](7)
-    for _ in 0..megabytes * 16 {
+Result<void, ProcessError> lines(read string file) {
+    var cat = Command("cat")
+    cat.arg(file)
+    cat.pipeOutput()
+    var process = try cat.start()
+    var reader = process.takeOutput() ?? panic("asked for with pipeOutput")
+    long lines = 0
+    long bytes = 0
+    var line = string.withCapacity(256)
+    while try reader.readLine(ref line) {
+        lines += 1
+        bytes += line.length()
+    }
+    try ended(process)
+    print($"lines {lines}\nbytes {bytes}")
+    return Ok()
+}
+
+// `megabytes` megabytes written to a pipe, `piece` bytes at a time, which is then closed.
+Result<void, IoError> feed(StreamWriter writer, long megabytes, nint piece) {
+    var buffer = List<byte>.repeat(7, piece)
+    for _ in 0..megabytes * 1048576 / piece {
         try writer.writeBytes(buffer)
     }
     return writer.close()
 }
 
-Result<long, IoError> throughCat(long megabytes) {
+Result<void, ProcessError> throughCat(long megabytes, nint piece) {
     var cat = Command("cat")
     cat.pipeInput()
     cat.pipeOutput()
     var process = try cat.start()
-    var feeding = Task.run(feed, process.takeInput() ?? panic("asked for with pipeInput"), megabytes)
-    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"))
+    var feeding = Task.run(feed, process.takeInput() ?? panic("asked for with pipeInput"), megabytes, piece)
+    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"), piece)
     try feeding.wait()
-    var ended = try process.wait()
-    if !ended.success() {
-        fail($"cat: {ended}".toString())
+    try ended(process)
+    print($"bytes {bytes}")
+    return Ok()
+}
+
+Result<void, ProcessError> pipeline(long count, long size) {
+    long bytes = 0
+    for _ in 0..count {
+        var head = Command("head")
+        head.arg("-c")
+        head.arg($"{size}".toString())
+        head.arg("/dev/zero")
+        var wc = Command("wc")
+        wc.arg("-c")
+        var pipeline = Pipeline()
+        pipeline.add(head)
+        pipeline.add(Command("cat"))
+        pipeline.add(wc)
+        var counted = try pipeline.output()
+        bytes += long.parse(counted.trim()) ?? panic("wc -c writes a number")
     }
-    return Ok(bytes)
+    print($"runs {count}\nbytes {bytes}")
+    return Ok()
+}
+
+async Result<void, ProcessError> limit(long count, int milliseconds, string seconds) {
+    long done = 0
+    long stopped = 0
+    for _ in 0..count {
+        var sleep = Command("sleep")
+        sleep.arg(seconds)
+        var source = CancellationSource.after(milliseconds)
+        match await sleep.runAsync(source.token()) {
+            Ok => done += 1
+            Error(Io(Cancelled(_))) => stopped += 1
+            Error(cause) => return Error(cause)
+        }
+    }
+    print($"done {done}\nstopped {stopped}")
+    return Ok()
+}
+
+// The number an argument is, or -1.
+long number(read List<string> args, nint place) {
+    if place >= args.length() {
+        return -1
+    }
+    return long.parse(args[place]) ?? -1
 }
 
 void main(List<string> args) {
-    long count = args.length() >= 2 ? long.parse(args[1]) ?? -1 : -1
-    if count >= 0 && args.length() == 3 && args[0] == "many" {
-        long tasks = long.parse(args[2]) ?? -1
-        if tasks > 0 {
-            many(count, tasks).wait()
-            return
-        }
+    var count = args.length()
+    var way = count > 0 ? args[0].clone() : ""
+    var first = number(args, 1)
+    var second = number(args, 2)
+    Result<void, ProcessError> done = Ok()
+    if way == "run" && count == 3 && first >= 0 && second >= 0 {
+        done = run(first, (nint)second)
+    } else if way == "output" && first >= 0 && (count == 2 || count == 3) {
+        done = output(first, count == 3 ? args[2] : "")
+    } else if way == "many" && count == 3 && first >= 0 && second > 0 {
+        done = many(first, second).wait()
+    } else if way == "read" && count == 2 && first >= 0 {
+        done = readFrom(first)
+    } else if way == "lines" && count == 2 {
+        done = lines(args[1])
+    } else if way == "pipe" && count == 3 && first >= 0 && second > 0 {
+        done = throughCat(first, (nint)second)
+    } else if way == "pipeline" && count == 3 && first >= 0 && second > 0 {
+        done = pipeline(first, second)
+    } else if way == "limit" && count == 4 && first >= 0 && second > 0 && number(args, 3) >= 0 {
+        done = limit(first, (int)second, args[3].clone()).wait()
+    } else {
+        printError(Usage)
+        exit(2)
     }
-    if count >= 0 && args.length() == 2 {
-        if args[0] == "run" {
-            run(count)
-            return
-        }
-        if args[0] == "output" {
-            output(count)
-            return
-        }
-        if args[0] == "read" || args[0] == "pipe" {
-            match args[0] == "read" ? readFrom(count) : throughCat(count) {
-                Ok(bytes) => print($"bytes {bytes}")
-                Error(e) => fail($"{e}".toString())
-            }
-            return
-        }
+    if done is Error(cause) {
+        fail($"{cause}".toString())
     }
-    printError("usage: process run COUNT | output COUNT | many COUNT TASKS | read MEGABYTES | pipe MEGABYTES")
-    exit(2)
 }

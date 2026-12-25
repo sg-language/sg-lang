@@ -62,7 +62,7 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/path](std/path) | Five million paths built from their parts and taken apart, on one text and each part into a new one, and ten million names from outside joined to a folder unless they lead out of it; SG, Go and Rust | choices 1800, 4322 |
 | [std/environment](std/environment) | A variable of the environment read five million times; SG, Go and Rust | choices 1799, 4322 |
 | [std/command_line](std/command_line) | A program started a thousand times to read a usual command line, and three hundred times to read ten thousand words; SG, Go and Rust | choices 1798, 4322 |
-| [std/process](std/process) | Programs run one after another and from 8 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
+| [std/process](std/process) | Programs run one after another, from 8 tasks at once, three joined by pipes and with a limit of time; gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choices 4047, 4323 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,

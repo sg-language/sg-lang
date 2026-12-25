@@ -3255,6 +3255,56 @@ fn std_trial(dir: &Path, module: &str) -> (String, String) {
     (source, built)
 }
 
+/// The trial of the programs that `std` starts (choices 4047, 4323), run small: the SG program, interpreted and compiled, prints as many
+/// runs and as many bytes as the programs of the system wrote, stops one that is not done in time, and ends with 1 when one failed.
+#[test]
+fn the_trial_of_process() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_process");
+    let (source, built) = std_trial(&dir, "process");
+    // `true`, `echo`, `cat`, `head`, `wc` and `sleep` are programs of Linux and macOS.
+    if cfg!(windows) {
+        return;
+    }
+    std::fs::write(dir.join("few.txt"), "one\r\ntwo\n\nşehir").unwrap();
+    std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
+    // The arguments, the exit code, what is printed, and what the error holds.
+    let cases: [(&[&str], i32, &str, &str); 20] = [
+        (&["run", "3", "0"], 0, "runs 3\npages 0\n", ""),
+        (&["run", "3", "5"], 0, "runs 3\npages 1280\n", ""),
+        (&["output", "11"], 0, "runs 11\nbytes 78\n", ""),
+        (&["output", "2", "few.txt"], 0, "runs 2\nbytes 32\n", ""),
+        (&["output", "1", "missing.txt"], 1, "", "missing.txt"),
+        (&["output", "1", "latin.txt"], 1, "", "invalid text at byte 3"),
+        (&["many", "11", "4"], 0, "runs 11\nbytes 78\n", ""),
+        (&["many", "200", "64"], 0, "runs 200\nbytes 1690\n", ""),
+        (&["read", "1"], 0, "bytes 1048576\n", ""),
+        (&["lines", "few.txt"], 0, "lines 4\nbytes 12\n", ""),
+        (&["lines", "missing.txt"], 1, "", "missing.txt"),
+        (&["pipe", "1", "65536"], 0, "bytes 1048576\n", ""),
+        (&["pipe", "1", "4096"], 0, "bytes 1048576\n", ""),
+        (&["pipe", "0", "4096"], 0, "bytes 0\n", ""),
+        (&["pipeline", "3", "100"], 0, "runs 3\nbytes 300\n", ""),
+        (&["pipeline", "1", "2000000"], 0, "runs 1\nbytes 2000000\n", ""),
+        (&["limit", "3", "60000", "0"], 0, "done 3\nstopped 0\n", ""),
+        (&["limit", "3", "20", "600"], 0, "done 0\nstopped 3\n", ""),
+        (&["many", "10", "0"], 2, "", "usage: "),
+        (&["limit", "10", "20"], 2, "", "usage: "),
+    ];
+    for (args, code, expected, why) in cases {
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(&dir, &words));
+        let compiled = ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
+        for (way, (exit, printed, error)) in [("interpreted", interpreted), ("compiled", compiled)] {
+            assert_eq!((exit, printed.as_str()), (code, expected), "{args:?}, {way}: {error}");
+            assert!(error.contains(why) && error.is_empty() == why.is_empty(), "{args:?}, {way}: {error}");
+        }
+    }
+}
+
 /// The trial of `std`'s files and folders (choice 4321), run small on a folder of 120 files, some of them empty and one
 /// in a folder past ASCII: the SG program, interpreted and compiled, reads as many bytes as were written there whole, awaited and
 /// inside a root, sees the names, the folders and the files that are not there, and leaves behind the files, the lines and the copies
@@ -3950,11 +4000,11 @@ fn a_program_run_beside_a_task_writes_as_it_goes() {
 /// The trials of typed JSON, of `Date` and `TimeOfDay` and of programs started (choices 4042 and
 /// 4047, 4302, 4307), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
 #[test]
-fn the_trials_of_json_typed_date_and_process() {
+fn the_trials_of_json_typed_and_date() {
     if !has_compiler() {
         return;
     }
-    let dir = work("the_trials_of_json_typed_date_and_process");
+    let dir = work("the_trials_of_json_typed_and_date");
     let two = [
         r#"{"id":7919,"name":"dennis520","email":"dennis520@example.com","active":true,"score":6726.567,"balance":700798.59,"tags":[],"address":{"street":"36 queue Street","city":"Ankara","zip":"59653","geo":[51.698769,-48.40969]},"note":"日本 \"beta\"\n şehir","history":[]}"#,
         r#"{"id":15838,"name":"al\u0061n","email":"alan427@example.com","active":false,"score":2149.444,"balance":-788643.7,"tags":["admin","vip"],"address":{"street":"192 şehir Street","city":"İstanbul","zip":"11697","geo":[87.830076,-114.695621]},"note":null,"history":[{"at":1743490586,"event":"purchase","ok":true}]}"#,
@@ -3964,7 +4014,7 @@ fn the_trials_of_json_typed_date_and_process() {
     std::fs::write(dir.join("bad.ndjson"), "{\"id\":1}\n").unwrap();
     let whole = "records 2\nbytes 147\ntags 2\nevents 1\nwhole 24345\nsum -78992.675\n";
     // The trial, its arguments, its exit code and what it prints.
-    let cases: [(&str, &[&str], i32, &str); 25] = [
+    let cases: [(&str, &[&str], i32, &str); 20] = [
         ("json_typed", &["read", "two.json"], 0, whole),
         ("json_typed", &["lines", "two.ndjson"], 0, whole),
         ("json_typed", &["stream", "two.ndjson"], 0, whole),
@@ -3985,22 +4035,13 @@ fn the_trials_of_json_typed_date_and_process() {
         ("date", &["times", "2000", "far"], 0, "times 2000\nsum 88082804\n"),
         ("date", &["times", "2000", "near"], 0, "times 2000\nsum 88034439\n"),
         ("date", &["days", "2000", "wide"], 2, ""),
-        ("process", &["run", "3"], 0, "runs 3\n"),
-        ("process", &["output", "11"], 0, "runs 11\nbytes 78\n"),
-        ("process", &["many", "11", "4"], 0, "runs 11\nbytes 78\n"),
-        ("process", &["read", "1"], 0, "bytes 1048576\n"),
-        ("process", &["pipe", "1"], 0, "bytes 1048576\n"),
     ];
     let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
         let built: Vec<_> =
-            ["json_typed", "date", "process"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+            ["json_typed", "date"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
         built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
     });
     for (trial, args, code, expected) in cases {
-        // `true`, `echo`, `head` and `cat` are programs of Linux and macOS.
-        if trial == "process" && cfg!(windows) {
-            continue;
-        }
         let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
         let mut words = vec![source.as_str()];
         words.extend_from_slice(args);
