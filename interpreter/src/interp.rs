@@ -4290,7 +4290,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -4360,7 +4360,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4548,6 +4548,9 @@ struct Interp<'a, 'e> {
     aliases: HashMap<&'a str, &'a TypeExpr>,
     /// The tasks this fiber started that it has not waited for yet.
     started: Vec<Rc<RefCell<Task>>>,
+    /// How many of them are older than the `dispose` that runs, which looks at its own alone: what
+    /// ends together with its value may be newer than they are, and ends before they are waited for.
+    started_before: usize,
     /// The types of the fields of each struct of plain data: how it lies in raw memory.
     plain: &'a crate::raw::PlainTypes,
     /// What each function of C takes and gives (see `Program::foreign`).
@@ -4788,7 +4791,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -5330,11 +5333,16 @@ impl<'a, 'e> Interp<'a, 'e> {
         std::process::exit(code)
     }
 
+    /// The first task started here that nothing holds any more and nobody has waited for.
+    fn left_behind(&self) -> Option<usize> {
+        (self.started_before..self.started.len()).find(|&at| Rc::strong_count(&self.started[at]) == 1)
+    }
+
     /// Waits for the tasks that nothing holds any more: a function that ended with an error
     /// left them (the checker lets every other exit go only after they are waited for). What
     /// they give is dropped; the error that ended the function is the one that counts.
     fn unwaited(&mut self) -> Res<()> {
-        while let Some(at) = self.started.iter().position(|task| Rc::strong_count(task) == 1) {
+        while let Some(at) = self.left_behind() {
             self.tell_untold();
             let task = self.started.remove(at);
             let started = task.borrow().started;
@@ -6583,6 +6591,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             let_go_from: None,
             aliases: self.aliases.clone(),
             started: Vec::new(),
+            started_before: 0,
             plain: self.plain,
             hints: self.hints,
             templates: self.templates,
@@ -6881,14 +6890,21 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// Waits for the tasks that nothing holds any more, on a way that does not end the run.
     fn past_tasks<T>(&mut self, way: Res<T>) -> Res<T> {
-        if self.started.is_empty() || stops(&way) || !self.started.iter().any(|task| Rc::strong_count(task) == 1) {
+        if self.started.is_empty() || stops(&way) || self.left_behind().is_none() {
             return way;
         }
         // A panic in a library is told at the call of the program (see `call`), which waits then.
         if UNTOLD.with(|untold| untold.borrow().as_ref().is_some_and(|diag| in_library(self.libraries, diag.span.start))) {
             return way;
         }
-        let way = self.disposals_with(way)?;
+        // A `dispose` that panics takes the place of the way out it met, and the task keeps its turn.
+        let mut way = self.disposals_with(way).unwrap_or_else(Err);
+        while way.is_err() && !stops(&way) && waiting() > 0 {
+            way = self.disposals_with(way).unwrap_or_else(Err);
+        }
+        if stops(&way) {
+            return way;
+        }
         self.unwaited()?;
         // What a task gave ends before what is older than the task.
         self.disposals_with(way)?
@@ -6964,7 +6980,10 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // A `disposeAsync` is awaited where the value ends, and a panic that unwinds
                 // awaits nothing: what the value holds ends without it, as compiled code does.
                 if !(func.is_async && UNWINDING.with(Flag::get)) {
-                    if let Err(stop) = self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span) {
+                    let before = std::mem::replace(&mut self.started_before, self.started.len());
+                    let ended = self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span);
+                    self.started_before = before;
+                    if let Err(stop) = ended {
                         // One that panics keeps no other from its `dispose`: what it holds, and then
                         // those left, wait for the end of the frames the panic unwinds, as in
                         // compiled code (choice 4082).

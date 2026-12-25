@@ -1,0 +1,122 @@
+  ~newer
+  ~slow 1
+  ~older
+  ~outer
+an argument: refused 1
+  ~slow 1
+  ~older
+a tuple: refused 1
+  ~slow 1
+  ~older
+an item: refused 1
+  ~slow 1
+  ~older
+a list: refused 1
+  told 1
+  ~older
+a group: refused 1
+  ~newer
+  ~slow 1
+  ~older
+a return: left
+  ~newer
+  ~slow 1
+  ~older
+a null: true
+  ~newer
+  ~slow 1
+  ~older
+on the right: refused 1
+  refused 1, 3
+  ~inner
+  ~newer
+  ~slow 1
+  ~older
+from an arm: left
+  ~inner
+  ~newer
+  ~slow 1
+  ~older
+from a try in an arm: refused 1
+  ~newer
+  ~slow 1
+  ~older
+  ~first
+beside a name: refused 1
+  ~slow 1
+  ~older
+a name left by return: left
+  told 1
+  ~older
+  ~outer
+inside a condition: refused 1
+  ~newer
+  told 1
+  ~older
+a name inside a condition: refused 1
+  ~slow 0
+  ~newer
+  ~older
+  ~item 0
+  ~newer
+  ~slow 1
+  ~older
+  ~item 1
+in a round: refused 1
+  ~slow 0
+  ~newer
+  ~older
+  ~outer
+an argument: gave 12
+  ~slow 0
+  ~older
+a tuple: gave 6
+  ~slow 0
+  ~slow 0
+  ~older
+an item: gave 10
+  ~slow 0
+  ~older
+a list: gave 6
+  ~older
+a group: gave 3
+  ~slow 0
+  ~newer
+  ~older
+a return: gave 9
+  ~slow 0
+  ~newer
+  ~older
+a null: false
+  ~slow 0
+  ~newer
+  ~older
+on the right: gave 9
+  ~slow 0
+  ~newer
+  ~older
+from an arm: gave 9
+  ~slow 0
+  ~newer
+  ~older
+from a try in an arm: gave 9
+  ~slow 0
+  ~newer
+  ~older
+  ~first
+beside a name: gave 12
+  ~slow 0
+  ~older
+a name left by return: gave 7
+  ~outer
+inside a condition: gave 0
+a name inside a condition: gave 0
+  ~slow 0
+  ~newer
+  ~older
+  ~item 0
+  ~newer
+  ~slow 1
+  ~older
+  ~item 1
+in a round: refused 1
