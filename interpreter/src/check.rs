@@ -1289,6 +1289,7 @@ fn std_makers(short: &str) -> &'static str {
         "Environment" => "nothing is made: the functions are called on the type, `Environment.get(\"HOME\")`",
         "FileInfo" => "`File.info(path)`",
         "DirectoryEntry" => "`Directory.list(path)` gives one for each name in the folder",
+        "DirectoryWalk" => "`Directory.walk(path)`",
         "DirectoryRoot" => "`Directory.openRoot(path)`, and `root.openRoot(path)` for a folder inside",
         "SocketAddress" => "`SocketAddress.parse(\"127.0.0.1:53\")`, `SocketAddress.lookup(\"example.com:53\")`, `socket.localAddress()`",
         "IpNetwork" => "`IpNetwork.parse(\"10.0.0.0/8\")`",

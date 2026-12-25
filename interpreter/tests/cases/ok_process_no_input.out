@@ -1,0 +1,6 @@
+run: nothing read
+start: [] exited with code 0
+after `input`: []
+before `input`: [GIVEN]
+the input of this program:
+MINE

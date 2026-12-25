@@ -510,7 +510,7 @@ fn inner_hold(name: &str, waits: &HashMap<String, Why>) -> Option<String> {
 
 /// The methods of the language's own module that hold the thread and have an async version,
 /// named with `Async` after them.
-const ASYNC_METHODS: [&str; 23] = [
+const ASYNC_METHODS: [&str; 24] = [
     "std.os.Command.run",
     "std.os.Command.output",
     "std.os.Command.status",
@@ -521,6 +521,7 @@ const ASYNC_METHODS: [&str; 23] = [
     "std.net.UdpSocket.receive",
     "std.os.SignalListener.next",
     "std.files.DirectoryWatcher.next",
+    "std.files.DirectoryWalk.next",
     "std.files.DirectoryRoot.open",
     "std.files.DirectoryRoot.openRegular",
     "std.files.DirectoryRoot.create",

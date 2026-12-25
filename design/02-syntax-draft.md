@@ -2571,6 +2571,10 @@ try Directory.createAll(Path.join(root, "logs/2026"))
 for entry in try Directory.list(root) {        // sorted by the bytes of the names
     print($"{entry.name} {entry.kind}")        // File, Directory, Link or Other
 }
+var walk = Directory.walk(root)                // all it holds, however deep
+while try walk.next() {
+    print($"{walk.below()} {walk.kind()}")     // walk.path() opens it, walk.skip() passes over a folder
+}
 var info = try File.info(final)                // info.kind, info.size, info.modified (a DateTime)
 try Directory.deleteAll(scratch)               // a link inside is removed, not followed
 
@@ -2728,7 +2732,7 @@ pipefail` says, but not for one before the last that `SIGPIPE` stopped; `tryWait
 var build = Command("make")
 build.outputTo("build.log")                    // > build.log; appendOutputTo is >>
 build.errorToOutput()                          // 2>&1
-build.inputFrom("answers.txt")                 // < answers.txt; discardOutput() is > /dev/null
+build.inputFrom("answers.txt")                 // < answers.txt; noInput() is < /dev/null, discardOutput() > /dev/null
 try build.run()
 
 var pipeline = Pipeline()

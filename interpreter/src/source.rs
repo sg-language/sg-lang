@@ -237,10 +237,10 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "files",
         module: "std.files",
         files: &[
-            ("files/files.sg", include_str!("std/files/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
+            ("files/files.sg", include_str!("std/files/files.sg"), &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWalk", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom"]),
             ("files/path.sg", include_str!("std/files/path.sg"), &["Path"]),
         ],
-        types: &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom", "Path"],
+        types: &["Directory", "DirectoryEntry", "DirectoryRoot", "DirectoryWalk", "DirectoryWatcher", "FileChange", "FileInfo", "FileKind", "MappedFile", "SeekFrom", "Path"],
     },
     StdModule {
         name: "os",

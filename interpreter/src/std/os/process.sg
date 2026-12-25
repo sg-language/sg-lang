@@ -173,6 +173,14 @@ public struct Command {
         this.text = text.clone()
     }
 
+    // The program has nothing to read: its input is at its end from the start, as `< /dev/null` at a
+    // shell. In place of what `input`, `pipeInput` or `inputFrom` said.
+    public void noInput(ref this) {
+        this.inWay = 1
+        this.inPath = ""
+        this.text = ""
+    }
+
     // The program `start` starts reads what this one writes to the `StreamWriter` that
     // `takeInput` gives; in place of a text of `input` or a file of `inputFrom`. Only `start` looks
     // at it: a program `run` runs reads the input of this one.

@@ -1458,3 +1458,8 @@ HTTP/1.1 over a pipe, so that compression, limits, redirects and errors go as th
 refused is sent again, and an answer let go of early resets its stream. No task of its own reads a connection: the
 tasks that wait on it take its reading and writing in turn. It reaches `HttpServer`, Go's net/http and nghttpd,
 interpreted and built, and the fuzzer `http2client` gives it any frames of a server.
+
+Two small calls of `std` ([choices 4326 to 4330](../../design/decisions/2026-12-25.md#a-program-with-nothing-to-read)):
+`command.noInput()` starts a program with nothing to read, on every system, and `Directory.walk(path)` goes through all a
+folder holds, however deep, a name at a time: `while try walk.next()`, or `nextAsync` in an async function, with `skip()` to
+pass over a folder. The trials that walked a folder with a function of their own use it.

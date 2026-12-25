@@ -164,6 +164,7 @@ Deflate	library type	Types of the library	a type of the library, in Compression	
 Directory	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
 DirectoryEntry	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
 DirectoryRoot	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-folder-as-a-root
+DirectoryWalk	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#walking-a-folder
 DirectoryWatcher	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
 EncodingError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#encodingerror

@@ -62,7 +62,7 @@ while the slice was built and how it was tested. This folder is that record, one
 | [22 December 2026](2026-12-22.md) | the foundation | A connection of TLS answers four requests to renegotiate in a row, closes within 5 seconds and sends nothing after a write cut short. A place of the pool of `HttpClient` comes back from a task that panics. |
 | [23 December 2026](2026-12-23.md) | concurrency | A `dispose` that panics in a task of a group keeps nothing else of its value from its end, and a value on its way out ends too; the parts of one value end in the order they are written, a `dispose` beside a `disposeAsync` too; a task given to its group later is under it with all it had started |
 | [24 December 2026](2026-12-24.md) | concurrency | A thread that is woken for a request or a short task runs at once also while every core computes, and a thread that wants a core and has none counts as one that computes; a channel that many tasks use takes less time and less of the processor, and so does a chain of many tasks |
-| [25 December 2026](2026-12-25.md) | concurrency | A limit of time set for a request and taken back costs a fraction of what it did where many tasks set them, since each thread keeps its own |
+| [25 December 2026](2026-12-25.md) | concurrency | A limit of time set for a request and taken back costs a fraction of what it did where many tasks set them, since each thread keeps its own. A program is started with nothing to read, and all a folder holds is gone through with one loop |
 
 ## Every slice
 
@@ -842,3 +842,5 @@ while the slice was built and how it was tested. This folder is that record, one
 | [Two programs of the system](2026-12-25.md#two-programs-of-the-system) | `mirror`, a folder kept the same as another by what its files hold, and `runner`, jobs that need one another run eight at once, in SG, Go and Rust, each with a second input | 4325 |
 | [The blocks of ended tasks go round](2026-12-25.md#the-blocks-of-ended-tasks-go-round) | In a release build a thread of the pool keeps the blocks of ended tasks for the next ones and hands them on sixteen at a time, so the memory of many tasks follows those that live and not the threads: `group` holds 3.5 MB on a Mac in place of 8.6 | 4142 |
 | [Four second inputs nobody has run](2026-12-25.md#four-second-inputs-nobody-has-run) | `start-many`, `group`, `when-any` and `timeout` of `trials/tasks` get second inputs that were not run while the memory of ended tasks was mended | 4331 |
+| [A program with nothing to read](2026-12-25.md#a-program-with-nothing-to-read) | `command.noInput()` starts a program that finds its input at its end, on every system | 4326 |
+| [A folder walked](2026-12-25.md#a-folder-walked) | `Directory.walk(path)` goes through all a folder holds, however deep, a name at a time: `while try walk.next()`, `nextAsync` in an async function, and `skip()` to pass over a folder | 4327–4330 |

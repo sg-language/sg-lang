@@ -165,7 +165,7 @@ async Result<Done, IoError> run(nint place, shared List<Job> jobs, shared Option
     command.args(job.words[1..])
     command.directory(options.logs)
     command.setVariable("RUNNER_JOB", job.name)
-    command.inputFrom("/dev/null")
+    command.noInput()
     command.outputTo(log)
     command.errorToOutput()
     var limit = CancellationSource.after(options.seconds * 1000)

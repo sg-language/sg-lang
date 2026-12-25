@@ -8,7 +8,7 @@ sidebar_position: 4
 
 `File` reads and writes whole files and opens them as streams. A `StreamReader` reads a file, the input of the
 program or a connection through a block of its own; a `StreamWriter` writes through one. `Directory` makes,
-lists, removes and watches folders, and `Path` joins paths and takes them apart. Every call that asks the system gives a
+lists, walks, removes and watches folders, and `Path` joins paths and takes them apart. Every call that asks the system gives a
 `Result` whose error is an `IoError`.
 
 A path is a `read string`: a literal or a `string` variable goes in as it is, and the variable is lent, not
@@ -583,8 +583,8 @@ file stands and reads nothing, nor its `info`: they are called as they are.
 
 The calls of the file system are done on a thread of input and output while the task waits, as are
 `Directory.createAsync`, `createAllAsync`, `deleteAsync`, `deleteAllAsync`, `syncAsync`,
-`listAsync`, `existsAsync`, `createTempAsync`, each giving what the call without `Async` gives and taking a token
-last. On a local disk with its cache warm such a call takes a microsecond; on a disk of the network, a cold one
+`listAsync`, `existsAsync`, `createTempAsync` and the `nextAsync` of a walk, each giving what the call without
+`Async` gives and taking a token last. On a local disk with its cache warm such a call takes a microsecond; on a disk of the network, a cold one
 or one that hangs it can take as long as a read, and every task of the thread would wait with it, so in an
 async function the calls without `Async` are an error here too, also through a function that is not async.
 `Directory.current()` and `Directory.temp()` ask the process, not the disk, and are called as they are.
@@ -826,13 +826,14 @@ one two threetwo three
 | `Result<void, IoError> Directory.deleteAll(read string path)` | Removes it and all it holds; a link inside is removed, not followed |
 | `Result<void, IoError> Directory.sync(read string path)` | Puts the names it holds on the disk, so that a file made, renamed or removed in it stays so (see [On the disk](#on-the-disk)); on Windows, which keeps them with the files, nothing more than `NotDirectory` for a path that is not a folder |
 | `Result<List<DirectoryEntry>, IoError> Directory.list(read string path)` | The names in it, without `.` and `..`, in the order of their bytes on every system |
+| `DirectoryWalk Directory.walk(read string path)` | Goes through all it holds, however deep, a name at a time (see [Walking a folder](#walking-a-folder)) |
 | `bool Directory.exists(read string path)` | Whether the path names a folder |
 | `Result<string, IoError> Directory.current()` | The folder the program works in; it is never changed from inside |
 | `string Directory.temp()` | The folder for files that do not have to stay: `TMPDIR` or `/tmp`, on Windows the one Windows gives |
 | `Result<string, IoError> Directory.createTemp()` | A new folder in it that only the user can go into, and its path |
 | `Result<DirectoryRoot, IoError> Directory.openRoot(read string path)` | The folder held open, and the only place its paths lead to (see [A folder as a root](#a-folder-as-a-root)) |
 
-A `DirectoryEntry` has `name` (without the folder) and `kind`; a name that is not UTF-8 comes as
+A `DirectoryEntry` has `name` (without the folder) and `kind` (a `FileKind`); a name that is not UTF-8 comes as
 [below](#names-that-are-not-text), and opens the same file. A `FileInfo` has `kind`, `size` (in bytes, a
 `long`), `modified` (a [`DateTime`](./time.md)) and `permissions` (an `int`, see [Links and
 permissions](#links-and-permissions)). `FileKind` is `File`, `Directory`, `Link` or `Other`; only a listing and
@@ -875,6 +876,65 @@ work-folder: folder not empty
 work-folder/a.txt -> work-folder/b.txt: already exists
 a
 false
+```
+
+### Walking a folder
+
+| Signature | What it does |
+|---|---|
+| `Result<bool, IoError> walk.next()` | Goes to the next name, `false` when there is none left; a folder that cannot be read is the error |
+| `async Result<bool, IoError> walk.nextAsync(read CancellationToken token)` | The same without holding the thread |
+| `void walk.skip()` | Does not go into the folder the walk stands at; at anything else it changes nothing |
+| `read string walk.path()` | The path: the folder as it was given to `walk`, joined with what `below` gives |
+| `read string walk.below()` | The path under the folder walked: `css/site.css` (`css\site.css` on Windows) |
+| `read string walk.name()` | The name alone |
+| `FileKind walk.kind()` | What it is, a link not followed |
+
+`Directory.walk(path)` gives a `DirectoryWalk`, which stands at one name at a time. A folder comes before what it
+holds, and the names of each folder in the order of their bytes, the same on every system. The folder walked is
+not among them. A link is a name, and what it points at is not gone into; when the path given is itself a link, it
+is followed. The three texts are lent by the walk until the next step: a path to be kept is copied with `clone()`.
+
+A folder is read when the walk goes into it, and none is held open. One that cannot be read (no right to it, gone
+since it was listed) is the error of that `next`, with the walk still at the folder, and the `next` that follows
+goes on after it: `try` ends at the first such folder, a `match` can tell it and go on. A cancel of `nextAsync`
+loses nothing, and the next call reads the folder. The walk goes by path, so another program that can write into
+the folder can lead it out with a link put where a folder was; such a folder is opened with
+[`Directory.openRoot`](#a-folder-as-a-root).
+
+```sg
+Result<void, IoError> main() {
+    var root = "site"
+    try Directory.createAll(Path.join(root, "css"))
+    try Directory.createAll(Path.join(root, ".git"))
+    try File.writeText(Path.join(root, "index.html"), "<p>hello")
+    try File.writeText(Path.join(root, "css/site.css"), "p { margin: 0 }")
+    try File.writeText(Path.join(root, ".git/config"), "")
+    long bytes = 0
+    var walk = Directory.walk(root)
+    while try walk.next() {
+        if walk.name() == ".git" {
+            walk.skip()
+            continue
+        }
+        print($"{walk.kind()} {walk.name()}")
+        if walk.kind() == FileKind.File {
+            bytes += (try File.info(walk.path())).size
+        }
+    }
+    print($"{bytes} bytes")
+    try Directory.deleteAll(root)
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+Directory css
+File site.css
+File index.html
+23 bytes
 ```
 
 ### Watching a folder

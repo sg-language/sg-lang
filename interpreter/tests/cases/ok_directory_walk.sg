@@ -1,0 +1,115 @@
+// A folder gone through with `Directory.walk` (choices 4327 to 4330): a folder before what it holds, the
+// names of each in the order of their bytes, a link told and not gone into, a folder passed over with
+// `skip`, and one that cannot be read, after which the walk goes on. The folder is the first word of the
+// command line.
+extern {
+    int symlink(read CString target, read CString path)
+    byte CreateSymbolicLinkA(read CString path, read CString target, uint flags)
+}
+
+void link(read string target, read string path) {
+    var to = CString.from(target) ?? panic("zero byte")
+    var at = CString.from(path) ?? panic("zero byte")
+    if OperatingSystem.isWindows() {
+        if unsafe CreateSymbolicLinkA(at, to, 3) == 0 {
+            panic("no link")
+        }
+    } else if unsafe symlink(to, at) != 0 {
+        panic("no link")
+    }
+}
+
+// A path as it is written on Linux and macOS.
+string plain(read string path) {
+    return path.replaceAll("\\", "/")
+}
+
+Result<void, IoError> all(read string title, read string folder) {
+    print($"{title}:")
+    var walk = Directory.walk(folder)
+    while try walk.next() {
+        print($"  {plain(walk.below())} {walk.name()} {walk.kind()}")
+    }
+    return Ok()
+}
+
+Result<void, IoError> main(List<string> args) {
+    var dir = args[0].clone()
+    var site = Path.join(dir, "site")
+    for folder in "css/print|empty|images|z".split('|') {
+        try Directory.createAll(Path.join(site, folder))
+    }
+    for file in "index.html|Zebra|css/a.css|css/print/b.css|images/ü.png|images/one two.png|z/last".split('|') {
+        try File.writeText(Path.join(site, file), file)
+    }
+    var outside = Path.join(dir, "outside")
+    try Directory.create(outside)
+    try File.writeText(Path.join(outside, "kept.txt"), "not told")
+    link(outside, Path.join(site, "link"))
+
+    try all("site", site)
+    // A separator at the end is no part of what is under it, and a link given is followed.
+    try all("with a separator", $"{Path.join(site, "css")}/".toString())
+    try all("through a link", Path.join(site, "link"))
+    try all("empty", Path.join(site, "empty"))
+
+    // The path is the folder as it was given with what is under it, and opens the file.
+    var walk = Directory.walk(site)
+    long bytes = 0
+    print($"before: [{walk.name()}] [{walk.below()}] {walk.kind()} {walk.path() == site}")
+    while try walk.next() {
+        if walk.path() != Path.join(site, walk.below()) || Path.fileName(walk.path()) != walk.name() {
+            print($"wrong: {walk.path()}")
+        }
+        if walk.kind() == FileKind.File {
+            bytes += (try File.readText(walk.path())).length()
+        }
+    }
+    print($"bytes {bytes}")
+    print($"after: [{walk.name()}] [{walk.below()}] {walk.kind()} {walk.path() == site}")
+    print($"again: {try walk.next()}")
+
+    // `skip` passes over a folder, and changes nothing at a file or a link.
+    var some = Directory.walk(site)
+    var names = ""
+    while try some.next() {
+        if some.name() == "css" || some.kind() != FileKind.Directory {
+            some.skip()
+        }
+        names.write($" {some.name()}")
+    }
+    print($"skipped:{names}")
+    var none = Directory.walk(site)
+    none.skip()
+    print($"skipped at the start: {try none.next()}")
+
+    // A folder gone before the walk goes into it is the error of the next step, and the walk goes on.
+    var broken = Directory.walk(site)
+    var told = ""
+    while true {
+        match broken.next() {
+            Ok(more) => {
+                if !more {
+                    break
+                }
+                told.write($" {broken.name()}")
+                if broken.name() == "images" {
+                    try Directory.deleteAll(broken.path())
+                }
+            }
+            Error(cause) => told.write($" ({broken.name()}: {cause == IoError.NotFound})")
+        }
+    }
+    print($"broken:{told}")
+
+    // What is no folder, and what is not there.
+    for name in "index.html|missing".split('|') {
+        var wrong = Directory.walk(Path.join(site, name))
+        match wrong.next() {
+            Ok(more) => print($"{name}: {more}")
+            Error(cause) => print($"{name}: {plain($"{cause}".toString())}")
+        }
+        print($"then: {try wrong.next()}")
+    }
+    return Ok()
+}

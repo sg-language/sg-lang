@@ -26,7 +26,7 @@ they are; its `pipeline` and `limit` are new. Both programs are new too, and not
 
 ## files
 
-`File`, `Directory`, `StreamReader` and `StreamWriter` of `std.files`; `os`, `bufio` and `path/filepath` in Go; `std::fs` and `std::io` in Rust, with `walkdir`, `cap-std` and `tokio`.
+`File`, `Directory`, `DirectoryWalk`, `StreamReader` and `StreamWriter` of `std.files`; `os`, `bufio` and `path/filepath` in Go; `std::fs` and `std::io` in Rust, with `walkdir`, `cap-std` and `tokio`.
 
 | Operation | What it does | Why it is here | First input | Second input, and why |
 |---|---|---|---|---|
@@ -66,7 +66,7 @@ about 2 GB, and may be deleted at any time.
   a clone, which copies nothing until one of the two is written to.
 - **`list` asks for the names in order**, which SG's and Go's calls give. Rust's gives them as they come, and its program sorts them, as its documentation says to. **`walk` favours Rust a little**: it needs no order, and
   `walkdir` makes none, where SG and Go have put each folder in order before they give it.
-- **`walk` is written out in SG**, which has no call for it: the program lists a folder and calls itself for each folder in it. Go has `filepath.WalkDir`.
+- **`walk` is a loop in SG and Rust and a function given to a call in Go**: `Directory.walk`, `walkdir`, `filepath.WalkDir`. The size of each file is asked for by its path in all three.
 - **`root` is not done the same way.** Go opens each folder on the way by itself, on every system. SG and `cap-std` have Linux do it in one call, and SG has macOS do so too. All three refuse a name that leads out,
   by `..`, by a `/` before it or by a link. SG refuses also what Windows would take for something else (`CON`, `a:b`), on every system.
 - **`async` is a call of its own in SG and in `tokio`**, which give it to a thread that may wait. Go has one kind of function, and its scheduler takes another thread when one waits, so its program is `small` from 64 goroutines.
@@ -203,7 +203,7 @@ programs print, the copy and its manifest, and the logs are held to be the same 
 
 - **What is said of [`files`](#files), [`path`](#path) and [`process`](#process) holds here too**: Rust's copy makes a clone on macOS, and Go and Rust have Linux copy the bytes; the programs that are started are in the numbers of `runner`, the
   same for each language; and the runtime of `tokio` has four threads on macOS.
-- **`mirror` walks in its own way in SG**, which has no call for it: the program lists a folder and calls itself for each folder in it. `filepath.WalkDir` gives the names in order, and `walkdir` is told to.
+- **`mirror` walks with the call each language has**, as `walk` of [`files`](#files) does. `Directory.walk` and `filepath.WalkDir` give the names in order, and `walkdir` is told to.
 - **Each is on one thread in `mirror`.** To take the sums on several would be quicker in all three, and is another program.
 - **The names in the manifest favour Go**, which cuts the sum and the name out of one text of the line. SG and Rust make a text of each.
 - **A name that leads out of the folder is refused by all three**, and SG refuses also what Windows would take for something else (`a:b`), on every system. No input has one.

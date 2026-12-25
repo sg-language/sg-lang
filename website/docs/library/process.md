@@ -30,6 +30,7 @@ whole.
 | `void removeVariable(ref this, read string name)`, `void clearVariables(ref this)` | One left out, or all of them |
 | `void input(ref this, read string text)` | What it reads as its input; without it, `output` gives it nothing to read and `run` its own input |
 | `void inputFrom(ref this, read string path)` | It reads the file, as `< path` |
+| `void noInput(ref this)` | It has nothing to read, as `< /dev/null`, on every system |
 | `void outputTo(ref this, read string path)`, `appendOutputTo` | Its output into the file, made empty first (`> path`), or at its end (`>> path`) |
 | `void errorTo(ref this, read string path)`, `appendErrorTo` | Its standard error the same way (`2> path`, `2>> path`) |
 | `void discardOutput(ref this)`, `discardError` | Its output, or its standard error, goes nowhere (`> /dev/null`) |
