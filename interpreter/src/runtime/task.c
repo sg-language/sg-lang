@@ -522,6 +522,9 @@ static sg_spare* sg_runners = NULL;
 static sg_line sg_line_all, sg_line_asked;
 static int sg_tasks_ahead = 0;
 static bool sg_tasks_watched = false;
+/* How many tasks that had a core were seen to wait since the line last was empty (choice 4361, `sg_tasks_look`): under
+   `sg_spares_lock` too. */
+static int sg_tasks_seen = 0;
 static int sg_cores_there(void) {
     static int found = 0;
     int cores = __atomic_load_n(&found, __ATOMIC_RELAXED);
@@ -577,6 +580,7 @@ static void sg_tasks_forked(void) {
     sg_spares_asleep = 0;
     sg_line_all = sg_line_asked = (sg_line){ NULL, NULL };
     sg_tasks_waiting = sg_tasks_ahead = sg_tasks_beside = 0;
+    sg_tasks_seen = 0;
     sg_me.last = NULL;
     sg_tasks_watched = false;
     sg_awake = (int64_t)(uint32_t)sg_awake + (sg_me.counts > 1 ? SG_A_CORE : 0);
@@ -1031,6 +1035,8 @@ static void sg_tasks_watch(void);
 __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
     sg_me_t* me = &sg_me;
     sg_core_mtx_lock(&sg_spares_lock);
+    /* Those of the line before may have waited, and these compute: so what was seen of them says nothing here. */
+    if (!__atomic_load_n(&sg_tasks_waiting, __ATOMIC_RELAXED)) sg_tasks_seen = 0;
     sg_line_put(&sg_line_all, task, SG_IN_LINE);
     __atomic_add_fetch(&sg_tasks_waiting, 1, __ATOMIC_SEQ_CST);
     /* (A thread of C may end, and nobody tells the task.) */
@@ -1051,9 +1057,9 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
    next, 0 for none. One that was in the same task at the look before lets go of its core, or of its place
    ahead of its turn. Where all of them only waited, those that come in their place mostly do the same (a
    thousand calls of C that sleep). So the first two looks come after a millisecond each, and as long as
-   none computes the next do too, and as many start as were seen to wait, twice as many each time:
-   all of the thousand run within some 15 ms. One that computes ends that, and nothing of it is
-   taken before 10 ms.
+   none computes the next do too, and as many start as were seen to wait since the line last was empty,
+   twice as many each time: all of the thousand run within some 15 ms. One that computes ends that, and
+   nothing of it is taken before 10 ms.
    Those that compute go on beside the ones that come in their place, and the more there are, the longer
    the system lets a short task wait for its turn: behind a thousand of a second each, a request waited
    up to 1.5 s on eight cores of Linux where ten more came at each look, and 0.05 s this way. So as
@@ -1072,7 +1078,7 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
 #endif
 #define SG_TASKS_SOON 2
 static int64_t sg_tasks_look(void) {
-    static int soon = SG_TASKS_SOON, waited = 0;
+    static int soon = SG_TASKS_SOON;
 #if defined(__APPLE__)
     static int64_t looked_at = 0;
     static uint32_t look = 0;
@@ -1090,9 +1096,9 @@ static int64_t sg_tasks_look(void) {
         for (sg_spare* s = sg_runners; s; s = s->below) sg_spare_keen(s, false);
         (void)sg_pool_keen(false);
 #endif
+        sg_tasks_seen = 0;
         sg_core_mtx_unlock(&sg_spares_lock);
         soon = SG_TASKS_SOON;
-        waited = 0;
         return 0;
     }
     int beside = 0;
@@ -1148,10 +1154,11 @@ static int64_t sg_tasks_look(void) {
     beside = 0;
     for (sg_spare* s = sg_runners; s; s = s->below) beside += s->beside;
     __atomic_store_n(&sg_tasks_beside, beside, __ATOMIC_RELAXED);
-    sg_core_mtx_unlock(&sg_spares_lock);
-    if (computes) soon = waited = 0;
-    else if (back) soon = SG_TASKS_SOON, waited += (int)(back / SG_A_CORE);
+    if (computes) soon = sg_tasks_seen = 0;
+    else if (back) soon = SG_TASKS_SOON, sg_tasks_seen += (int)(back / SG_A_CORE);
     else if (soon) soon--;
+    int waited = sg_tasks_seen;
+    sg_core_mtx_unlock(&sg_spares_lock);
     if (back) (void)__atomic_sub_fetch(&sg_awake, back, __ATOMIC_SEQ_CST);
     sg_tasks_go_to(waited > sg_cores_there() ? waited : sg_cores_there());
     for (; newest > 0; newest--) {

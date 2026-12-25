@@ -63,6 +63,7 @@ while the slice was built and how it was tested. This folder is that record, one
 | [23 December 2026](2026-12-23.md) | concurrency | A `dispose` that panics in a task of a group keeps nothing else of its value from its end, and a value on its way out ends too; the parts of one value end in the order they are written, a `dispose` beside a `disposeAsync` too; a task given to its group later is under it with all it had started |
 | [24 December 2026](2026-12-24.md) | concurrency | A thread that is woken for a request or a short task runs at once also while every core computes, and a thread that wants a core and has none counts as one that computes; a channel that many tasks use takes less time and less of the processor, and so does a chain of many tasks |
 | [25 December 2026](2026-12-25.md) | concurrency | A limit of time set for a request and taken back costs a fraction of what it did where many tasks set them, since each thread keeps its own. A program is started with nothing to read, and all a folder holds is gone through with one loop |
+| [26 December 2026](2026-12-26.md) | concurrency | Tasks that compute no longer start all at once because those before them had waited |
 
 ## Every slice
 
@@ -875,3 +876,4 @@ while the slice was built and how it was tested. This folder is that record, one
 | [A key kept for the next text](2026-12-25.md#a-key-kept-for-the-next-text) | `HmacSha256(key)`, `HmacSha384(key)` and `HmacSha512(key)` take a key in once, and `signer.of(data)` signs each text under it | 4360 |
 | [Numbers written with one multiplication](2026-12-25.md#numbers-written-with-one-multiplication) | A `double` is written with one long multiplication and a whole number eight digits at a time, `==` of lists of whole numbers, `bool` and `char` goes by their bytes, and bytes read as JSON are checked to be UTF-8 once | 4380-4382 |
 | [The long way of a sum](2026-12-25.md#the-long-way-of-a-sum) | The C written for a sum of two `decimal`s keeps its long way out of its short one, which makes adding up to three times as fast, and two trials have a new second input | 4383, 4384 |
+| [Tasks taken for those before them](2026-12-26.md#tasks-taken-for-those-before-them) | How many tasks were seen to wait is counted anew once no task waits for a core, so tasks that compute do not all start at once because those before them waited (changes 4103) | 4361 |
