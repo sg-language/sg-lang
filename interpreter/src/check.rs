@@ -27690,6 +27690,7 @@ impl<'a> Checker<'a> {
             "timingBegin" => (SystemCall::TimingBegin, Vec::new(), Ty::Bool),
             "timingEnd" => (SystemCall::TimingEnd, vec![Ty::Bool], Ty::Void),
             "cutText" => (SystemCall::CutText, vec![Ty::Ref(Box::new(Ty::Str)), Ty::Int(IntTy::Long)], Ty::Void),
+            "writeWord" => (SystemCall::WriteWord, vec![Ty::Ref(Box::new(Ty::Str)), Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Long)], Ty::Void),
             "executable" => (SystemCall::Executable, vec![text()], Ty::Int(IntTy::Long)),
             "errorAt" => (SystemCall::ErrorAt, vec![Ty::Enum(IO_ERROR.to_string()), text()], Ty::Enum(IO_ERROR.to_string())),
             "run" => {

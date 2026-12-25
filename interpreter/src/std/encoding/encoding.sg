@@ -45,44 +45,45 @@ const byte[256] HexValues = {
     255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
 }
 
-// The value of each byte as a digit of the standard Base64 alphabet; 255 for one that is not.
-const byte[256] Base64Values = {
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 62, 255, 255, 255, 63,
-    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 255, 255, 255, 255, 255, 255,
-    255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 255, 255, 255, 255, 255,
-    255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
-    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+// The value of each byte as a digit of the standard Base64 alphabet; -1 for one that is not, which
+// sets every bit from the place it is shifted to up.
+const sbyte[256] Base64Values = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1, -1, -1,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+    -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 }
 
 // The same for the alphabet of URLs.
-const byte[256] Base64UrlValues = {
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 62, 255, 255,
-    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 255, 255, 255, 255, 255, 255,
-    255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 255, 255, 255, 255, 63,
-    255, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
-    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
-    255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+const sbyte[256] Base64UrlValues = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -1, -1, -1,
+    -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, 63,
+    -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
 }
 
 // Why a text could not be read back into bytes.
@@ -95,9 +96,8 @@ public open union EncodingError : ICopyable, IEquatable, IHashable, IFormattable
     InvalidLength
 }
 
-// Each function writes what it makes into a block of 64 bytes on the stack first and puts the block
-// into the text or the list when it is full: a byte written there is one store, where one written
-// into the text itself is a store and a test of its room.
+// Digits are read and written eight at a time, as the bytes of one number (choices 4375 to 4377): what
+// is made goes into the text or the list with one store, and not through a block of its own.
 
 public struct Hex {
     // The bytes as hex, two lower-case digits for each: `Hex.encode("Hi".asBytes())` is `"4869"`.
@@ -109,18 +109,16 @@ public struct Hex {
 
     // The same digits written at the end of `target`, with no text made for them.
     public void encodeInto(ref string target, read byte[] data) {
-        var block = byte[64]
-        nint n = 0
-        for b in data {
-            if n == 64 {
-                target.write(string.fromUtf8(block[..]) ?? "")
-                n = 0
-            }
-            block[n] = HexDigits[b >> 4]
-            block[n + 1] = HexDigits[b & 15]
-            n += 2
+        nint i = 0
+        while i + 4 <= data.length() {
+            System.writeWord(ref target, hexDigits(uint.fromBigEndian(data[i..i + 4])), 8)
+            i += 4
         }
-        target.write(string.fromUtf8(block[..n]) ?? "")
+        while i < data.length() {
+            target.write((char)HexDigits[data[i] >> 4])
+            target.write((char)HexDigits[data[i] & 15])
+            i += 1
+        }
     }
 
     // The bytes of a hex text, upper or lower case: two digits for each byte, nothing else.
@@ -138,30 +136,59 @@ public struct Hex {
             return Error(EncodingError.InvalidLength)
         }
         nint start = target.length()
-        var block = byte[64]
-        nint n = 0
         nint i = 0
+        while i + 8 <= digits.length() {
+            ulong wrong = 0
+            uint four = hexValue(ulong.fromBigEndian(digits[i..i + 8]), ref wrong)
+            if wrong != 0 {
+                break
+            }
+            target.addAll(four.toBigEndian()[..])
+            i += 8
+        }
+        // The rest two at a time; eight with a wrong one among them are looked at here again, to find
+        // its place.
         while i < digits.length() {
             byte high = HexValues[digits[i]]
             byte low = HexValues[digits[i + 1]]
             if (high | low) > 15 {
                 undo(ref target, start)
-                if high > 15 {
-                    return Error(EncodingError.InvalidCharacter(i))
-                }
-                return Error(EncodingError.InvalidCharacter(i + 1))
+                return Error(EncodingError.InvalidCharacter(high > 15 ? i : i + 1))
             }
-            if n == 64 {
-                target.addAll(block[..])
-                n = 0
-            }
-            block[n] = high << 4 | low
-            n += 1
+            target.add(high << 4 | low)
             i += 2
         }
-        target.addAll(block[..n])
         return Ok()
     }
+}
+
+// The eight hex digits of four bytes, small letters, the first of them highest.
+ulong hexDigits(ulong bytes) {
+    var four = (bytes | bytes << 16) & 0x0000_ffff_0000_ffff
+    four = (four | four << 8) & 0x00ff_00ff_00ff_00ff
+    four = (four | four << 4) & 0x0f0f_0f0f_0f0f_0f0f
+    // One in each byte whose digit is a letter, 10 or more: a letter lies 39 past where the numbers go on.
+    var letters = four + 0x0606_0606_0606_0606 >> 4 & 0x0101_0101_0101_0101
+    return four + 0x3030_3030_3030_3030 + letters * 39
+}
+
+// The four bytes eight hex digits give, in either case, their bytes in `word` with the first digit
+// highest. `wrong` is 0 after it only when it was before and all eight are digits. As `Uuid.parse`
+// reads its digits (choice 4341).
+uint hexValue(ulong word, ref ulong wrong) {
+    // Each byte of `plain` is below 128, so a sum of it with less than 128 stays in its byte, and says
+    // by its highest bit whether the byte was large enough: `0` and up but not past `9`, or, as a small
+    // letter, `a` and up but not past `f`.
+    var plain = word & 0x7f7f_7f7f_7f7f_7f7f
+    var small = plain | 0x2020_2020_2020_2020
+    var number = (plain + 0x5050_5050_5050_5050) & ~(plain + 0x4646_4646_4646_4646)
+    var letter = (small + 0x1f1f_1f1f_1f1f_1f1f) & ~(small + 0x1919_1919_1919_1919)
+    wrong = wrong | (~((number | letter) & ~word) & 0x8080_8080_8080_8080)
+    // The low four bits of a digit are its value, and those of a letter 9 less.
+    var values = (word & 0x0f0f_0f0f_0f0f_0f0f) + ((word >> 6) & 0x0101_0101_0101_0101) * 9
+    values = (values | values >> 4) & 0x00ff_00ff_00ff_00ff
+    values = (values | values >> 8) & 0x0000_ffff_0000_ffff
+    return (uint)((values | values >> 16) & 0xffff_ffff)
 }
 
 // What a read that failed added to `list` taken out again, back to `length` items.
@@ -224,66 +251,84 @@ public struct Base64 {
 
 // The bytes in the alphabet `digits`, padded with `=` when `pad`, written at the end of `text`.
 void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, bool pad) {
-    var block = byte[64]
-    nint n = 0
-    nint i = 0
-    // Six bytes at a time, eight digits, each step looking at its piece of the data and of the block
-    // once.
-    while i + 6 <= data.length() {
-        if n == 64 {
-            text.write(string.fromUtf8(block[..]) ?? "")
-            n = 0
-        }
-        var from = data[i..i + 6]
-        var to = ref block[n..n + 8]
-        ulong group = (ulong)from[0] << 40 | (ulong)from[1] << 32 | (ulong)from[2] << 24 | (ulong)from[3] << 16 | (ulong)from[4] << 8 | from[5]
-        to[0] = digits[group >> 42 & 63]
-        to[1] = digits[group >> 36 & 63]
-        to[2] = digits[group >> 30 & 63]
-        to[3] = digits[group >> 24 & 63]
-        to[4] = digits[group >> 18 & 63]
-        to[5] = digits[group >> 12 & 63]
-        to[6] = digits[group >> 6 & 63]
-        to[7] = digits[group & 63]
-        n += 8
+    nint length = data.length()
+    nint i = length < 194 ? 0 : base64Blocks(ref text, data, pad)
+    while i + 8 <= length {
+        System.writeWord(ref text, base64Digits(ulong.fromBigEndian(data[i..i + 8]) >> 16, digits), 8)
         i += 6
     }
-    while i + 3 <= data.length() {
-        if n == 64 {
-            text.write(string.fromUtf8(block[..]) ?? "")
-            n = 0
+    // At most seven bytes are left, the lowest of `rest`.
+    nint left = length - i
+    ulong rest = 0
+    if length >= 8 {
+        rest = ulong.fromBigEndian(data[length - 8..length])
+    } else {
+        for b in data {
+            rest = rest << 8 | b
         }
-        uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8 | data[i + 2]
-        block[n] = digits[group >> 18]
-        block[n + 1] = digits[group >> 12 & 63]
-        block[n + 2] = digits[group >> 6 & 63]
-        block[n + 3] = digits[group & 63]
-        n += 4
-        i += 3
     }
-    text.write(string.fromUtf8(block[..n]) ?? "")
-    nint left = data.length() - i
-    if left == 1 {
-        uint group = (uint)data[i] << 16
-        text.write((char)digits[group >> 18])
-        text.write((char)digits[group >> 12 & 63])
-        if pad {
-            text.write("==")
-        }
-    } else if left == 2 {
-        uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8
-        text.write((char)digits[group >> 18])
-        text.write((char)digits[group >> 12 & 63])
-        text.write((char)digits[group >> 6 & 63])
-        if pad {
-            text.write('=')
+    if left >= 6 {
+        left -= 6
+        System.writeWord(ref text, base64Digits(rest >> left * 8 & 0xffff_ffff_ffff, digits), 8)
+    }
+    if left > 0 {
+        nint count = (left * 4 + 2) / 3
+        System.writeWord(ref text, base64Digits(rest << 64 - left * 8 >> 16, digits), count)
+        if pad && count % 4 != 0 {
+            text.write(count % 4 == 2 ? "==" : "=")
         }
     }
 }
 
+// The eight digits of the low 48 bits, the first of them highest.
+ulong base64Digits(ulong bits, read byte[64] digits) {
+    ulong first = (ulong)digits[bits >> 42 & 63] << 24 | (ulong)digits[bits >> 36 & 63] << 16 | (ulong)digits[bits >> 30 & 63] << 8 | digits[bits >> 24 & 63]
+    ulong last = (ulong)digits[bits >> 18 & 63] << 24 | (ulong)digits[bits >> 12 & 63] << 16 | (ulong)digits[bits >> 6 & 63] << 8 | digits[bits & 63]
+    return first << 32 | last
+}
+
+// The digits of `data` 256 at a time at the end of `text`, the standard alphabet or that of URLs, as
+// many as are whole with two bytes left past them; how many bytes were written so. The second pass
+// takes each byte apart from the others and asks nothing with a branch, so that the compiler makes one
+// instruction of it for sixteen bytes; the first is long over where the second begins, since bytes
+// stored eight at a time are not read sixteen at a time before they have all arrived.
+nint base64Blocks(ref string text, read byte[] data, bool standard) {
+    var block = byte[256]
+    // What the last two digits lie past the numbers, as sums of a byte: `+` and `/`, or `-` and `_`.
+    byte sign = standard ? 241 : 243
+    byte last = standard ? 3 : 49
+    nint i = 0
+    while i + 194 <= data.length() {
+        var from = data[i..i + 194]
+        for j in 0..32 {
+            block[j * 8..j * 8 + 8].copyFrom(sixes(ulong.fromBigEndian(from[j * 6..j * 6 + 8]) >> 16).toBigEndian())
+        }
+        for j in 0..256 {
+            byte six = block[j]
+            byte digit = six.wrappingAdd(65).wrappingAdd(past(six, 25) & 6).wrappingAdd(past(six, 51) & 181)
+            block[j] = digit.wrappingAdd(past(six, 61) & sign).wrappingAdd(past(six, 62) & last)
+        }
+        text.write(string.fromUtf8(block[..]) ?? "")
+        i += 192
+    }
+    return i
+}
+
+// The low 48 bits as eight numbers of six bits, one in each byte, the first of them highest.
+ulong sixes(ulong bits) {
+    var six = (bits & 0xffff_ff00_0000) << 8 | (bits & 0xff_ffff)
+    six = (six & 0x00ff_f000_00ff_f000) << 4 | (six & 0x0000_0fff_0000_0fff)
+    return (six & 0x0fc0_0fc0_0fc0_0fc0) << 2 | (six & 0x003f_003f_003f_003f)
+}
+
+// 255 when `value`, below 128, is more than `least`, and 0 when it is not.
+byte past(byte value, sbyte least) {
+    return value.wrappingToSbyte() > least ? 255 : 0
+}
+
 // The bytes of a text in the alphabet whose values are `values`, padded when `padded`, added at the
 // end of `bytes`; on an error `bytes` is left as it was.
-Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string text, read byte[256] values, bool padded) {
+Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string text, read sbyte[256] values, bool padded) {
     var digits = text.asBytes()
     nint length = digits.length()
     // Padding, in the standard alphabet only: one or two `=` at the end of the last group.
@@ -303,96 +348,47 @@ Result<void, EncodingError> base64DecodeInto(ref List<byte> bytes, read string t
     }
     nint count = length - padding
     nint start = bytes.length()
-    // Whole groups of four digits, each three bytes.
-    var block = byte[60]
-    nint n = 0
-    nint whole = count - count % 4
     nint i = 0
-    // Eight digits at a time, six bytes, each step looking at its piece of the text and of the block
-    // once.
-    while i + 8 <= whole {
-        if n == 60 {
-            bytes.addAll(block[..])
-            n = 0
-        }
-        var from = digits[i..i + 8]
-        ulong a = values[from[0]]
-        ulong b = values[from[1]]
-        ulong c = values[from[2]]
-        ulong d = values[from[3]]
-        ulong e = values[from[4]]
-        ulong f = values[from[5]]
-        ulong g = values[from[6]]
-        ulong h = values[from[7]]
-        if (a | b | c | d | e | f | g | h) > 63 {
+    while i + 8 <= count {
+        long six = base64Value(digits[i..i + 8], values)
+        if six >> 48 != 0 {
             break
         }
-        ulong group = a << 42 | b << 36 | c << 30 | d << 24 | e << 18 | f << 12 | g << 6 | h
-        var to = ref block[n..n + 6]
-        to[0] = (byte)(group >> 40 & 255)
-        to[1] = (byte)(group >> 32 & 255)
-        to[2] = (byte)(group >> 24 & 255)
-        to[3] = (byte)(group >> 16 & 255)
-        to[4] = (byte)(group >> 8 & 255)
-        to[5] = (byte)(group & 255)
-        n += 6
+        bytes.addAll((six << 16).toBigEndian()[..6])
         i += 8
     }
-    // The rest four at a time; a group of eight with a wrong digit is looked at here again, to find
+    // The rest a digit at a time; eight with a wrong one among them are looked at here again, to find
     // its place.
-    while i < whole {
-        byte a = values[digits[i]]
-        byte b = values[digits[i + 1]]
-        byte c = values[digits[i + 2]]
-        byte d = values[digits[i + 3]]
-        if (a | b | c | d) > 63 {
-            nint wrong = i
-            while values[digits[wrong]] <= 63 {
-                wrong += 1
-            }
+    ulong rest = 0
+    nint bits = 0
+    while i < count {
+        long value = values[digits[i]]
+        if value < 0 {
             undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter(wrong))
+            return Error(EncodingError.InvalidCharacter(i))
         }
-        if n == 60 {
-            bytes.addAll(block[..])
-            n = 0
-        }
-        uint group = (uint)a << 18 | (uint)b << 12 | (uint)c << 6 | d
-        block[n] = (byte)(group >> 16)
-        block[n + 1] = (byte)(group >> 8 & 255)
-        block[n + 2] = (byte)(group & 255)
-        n += 3
-        i += 4
+        rest = rest << 6 | value.wrappingToUlong()
+        bits += 6
+        i += 1
     }
-    bytes.addAll(block[..n])
-    uint group = 0
-    int held = 0
-    for k in whole..count {
-        byte value = values[digits[k]]
-        if value > 63 {
-            undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter(k))
-        }
-        group = group << 6 | value
-        held += 1
+    // The bits the last digit has beyond the last byte must be zero, so that each set of bytes has one
+    // text only.
+    if rest & ((1 << bits % 8) - 1) != 0 {
+        undo(ref bytes, start)
+        return Error(EncodingError.InvalidCharacter(count - 1))
     }
-    // A last group of two or three digits gives one or two bytes; the bits it has beyond them must be
-    // zero, so that each set of bytes has one text only.
-    if held == 2 {
-        if group & 15 != 0 {
-            undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter(count - 1))
-        }
-        bytes.add((byte)(group >> 4))
-    } else if held == 3 {
-        if group & 3 != 0 {
-            undo(ref bytes, start)
-            return Error(EncodingError.InvalidCharacter(count - 1))
-        }
-        bytes.add((byte)(group >> 10))
-        bytes.add((byte)(group >> 2 & 255))
+    if bits > 0 {
+        bytes.addAll((rest << 64 - bits).toBigEndian()[..bits / 8])
     }
     return Ok()
+}
+
+// Eight digits as the low 48 bits, the first of them highest; with bits past those 48 when one of
+// them is no digit.
+long base64Value(read byte[] digits, read sbyte[256] values) {
+    long first = (long)values[digits[0]] << 18 | (long)values[digits[1]] << 12 | (long)values[digits[2]] << 6 | values[digits[3]]
+    long last = (long)values[digits[4]] << 18 | (long)values[digits[5]] << 12 | (long)values[digits[6]] << 6 | values[digits[7]]
+    return first << 24 | last
 }
 
 // The upper-case hex digits percent-encoding writes, as RFC 3986 asks.

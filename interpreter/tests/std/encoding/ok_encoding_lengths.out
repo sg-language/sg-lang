@@ -1,0 +1,10 @@
+97 lengths, 130083 characters
+ş:ACVKb5S53gMoTXKXvOEGK1B1mr/kCS5TeJ3C5wwx|00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31 31
+ş:ACVKb5S53gMoTXKXvOEGK1B1mr/kCS5TeJ3C5wwx|00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31 31
+ş:ACVKb5S53gMoTXKXvOEGK1B1mr/kCS5TeJ3C5wwx|00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31 31
+ş:ACVKb5S53gMoTXKXvOEGK1B1mr/kCS5TeJ3C5wwx|00254a6f94b9de03284d7297bce1062b50759abfe4092e53789dc2e70c31 31
+1340 wrong digits told at their places
+InvalidCharacter(5) InvalidCharacter(13)
+read: [222, 173, 190, 239, 222, 173, 190, 239, 10]
+InvalidCharacter(4) InvalidCharacter(10) read: [0, 0, 0, 0, 0, 0, 0, 1]
+InvalidCharacter(10) InvalidCharacter(9) InvalidCharacter(10)
