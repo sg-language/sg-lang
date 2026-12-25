@@ -1,0 +1,114 @@
+// The groups of a match (choice 4347): found in one pass where one way at a time is alive, by Pike's
+// machine where two are. What it prints is what Pike's machine alone printed before there was a pass.
+
+void show(read RegexCaptures? found) {
+    string line = "   "
+    if found is null {
+        print("    none")
+        return
+    }
+    for group in 0..found.length() {
+        var at = found.get(group)
+        if at is null {
+            line.write(" -")
+        } else {
+            line.write($" {at}")
+        }
+    }
+    print(line)
+}
+
+void groups(read string pattern, List<string> texts) {
+    print(pattern)
+    var re = Regex.compile(pattern) ?? panic("a pattern")
+    for text in read texts {
+        show(re.captures(text))
+    }
+}
+
+// The captures of a `Regex` that is gone keep the names of its groups.
+RegexCaptures kept(read string text) {
+    var re = Regex.of("""^(?<name>\w+)=(?<value>.*)$""")
+    return re.captures(text) ?? panic("no match")
+}
+
+int pairs(int seed) {
+    static Regex Pair = Regex.of("""^([a-z]+)-([0-9]+)$""")
+    int sum = 0
+    for i in 0..200 {
+        var text = $"key-{seed * 1000 + i}".toString()
+        var found = Pair.captures(text) ?? panic("no match")
+        sum += int.parse(found.get(2)?.of(text) ?? "") ?? 0
+    }
+    return sum
+}
+
+void main() {
+    // Lines taken apart, and lines that stop being one at each part.
+    groups("^([0-9T:-]+Z) ([A-Z]+) +([^ ]+) in ([0-9]+) ms: (.*)$", List<string> {
+        "2026-12-25T10:00:00Z INFO   api in 12 ms: all of it", "2026-12-25T10:00:00Z WARN api in 12 ms: ", "2026-12-25T10:00:00Z WARN api in x ms: ", "2026", "",
+        "2026-12-25T10:00:00Z WARN güneş in 7 ms: ışık 日本"
+    })
+    groups("""^([0-9.]+) \[([^\]]+)\] "([A-Z]+) ([^ "]+)" ([0-9]{3}) ([0-9]+|-)$""", List<string> {
+        "10.0.0.1 [25/Dec/2026] \"GET /a?b=c\" 200 17", "10.0.0.1 [25/Dec/2026] \"GET /a?b=c\" 404 -", "10.0.0.1 [25/Dec/2026] \"GET /a?b=c\" 40 -"
+    })
+
+    // The way goes on past the end of a match, writes the slots of other groups, and fails.
+    groups("^(a+)(?:(b+)(c))?", List<string> { "aabbc", "aabbx", "aab", "aa", "b" })
+    groups("(a+)(?:(b+)(c))?", List<string> { "xaabbx", "aabaabbc" })
+    groups("^(?:(a)|(b)|(c)-)+", List<string> { "abc-a", "abc", "c", "abcab" })
+
+    // The match that takes as little as can be, and groups that match nothing.
+    groups("^([a-z]+?)([0-9]*?)(;|$)", List<string> { "ab12;", "ab;12;", "ab12", "ab12-" })
+    groups("^()([a-z]*)()(x?)()$", List<string> { "abc", "" })
+    groups("""(?U)^(\w+)(\d*)""", List<string> { "ab12" })
+
+    // Assertions on the way, and at a match that may not hold.
+    groups("""^(\w+)\b(?: |$)(\w*)(?:\b|$)""", List<string> { "one two", "one", "one ", "one-two" })
+    groups("""(?m)^(\w+)=(\w*)$""", List<string> { "a=1", "a=1\nb=2", "=\nkey=value\n", "a=1 \nb=" })
+    groups("""^(\w+)(?:$|,(\w+))""", List<string> { "a", "a,b", "a,", "a;" })
+
+    // Two ways alive at once: Pike's machine, a few times and then always.
+    groups("^(a*)(a*)(b?)$", List<string> { "aab", "", "a", "aa", "aaa", "b", "ab", "aaaab", "aaaaaaaaab", "ac", "aab" })
+    groups("""^([a-z]*)([a-z0-9]*)$""", List<string> { "1", "12", "a", "ab1", "1a" })
+    groups("""(?:^|\b)(a)(|b)+""", List<string> { "ab", "-abb", "ba" })
+    groups("^(a|ab)(c|bcd)(d*)$", List<string> { "abcd", "acd", "abbcd" })
+
+    // Past ASCII, in any case, and by the category of a character.
+    groups("""^(\p{L}+)-(\p{Nd}+)([^ ]*)""", List<string> { "güneş-12é", "日本-٣x", "Ab-1", "1-1" })
+    groups("(?i)^(k+)(s)([A-C]?)", List<string> { "kK\u{212A}\u{17F}b", "KSC", "ks" })
+    groups("(?i)^([k-l]+)([^s])", List<string> { "K\u{212A}l\u{17F}", "Klx", "\u{212A}\u{17F}" })
+
+    // Twenty groups, more than a move could name one by one; a pattern whose states do not fit.
+    groups("([0-9]),".repeat(20), List<string> { "1,2,3,4,5,6,7,8,9,0,1,2,3,4,5,6,7,8,9,0,", "1,2,3" })
+    var long = Regex.compile("^(.{1000})(.{1000})(.{500})(?:a|c|e|g|i|k|m|o|q|s|u|w|y|A|C|E|G|I|K|M|O|Q|S|U|W|Y|0|2|4|6|8)$") ?? panic("a pattern")
+    for i in 0..2 {
+        show(long.captures($"{"b".repeat(2500)}{i}".toString()))
+    }
+
+    // Bytes that are not UTF-8.
+    var bytes = Regex.of("""^([^ ]+) (.*)$""")
+    var text = List<byte> { 'a', 'b', ' ', 'c', 0xFF, 'd' }
+    show(bytes.capturesBytes(text[..4]))
+    show(bytes.capturesBytes(text))
+
+    // Replaced: with the groups, without one, found from the text every match holds.
+    var mail = Regex.of("""([a-z]+)[0-9]+@example\.com""")
+    print(mail.replaceAll("ada1@example.com, @example.com, 12@example.com, bob22@example.com@example.com", "${1}@hidden"))
+    print(mail.replaceAll("ada1@example.com, bob22@example.com", "<$$$0>"))
+    print(mail.replaceAll("ada1@example.com, bob22@example.com", "-"))
+    print(Regex.of("""(\w+)=(\w*)""").replaceAll("a=1, b=, güneş=3", "$2=$1"))
+    print(Regex.of("""\b""").replaceAll("one two", "|"))
+    print(Regex.of("""(?m)^(\s*)#""").replaceAll("# a\n  # b\nc # d", "$1//"))
+    print(Regex.of("(a*)").replaceAll("baac", "[$1]"))
+    print(Regex.of("^(a)").replaceAll("aaa", "b$1"))
+
+    var pair = kept("key=some value")
+    print($"{pair.named("name") ?? panic("no name")} {pair.named("value") ?? panic("no value")} {pair.named("other") is null}")
+
+    // One `Regex` searched by several tasks at once.
+    var one = Task.run(pairs, 1)
+    var two = Task.run(pairs, 2)
+    var three = Task.run(pairs, 3)
+    print(one.wait() + two.wait() + three.wait() + pairs(4))
+}
