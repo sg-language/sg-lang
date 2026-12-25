@@ -1,7 +1,7 @@
 # std: the system
 
 The modules of `std` that ask the system for what it keeps and what it runs, each alone, in SG, Go and Rust: `files`, with its folders
-(choice 4321), `path`, `environment` and `command_line` (choice 4322), and `process` (choices 4047, 4323).
+(choice 4321), `path`, `environment` and `command_line` (choice 4322), and `process` (choices 4047, 4323). [Two programs](#two-programs) have them at once (choice 4325).
 The modules of [text and data](README.md) and those of [bytes](bytes.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -17,12 +17,12 @@ The modules of [text and data](README.md) and those of [bytes](bytes.md) have pa
   output comes back, and how many are waited for at once.
 - **Each is the call people know**: that of Go's library and of Rust's, or of the package or crate nearly every program takes where the library has none, written as its documentation shows it, with nothing
   tuned.
-- They are in [`measure.py`](../measure.py), `std/files`, `std/path`, `std/environment`, `std/command_line` and `std/process`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/files`, `std/path`, `std/environment`, `std/command_line`, `std/process`, `std/mirror` and `std/runner`, with their inputs.
 
 **What had been seen before.** Of `files` nothing: no case of it had been run in any of the three languages when it was put here, but to see that they say the same and to choose how many times each does its work.
 Paths pushed and joined, a variable read and a usual command line were run in SG and Rust on 23 November 2026, the last two for their memory alone; what they told is in [the library](../../benchmarks/library.md). Those
 of paths have other names in them since, and `inside` is new, as are all three in Go. Five of the first inputs of `process` were run in all three languages on 22 December 2026, before Go and Rust were told to leave the errors where
-they are; its `pipeline` and `limit` are new. **The second inputs** are not run while SG is mended (choice 4057).
+they are; its `pipeline` and `limit` are new. Both programs are new too, and nothing of them had been measured but how long SG takes for their first inputs, by which their sizes were chosen. **The second inputs** are not run while SG is mended (choice 4057).
 
 ## files
 
@@ -172,6 +172,48 @@ The parts are drawn from lists in the program, by the same small generator from 
 **Left out:** groups, sessions and a terminal for a program (`newGroup`, `newSession`, `terminal`), which a shell needs once for each job; a program let go of (`detach`); the signals a program listens for, which come once; and a
 folder or variables of its own for the program started, which the system is told in the same call.
 
+## Two programs
+
+`mirror` keeps a folder the same as another and `runner` runs jobs that wait for one another (choice 4325). Each calls the modules of this page as often as such a program does, so that a table says what is left of a difference where a
+call has the share of the work it has in a program.
+
+| Program | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `mirror` **new** | Walks a folder, takes the SHA-256 of every file in it and holds it to a manifest, a list as `sha256sum` writes one. What is new or holds something else is copied beside the other folder and put in its place in one step, what is gone is deleted with the folders that are empty then, and the manifest is replaced the same way | What puts a site in its place does, what keeps a second disk or a package up to date, and what a build does that asks which of its sources changed. It goes by what the files hold and not by their times, which are all new where a folder was just built or checked out, so every byte is read each time | A site of 49,500 files of 200 bytes to 8 KB in 5,000 folders, two versions: 2,000 files hold something else, 500 are new and 500 are gone; first the one is followed, then the other | 40 films of 12.5 MB, of which one holds something else, two versions: hardly a file is opened and hardly one is copied, and what is left is the reading and the hash |
+| `runner` **new** | Reads a list of jobs, each a name, the jobs it needs and a program with its words, and runs each when all it needs have passed, no more than 8 at once, in a folder, with a variable of its own, its output and its errors in a file and a limit of 10 minutes. At the end it tells which failed, with the last lines of what they wrote, and how many passed, failed and were skipped | What `make -j`, `ninja`, a runner of tests and a service of builds do: programs that start programs, know what comes after what, and must not fall behind while many run | 2,000 jobs of a build, each a small program that prints its name or joins what those before it wrote: 40 with nothing before them, 1,600 that need one or two, 320 that need five of these, 40 that need four of those | 400 jobs that write 1 MB each, one in four failing after that, and all but the first 100 behind another: what needs a job that failed is skipped, and the end of each long log is read |
+
+**What each asks of the modules:**
+
+| Module | `mirror` | `runner` |
+|---|---|---|
+| `files` | Each folder listed in the order of its names, each file opened and read 64 KB at a time; files copied, put in the place of others and deleted; the manifest read and written by its lines | The jobs read by their lines; for each job a file made for what it writes, and its size at the end; the last 8 KB of the log of one that failed |
+| `path` | A path for each folder and each file; a name of the manifest joined to the folder, which it may not lead out of | A path for each log |
+| `process` | | Each job started in the folder of the logs, with nothing to read and its two streams in one file, up to eight awaited at once, each with a limit |
+| `environment` | | How many at once, where the command line does not say; and for each job all the variables with one more |
+| `command_line` | Two flags, an option that may be given again and the words | Three options with numbers and two words |
+| `hash` | The SHA-256 of every file | |
+
+The two versions of a folder and the copy of the first are made by `measure.py` from a seed, and lie where the folders of [`files`](#files) do. **The copy stays from one run to the next**: a run follows the second version and then the first, and so
+leaves it as it found it, with a manifest the next one reads, whatever language that is in. The site has a folder `.git` too, which each is told to pass over. The jobs are of a seed as well, and stand in their list in no order. What the
+programs print, the copy and its manifest, and the logs are held to be the same in every build before anything is timed, the copy by Python to the folder it follows.
+
+**The builds.** Go has one, with `pflag`. Rust has one, with `walkdir`, `sha2`, `hex` and `clap` in `mirror` and with `tokio` and `clap` in `runner`, and the same [tuned](../../benchmarks/method.md). All of them count.
+
+**Whom it favours, and what to know.**
+
+- **What is said of [`files`](#files), [`path`](#path) and [`process`](#process) holds here too**: Rust's copy makes a clone on macOS, and Go and Rust have Linux copy the bytes; the programs that are started are in the numbers of `runner`, the
+  same for each language; and the runtime of `tokio` has four threads on macOS.
+- **`mirror` walks in its own way in SG**, which has no call for it: the program lists a folder and calls itself for each folder in it. `filepath.WalkDir` gives the names in order, and `walkdir` is told to.
+- **Each is on one thread in `mirror`.** To take the sums on several would be quicker in all three, and is another program.
+- **The names in the manifest favour Go**, which cuts the sum and the name out of one text of the line. SG and Rust make a text of each.
+- **A name that leads out of the folder is refused by all three**, and SG refuses also what Windows would take for something else (`a:b`), on every system. No input has one.
+- **What a job writes does not go through `runner`.** The file is opened before the job starts and handed to it, for the output and the errors both, in all three, so 1 MB costs the runner no more than a line does.
+- **Each job gets all the variables of the runner and one more**, by the call each library has for it: `setVariable`, `Environ` with one put behind it, `env`. Each makes them anew for each job.
+- **`runner` starts a task for each job**, which waits for its program and its limit: an async function in SG, a goroutine in Go, a task of a `JoinSet` in Rust. The rest of the program is on one thread.
+
+**Left out:** a comparison by time and size, which reads no file and stands in `info` of [`files`](#files); waiting until the disk has the bytes; links, which `mirror` passes over; what a runner shows on a terminal while it works; and
+jobs that are run again when they fail.
+
 ## Running
 
 ```sh
@@ -180,4 +222,4 @@ python3 trials/measure.py std/files --closing  # the second inputs
 python3 trials/measure.py std/files --check    # only that every build says the same
 ```
 
-`std/path`, `std/environment`, `std/command_line` and `std/process` in the place of `std/files` do the same.
+`std/path`, `std/environment`, `std/command_line`, `std/process`, `std/mirror` and `std/runner` in the place of `std/files` do the same.

@@ -102,11 +102,13 @@ updates:
       - /trials/std/json/rust
       - /trials/std/json_typed/rust
       - /trials/std/log/rust
+      - /trials/std/mirror/rust
       - /trials/std/net/rust
       - /trials/std/process/rust
       - /trials/std/random/rust
       - /trials/std/regex/rust
       - /trials/std/requests/rust
+      - /trials/std/runner/rust
       - /trials/std/streams/rust
       - /trials/std/time/rust
       - /trials/std/tls/rust
@@ -134,7 +136,9 @@ updates:
       - /trials/std/decimal/go
       - /trials/std/import/go
       - /trials/std/log/go
+      - /trials/std/mirror/go
       - /trials/std/requests/go
+      - /trials/std/runner/go
       - /trials/std/unicode/go
       - /trials/std/upload/go
       - /trials/std/zip/go

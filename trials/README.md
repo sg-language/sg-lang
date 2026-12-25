@@ -63,6 +63,8 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/environment](std/environment) | A variable of the environment read five million times; SG, Go and Rust | choices 1799, 4322 |
 | [std/command_line](std/command_line) | A program started a thousand times to read a usual command line, and three hundred times to read ten thousand words; SG, Go and Rust | choices 1798, 4322 |
 | [std/process](std/process) | Programs run one after another, from 8 tasks at once, three joined by pipes and with a limit of time; gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choices 4047, 4323 |
+| [std/mirror](std/mirror) | A folder of 49,500 files kept the same as another by the SHA-256 of each, what changed copied and put in its place in one step, what is gone deleted; SG, Go and Rust | choice 4325 |
+| [std/runner](std/runner) | 2,000 jobs that need one another, each a program with its output in a file and a limit of time, 8 at once; SG, Go and Rust | choice 4325 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,

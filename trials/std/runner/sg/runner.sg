@@ -1,0 +1,300 @@
+// `runner`: jobs that wait for one another, each a program of its own, several at once, as a build and a service of tests
+// run them (choice 4325):
+//
+//     runner [--jobs N] [--timeout SECONDS] [--tail LINES] JOBS LOGS
+//
+// JOBS holds a job on each line, `NAME: NEEDS ; COMMAND`, as a rule of `make` on one line is written: a name, the jobs that
+// must be done before it, and a program with its words, all with spaces between them. An empty line and one that begins with
+// `#` say nothing. A job is started when all it needs have passed, in the order they came to be ready, no more than N at once: as
+// many as the variable `RUNNER_JOBS` says when the option is not given, and as there are processors when neither is.
+//
+// A job runs in the folder LOGS, with its name in the variable `RUNNER_JOB` and nothing to read, and what it writes, its
+// errors with it, goes into `LOGS/NAME.log`. One that ends with anything but 0, that cannot be started or that is not done
+// after SECONDS (600 when nothing is said), when it is stopped, has failed, and what needs it is skipped; the others go on.
+//
+// Printed are, in the order of JOBS, each job that failed and the last LINES of its log (3 when nothing is said), then how
+// many there are, how many passed, failed and were skipped, and the bytes of all the logs. When one failed the exit code is
+// 1, as it is when JOBS cannot be read, names a job it does not have, or has jobs that wait for each other; a wrong use is 2.
+
+const string Usage = "usage: runner [--jobs N] [--timeout SECONDS] [--tail LINES] JOBS LOGS"
+// How much of the end of a log is looked at for its last lines.
+const nint Tail = 8192
+
+union RunnerError : IFormattable {
+    Io(IoError cause)
+    // What is wrong with the jobs.
+    Wrong(string what)
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            Io(cause) => f.write($"{cause}")
+            Wrong(what) => f.write(what)
+        }
+    }
+}
+
+struct Job {
+    string name
+    List<string> needs
+    List<string> words
+}
+
+struct Options {
+    string logs
+    nint jobs
+    int seconds
+    nint tail
+}
+
+// Whose turn it is: the jobs that come after each one, how many each still waits for, and those that wait for none, in the order
+// they came to, of which the first `taken` were taken.
+struct Order : IClonable {
+    List<List<nint>> after
+    List<nint> waits
+    List<nint> ready
+    nint taken
+
+    // The next job, or null when none is ready.
+    nint? take(ref this) {
+        var place = this.ready.get(this.taken) ?? return null
+        this.taken += 1
+        return place
+    }
+
+    void passed(ref this, nint place) {
+        for after in read this.after[place] {
+            this.waits[after] -= 1
+            if this.waits[after] == 0 {
+                this.ready.add(after)
+            }
+        }
+    }
+}
+
+union Outcome {
+    Skipped
+    Passed
+    Failed(ExitStatus status)
+    Late
+    NotStarted
+}
+
+struct Done {
+    nint place
+    Outcome outcome
+    long bytes
+}
+
+List<string> wordsOf(read string text) {
+    var words = List<string>()
+    for word in text.splitWhitespace() {
+        words.add(word.clone())
+    }
+    return words
+}
+
+Result<List<Job>, RunnerError> jobsAt(read string path) {
+    var jobs = List<Job>()
+    var reader = try File.open(path)
+    var line = string.withCapacity(256)
+    long number = 0
+    while try reader.readLine(ref line) {
+        number += 1
+        if line.trim() == "" || line.startsWith('#') {
+            continue
+        }
+        var rest = line.after(':') ?? ""
+        var job = Job {
+            name = (line.before(':') ?? "").trim().clone(), needs = wordsOf(rest.before(';') ?? ""), words = wordsOf(rest.after(';') ?? "")
+        }
+        // The name is that of a file too.
+        if job.name == "" || job.name.contains('/') || job.words.length() == 0 {
+            return Error(RunnerError.Wrong($"{path}, line {number}: not `NAME: NEEDS ; COMMAND`".toString()))
+        }
+        jobs.add(job)
+    }
+    return Ok(jobs)
+}
+
+Result<Order, RunnerError> orderOf(read List<Job> jobs) {
+    var places = HashMap<string, nint>()
+    for place in 0..jobs.length() {
+        if places.contains(jobs[place].name) {
+            return Error(RunnerError.Wrong($"two jobs named {jobs[place].name}".toString()))
+        }
+        places.add(jobs[place].name.clone(), place)
+    }
+    var order = Order { after = List<List<nint>>(), waits = List<nint>(), ready = List<nint>(), taken = 0 }
+    for place in 0..jobs.length() {
+        order.after.add(List<nint>())
+        order.waits.add(jobs[place].needs.length())
+        if jobs[place].needs.length() == 0 {
+            order.ready.add(place)
+        }
+    }
+    for place in 0..jobs.length() {
+        for need in read jobs[place].needs {
+            var before = places.get(need) ?? return Error(RunnerError.Wrong($"{jobs[place].name} needs {need}, which is no job".toString()))
+            order.after[before].add(place)
+        }
+    }
+    // Every job comes to its turn, unless some wait for each other.
+    var ahead = order.clone()
+    while true {
+        var place = ahead.take()
+        if place is null {
+            break
+        }
+        ahead.passed(place)
+    }
+    if ahead.taken < jobs.length() {
+        var stuck = ahead.waits.findIndex(left => left > 0) ?? 0
+        return Error(RunnerError.Wrong($"{jobs[stuck].name} waits for itself, or for jobs that do".toString()))
+    }
+    return Ok(order)
+}
+
+string logOf(read string logs, read string name) {
+    return Path.join(logs, $"{name}.log".toString())
+}
+
+async Result<Done, IoError> run(nint place, shared List<Job> jobs, shared Options options) {
+    var job = read jobs[place]
+    var log = logOf(options.logs, job.name)
+    var command = Command(job.words[0])
+    command.args(job.words[1..])
+    command.directory(options.logs)
+    command.setVariable("RUNNER_JOB", job.name)
+    command.inputFrom("/dev/null")
+    command.outputTo(log)
+    command.errorToOutput()
+    var limit = CancellationSource.after(options.seconds * 1000)
+    var outcome = match await command.statusAsync(limit.token()) {
+        Ok(status) => status.success() ? Outcome.Passed : Outcome.Failed(status)
+        Error(Cancelled(_)) => Outcome.Late
+        Error(_) => Outcome.NotStarted
+    }
+    if outcome is NotStarted {
+        try await File.writeTextAsync(log, $"{job.words[0]} cannot be started\n".toString())
+    }
+    return Ok(Done { place = place, outcome = outcome, bytes = (try await File.infoAsync(log)).size })
+}
+
+// The jobs that run, with more whose turn it is, until as many run as may.
+List<Task<Result<Done, IoError>>> withMore(List<Task<Result<Done, IoError>>> running, ref Order order, read shared List<Job> jobs, read shared Options options) {
+    while running.length() < options.jobs {
+        var place = order.take() ?? return running
+        running.add(run(place, share jobs, share options))
+    }
+    return running
+}
+
+// Runs them all, and gives how each ended and the bytes of their logs.
+async Result<(List<Outcome>, long), IoError> runAll(shared List<Job> jobs, shared Options options, Order order) {
+    var outcomes = List<Outcome>()
+    for _ in 0..jobs.length() {
+        outcomes.add(Outcome.Skipped)
+    }
+    long bytes = 0
+    var running = withMore(List<Task<Result<Done, IoError>>>(), ref order, jobs, options)
+    while running.length() > 0 {
+        var done = try await Task.whenAny(ref running)
+        bytes += done.bytes
+        if done.outcome is Passed {
+            order.passed(done.place)
+        }
+        outcomes[done.place] = done.outcome
+        running = withMore(running, ref order, jobs, options)
+    }
+    return Ok((outcomes, bytes))
+}
+
+// The last lines of a log, no more than `most`, each behind a `| `.
+Result<string, IoError> lastLines(read string path, nint most) {
+    var reader = try File.open(path)
+    long size = (try reader.info()).size
+    long start = (size - Tail).max(0)
+    _ = try reader.seek(SeekFrom.Start(start))
+    var buffer = byte[Tail]
+    nint got = try reader.readBytes(ref buffer)
+    // The first line is cut where the look at it does not begin with the file.
+    nint from = start == 0 ? 0 : (buffer[..got].indexOf(10) ?? got - 1) + 1
+    var text = string.fromUtf8(buffer[from..got]) ?? return Ok("  | not a text\n")
+    var lines = List<read string>()
+    for line in text.lines() {
+        lines.add(line)
+    }
+    var out = ""
+    for line in lines[(lines.length() - most).max(0)..] {
+        out.write($"  | {line}\n")
+    }
+    return Ok(out)
+}
+
+Result<bool, RunnerError> runner(read string path, shared Options options) {
+    var jobs = new shared (try jobsAt(path))
+    var order = try orderOf(jobs)
+    try Directory.createAll(options.logs)
+    var (outcomes, bytes) = try runAll(share jobs, share options, order).wait()
+    nint passed = 0
+    nint failed = 0
+    var out = ""
+    for place in 0..jobs.length() {
+        var name = read jobs[place].name
+        match outcomes[place] {
+            Skipped => continue
+            Passed => {
+                passed += 1
+                continue
+            }
+            Failed(status) => out.write($"{name} {status}\n")
+            Late => out.write($"{name} was stopped after {options.seconds} s\n")
+            NotStarted => out.write($"{name} was not started\n")
+        }
+        failed += 1
+        out.write(try lastLines(logOf(options.logs, name), options.tail))
+    }
+    nint count = jobs.length()
+    print($"{out}jobs {count}, {options.jobs} at once\npassed {passed}\nfailed {failed}\nskipped {count - passed - failed}\nbytes {bytes}")
+    return Ok(failed == 0)
+}
+
+// The number an option was given, from `least` to `most`; `usual` when it was not given.
+int number(read string? text, int least, int most, int usual) {
+    if text is null {
+        return usual
+    }
+    var given = int.parse(text) ?? least - 1
+    if given < least || given > most {
+        printError(Usage)
+        exit(2)
+    }
+    return given
+}
+
+void main(List<string> args) {
+    var line = CommandLine("runner", "Runs jobs that wait for one another, several at once.")
+    line.option("jobs", 'j', "N", "Run no more than N at once")
+    line.option("timeout", 't', "SECONDS", "Stop a job that is not done after SECONDS")
+    line.option("tail", 'l', "LINES", "Show the last LINES of the log of a job that failed")
+    line.positional("jobs-file", "The jobs, one a line: NAME: NEEDS ; COMMAND")
+    line.positional("logs", "The folder the jobs run in and write their logs to")
+    var given = line.parseOrExit(args)
+    var variable = Environment.get("RUNNER_JOBS") ?? ""
+    var usual = number(variable == "" ? null : read variable, 1, 1000, (int)Task.processorCount())
+    var options = new shared Options {
+        logs = given.positional("logs").clone(), jobs = number(given.option("jobs"), 1, 1000, usual),
+        seconds = number(given.option("timeout"), 1, 86400, 600), tail = number(given.option("tail"), 0, 100, 3)
+    }
+    match runner(given.positional("jobs-file"), options) {
+        Ok(passed) => {
+            if !passed {
+                exit(1)
+            }
+        }
+        Error(cause) => {
+            printError($"runner: {cause}")
+            exit(1)
+        }
+    }
+}

@@ -1,0 +1,234 @@
+// `mirror`: a folder kept the same as another, as a site is published and a second disk is kept up (choice 4325). It is told
+// what changed by what the files hold, and not by their times, which are all new where a folder was just built or checked out:
+//
+//     mirror [--dry-run] [--verbose] [--exclude NAME]... COPY SOURCE [SOURCE]...
+//
+// COPY is made to hold what the first SOURCE holds, then what the next one does, as versions follow one another. Beside it,
+// in `COPY.sha256`, stands its manifest, a line for each file as `sha256sum` writes them: the SHA-256 of what it holds, two
+// spaces, its name. Every file of SOURCE is read, 64 KB at a time, and held to that line. What is no longer in SOURCE is
+// deleted from COPY, with the folders that are empty then; what is new or holds something else is copied into `COPY.new` and
+// put in its place in one step, so that nobody who reads COPY meets half a file; and at the end the manifest is replaced the
+// same way. A run that was stopped is so made up for by the next. What is neither a file nor a folder, and every file and
+// folder with a name of `--exclude`, is passed over.
+//
+// Printed for each SOURCE are how many files it has and their bytes, how many are the same, new, changed and gone, and how
+// many names were passed over; with `--verbose` also a line for each file that is deleted (`-`), copied (`+`) or copied anew
+// (`~`). With `--dry-run` nothing is changed. A folder that cannot be read or written, or a manifest that is none, gives exit
+// code 1; a wrong use, 2.
+
+const nint Piece = 65536
+
+union MirrorError : IFormattable {
+    Io(IoError cause)
+    // A line of the manifest or a name that cannot be.
+    Wrong(string what)
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            Io(cause) => f.write($"{cause}")
+            Wrong(what) => f.write(what)
+        }
+    }
+}
+
+struct Options {
+    bool dryRun
+    bool verbose
+    HashSet<string> excluded
+}
+
+enum State : ICopyable, IEquatable {
+    Same
+    New
+    Changed
+}
+
+// A file of the source, by its name below it, with a `/` between two folders on every system.
+struct Entry {
+    string name
+    string sha256
+    State state
+}
+
+struct Found {
+    List<Entry> entries
+    long bytes
+    long passed
+    List<byte> buffer
+}
+
+// The SHA-256 of what a file holds, and `bytes` with how many there were.
+Result<string, IoError> sumOf(read string path, ref byte[] buffer, ref long bytes) {
+    var reader = try File.open(path)
+    var sha256 = Sha256()
+    while true {
+        nint got = try reader.readSome(ref buffer)
+        if got == 0 {
+            return Ok(Hex.encode(sha256.finish()))
+        }
+        sha256.update(buffer[..got])
+        bytes += got
+    }
+}
+
+// Every file of `source` in the folder `below` of it, in the order of the names in each folder.
+Result<void, MirrorError> find(read string source, read string below, read Options options, ref Found found) {
+    for entry in try Directory.list(Path.join(source, below)) {
+        if options.excluded.contains(entry.name) {
+            found.passed += 1
+            continue
+        }
+        var name = below == "" ? entry.name.clone() : $"{below}/{entry.name}".toString()
+        if entry.kind == FileKind.Directory {
+            try find(source, name, options, ref found)
+        } else if entry.kind == FileKind.File {
+            if name.contains('\n') {
+                return Error(MirrorError.Wrong($"a name with a line break in it: {name}".toString()))
+            }
+            var sha256 = try sumOf(Path.join(source, name), ref found.buffer[..], ref found.bytes)
+            found.entries.add(Entry { name = name, sha256 = sha256, state = State.New })
+        } else {
+            found.passed += 1
+        }
+    }
+    return Ok()
+}
+
+// The names and the sums of a manifest; none where there is no such file.
+Result<HashMap<string, string>, MirrorError> manifestAt(read string path) {
+    var known = HashMap<string, string>()
+    var reader = match File.open(path) {
+        Ok(opened) => opened
+        Error(NotFound) => return Ok(known)
+        Error(cause) => return Error(MirrorError.Io(cause))
+    }
+    var line = string.withCapacity(256)
+    long number = 0
+    while try reader.readLine(ref line) {
+        number += 1
+        var sha256 = line.before("  ") ?? ""
+        var name = line.after("  ") ?? ""
+        if sha256.length() != 64 || name == "" {
+            return Error(MirrorError.Wrong($"{path}, line {number}: not a SHA-256, two spaces and a name".toString()))
+        }
+        known.add(name.clone(), sha256.clone())
+    }
+    return Ok(known)
+}
+
+Result<void, IoError> writeManifest(read string path, read string fresh, read List<Entry> entries) {
+    var writer = try File.create(fresh)
+    for entry in read entries {
+        try writer.writeLine($"{entry.sha256}  {entry.name}")
+    }
+    try writer.close()
+    return File.replace(fresh, path)
+}
+
+// Deletes a file of `copy`, and each folder it was the last one in. One that is not there was deleted by a run that was stopped.
+Result<void, IoError> deleteFrom(read string copy, read string name) {
+    match File.delete(try Path.joinInside(copy, name)) {
+        Ok => {}
+        Error(NotFound) => {}
+        Error(cause) => return Error(cause)
+    }
+    var folder = Path.parent(name)
+    while folder != "" {
+        match Directory.delete(Path.join(copy, folder)) {
+            Ok => {}
+            Error(NotFound) => {}
+            Error(DirectoryNotEmpty) => return Ok()
+            Error(cause) => return Error(cause)
+        }
+        folder = Path.parent(folder)
+    }
+    return Ok()
+}
+
+Result<void, IoError> copyInto(read string copy, read string source, read string name, read string fresh) {
+    var place = try Path.joinInside(copy, name)
+    try Directory.createAll(Path.parent(place))
+    try File.copy(Path.join(source, name), fresh)
+    return File.replace(fresh, place)
+}
+
+Result<void, MirrorError> mirror(read string copy, read string source, read Options options) {
+    var manifest = $"{copy}.sha256".toString()
+    var fresh = $"{copy}.new".toString()
+    var found = Found { entries = List<Entry>(), bytes = 0, passed = 0, buffer = List<byte>.repeat(0, Piece) }
+    try find(source, "", options, ref found)
+    var known = try manifestAt(manifest)
+    nint added = 0
+    nint changed = 0
+    for entry in ref found.entries {
+        // What is left in `known` in the end is gone.
+        match known.remove(entry.name) {
+            null => added += 1
+            var sha256 when sha256 == entry.sha256 => entry.state = State.Same
+            _ => {
+                entry.state = State.Changed
+                changed += 1
+            }
+        }
+    }
+    var gone = List<string>()
+    for entry in read known {
+        gone.add(entry.key.clone())
+    }
+    gone.sort()
+    if !options.dryRun {
+        try Directory.createAll(copy)
+        // What a run that was stopped left there.
+        _ = File.delete(fresh)
+    }
+    for name in read gone {
+        if options.verbose {
+            print($"- {name}")
+        }
+        if !options.dryRun {
+            try deleteFrom(copy, name)
+        }
+    }
+    for entry in read found.entries {
+        if entry.state == State.Same {
+            continue
+        }
+        if options.verbose {
+            print($"{(entry.state == State.New ? "+" : "~")} {entry.name}")
+        }
+        if !options.dryRun {
+            try copyInto(copy, source, entry.name, fresh)
+        }
+    }
+    if !options.dryRun {
+        try writeManifest(manifest, fresh, found.entries)
+    }
+    nint files = found.entries.length()
+    print($"files {files}\nbytes {found.bytes}\nsame {files - added - changed}\nnew {added}\nchanged {changed}\ngone {gone.length()}\npassed over {found.passed}")
+    return Ok()
+}
+
+void main(List<string> args) {
+    var line = CommandLine("mirror", "Keeps a folder the same as another, by what the files hold.")
+    line.flag("dry-run", 'n', "Change nothing, and tell what would be")
+    line.flag("verbose", 'v', "Print each file that is copied or deleted")
+    line.option("exclude", 'x', "NAME", "Pass over the files and folders of this name; may be given again")
+    line.positional("copy", "The folder to keep")
+    line.positional("source", "The folder it is to be the same as")
+    line.rest("then", "Folders it is to be the same as after that, one after another")
+    var given = line.parseOrExit(args)
+    var options = Options { dryRun = given.flag("dry-run"), verbose = given.flag("verbose"), excluded = HashSet<string>() }
+    for name in given.options("exclude") {
+        _ = options.excluded.add(name.clone())
+    }
+    var sources = List<string> { given.positional("source").clone() }
+    for source in given.rest() {
+        sources.add(source.clone())
+    }
+    for source in read sources {
+        if mirror(given.positional("copy"), source, options) is Error(cause) {
+            printError($"mirror: {cause}")
+            exit(1)
+        }
+    }
+}
