@@ -1196,12 +1196,8 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
     __atomic_add_fetch(&sg_awake, SG_A_CORE + 1, __ATOMIC_SEQ_CST);
     sg_task_give(task);
 }
-/* The block of a task given back, as it was taken: on Windows one aligned beyond 16 bytes goes
-   back through `_aligned_free`. */
-static inline void sg_task_free(void* t) {
-    if (((sg_task*)t)->aligned) sg_aligned_free(t);
-    else free(t);
-}
+/* The block of a task given back, as it was taken (`sg_task_block`, after the pool). */
+static inline void sg_task_free(void* p);
 #if SG_UNWIND
 /* The block of a task that is dropped, freed once what it gave has ended, as a panic of a
    `dispose` goes through the drop too (see `SG_PART`). */
@@ -1380,6 +1376,33 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
 #endif
 #define SG_POOL_BRIEF 3000
 #define SG_POOL_LOOK 100000
+/* The blocks of tasks that ended, kept for the next ones (choice 4142). The task that starts others goes from thread to
+   thread, and those end on any of them. The allocator gives a block back to the thread it came from, so each thread
+   that had once started some held pages for as many: 8.6 MB for a thousand tasks at once on 16 cores, and 3.5 so. A thread
+   of the pool keeps up to twice SG_BLOCK_RUN blocks of each size and hands on as many as that in one step, to
+   any thread that has none. There are at most SG_BLOCKS_MOST bytes on their way; what is more goes back to the allocator.
+   Only where the allocator is the one of a release build: a debug build counts its blocks, and a sanitizer looks
+   for one used after it was given back. */
+#if !defined(SG_BLOCKS_KEPT)
+#if defined(SG_MIMALLOC)
+#define SG_BLOCKS_KEPT 1
+#else
+#define SG_BLOCKS_KEPT 0
+#endif
+#endif
+#define SG_BLOCK_ALIGNED 255
+/* As fine as mimalloc's own sizes: a task takes no more than it did. */
+#define SG_BLOCK_UNIT 32
+#define SG_BLOCK_SIZES 32
+#define SG_BLOCK_RUN 16
+#ifndef SG_BLOCKS_MOST
+#define SG_BLOCKS_MOST ((size_t)512 << 10)
+#endif
+#if SG_BLOCKS_KEPT
+/* The next one kept of its size, and in the first of a run on its way the next run. */
+typedef struct sg_kept_block { struct sg_kept_block* next; struct sg_kept_block* run; } sg_kept_block;
+static struct { sg_mtx lock; size_t bytes; sg_kept_block* runs[SG_BLOCK_SIZES + 1]; } sg_blocks_on_way = { .lock = SG_MTX_INIT };
+#endif
 typedef struct sg_worker {
     /* The ring: this thread alone puts at `tail`; it and the threads that steal take at `head`,
        by exchange; every entry is read and written atomically. */
@@ -1423,6 +1446,11 @@ typedef struct sg_worker {
     bool keen;
     uint32_t ran_looked;
     int64_t used;
+#endif
+#if SG_BLOCKS_KEPT
+    /* The blocks it keeps of each size, and how many: this thread's alone, away from what others read. */
+    _Alignas(64) sg_kept_block* blocks[SG_BLOCK_SIZES + 1];
+    uint8_t kept[SG_BLOCK_SIZES + 1];
 #endif
 } sg_worker;
 /* What the threads of the pool share, in three parts, each in lines of the cache of its own (choice
@@ -1472,6 +1500,97 @@ static void (*sg_pool_kick)(int i) = NULL;
 static _Thread_local sg_worker* sg_worker_now = NULL;
 static _Thread_local bool sg_lifo_on = true;
 static _Thread_local bool sg_driving_now = false;
+#if SG_BLOCKS_KEPT
+/* A block of `units` for a thread of the pool that keeps none: the first of a run on its way, whose others it keeps, or a new one. */
+SG_COLD static void* sg_block_more(sg_worker* w, uint8_t units) {
+    if (__atomic_load_n(&sg_blocks_on_way.runs[units], __ATOMIC_RELAXED)) {
+        sg_mtx_lock(&sg_blocks_on_way.lock);
+        sg_kept_block* b = sg_blocks_on_way.runs[units];
+        if (b) {
+            __atomic_store_n(&sg_blocks_on_way.runs[units], b->run, __ATOMIC_RELAXED);
+            sg_blocks_on_way.bytes -= (size_t)units * SG_BLOCK_UNIT * SG_BLOCK_RUN;
+        }
+        sg_mtx_unlock(&sg_blocks_on_way.lock);
+        if (b) {
+            w->blocks[units] = b->next;
+            w->kept[units] = SG_BLOCK_RUN - 1;
+            return b;
+        }
+    }
+    return malloc((size_t)units * SG_BLOCK_UNIT);
+}
+/* A thread that keeps two runs hands one on, or back to the allocator where enough are on their way. */
+SG_COLD static void sg_blocks_hand_on(sg_worker* w, uint8_t units) {
+    const size_t bytes = (size_t)units * SG_BLOCK_UNIT * SG_BLOCK_RUN;
+    sg_kept_block* b = w->blocks[units];
+    sg_kept_block* last = b;
+    for (int i = 1; i < SG_BLOCK_RUN; i++) last = last->next;
+    w->blocks[units] = last->next;
+    w->kept[units] -= SG_BLOCK_RUN;
+    last->next = NULL;
+    sg_mtx_lock(&sg_blocks_on_way.lock);
+    bool room = sg_blocks_on_way.bytes + bytes <= SG_BLOCKS_MOST;
+    if (room) {
+        b->run = sg_blocks_on_way.runs[units];
+        __atomic_store_n(&sg_blocks_on_way.runs[units], b, __ATOMIC_RELAXED);
+        sg_blocks_on_way.bytes += bytes;
+    }
+    sg_mtx_unlock(&sg_blocks_on_way.lock);
+    while (!room && b) {
+        sg_kept_block* next = b->next;
+        free(b);
+        b = next;
+    }
+}
+#endif
+/* The block of a new task, of the size and the alignment of what it holds. */
+static inline void* sg_task_block(size_t size, size_t align) {
+    uint8_t units = align > 16 ? SG_BLOCK_ALIGNED : 0;
+#if SG_BLOCKS_KEPT
+    if (!units && size <= SG_BLOCK_UNIT * SG_BLOCK_SIZES) units = (uint8_t)((size + SG_BLOCK_UNIT - 1) / SG_BLOCK_UNIT);
+    void* p;
+    if (units && units != SG_BLOCK_ALIGNED) {
+        sg_worker* w = sg_worker_now;
+        if (!w) {
+            /* As large as all of its size: a thread of the pool may end the task, and keep the block. */
+            p = malloc((size_t)units * SG_BLOCK_UNIT);
+        } else if (w->blocks[units]) {
+            sg_kept_block* b = w->blocks[units];
+            w->blocks[units] = b->next;
+            w->kept[units]--;
+            p = b;
+        } else {
+            p = sg_block_more(w, units);
+        }
+    } else {
+        p = sg_alloc(size, align);
+    }
+#else
+    void* p = sg_alloc(size, align);
+#endif
+    if (!p) abort();
+    ((sg_task*)p)->block = units;
+    return p;
+}
+static inline void sg_task_free(void* p) {
+    uint8_t units = ((sg_task*)p)->block;
+    if (units == SG_BLOCK_ALIGNED) {
+        /* On Windows it goes back through `_aligned_free`. */
+        sg_aligned_free(p);
+        return;
+    }
+#if SG_BLOCKS_KEPT
+    sg_worker* w = units ? sg_worker_now : NULL;
+    if (w) {
+        sg_kept_block* b = p;
+        b->next = w->blocks[units];
+        w->blocks[units] = b;
+        if (++w->kept[units] == 2 * SG_BLOCK_RUN) sg_blocks_hand_on(w, units);
+        return;
+    }
+#endif
+    free(p);
+}
 static const char* sg_job_run(sg_task* job);
 static SG_THREAD_MAIN(sg_worker_main, self);
 static void sg_watch_wake(void);
@@ -2770,7 +2889,7 @@ static sg_task* sg_delay_task_new(int32_t ms, const char* loc) {
     if (!t) abort();
     t->head.kind = SG_DELAY;
     t->head.cut = 0;
-    t->head.aligned = false;
+    t->head.block = 0;
 #if SG_UNWIND
     /* A delay runs no code of the program, so it never panics (choice 2619). */
     t->head.bounded = false;

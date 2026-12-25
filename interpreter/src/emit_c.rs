@@ -9492,7 +9492,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(bodies, "static bool a_run_{name}(sg_task* t) {{ {job}* j = ({job}*)t; if (!a_poll_{name}(&j->frame)) return false;{result} return true; }}");
             let _ = writeln!(
                 bodies,
-                "{start} {{\n    {job}* j = sg_alloc(sizeof *j, _Alignof({job}));\n    if (!j) abort();\n    j->base.head.aligned = _Alignof({job}) > 16;\n    a_init_{name}(&j->frame{gives});\n    sg_job_start(&j->base.head, a_run_{name}, site->name, site->at{grouped});\n    return &j->base;\n}}"
+                "{start} {{\n    {job}* j = sg_task_block(sizeof *j, _Alignof({job}));\n    a_init_{name}(&j->frame{gives});\n    sg_job_start(&j->base.head, a_run_{name}, site->name, site->at{grouped});\n    return &j->base;\n}}"
             );
         }
         bodies.push_str(&defines);
@@ -16601,7 +16601,7 @@ impl<'a> Emitter<'a> {
         let grouped = if self.unwinds { ", site->grouped" } else { "" };
         let _ = writeln!(
             self.glue,
-            "static {task}* {starter}(const sg_site* site, {fctype} f{takes}) {{\n    {run}* r = sg_alloc(sizeof *r, _Alignof({run}));\n    if (!r) abort();\n    r->base.head.aligned = _Alignof({run}) > 16;\n    r->f = f;{puts}\n    \
+            "static {task}* {starter}(const sg_site* site, {fctype} f{takes}) {{\n    {run}* r = sg_task_block(sizeof *r, _Alignof({run}));\n    r->f = f;{puts}\n    \
              sg_task_start(&r->base.head, sg_go_{name}, site->name ? site->name : sg_func_name((void (*)(void))f), site->at{grouped});\n    return &r->base;\n}}"
         );
         Ok(starter)
