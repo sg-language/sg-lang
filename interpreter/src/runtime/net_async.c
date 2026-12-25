@@ -856,10 +856,12 @@ static inline sg_net_op sg_net_accept_op(sg_listener* l, sg_cancel* token, const
     /* `len`: whether the connections are TCP's, which get `TCP_NODELAY`. */
     return (sg_net_op){ .kind = SG_ACCEPT, .fd = l->fd, .token = token, .loc = loc, .out = -1, .len = !l->unix };
 }
+/* The two halves of a connection that was split may both be used for the first time at once, so
+   `nb` is atomic, as a listener's is. */
 static inline void sg_socket_nonblock(sg_socket* s) {
-    if (!s->nb) {
+    if (!__atomic_load_n(&s->nb, __ATOMIC_ACQUIRE)) {
         sg_net_nonblock(s->fd);
-        s->nb = true;
+        __atomic_store_n(&s->nb, true, __ATOMIC_RELEASE);
     }
 }
 static inline sg_net_op sg_net_receive_op(sg_socket* s, uint8_t* to, int64_t len, sg_cancel* token, const char* loc) {

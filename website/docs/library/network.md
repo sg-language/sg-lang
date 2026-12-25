@@ -42,6 +42,7 @@ no name up, so it never waits and has no async version; a name, or a text that i
 | `Result<void, IoError> writePieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another, in as few calls of the system as it can (`writev`) |
 | `StreamReader reader(read this)`, `reader(read this, nint limit)` | A reader of what comes, with a block of its own: `readLine`, `lines()`, `readText` and the rest of a [`StreamReader`](./files.md#streamreader) |
 | `Result<void, IoError> closeSending(read this)` | Closes the side that sends: the other side reads the end, and this one still reads |
+| `StreamHalves split(this)` | Gives the connection up as [its two halves](#both-ways-at-once), one that reads and one that writes, each for a task of its own |
 | `Result<void, IoError> setNoDelay(read this, bool on)` | Whether a small send goes out at once (`TCP_NODELAY`), as on every connection when it is made; `false` asks for Nagle's wait |
 | `Result<void, IoError> setKeepAlive(read this, Duration? idle)` | After `idle` with no byte either way, the system asks whether the other side is still there, and again as often; `null` turns it off |
 | `SocketAddress localAddress(read this)` | The address of this side |
@@ -154,6 +155,87 @@ It prints:
 echo
 ```
 
+### Both ways at once
+
+One task has a connection, so it reads or it writes. A proxy, a chat and whatever answers before the question has
+ended do both at once: `split()` gives the connection up as a `StreamHalves`, whose two fields go to two tasks.
+
+| Field | What it is |
+|---|---|
+| `IReadHalf* reader` | The half that reads: an [`IReader`](./files.md#the-contracts-of-a-stream) and an `IAsyncReader` |
+| `IWriteHalf* writer` | The half that writes: an `IWriter` and an `IAsyncWriter`, with `writePieces` and `writePiecesAsync` |
+
+Each half has one owner, so two tasks that read the same connection are an error of the compiler. Closing the
+writing half says to the other side that no more comes, as `closeSending()` does, and the reading half still reads;
+the connection is closed when both have ended. A writing half in a variable or a parameter is closed before it ends,
+as every writer behind a contract is. One that ends without it, because its function ended with an error, or because
+it was never taken out of the `StreamHalves`, says to the other side that no more comes all the same. The halves are
+not put together again: what is asked of the connection itself, its addresses and options, is asked before `split()`.
+
+A [`TlsStream`](./tls.md) over a connection is split the same way.
+
+```sg
+// Carries what comes on one connection to another, one way.
+async Result<void, IoError> carry(IReadHalf* from, IWriteHalf* to) {
+    var buffer = List<byte>.repeat(0, 16384)
+    while true {
+        var n = try await from.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        try await to.writeBytesAsync(buffer[..n])
+    }
+    return await to.closeAsync()
+}
+
+// Stands between a visitor and a service, and carries both ways at once.
+async Result<void, IoError> tunnel(TcpListener listener, string service) {
+    var visitor = (try await listener.acceptAsync()).split()
+    var other = (try await TcpStream.connectAsync(service)).split()
+    var asks = carry(visitor.reader, other.writer)
+    var answers = carry(other.reader, visitor.writer)
+    try await asks
+    return await answers
+}
+
+// The service: answers with how many bytes it was sent, once it has read them all.
+async Result<void, IoError> count(TcpListener listener) {
+    var conn = try await listener.acceptAsync()
+    var buffer = byte[1024]
+    nint total = 0
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        total += n
+    }
+    return await conn.writeBytesAsync($"{total} bytes".toString().asBytes())
+}
+
+async Result<void, IoError> main() {
+    var inside = try TcpListener.bind("127.0.0.1:0")
+    var outside = try TcpListener.bind("127.0.0.1:0")
+    var service = $"127.0.0.1:{inside.port()}".toString()
+    var address = $"127.0.0.1:{outside.port()}".toString()
+    var counting = count(inside)
+    var carried = tunnel(outside, service)
+    var conn = try await TcpStream.connectAsync(address)
+    try await conn.writeBytesAsync("through the tunnel".asBytes())
+    try conn.closeSending()
+    var reader = conn.reader()
+    print(try await reader.readTextAsync())
+    try await counting
+    return await carried
+}
+```
+
+It prints:
+
+```text
+18 bytes
+```
+
 ## `UnixListener`
 
 | Signature | What it does |
@@ -176,6 +258,7 @@ macOS, 107 on Linux and Windows) is `TooLong`. Windows has these sockets since W
 | `Result<void, IoError> writePieces(read this, read List<read byte[]> pieces)` | Sends the pieces one after another |
 | `StreamReader reader(read this)`, `reader(read this, nint limit)` | A reader of what comes |
 | `Result<void, IoError> closeSending(read this)` | Closes the side that sends |
+| `StreamHalves split(this)` | Gives the connection up as [its two halves](#both-ways-at-once), one that reads and one that writes |
 | `UnixStream.connectAsync(read string path)` | In an async function, awaited: what `connect` gives |
 | `readBytesAsync(ref this, ref byte[] buffer)`, `writeBytesAsync(read this, read byte[] bytes)`, `writePiecesAsync(read this, read List<read byte[]> pieces)` | In an async function, awaited: what `readBytes`, `writeBytes` and `writePieces` give |
 

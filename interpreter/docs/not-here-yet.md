@@ -314,8 +314,9 @@
   started as a task (a `Func` is a function written at the top level). Of async: `linesAsync` (a `for`
   that awaits), an async function or method kept as a `Func`. A token cancelled while a file is
   read or written does not stop the work (433); one cancelled while a task waits for the network or for a
-  line of the input that can make the program wait does (471, 472). Of the network: a stream received from
-  by one task and sent to by another (and so `send` through a `shared` stream), the reader of a connection
+  line of the input that can make the program wait does (471, 472). Of the network: the halves of a connection that was
+  split put together again, or asked for its addresses, its options and a `TlsStream`'s `error()` (4336 to 4339); a
+  connection written by several tasks (`writeBytes` through a `shared` stream); the reader of a connection
   kept in a field or given back (it carries a borrow; `StreamReader<from conn>`), a writer of a connection,
   `sendfile`, and the block of a reader let go while its connection is idle, as Go's pool does (1741). An
   `HttpConnection` over a stream behind an `IStream*`: the connection is generic in its stream, and the program

@@ -381,7 +381,7 @@ public struct TlsStream<S> : IStream where S : IStream {
         if !this.side.connected() {
             return Error(IoError.InvalidData)
         }
-        if this.side.sendingClosed {
+        if this.side.sender.closed {
             return Error(IoError.ConnectionReset)
         }
         nint at = 0
@@ -398,7 +398,7 @@ public struct TlsStream<S> : IStream where S : IStream {
         if !this.side.connected() {
             return Error(IoError.InvalidData)
         }
-        if this.side.sendingClosed {
+        if this.side.sender.closed {
             return Error(IoError.ConnectionReset)
         }
         nint at = 0
@@ -474,6 +474,25 @@ public struct TlsStream<S> : IStream where S : IStream {
         return closed
     }
 
+    // Gives the connection up as its two halves (choice 4338), so that one task reads while another
+    // writes: the reading half opens what comes, the writing one seals what goes. Closing the writing
+    // half sends this side's `CloseNotify` and closes the sending side of the stream under it, and
+    // the reading half still reads until the other side's. What a read finds that has to be told to
+    // the other side, an alert or the answer to a request for a key update, the writing half sends
+    // before what it writes next, or as it closes; once a read has failed, a write is
+    // `IoError.InvalidData`. What the connection agreed on (`info`) is asked before it is split.
+    public StreamHalves split(this) where S : ISplitStream {
+        var under = this.stream.split()
+        var side = this.side
+        var sender = side.sender.replace(TlsSender.none())
+        var notes = new shared TlsNotes { update = atomic false, refusal = atomic false, broken = atomic side.failed(), alert = atomic 0 }
+        side.notes = share notes
+        return StreamHalves {
+            reader = new TlsReadHalf { stream = under.reader, side = side, notes = share notes },
+            writer = new TlsWriteHalf { stream = under.writer, sender = sender, notes = notes }
+        }
+    }
+
     async Result<void, IoError> sendWaitingAsync(ref this, read CancellationToken token) {
         if this.side.waiting().length() > 0 {
             var sent = await this.stream.writeBytesAsync(this.side.waiting(), token)
@@ -494,6 +513,214 @@ public struct TlsStream<S> : IStream where S : IStream {
                 return sent
             }
             this.side.sent()
+        }
+        return Ok()
+    }
+}
+
+// The reading half of a connection of TLS that was split (choice 4338): it reads as a `TlsStream`
+// does and sends nothing, leaving a note for the writing half instead.
+struct TlsReadHalf : IReadHalf {
+    IReadHalf* stream
+    TlsSide side
+    shared TlsNotes notes
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            if this.side.readable() > 0 {
+                return Ok(this.side.give(ref buffer))
+            }
+            // Records that came with the last read are taken before the stream is read again.
+            this.side.process(TlsClientOptions {})
+            if this.side.readable() > 0 {
+                continue
+            }
+            if this.side.failed() {
+                this.notes.broken.store(true)
+                return Error(IoError.InvalidData)
+            }
+            if this.side.closed() {
+                return Ok(0)
+            }
+            this.side.compact()
+            var count = try await this.stream.readBytesAsync(ref this.side.received[this.side.receivedEnd..], token)
+            if count == 0 {
+                this.side.ended()
+            } else {
+                this.side.took(count)
+            }
+        }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        while true {
+            if this.side.readable() > 0 {
+                return Ok(this.side.give(ref buffer))
+            }
+            // Records that came with the last read are taken before the stream is read again.
+            this.side.process(TlsClientOptions {})
+            if this.side.readable() > 0 {
+                continue
+            }
+            if this.side.failed() {
+                this.notes.broken.store(true)
+                return Error(IoError.InvalidData)
+            }
+            if this.side.closed() {
+                return Ok(0)
+            }
+            this.side.compact()
+            var count = try this.stream.readBytes(ref this.side.received[this.side.receivedEnd..])
+            if count == 0 {
+                this.side.ended()
+            } else {
+                this.side.took(count)
+            }
+        }
+    }
+}
+
+// The writing half: the key of what this side sends, and the notes of the reading one.
+struct TlsWriteHalf : IWriteHalf {
+    IWriteHalf* stream
+    TlsSender sender
+    shared TlsNotes notes
+
+    // Puts what the reading half asked for before what is sent next; `false` when the connection
+    // broke, with the alert that says why, if there is one, waiting to be sent.
+    bool answer(ref this) {
+        if this.notes.broken.load() {
+            int code = this.notes.alert.exchange(0)
+            if code > 0 {
+                this.sender.alert(2, (byte)code)
+            }
+            return false
+        }
+        if this.notes.update.load() && this.notes.update.exchange(false) {
+            this.sender.updateKey()
+        }
+        if this.notes.refusal.load() && this.notes.refusal.exchange(false) {
+            this.sender.alert(1, (byte)TlsAlert.NoRenegotiation)
+        }
+        return true
+    }
+
+    // Seals `bytes` in records of 16 KB at most and sends them.
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        nint at = 0
+        while true {
+            if !this.answer() {
+                try await this.sendWaitingAsync(token)
+                return Error(IoError.InvalidData)
+            }
+            if this.sender.closed {
+                return Error(IoError.ConnectionReset)
+            }
+            nint count = (bytes.length() - at).min(MostPlainBytes)
+            this.sender.seal(bytes[at..at + count])
+            at += count
+            try await this.sendWaitingAsync(token)
+            if at >= bytes.length() {
+                return Ok()
+            }
+        }
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        nint at = 0
+        while true {
+            if !this.answer() {
+                try this.sendWaiting()
+                return Error(IoError.InvalidData)
+            }
+            if this.sender.closed {
+                return Error(IoError.ConnectionReset)
+            }
+            nint count = (bytes.length() - at).min(MostPlainBytes)
+            this.sender.seal(bytes[at..at + count])
+            at += count
+            try this.sendWaiting()
+            if at >= bytes.length() {
+                return Ok()
+            }
+        }
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.stream.flushAsync(token)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.stream.flush()
+    }
+
+    // Sends the `CloseNotify` of this side, within 5 seconds, or the alert of a connection that
+    // broke, then closes the sending side of the stream under it; the first error of the two.
+    public async Result<void, IoError> closeAsync(this) {
+        if this.answer() {
+            this.sender.closeNotify()
+        }
+        var limit = CancellationSource.after(CloseMilliseconds)
+        var sent = await this.sendWaitingAsync(limit.token())
+        var closed = await this.stream.closeAsync()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
+    }
+
+    public Result<void, IoError> close(this) {
+        if this.answer() {
+            this.sender.closeNotify()
+        }
+        var sent = this.sendWaiting()
+        var closed = this.stream.close()
+        if sent is Error(_) {
+            return sent
+        }
+        return closed
+    }
+
+    async Result<void, IoError> sendWaitingAsync(ref this, read CancellationToken token) {
+        if this.sender.waiting().length() > 0 {
+            var sent = await this.stream.writeBytesAsync(this.sender.waiting(), token)
+            if sent is Error(_) {
+                this.sender.cut()
+                return sent
+            }
+            this.sender.sent()
+        }
+        return Ok()
+    }
+
+    Result<void, IoError> sendWaiting(ref this) {
+        if this.sender.waiting().length() > 0 {
+            var sent = this.stream.writeBytes(this.sender.waiting())
+            if sent is Error(_) {
+                this.sender.cut()
+                return sent
+            }
+            this.sender.sent()
         }
         return Ok()
     }

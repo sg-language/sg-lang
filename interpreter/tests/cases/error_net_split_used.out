@@ -1,0 +1,8 @@
+error: `conn` was moved and can no longer be used
+  --> error_net_split_used.sg:5:15
+ 5 |     try await conn.writeBytesAsync("hello".asBytes())
+   |               ^^^^
+  it was moved here:
+  --> error_net_split_used.sg:4:18
+ 4 |     var halves = conn.split()
+   |                  ^^^^

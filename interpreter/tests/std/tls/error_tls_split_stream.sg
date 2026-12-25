@@ -1,0 +1,9 @@
+// A `TlsStream` is split when the stream under it can be (choice 4338): an `IStream*` cannot.
+
+Result<void, IoError> halve(TlsStream<IStream*> conn) {
+    var halves = conn.split()
+    return halves.writer.close()
+}
+
+void main() {
+}

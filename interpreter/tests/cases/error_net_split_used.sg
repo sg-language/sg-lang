@@ -1,0 +1,7 @@
+// `split` gives the connection up (choice 4336): what reads and writes it from then on are its halves.
+async Result<void, IoError> main() {
+    var conn = try await TcpStream.connectAsync("127.0.0.1:80")
+    var halves = conn.split()
+    try await conn.writeBytesAsync("hello".asBytes())
+    return await halves.writer.closeAsync()
+}

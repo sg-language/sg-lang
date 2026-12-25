@@ -103,6 +103,138 @@ const long KeyUpdatesPerGigabyte = 32
 // section 5.5).
 const ulong RecordsBeforeUpdate = 16777216
 
+// What one side of TLS sends: the key of its records and the records that wait to go out. It is
+// apart from what it reads, so that a connection that is split gives it to its writing half
+// (choice 4338).
+struct TlsSender {
+    Protection writing
+    // What waits to be sent, `out[..outLength]`, and a place to seal a record's text in.
+    List<byte> out
+    nint outLength
+    List<byte> scratch
+    // This side sent its `CloseNotify` (choice 3463): nothing more is sent, and what the other
+    // side sends is still read until its own.
+    bool closed
+
+    TlsSender create() {
+        return TlsSender {
+            writing = Protection.clear(),
+            out = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), outLength = 0,
+            scratch = List<byte>.repeat(0, MostPlainBytes + 1), closed = false
+        }
+    }
+
+    // One that sends nothing and holds no room: what is left in the place of one given away.
+    TlsSender none() {
+        return TlsSender { writing = Protection.clear(), out = List<byte>(), outLength = 0, scratch = List<byte>(), closed = true }
+    }
+
+    // `text` as records of the kind `kind`, under the key of the writing direction, added to what
+    // waits to be sent.
+    void send(ref this, byte kind, read byte[] text) {
+        // After this side's `CloseNotify` nothing is sent: not an answer to a request for a key
+        // update, nor an alert.
+        if this.closed {
+            return
+        }
+        nint at = 0
+        while true {
+            nint count = (text.length() - at).min(MostPlainBytes)
+            this.room(count + this.writing.addedBytes())
+            nint written = this.writing.seal(kind, text[at..at + count], ref this.out[this.outLength..], ref this.scratch[..])
+            this.outLength += written
+            at += count
+            if at >= text.length() {
+                break
+            }
+        }
+    }
+
+    // Makes room for `count` more bytes in what waits to be sent.
+    void room(ref this, nint count) {
+        if this.outLength + count <= this.out.length() {
+            return
+        }
+        var larger = List<byte>.repeat(0, (this.outLength + count).max(2 * this.out.length()))
+        larger[..this.outLength].copyFrom(this.out[..this.outLength])
+        this.out = larger
+    }
+
+    // The record of compatibility, which no key protects.
+    void changeCipherSpec(ref this) {
+        this.room(6)
+        writeHeader(RecordChangeCipherSpec, 1, ref this.out[this.outLength..])
+        this.out[this.outLength + RecordHeaderBytes] = 1
+        this.outLength += 6
+    }
+
+    // What waits to be sent, which the stream sends and then calls `sent`.
+    read byte[] waiting(read this) from this {
+        return this.out[..this.outLength]
+    }
+
+    void sent(ref this) {
+        this.outLength = 0
+    }
+
+    // The stream did not take what waited, or took a part of it: a record cut short is on its way,
+    // and nothing may follow it. This side sends no more, as after its `CloseNotify`.
+    void cut(ref this) {
+        this.outLength = 0
+        this.closed = true
+    }
+
+    // Seals the application data `text`, as records of 16 KB at most, after a key update when the
+    // key has sealed as many records as is safe.
+    void seal(ref this, read byte[] text) {
+        nint at = 0
+        while at < text.length() {
+            if !this.writing.legacy && this.writing.sequence >= RecordsBeforeUpdate {
+                this.updateKey()
+            }
+            nint count = (text.length() - at).min(MostPlainBytes)
+            this.send(RecordApplicationData, text[at..at + count])
+            at += count
+        }
+    }
+
+    // An alert, a warning (1) or the end of the connection (2).
+    void alert(ref this, byte level, byte code) {
+        var message = byte[2] { level, code }
+        this.send(RecordAlert, message)
+    }
+
+    // The alert that ends what this side sends.
+    void closeNotify(ref this) {
+        if !this.closed {
+            this.alert(1, 0)
+            this.closed = true
+        }
+    }
+
+    // A key update of this side (RFC 8446 section 4.6.3), which asks for none of the other side.
+    void updateKey(ref this) {
+        var message = byte[5] { KeyUpdateMessage, 0, 0, 1, 0 }
+        this.send(RecordHandshake, message)
+        this.writing = this.writing.next()
+    }
+}
+
+// What the reading half of a connection that was split asks the writing one to send (choice 4338):
+// it sends nothing itself, so the two never wait for one another. The writing half looks here
+// before each record it seals and when it is closed, which is as soon as RFC 8446 section 4.6.3
+// asks for the answer to a request for a key update.
+struct TlsNotes {
+    // The other side asked for a key update.
+    atomic bool update
+    // The other side of TLS 1.2 asked for a handshake again, which is refused.
+    atomic bool refusal
+    // The connection broke, so that nothing more is written, and the alert that says why to the
+    // other side, or 0 when there is none to send (the code of `CloseNotify`, which is no failure).
+    atomic bool broken
+    atomic int alert
+}
+
 // One side of a connection of TLS 1.3 or 1.2, between the bytes of the stream and the text.
 struct TlsSide {
     Step step
@@ -125,15 +257,14 @@ struct TlsSide {
     List<byte> plain
     nint plainStart
     nint plainEnd
-    // What waits to be sent, `out[..outLength]`, and a place to seal a record's text in.
-    List<byte> out
-    nint outLength
-    List<byte> scratch
+    // What this side sends. A connection that was split gives it to its writing half (choice 4338).
+    TlsSender sender
+    // A connection that was split: what its reading half asks the writing one to send.
+    shared TlsNotes? notes
     // The messages of the handshake that came and are not read yet, from `handshakeAt`.
     List<byte> handshake
     nint handshakeAt
     Protection reading
-    Protection writing
     Transcript transcript
     Suite suite
     bool suiteKnown
@@ -179,9 +310,6 @@ struct TlsSide {
     long keyUpdates
     // A request for a key update was answered, and nothing written since.
     bool updateAnswered
-    // This side sent its `CloseNotify` (choice 3463): nothing more is sent, and what the other
-    // side sends is still read until its own.
-    bool sendingClosed
     TlsError? failure
     // A server's side: the client's hello that waits for the server's options
     // (`answerHello`), the name the client asked for (SNI), and the client's secret of
@@ -225,17 +353,16 @@ struct TlsSide {
             host = host, hostIsAddress = false,
             received = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), receivedStart = 0, receivedEnd = 0,
             plain = List<byte>.repeat(0, MostSealedBytes), plainStart = 0, plainEnd = 0,
-            out = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), outLength = 0,
-            scratch = List<byte>.repeat(0, MostPlainBytes + 1),
+            sender = TlsSender.create(), notes = null,
             handshake = List<byte>(), handshakeAt = 0,
-            reading = Protection.clear(), writing = Protection.clear(), transcript = Transcript(),
+            reading = Protection.clear(), transcript = Transcript(),
             suite = Suite.Aes128GcmSha256, suiteKnown = false,
             handshakeSecret = Secret.none(), clientHandshake = Secret.none(),
             group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], theirRandom = byte[32], sessionId = byte[32],
             agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0, renegotiations = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
-            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null,
+            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null,
             helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = Secret.none(), given = null
         }
     }
@@ -485,46 +612,20 @@ struct TlsSide {
         set16(ref m, extensions, m.length() - extensions - 2)
         set24(ref m, 1, m.length() - 4)
         this.transcript.add(m)
-        nint header = this.outLength
+        nint header = this.sender.outLength
         this.send(RecordHandshake, m)
         if !this.retried {
             // The first hello's record says TLS 1.0, as RFC 8446 section 5.1 allows, for servers
             // that refuse a newer number there.
-            this.out[header + 2] = 1
+            this.sender.out[header + 2] = 1
         }
     }
 
     // ---- what is sent
 
-    // `text` as records of the kind `kind`, under the key of the writing direction, added to what
-    // waits to be sent.
+    // `text` as records of the kind `kind`, added to what waits to be sent.
     void send(ref this, byte kind, read byte[] text) {
-        // After this side's `CloseNotify` nothing is sent: not an answer to a request for a key
-        // update, nor an alert.
-        if this.sendingClosed {
-            return
-        }
-        nint at = 0
-        while true {
-            nint count = (text.length() - at).min(MostPlainBytes)
-            this.room(count + this.writing.addedBytes())
-            nint written = this.writing.seal(kind, text[at..at + count], ref this.out[this.outLength..], ref this.scratch[..])
-            this.outLength += written
-            at += count
-            if at >= text.length() {
-                break
-            }
-        }
-    }
-
-    // Makes room for `count` more bytes in what waits to be sent.
-    void room(ref this, nint count) {
-        if this.outLength + count <= this.out.length() {
-            return
-        }
-        var larger = List<byte>.repeat(0, (this.outLength + count).max(2 * this.out.length()))
-        larger[..this.outLength].copyFrom(this.out[..this.outLength])
-        this.out = larger
+        this.sender.send(kind, text)
     }
 
     // The record of compatibility (RFC 8446 appendix D.4): a change of cipher spec that means
@@ -534,59 +635,35 @@ struct TlsSide {
             return
         }
         this.sentChangeCipherSpec = true
-        this.room(6)
-        writeHeader(RecordChangeCipherSpec, 1, ref this.out[this.outLength..])
-        this.out[this.outLength + RecordHeaderBytes] = 1
-        this.outLength += 6
+        this.sender.changeCipherSpec()
     }
 
     // What waits to be sent, which the stream sends and then calls `sent`.
     read byte[] waiting(read this) from this {
-        return this.out[..this.outLength]
+        return this.sender.waiting()
     }
 
     void sent(ref this) {
-        this.outLength = 0
+        this.sender.sent()
     }
 
-    // The stream did not take what waited, or took a part of it: a record cut short is on its way,
-    // and nothing may follow it. This side sends no more, as after its `CloseNotify`.
     void cut(ref this) {
-        this.outLength = 0
-        this.sendingClosed = true
+        this.sender.cut()
     }
 
-    // Seals the application data `text`, as records of 16 KB at most, after a key update when the
-    // key has sealed as many records as is safe.
+    // Seals the application data `text`.
     void seal(ref this, read byte[] text) {
         this.updateAnswered = false
-        nint at = 0
-        while at < text.length() {
-            if !this.legacy && this.writing.sequence >= RecordsBeforeUpdate {
-                this.updateKey(false)
-            }
-            nint count = (text.length() - at).min(MostPlainBytes)
-            this.send(RecordApplicationData, text[at..at + count])
-            at += count
-        }
+        this.sender.seal(text)
     }
 
     // The alert that ends what this side sends (choice 3463): the connection is still read until
     // the other side's `CloseNotify`, as TLS 1.3 lets a side do (RFC 8446 section 6.1); after the
     // other side's, it is sent all the same.
     void closeNotify(ref this) {
-        if this.connected() && !this.sendingClosed {
-            var alert = byte[2] { 1, 0 }
-            this.send(RecordAlert, alert)
-            this.sendingClosed = true
+        if this.connected() {
+            this.sender.closeNotify()
         }
-    }
-
-    // A key update of this side (RFC 8446 section 4.6.3), asking the other for one when `ask`.
-    void updateKey(ref this, bool ask) {
-        var message = byte[5] { KeyUpdateMessage, 0, 0, 1, ask ? 1 : 0 }
-        this.send(RecordHandshake, message)
-        this.writing = this.writing.next()
     }
 
     // Ends the handshake or the connection with `alert`, sent to the other side: the error is
@@ -595,13 +672,18 @@ struct TlsSide {
         if this.step == Step.Failed {
             return
         }
-        // An alert sealed under the keys of the handshake follows the record of compatibility, as
-        // the client's second flight would.
-        if !this.legacy && !this.writing.isClear() {
-            this.changeCipherSpec()
+        var notes = share this.notes
+        if notes is not null {
+            // The writing half sends it.
+            notes.alert.store((byte)alert)
+        } else {
+            // An alert sealed under the keys of the handshake follows the record of compatibility,
+            // as the client's second flight would.
+            if !this.legacy && !this.sender.writing.isClear() {
+                this.changeCipherSpec()
+            }
+            this.sender.alert(2, (byte)alert)
         }
-        var message = byte[2] { 2, (byte)alert }
-        this.send(RecordAlert, message)
         this.step = Step.Failed
         this.failure = error ?? TlsError.AlertSent(alert)
     }
@@ -871,8 +953,12 @@ struct TlsSide {
             this.fail(TlsAlert.UnexpectedMessage)
             return
         }
-        var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
-        this.send(RecordAlert, warning)
+        var notes = share this.notes
+        if notes is not null {
+            notes.refusal.store(true)
+            return
+        }
+        this.sender.alert(1, (byte)TlsAlert.NoRenegotiation)
     }
 
     // One whole message of the handshake, its kind and length first.
@@ -1219,7 +1305,7 @@ struct TlsSide {
         deriveSecret(wide, this.handshakeSecret, "c hs traffic", hash[..size], ref this.clientHandshake)
         deriveSecret(wide, this.handshakeSecret, "s hs traffic", hash[..size], ref server)
         this.reading = Protection.of(suite, server)
-        this.writing = Protection.of(suite, this.clientHandshake)
+        this.sender.writing = Protection.of(suite, this.clientHandshake)
         // The keys change after the hello: no message may run past it.
         if this.handshakeAt != this.handshake.length() {
             this.fail(TlsAlert.UnexpectedMessage)
@@ -1576,7 +1662,7 @@ struct TlsSide {
         this.agreed = Secret.none()
         this.keys12()
         this.changeCipherSpec()
-        this.writing = this.pendingWriting.replace(Protection.clear())
+        this.sender.writing = this.pendingWriting.replace(Protection.clear())
         var finished = List<byte>.repeat(0, 16)
         finished[0] = FinishedMessage
         finished[3] = 12
@@ -1873,7 +1959,7 @@ struct TlsSide {
         finished[3] = (byte)size
         finishedOf(wide, this.clientHandshake, hash[..size], ref finished[4..])
         this.send(RecordHandshake, finished)
-        this.writing = Protection.of(this.suite, client)
+        this.sender.writing = Protection.of(this.suite, client)
         // What only the handshake needed goes; the chain is kept for `peerCertificates()`.
         this.handshake = List<byte>()
         this.handshakeAt = 0
@@ -1899,9 +1985,15 @@ struct TlsSide {
             return
         }
         this.reading = this.reading.next()
+        if body[0] != 1 {
+            return
+        }
         // Requests that come before this side writes again are answered by one update.
-        if body[0] == 1 && !this.updateAnswered {
-            this.updateKey(false)
+        var notes = share this.notes
+        if notes is not null {
+            notes.update.store(true)
+        } else if !this.updateAnswered {
+            this.sender.updateKey()
             this.updateAnswered = true
         }
     }

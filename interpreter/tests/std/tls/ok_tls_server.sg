@@ -78,6 +78,8 @@ struct Plan : IClonable {
     int keyUpdates = 0
     bool closeNotify = true
     bool silent = false
+    // The server splits its connection (choice 4338), and says so.
+    bool split = false
 }
 
 // ---- the client's records
@@ -781,6 +783,9 @@ async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<str
     match await TlsStream.acceptAsync(tcp, options, limit.token()) {
         Ok(tls) => {
             var saw = $"name {tls.serverName() ?? "none"}, protocol {tls.protocol() ?? "none"}, {tls.signature()}".toString()
+            if plan.split {
+                return Ok($"{saw}, {await echoSplit(tls.split())}".toString())
+            }
             var buffer = byte[16384]
             nint total = 0
             while true {
@@ -809,6 +814,38 @@ async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<str
             }
         }
         Error(e) => return Ok($"refused: {e}".toString())
+    }
+}
+
+// The same echo over the two halves of the connection. The reading half sends nothing: what it finds
+// that the client has to be told, the writing one sends before the echo or as it closes.
+async string echoSplit(StreamHalves halves) {
+    var reader = halves.reader
+    var writer = halves.writer
+    var buffer = byte[16384]
+    nint total = 0
+    while true {
+        match await reader.readBytesAsync(ref buffer) {
+            Ok(count) => {
+                if count == 0 {
+                    string closed = await writer.closeAsync() is Error(_) ? "not closed" : "closed"
+                    return $"split, read {total} bytes, then the end, {closed}".toString()
+                }
+                total += count
+                if await writer.writeBytesAsync(buffer[..count]) is Error(_) {
+                    _ = await writer.closeAsync()
+                    return "split, a write failed"
+                }
+            }
+            Error(e) => {
+                string written = "written"
+                if await writer.writeBytesAsync("more".asBytes()) is Error(why) {
+                    written = $"{why}".toString()
+                }
+                _ = await writer.closeAsync()
+                return $"split, read {total} bytes, then {e}, and a write: {written}".toString()
+            }
+        }
     }
 }
 
@@ -891,6 +928,100 @@ async Result<void, IoError> pair(string name, List<string> certificates, List<st
     print($"{name}")
     print($"  client: {try await client}")
     print($"  server: {try await server}")
+    return Ok()
+}
+
+// Writes `bytes` bytes to one half while another task reads the other, then closes it.
+async Result<void, IoError> say(IWriteHalf* to, long bytes) {
+    var piece = List<byte>.repeat(0, 20000)
+    long at = 0
+    while at < bytes {
+        nint count = (nint)(bytes - at).min(20000)
+        for i in 0..count {
+            piece[i] = (byte)((at + i) % 251)
+        }
+        try await to.writeBytesAsync(piece[..count])
+        at += count
+    }
+    return await to.closeAsync()
+}
+
+async Result<string, IoError> hear(IReadHalf* from) {
+    var buffer = byte[9000]
+    long total = 0
+    string right = "each right"
+    while true {
+        var count = try await from.readBytesAsync(ref buffer)
+        if count == 0 {
+            return Ok($"{total} bytes, {right}".toString())
+        }
+        for i in 0..count {
+            if buffer[i] != (byte)((total + i) % 251) {
+                right = "some WRONG"
+            }
+        }
+        total += count
+    }
+}
+
+async Result<TlsStream<TcpStream>, IoError> accepted(TcpListener listener, HashMap<string, string> pems) {
+    var tcp = try await listener.acceptAsync()
+    var options = TlsServerOptions {}
+    options.certificates.add(certificateOf(pems, "p256"))
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(tls) => return Ok(tls)
+        Error(_) => return Error(IoError.InvalidData)
+    }
+}
+
+// Both sides split: more goes each way than the system holds, both ways at once, so a side that did
+// one after the other would wait for ever; and one side closes its writing half long before the other.
+async Result<void, IoError> bothWays(long up, long down, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = accepted(listener, pems.clone())
+    var roots = Roots.fromPem($"{pems["root"]}{pems["namesRoot"]}".toString()) ?? panic("the roots")
+    var tcp = try await TcpStream.connectAsync(address)
+    var client = await TlsStream.connectAsync(tcp, "server.example.com", TlsClientOptions { roots = roots }) ?? panic("a connection")
+    var server = try await serving
+    var one = client.split()
+    var other = server.split()
+    var saidUp = say(one.writer, up)
+    var saidDown = say(other.writer, down)
+    var heardUp = hear(other.reader)
+    var heardDown = hear(one.reader)
+    try await saidUp
+    try await saidDown
+    print("both sides split, both ways at once")
+    print($"  up: {try await heardUp}")
+    print($"  down: {try await heardDown}")
+    return Ok()
+}
+
+// Writes a little and ends with an error, so the half is not closed.
+async Result<void, IoError> fail(IWriteHalf* to) {
+    try await to.writeBytesAsync("half".asBytes())
+    return Error(IoError.InvalidInput)
+}
+
+// A writing half that ends unclosed: the other side reads the end with no `CloseNotify` before it, and
+// so sees that it was cut, while the reading half is still there.
+async Result<void, IoError> cutShort(read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = accepted(listener, pems.clone())
+    var roots = Roots.fromPem($"{pems["root"]}{pems["namesRoot"]}".toString()) ?? panic("the roots")
+    var tcp = try await TcpStream.connectAsync(address)
+    var client = await TlsStream.connectAsync(tcp, "server.example.com", TlsClientOptions { roots = roots }) ?? panic("a connection")
+    var server = try await serving
+    var one = client.split()
+    var reader = one.reader
+    print("split, a half that ends with an error")
+    print($"  the half: {(await fail(one.writer) is Error(_) ? "failed" : "not failed")}")
+    print($"  the other side: {await echoSplit(server.split())}")
+    var buffer = byte[16]
+    var n = try await reader.readBytesAsync(ref buffer)
+    print($"  back: {string.fromUtf8(buffer[..n]) ?? "not text"}")
     return Ok()
 }
 
@@ -999,6 +1130,16 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a source with none, and no list", source = "none", noList = true }, pems)
     try await run(Plan { name = "a source whose key signs by no scheme of the client, the list's not taken", source = "rsa", schemes = List<ushort> { 0x0403 } }, pems)
     try await run(Plan { name = "a source that fails", source = "fails" }, pems)
+    // The server's connection split.
+    try await run(Plan { name = "split", split = true }, pems)
+    try await run(Plan { name = "split, AES-256-GCM, a key update asked for", split = true, suites = List<ushort> { 0x1302 }, keyUpdates = 1 }, pems)
+    try await run(Plan { name = "split, thirty-two key updates", split = true, keyUpdates = 32 }, pems)
+    try await run(Plan { name = "split, thirty-three key updates", split = true, keyUpdates = 33 }, pems)
+    try await run(Plan { name = "split, seventeen empty records", split = true, emptyRecords = 17 }, pems)
+    try await run(Plan { name = "split, the end without CloseNotify", split = true, closeNotify = false }, pems)
+    try await bothWays(3000000, 1000000, pems)
+    try await bothWays(10, 2000000, pems)
+    try await cutShort(pems)
     // The client of `std`.
     try await pair("the client of std, P-256", List<string> { "p256" }, List<string>(), "server.example.com", List<string>(), 40000, pems)
     try await pair("the client of std, RSA-2048, a protocol", List<string> { "rsa" }, List<string> { "h2", "http/1.1" }, "server.example.com", List<string> { "http/1.1" }, 60000, pems)

@@ -1,0 +1,12 @@
+up 3000000 bytes, each right
+down 2000000 bytes, each right
+up 3000000 bytes, each right
+down 2000000 bytes, each right
+the end: 0
+after it: still
+no bytes: cancelled
+late
+ended with invalid input
+4 bytes and the end, then back
+asked, again
+answered, again

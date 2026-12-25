@@ -27786,13 +27786,14 @@ impl<'a> Checker<'a> {
                 let known: &[&str] = match target {
                     Ty::Listener(Net::Tcp) => &["accept", "acceptAsync", "port"],
                     Ty::Listener(Net::Unix) => &["accept", "acceptAsync"],
-                    Ty::Socket(Net::Unix) => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending"],
-                    _ => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
+                    Ty::Socket(Net::Unix) => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "split"],
+                    _ => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "split", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
                 };
                 let diag = Diag::error(name_span, format!("`{target}` has no method `{name}`"));
                 let other = match (target, base) {
                     (Ty::Socket(_), "receive" | "recv" | "read" | "readSome") => Some(if is_async { "readBytesAsync" } else { "readBytes" }),
                     (Ty::Socket(_), "send" | "write" | "writeAll" | "sendAll") => Some(if is_async { "writeBytesAsync" } else { "writeBytes" }),
+                    (Ty::Socket(_), "intoSplit" | "into_split" | "tee" | "halves") => Some("split"),
                     (Ty::Socket(_), "sendPieces" | "writev" | "sendVectored" | "writeVectored" | "sendAllPieces") => Some(if is_async { "writePiecesAsync" } else { "writePieces" }),
                     _ => None,
                 };
@@ -27868,12 +27869,16 @@ impl<'a> Checker<'a> {
         if matches!(call, NetCall::Send | NetCall::SendPieces) {
             if shared {
                 return Err(Diag::error(recv.span, format!("`{name}` cannot go through a `shared` connection: several tasks could send on it at once"))
-                    .note("a connection is sent on by one task at a time; a connection read by one task and sent on by another is not here yet"));
+                    .note("a connection is sent on by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves"));
             }
             self.touch(recv, Access::Read);
         }
-        // Receiving takes what has come from the stream: it goes through a `ref`.
-        if call == NetCall::Receive {
+        // Receiving takes what has come from the stream: it goes through a `ref`. The two halves of a
+        // connection that was split own it together, through a `shared` struct of the language's own
+        // module, and only one of them reads (choice 4336): there, and nowhere else, a connection is
+        // read through a `shared` value.
+        let half = through_shared(recv) && self.names.module(recv.span) == STD_MODULE;
+        if call == NetCall::Receive && !half {
             if !writable {
                 if let Some(diag) = self.readonly(recv) {
                     return Err(diag.note(format!("`{name}` goes on from where the connection is")));
@@ -27938,8 +27943,8 @@ impl<'a> Checker<'a> {
     /// for `IStream` (choice 3463): a connection keeps nothing back, is closed where it ends and
     /// closes its sending side without waiting, so it has them through the contract only, and the
     /// function of the language's own module that does the method for the table does it here too
-    /// (`TcpStreamAs.flush(ref stream)`), given the connection first: lent with `ref`, or handed
-    /// over to the one that closes.
+    /// (`TcpStreamAs.flush(ref stream)`), as it does `split` wherever it is written. It is given the
+    /// connection first: lent with `ref`, or handed over to the one that closes or splits.
     #[allow(clippy::too_many_arguments)]
     fn socket_contract(
         &mut self,
@@ -29077,7 +29082,9 @@ impl<'a> Checker<'a> {
         // A connection in a copy of a generic function that asks for a contract of a stream
         // (choices 2950, 3463): the `flush`, the `close` and the `closeSendingAsync` of the
         // contract, which a connection has through it alone, are done by the language's own module.
-        if matches!(target, Ty::Socket(_)) && matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync") && COPY.with(|copy| copy.borrow().is_some()) {
+        // So is `split`, everywhere: it is a connection's own (choice 4337).
+        let through_contract = matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync") && COPY.with(|copy| copy.borrow().is_some());
+        if matches!(target, Ty::Socket(_)) && (name == "split" || through_contract) {
             if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
                 self.note_routed(name_span, target, name);
                 return self.socket_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);
