@@ -55,6 +55,35 @@ the best build of either.
   Rust with `mimalloc` 1.7 and 5.9). **Why**: the allocator SG has in it is `mimalloc` as well, whose
   tables take, with the first blocks, some 170 KB on Linux.
 
+## Tasks against Go and Rust
+
+Measured on 25 December 2026 on four servers with Linux, of 4 processors each, ten rounds ([all the numbers](tasks.md)); each figure is
+SG over the best build of either, for the first input / the second where both are given.
+
+- **Two threads that wait for one list under a lock** (`lock-when`, 0.99 to 1.79 / 0.92 to 2.53 times Go, the most on a Xeon 6975P and a Neoverse V3, up to 4.7 times its
+  processor). **Why**: our library: each of the two holds a thread, so the list goes from core to core, where Go's goroutines take turns on
+  one. `await lock … when` in async functions takes turns too, 0.87 to 1.16 with room for 100.
+- **The same between tasks, with room for 5000** (`await-when`, 2.29 times Go on the Xeon, 1.08 to 1.15 on the other three).
+  **Why**: not looked into.
+- **A lock nobody else wants** (`lock-alone`, 1.43 on the Xeon, 1.22 and 1.23 on the Neoverse V3 and N2, 1.07 on an EPYC 9V74). **Why**: not found; in a virtual machine
+  on an M3 Max SG took 0.147 s where Rust took 0.144 (choice 4127).
+- **One lock taken again and again by two tasks** (`lock-shared`, 2.01 on the Xeon with the second input), and **a channel many take from**
+  (`workers` 2.27, `select` 1.30, on the Xeon with the first). **Why**: our library: the thread that waits for the lock looks at it too often. That it looks later
+  was tried in some fifteen ways, and what made these quicker made programs that work between two takings slower on a Xeon (choice 4140). `select` was not looked into.
+- **A lock taken between pieces of work** (`lock-work`, 1.18 times Rust with `parking_lot` on the EPYC, for no more of the processor; ahead on the others).
+  **Why**: not looked into.
+- **The log of 1 GB on every core** (1.16 on the EPYC and 1.20 on the Neoverse N2, 1.01 and 1.03 on the others; 0.89 to 0.94 with the second input). **Why**: our library, by choice: a map that keeps the order of its
+  keys, as in [the core](#the-core). A profile shows no single place: the look into the maps and `memcmp`, and 14 to 17% in the splitting into words.
+- **A piece of work given to another thread** (`run`, 0.017 to 0.020 s for 20,000 on the Neoverses, where Rust took 0.007 to 0.009; 1.09 / 1.10 on the EPYC, ahead on the Xeon). **Why**: our library, a quarter of a
+  microsecond of it: a thread reads the clock as it wakes and as it goes to sleep (choice 4129).
+- **An async function that never waits** (`call`, 1.17 / 1.40 for the same work on the Neoverse V3; 1.00 to 1.05 on the others) and **an atomic number two tasks add to** (`atomic-shared`, 1.10 on
+  the Neoverse N2 and 1.14 on the EPYC with the second). **Why**: not looked into; Go's `call` is a plain one.
+- **The processor in short waits** (`delay-short`, 0.97 to 2.23 / 1.60 to 2.06 times, 0.005 to 0.009 s in a run of 0.3 s with the first) and **in a map many read** (`lock-map`, 1.20 to
+  1.65 times Go's with the first, for 0.69 to 1.06 of the time). **Why**: not looked into for the first; for the second SG has no lock that lets readers in together.
+- **The memory of a task that waits** (`start-many`, 391 MB for a million, Rust with `mimalloc` 294 to 316, Go 2636 to 2648; 9.4 to 9.9 MB for ten thousand, Rust 7.1 to 8.2, and on a Mac 12.1 and 6.7).
+  **Why**: not looked into; about 410 bytes a task. Of **a hundred tasks that are cancelled** (`cancel`, 4.7 to 5.2 MB, Rust 2.5 to 3.5). **Why**: not looked into. And of
+  **3000 limits of time** (`timeout`, 12.6 to 13.0 MB, Rust 11.2 to 12.2). **Why**: not measured; each thread keeps its limits in a heap of its own (choice 4136).
+
 ## The library
 
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
