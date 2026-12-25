@@ -375,7 +375,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                     })
                 }
                 // A call through an interface may run the method of any type that has it.
-                ExprKind::Method { callee: Callee::Interface { .. }, .. } => interface_targets(expr).find_map(|(full, span)| call(&full, span)),
+                ExprKind::Method { callee: Callee::Interface { .. }, .. } => known_first(expr).into_iter().find_map(|(full, span)| call(&full, span)),
                 // `cmd.run()` and `process.wait()` have async versions of the same name.
                 ExprKind::Method { recv, name, name_span, callee: Callee::Method { owner, .. }, args } => {
                     let full = format!("{owner}.{name}");
@@ -485,6 +485,16 @@ fn channel_loops<'a>(block: &'a Block, each: &mut dyn FnMut(&'a Stmt)) {
 /// a module inside `std`, which are looked into alike (choice 2969).
 fn in_std(name: &str) -> bool {
     crate::source::of_core(name)
+}
+
+/// The methods a call through an interface may run, for a message that names one of them: those of the
+/// program and of the streams of the language first, then those the language's own module has for
+/// itself, as the half of a connection that was split, whose names a program does not know.
+fn known_first(expr: &Expr) -> Vec<(String, Span)> {
+    let known = |(name, _): &(String, Span)| !in_std(name) || name.rsplit_once('.').is_some_and(|(owner, _)| Ty::of_contracts(owner).is_some());
+    let (mut first, then): (Vec<_>, Vec<_>) = interface_targets(expr).partition(known);
+    first.extend(then);
+    first
 }
 
 /// Whether this is the end of a value of the language's own module, which does not hold the
@@ -944,7 +954,7 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)
         }
         ExprKind::Method { name, name_span, callee: Callee::Method { owner, .. }, .. } => scan.calls.push((format!("{owner}.{name}"), *name_span)),
         // A call through an interface may run the method of any type that has it.
-        ExprKind::Method { callee: Callee::Interface { .. }, .. } => scan.calls.extend(interface_targets(expr)),
+        ExprKind::Method { callee: Callee::Interface { .. }, .. } => scan.calls.extend(known_first(expr)),
         // `Directory.list(path)` and `File.info(path)` are written as methods of their type.
         ExprKind::Call { callee: Callee::Static { owner, name }, name_span, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, name_span, .. } => {
             scan.calls.push((format!("{owner}.{name}"), *name_span))
@@ -1379,7 +1389,7 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                     }),
                 },
                 // A call through an interface may run the method of any type that has it.
-                ExprKind::Method { name_span, callee: Callee::Interface { interface, .. }, .. } => interface_targets(expr).find(|(target, _)| waits.contains_key(target)).map(|(target, _)| {
+                ExprKind::Method { name_span, callee: Callee::Interface { interface, .. }, .. } => known_first(expr).into_iter().find(|(target, _)| waits.contains_key(target)).map(|(target, _)| {
                     // `Slow.step`: the type says which of the methods of that name it is.
                     let method = target.rsplit_once('.').map_or(target.clone(), |(owner, method)| format!("{}.{method}", short_name(owner)));
                     let diag = Diag::error(*name_span, format!("this call through `{}` could run `{method}`, which waits, and a `lock` block does not wait", short_name(interface)));

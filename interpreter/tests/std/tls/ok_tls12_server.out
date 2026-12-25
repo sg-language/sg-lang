@@ -181,6 +181,15 @@ five warnings in a row
 five requests to renegotiate in a row
   client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the warning NoRenegotiation, the server sent the warning NoRenegotiation, the server sent the warning NoRenegotiation, the server sent the warning NoRenegotiation, the server sent the alert UnexpectedMessage
   server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 0 bytes, then invalid data: this side sent the alert UnexpectedMessage
+split, 40,000 bytes
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed 40000 bytes, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, split, read 40000 bytes, then the end
+split, a request to renegotiate
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the alert NoRenegotiation, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, split, read 5 bytes, then the end
+split, a record of TLS 1.0
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the alert ProtocolVersion
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, split, read 0 bytes, then invalid data
 the end without CloseNotify
   client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello
   server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then invalid data: a read or a write failed: invalid data

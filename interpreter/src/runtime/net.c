@@ -62,8 +62,9 @@ typedef union { struct sockaddr sa; struct sockaddr_in v4; struct sockaddr_in6 v
 /* A listener and a connection are a socket of the system, -1 once moved or closed. A socket
    blocks until an async call first uses it (`nb`), so a call of code that is not async is one
    call of the system; every call still waits with `poll` when the socket is not ready, so the
-   two kinds of call can share a socket. Several tasks may hold one listener (`shared`), so its
-   `nb` is atomic. `unix`: a listener at a path, whose connections have no option of TCP. */
+   two kinds of call can share a socket. Several tasks may hold one listener (`shared`), and two the
+   halves of a connection that was split, so `nb` is atomic. `unix`: a listener at a path, whose
+   connections have no option of TCP. */
 typedef struct { int fd; int nb; int unix; } sg_listener;
 typedef struct sg_socket_s { int fd; bool nb; } sg_socket;
 /* A socket that may be on the loop of the network is closed: the loop lets go of it first (see

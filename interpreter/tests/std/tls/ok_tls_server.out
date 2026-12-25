@@ -208,6 +208,34 @@ a source that fails
   client: the server sent the alert InternalError
   server: refused: the source of certificates failed: the table is away
   source: asked for server.example.com
+split
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 5 bytes, then the end, closed
+split, AES-256-GCM, a key update asked for
+  client: suite 4866, group 29, server.example.com, scheme 1027 signed, finished, protocol none, a key update, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 5 bytes, then the end, closed
+split, thirty-two key updates
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, a key update, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 5 bytes, then the end, closed
+split, thirty-three key updates
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert UnexpectedMessage
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 0 bytes, then invalid data, and a write: invalid data
+split, seventeen empty records
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert UnexpectedMessage
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 0 bytes, then invalid data, and a write: invalid data
+split, the end without CloseNotify
+  client: the server closed the connection
+  server: name server.example.com, protocol none, EcdsaP256Sha256, split, read 5 bytes, then invalid data, and a write: invalid data
+both sides split, both ways at once
+  up: 3000000 bytes, each right
+  down: 1000000 bytes, each right
+both sides split, both ways at once
+  up: 10 bytes, each right
+  down: 2000000 bytes, each right
+split, a half that ends with an error
+  the half: failed
+  the other side: split, read 4 bytes, then invalid data, and a write: invalid data
+  back: half
 the client of std, P-256
   client: Tls13, EcdsaP256Sha256, server.example.com, protocol none, 40000 bytes back, the same
   server: name server.example.com, protocol none, EcdsaP256Sha256, read 40000 bytes, then the end

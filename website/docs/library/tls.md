@@ -23,6 +23,7 @@ is an `IStream` itself. What is written goes out sealed, and what is read was op
 | `read TlsError? tls.error()` | Why the connection broke, once a read or a write gave `IoError.InvalidData` |
 | `readBytesAsync`, `writeBytesAsync`, `writePiecesAsync`, `flushAsync`, `closeAsync` | Those of [`IStream`](./files.md#the-contracts-of-a-stream), and the same without `Async`, on the thread |
 | `closeSendingAsync`, `closeSending` | Sends the `CloseNotify` of this side and closes the sending side of the stream under it; what the other side sends is still read, until its own `CloseNotify`, and a write after it is `ConnectionReset` |
+| `StreamHalves split()` | Gives the connection up as [its two halves](#both-ways-at-once), so that one task reads while another writes |
 
 The stream wrapped is any `IStream`, and is the `S` of `TlsStream<S>`: a `TcpStream`, a `UnixStream`, or a
 stream a program wrote, as one that sends a message first and then the handshake on the same connection.
@@ -75,6 +76,18 @@ name, as `Tls13`. `TlsError` is an `open` union too:
 `BadRecordMac`, `HandshakeFailure`, `BadCertificate`, `DecodeError`, `DecryptError`, `ProtocolVersion`,
 `NoApplicationProtocol` and the others, with TLS 1.2's `NoRenegotiation`, their codes their numbers; a code
 neither names is `Unknown`.
+
+### Both ways at once
+
+`split()` gives a connection of TLS up as an `IReadHalf*` and an `IWriteHalf*`, as [that of a
+`TcpStream`](./network.md#both-ways-at-once) does; it is there when the stream under it can be split, as a
+`TcpStream` and a `UnixStream` can. Closing the writing half sends the `CloseNotify` of this side and closes the
+sending side of the stream under it, and the reading half still reads until the other side's.
+
+The reading half sends nothing. What a read finds that the other side has to be told, an alert or the answer to a
+request for a key update, the writing half sends before what it writes next, or as it closes. Once a read has given
+`IoError.InvalidData`, a write gives it too. What the connection agreed on (`version()`, `protocol()`, `info()`) is
+asked before `split()`, and `error()` is not there after it.
 
 ## Opening a connection
 

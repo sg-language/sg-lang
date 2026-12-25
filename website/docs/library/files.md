@@ -678,11 +678,12 @@ to the output
 Four [interfaces](../../words/interface.md) of the language say what a stream of bytes does, so that what
 reads and what writes are written apart and put together: `IReader` and `IWriter`, and their async sides,
 `IAsyncReader` and `IAsyncWriter`; a fifth, `ISeekableReader`, is a reader that moves, and a sixth,
-`IStream`, is a stream read and written both ways, as a connection is. A `StreamReader` is
+`IStream`, is a stream read and written both ways, as a connection is; an `ISplitStream` is one that can be
+given up as its two halves. A `StreamReader` is
 an `IReader`, an `IAsyncReader` and an `ISeekableReader` (the reader of a connection is no
 `ISeekableReader`: it has no place), a `StreamWriter` is an `IWriter` and an `IAsyncWriter`, a connection
-([`TcpStream`](./network.md#tcpstream), [`UnixStream`](./network.md#unixstream)) is the four and an
-`IStream`, and a struct, a union or an enum of a program or of a package is one by naming it and writing its
+([`TcpStream`](./network.md#tcpstream), [`UnixStream`](./network.md#unixstream)) is the four, an
+`IStream` and an `ISplitStream`, and a struct, a union or an enum of a program or of a package is one by naming it and writing its
 methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decompressor` an `IReader`; an
 [`HttpConnection`](./http.md#httpconnection) serves any `IStream`.
 
@@ -701,6 +702,9 @@ methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decom
 | | `async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)` | What `writePieces` does, without holding the thread |
 | | `Result<void, IoError> closeSending(ref this)` | Ends what this side sends, and it still reads what comes: the other side reads the end, as a [`TcpStream`](./network.md#tcpstream)'s `closeSending()` does; a write after it fails |
 | | `async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `closeSending` does, without holding the thread: a [`TlsStream`](./tls.md) sends its `CloseNotify` first |
+| `ISplitStream : IStream` | `StreamHalves split(this)` | Gives the stream up as its two halves, `IReadHalf* reader` and `IWriteHalf* writer`, so that one task reads while another writes ([Both ways at once](./network.md#both-ways-at-once)) |
+| `IReadHalf : IReader, IAsyncReader, ISendable` | | The half that reads |
+| `IWriteHalf : IWriter, IAsyncWriter, ISendable` | `writePieces` and `writePiecesAsync`, as those of `IStream` | The half that writes; closing it ends what this side sends |
 
 A function takes the contract as the type of its parameter, `ref IReader`, and is then written once for a
 file, the standard input, a connection, bytes in memory and a reader that wraps another reader. `readBytes`

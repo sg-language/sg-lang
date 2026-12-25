@@ -1463,3 +1463,8 @@ Two small calls of `std` ([choices 4326 to 4330](../../design/decisions/2026-12-
 `command.noInput()` starts a program with nothing to read, on every system, and `Directory.walk(path)` goes through all a
 folder holds, however deep, a name at a time: `while try walk.next()`, or `nextAsync` in an async function, with `skip()` to
 pass over a folder. The trials that walked a folder with a function of their own use it.
+
+A connection is split in two ([choices 4336 to 4339](../../design/decisions/2026-12-25.md#a-connection-split-in-two)):
+`stream.split()` of a `TcpStream`, a `UnixStream` or a `TlsStream` over one gives a half that reads and a half that writes,
+each for a task of its own, so that a proxy carries both ways at once. The halves of TLS share no lock: what the reading one
+finds that the other side has to be told, the writing one sends.

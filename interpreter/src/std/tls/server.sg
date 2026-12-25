@@ -883,7 +883,7 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     deriveSecret(wide, side.handshakeSecret, "c hs traffic", hash[..size], ref client)
     deriveSecret(wide, side.handshakeSecret, "s hs traffic", hash[..size], ref server)
     side.reading = Protection.of(side.suite, client)
-    side.writing = Protection.of(side.suite, server)
+    side.sender.writing = Protection.of(side.suite, server)
     // The rest of the flight, each message added to the hash as it is made.
     var flight = List<byte>.withCapacity(certificate.entries.length() + 512)
     nint at = 0
@@ -940,7 +940,7 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     for _ in 0..size {
         flight.add(0)
     }
-    finishedOf(wide, side.writing.traffic, hash[..size], ref flight[at + 4..])
+    finishedOf(wide, side.sender.writing.traffic, hash[..size], ref flight[at + 4..])
     side.transcript.add(flight[at..])
     side.send(RecordHandshake, flight)
     // The secrets of application data, from the hash through the server's Finished.
@@ -951,7 +951,7 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     deriveSecret(wide, master, "c ap traffic", hash[..size], ref side.clientApplication)
     var serverApplication = Secret.none()
     deriveSecret(wide, master, "s ap traffic", hash[..size], ref serverApplication)
-    side.writing = Protection.of(side.suite, serverApplication)
+    side.sender.writing = Protection.of(side.suite, serverApplication)
     side.handshakeSecret = Secret.none()
     side.step = Step.ClientFinished
 }
@@ -1296,7 +1296,7 @@ void clientFinished12(ref TlsSide side, read byte[] message, read byte[] body) {
     finished[3] = 12
     prf12(wide, side.master.bytes, "server finished", hash[..size], ref finished[4..])
     side.changeCipherSpec()
-    side.writing = side.pendingWriting.replace(Protection.clear())
+    side.sender.writing = side.pendingWriting.replace(Protection.clear())
     side.send(RecordHandshake, finished)
     side.master = Secret.none()
     side.handshake = List<byte>()

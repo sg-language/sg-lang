@@ -1,0 +1,5 @@
+error: `TcpStream` has no method `into_split`
+  --> error_net_split_name.sg:4:23
+ 4 |     var halves = conn.into_split()
+   |                       ^^^^^^^^^^
+  hint: `split`

@@ -28,7 +28,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("secret.sg", include_str!("std/secret.sg"), &["Secret"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel", "LogFormat", "LogText", "LogLine", "Logger", "ILogOutput", "LogOutputError", "LogOutputOptions", "LogFeed", "LogBatch", "LogRecord", "LogField", "LogValue"]),
-    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
+    ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "ISplitStream", "IReadHalf", "IWriteHalf", "StreamHalves", "MemoryReader", "MemoryWriter"]),
     ("decimal.sg", include_str!("std/decimal.sg"), &["decimal", "Rounding"]),
     ("uuid.sg", include_str!("std/uuid.sg"), &["Uuid", "UuidError"]),
 ];
@@ -463,6 +463,10 @@ pub const STD_READER_CALLS: &[&str] = &["info", "lockAsync", "lockSharedAsync"];
 /// system there): a program that names one gets the file of `SocketAddress`.
 pub const STD_STREAM_CALLS: &[&str] = &["remoteAddress", "localAddress", "closeSending", "setNoDelay", "setKeepAlive"];
 
+/// The types of the language that are a connection or give one: a program that names one and `split`
+/// gets the file of the contracts of a stream, whose code splits a connection.
+const STD_CONNECTIONS: &[&str] = &["TcpStream", "TcpListener", "UnixStream", "UnixListener"];
+
 /// The methods of `char` that the language's own module does the work of (`c.category()` gives a
 /// `UnicodeCategory`): a program that names one gets its file.
 pub const STD_CHAR_CALLS: &[&str] = &["category"];
@@ -722,6 +726,11 @@ impl Sources {
             }
             if STD_STREAM_CALLS.iter().any(|name| named.contains(*name)) {
                 named.insert("SocketAddress".to_string());
+            }
+            // `stream.split()` of a connection gives the halves of its contract (choice 4336). A text
+            // has a `split` too, so a program that names no connection does without the file.
+            if named.contains("split") && STD_CONNECTIONS.iter().any(|name| named.contains(*name)) {
+                named.insert("StreamHalves".to_string());
             }
             if STD_CHAR_CALLS.iter().any(|name| named.contains(*name)) {
                 named.insert("UnicodeCategory".to_string());

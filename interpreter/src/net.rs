@@ -422,7 +422,8 @@ pub enum Want {
 
 /// Waits until one of the sockets is ready for what is wanted of it, or `limit` has gone by;
 /// `None` waits as long as it takes. Gives which are ready. A wait that a signal cut short gives
-/// none, and is waited again by the caller.
+/// none, and is waited again by the caller. A socket may be there twice, once for each way: one
+/// fiber reads a connection that was split and another writes it.
 #[cfg(windows)]
 pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
     crate::sys::net::wait(sockets, limit)
@@ -439,7 +440,8 @@ pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
         #[cfg(not(target_os = "linux"))]
         Want::Close => POLLIN,
     };
-    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, want)| PollFd { fd, events: events(want), revents: 0 }).collect();
+    let (once, places) = each_once(sockets, events);
+    let mut fds: Vec<PollFd> = once.iter().map(|&(fd, events)| PollFd { fd, events, revents: 0 }).collect();
     let timeout = match limit {
         // Rounded up: a wait that ends a little early would wake to find the timer not due.
         Some(limit) => limit.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as std::ffi::c_int,
@@ -448,9 +450,29 @@ pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
     // SAFETY: `fds` holds `fds.len()` initialised entries, and `poll` writes only `revents`.
     let count = unsafe { poll(fds.as_mut_ptr(), fds.len() as Nfds, timeout) };
     if count <= 0 {
-        return vec![false; fds.len()];
+        return vec![false; sockets.len()];
     }
-    fds.iter().map(|fd| fd.revents != 0).collect()
+    // A socket that broke is ready for whoever waits for it, each of whom meets the error.
+    sockets.iter().zip(places).map(|(&(_, want), at)| fds[at].revents & (events(want) | POLLERR | POLLHUP | POLLNVAL) != 0).collect()
+}
+
+/// The sockets of a wait, each once with all that is wanted of it, since macOS does not tell rightly
+/// of one that is in a `poll` twice; and the place there of each of `sockets`.
+pub(crate) fn each_once(sockets: &[(RawFd, Want)], events: impl Fn(Want) -> i16) -> (Vec<(RawFd, i16)>, Vec<usize>) {
+    let mut known = std::collections::HashMap::with_capacity(sockets.len());
+    let mut once: Vec<(RawFd, i16)> = Vec::with_capacity(sockets.len());
+    let places = sockets
+        .iter()
+        .map(|&(fd, want)| {
+            let at = *known.entry(fd).or_insert_with(|| {
+                once.push((fd, 0));
+                once.len() - 1
+            });
+            once[at].1 |= events(want);
+            at
+        })
+        .collect();
+    (once, places)
 }
 
 /// `System.socketWaitAsync` (choice 3939): how socket `fd`, which a function of C keeps, is ready

@@ -1,0 +1,8 @@
+// A connection that several tasks own is not split: `split` takes it whole (choice 4336).
+Result<void, IoError> halve(shared TcpStream conn) {
+    var halves = conn.split()
+    return halves.writer.close()
+}
+
+void main() {
+}

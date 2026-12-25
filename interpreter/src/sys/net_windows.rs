@@ -403,7 +403,8 @@ pub(crate) fn wait(sockets: &[(i32, crate::net::Want)], limit: Option<Duration>)
         crate::net::Want::Either => POLLRDNORM | POLLWRNORM,
         _ => POLLRDNORM,
     };
-    let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, want)| PollFd { fd: socket_of(fd), events: events(want), revents: 0 }).collect();
+    let (once, places) = crate::net::each_once(sockets, events);
+    let mut fds: Vec<PollFd> = once.iter().map(|&(fd, events)| PollFd { fd: socket_of(fd), events, revents: 0 }).collect();
     let timeout = match limit {
         Some(limit) => limit.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as c_int,
         None => -1,
@@ -411,9 +412,10 @@ pub(crate) fn wait(sockets: &[(i32, crate::net::Want)], limit: Option<Duration>)
     // SAFETY: `fds` holds `fds.len()` initialised entries, and `WSAPoll` writes only `revents`.
     let count = unsafe { WSAPoll(fds.as_mut_ptr(), fds.len() as u32, timeout) };
     if count <= 0 {
-        return vec![false; fds.len()];
+        return vec![false; sockets.len()];
     }
-    fds.iter().map(|fd| fd.revents != 0).collect()
+    // A socket that broke is ready for whoever waits for it, each of whom meets the error.
+    sockets.iter().zip(places).map(|(&(_, want), at)| fds[at].revents & (events(want) | POLLERR | POLLHUP | POLLNVAL) != 0).collect()
 }
 
 /// As `crate::net::ready_now`. A number that is not a socket is `WSAENOTSOCK`, as `WSAPoll` gives it.

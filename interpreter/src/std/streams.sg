@@ -1,7 +1,8 @@
 // The contracts of a stream of bytes, which the language holds so that what reads and what writes
 // can be written apart and put together: `IReader` and `IWriter`, and their async sides,
 // `IAsyncReader` and `IAsyncWriter`, with `ISeekableReader` for what is read from any place and
-// `IStream` for a connection, read and written both ways. A `StreamReader` and a `StreamWriter`
+// `IStream` for a connection, read and written both ways; `ISplitStream` gives a connection up as
+// its two halves, an `IReadHalf` and an `IWriteHalf`. A `StreamReader` and a `StreamWriter`
 // have them, a `TcpStream` and a `UnixStream` too, and so does any struct, union or enum of a
 // program or a package that names one and writes its methods. A function that takes a `ref
 // IReader` reads a file, the standard input, bytes in memory, and a reader that unpacks what
@@ -61,6 +62,35 @@ public interface IStream : IReader, IWriter, IAsyncReader, IAsyncWriter, ISendab
     async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)
     Result<void, IoError> closeSending(ref this)
     async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None)
+}
+
+// The reading half of a connection split in two (choice 4336). It goes to a task of its own, which
+// reads while another writes the other half.
+public interface IReadHalf : IReader, IAsyncReader, ISendable {
+}
+
+// The writing half of a connection split in two (choice 4336), with the `writePieces` of an
+// `IStream`. Closing it ends what this side sends, as `closeSending` does: the other side reads the
+// end, and the reading half still reads. As every writer behind a contract it is closed before the
+// variable that holds it ends; one that ends with an error ends what this side sends too.
+public interface IWriteHalf : IWriter, IAsyncWriter, ISendable {
+    Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)
+    async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)
+}
+
+// What `split` gives: the two halves of a connection, each for a task of its own. The connection
+// is closed when both have ended.
+public struct StreamHalves {
+    public IReadHalf* reader
+    public IWriteHalf* writer
+}
+
+// A stream that can be split (choice 4337): `split` gives it up and gives its two halves, so that
+// one task reads while another writes, and no two tasks read or write the same half. A `TcpStream`
+// and a `UnixStream` have it, a `TlsStream` has `split` when the stream under it does, and a stream
+// of a package has it by naming it.
+public interface ISplitStream : IStream {
+    StreamHalves split(this)
 }
 
 // Bytes in memory, read as a stream (choice 2994): what reads a file reads them, and a test gives
@@ -262,6 +292,11 @@ struct TcpStreamAs {
     async Result<void, IoError> closeAsync(TcpStream stream) {
         return Ok()
     }
+
+    StreamHalves split(TcpStream stream) {
+        var whole = new shared SplitTcp { stream = stream }
+        return StreamHalves { reader = new TcpReadHalf { whole = share whole }, writer = new TcpWriteHalf { whole = whole, closed = false } }
+    }
 }
 
 // What a `UnixStream` does for the four contracts and `IStream`, the same way. As a `TcpStream`.
@@ -312,5 +347,142 @@ struct UnixStreamAs {
 
     async Result<void, IoError> closeAsync(UnixStream stream) {
         return Ok()
+    }
+
+    StreamHalves split(UnixStream stream) {
+        var whole = new shared SplitUnix { stream = stream }
+        return StreamHalves { reader = new UnixReadHalf { whole = share whole }, writer = new UnixWriteHalf { whole = whole, closed = false } }
+    }
+}
+
+// A `TcpStream` that was split (choice 4336): its two halves own it together, and it is closed when
+// the last of them ends. Only this module reads and writes a connection it does not own alone, which
+// is safe here: `split` makes one half that reads and one that writes, and neither can be copied.
+struct SplitTcp {
+    TcpStream stream
+}
+
+struct TcpReadHalf : IReadHalf {
+    shared SplitTcp whole
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.whole.stream.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.readBytesAsync(ref buffer, token)
+    }
+}
+
+struct TcpWriteHalf : IWriteHalf, IDisposable {
+    shared SplitTcp whole
+    bool closed
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.whole.stream.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.whole.stream.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.writePiecesAsync(pieces, token)
+    }
+
+    // A connection keeps nothing back.
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        this.closed = true
+        return this.whole.stream.closeSending()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        this.closed = true
+        return this.whole.stream.closeSending()
+    }
+
+    // One that ends without being closed, as when a function ends with an error, ends what this side
+    // sends all the same: the other side would wait for ever while the reading half is there.
+    public void dispose(ref this) {
+        if !this.closed {
+            _ = this.whole.stream.closeSending()
+        }
+    }
+}
+
+// A `UnixStream` that was split, the same way.
+struct SplitUnix {
+    UnixStream stream
+}
+
+struct UnixReadHalf : IReadHalf {
+    shared SplitUnix whole
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.whole.stream.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.readBytesAsync(ref buffer, token)
+    }
+}
+
+struct UnixWriteHalf : IWriteHalf, IDisposable {
+    shared SplitUnix whole
+    bool closed
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.whole.stream.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.whole.stream.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return await this.whole.stream.writePiecesAsync(pieces, token)
+    }
+
+    // A connection keeps nothing back.
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        this.closed = true
+        return this.whole.stream.closeSending()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        this.closed = true
+        return this.whole.stream.closeSending()
+    }
+
+    // One that ends without being closed, as when a function ends with an error, ends what this side
+    // sends all the same: the other side would wait for ever while the reading half is there.
+    public void dispose(ref this) {
+        if !this.closed {
+            _ = this.whole.stream.closeSending()
+        }
     }
 }

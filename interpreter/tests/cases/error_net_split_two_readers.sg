@@ -1,0 +1,15 @@
+// A half goes to one task: two tasks cannot read the same connection (choice 4336).
+async Result<nint, IoError> hear(IReadHalf* from) {
+    var buffer = byte[16]
+    return await from.readBytesAsync(ref buffer)
+}
+
+async Result<void, IoError> main() {
+    var conn = try await TcpStream.connectAsync("127.0.0.1:80")
+    var halves = conn.split()
+    var one = hear(halves.reader)
+    var two = hear(halves.reader)
+    _ = try await one
+    _ = try await two
+    return await halves.writer.closeAsync()
+}

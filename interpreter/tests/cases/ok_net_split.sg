@@ -1,0 +1,211 @@
+// A connection split in two (choices 4336 and 4337): one task reads while another writes, over a
+// `TcpStream` and a `UnixStream`. Closing the writing half ends what this side sends, and the
+// reading half still reads; the connection is closed when both have ended.
+
+// Reads to the end, and says how many bytes there were and whether each was the one expected.
+async Result<string, IoError> hear(IReadHalf* from) {
+    var buffer = List<byte>.repeat(0, 1000)
+    long total = 0
+    bool right = true
+    while true {
+        var n = try await from.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok($"{total} bytes, {(right ? "each right" : "some wrong")}".toString())
+        }
+        for i in 0..n {
+            if buffer[i] != (byte)((total + i) % 251) {
+                right = false
+            }
+        }
+        total += n
+    }
+}
+
+// Writes `total` bytes in pieces of `size`, then ends what this side sends.
+async Result<void, IoError> say(IWriteHalf* to, long total, nint size) {
+    var piece = List<byte>.repeat(0, size)
+    long at = 0
+    while at < total {
+        nint count = (nint)(total - at).min((long)size)
+        for i in 0..count {
+            piece[i] = (byte)((at + i) % 251)
+        }
+        try await to.writeBytesAsync(piece[..count])
+        at += count
+    }
+    return await to.closeAsync()
+}
+
+// Both ways at once: more than the system holds goes each way, so a side that only wrote, or only
+// read, would wait for ever.
+async Result<void, IoError> bothWays(StreamHalves one, StreamHalves other) {
+    var up = say(one.writer, 3000000, 7001)
+    var down = say(other.writer, 2000000, 50000)
+    var heardUp = hear(other.reader)
+    var heardDown = hear(one.reader)
+    try await up
+    try await down
+    print($"up {try await heardUp}")
+    print($"down {try await heardDown}")
+    return Ok()
+}
+
+// Carries what comes on one connection to another, one way.
+async Result<void, IoError> carry(IReadHalf* from, IWriteHalf* to) {
+    var buffer = List<byte>.repeat(0, 4096)
+    while true {
+        var n = try await from.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        try await to.writeBytesAsync(buffer[..n])
+    }
+    return await to.closeAsync()
+}
+
+// The proxy of a connection, both ways at once.
+async Result<void, IoError> tunnel(TcpStream visitor, TcpStream service) {
+    var a = visitor.split()
+    var b = service.split()
+    var asks = carry(a.reader, b.writer)
+    var answers = carry(b.reader, a.writer)
+    try await asks
+    return await answers
+}
+
+// What a package writes for any stream that can be split.
+StreamHalves halves<S>(S stream) where S : ISplitStream {
+    return stream.split()
+}
+
+async Result<void, IoError> overTcp() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var server = try await listener.acceptAsync()
+    return await bothWays(client.split(), halves(server))
+}
+
+async Result<void, IoError> throughATunnel() {
+    var outside = try TcpListener.bind("127.0.0.1:0")
+    var inside = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{outside.port()}".toString())
+    var visitor = try await outside.acceptAsync()
+    var service = try await TcpStream.connectAsync($"127.0.0.1:{inside.port()}".toString())
+    var server = try await inside.acceptAsync()
+    var carried = tunnel(visitor, service)
+    ISplitStream* boxed = new server
+    try await bothWays(client.split(), boxed.split())
+    return await carried
+}
+
+// The halves in code that is not async, each on a thread of its own.
+Result<void, IoError> sayAll(IWriteHalf* to, string text) {
+    try to.writeBytes(text.asBytes())
+    var pieces = List<read byte[]>()
+    pieces.add(", ".asBytes())
+    pieces.add("again".asBytes())
+    try to.writePieces(pieces)
+    try to.flush()
+    return to.close()
+}
+
+Result<string, IoError> hearAll(IReadHalf* from) {
+    var all = List<byte>()
+    var buffer = byte[4]
+    while true {
+        var n = try from.readBytes(ref buffer)
+        if n == 0 {
+            return Ok((string.fromUtf8(all[..]) ?? "not text").clone())
+        }
+        all.addAll(buffer[..n])
+    }
+}
+
+Result<void, IoError> overUnix() {
+    var path = try File.createTempPath()
+    try File.delete(path)
+    var listener = try UnixListener.bind(path)
+    var client = try UnixStream.connect(path)
+    var server = try listener.accept()
+    var one = client.split()
+    var other = server.split()
+    var asked = Task.run(sayAll, one.writer, "asked".clone())
+    var answered = Task.run(sayAll, other.writer, "answered".clone())
+    print(try hearAll(other.reader))
+    print(try hearAll(one.reader))
+    try asked.wait()
+    return answered.wait()
+}
+
+// A writing half whose other side has gone, and one half that ends before the other is used.
+async Result<void, IoError> oneAfterTheOther() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var server = try await listener.acceptAsync()
+    var one = client.split()
+    var other = server.split()
+    try await one.writer.closeAsync()
+    var buffer = byte[8]
+    print($"the end: {try await other.reader.readBytesAsync(ref buffer)}")
+    try await other.writer.writeBytesAsync("still".asBytes())
+    try await other.writer.closeAsync()
+    var n = try await one.reader.readBytesAsync(ref buffer)
+    print($"after it: {string.fromUtf8(buffer[..n]) ?? "not text"}")
+    var limit = CancellationSource.after(20)
+    var idle = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var waiting = try await listener.acceptAsync()
+    var halves = waiting.split()
+    match await halves.reader.readBytesAsync(ref buffer, limit.token()) {
+        Ok(count) => print($"{count} bytes came")
+        Error(e) => print($"no bytes: {e}")
+    }
+    try await halves.writer.writeBytesAsync("late".asBytes())
+    try await halves.writer.closeAsync()
+    var last = try await idle.readBytesAsync(ref buffer)
+    print(string.fromUtf8(buffer[..last]) ?? "not text")
+    return Ok()
+}
+
+// Writes a little and ends with an error, so the half is never closed.
+async Result<void, IoError> fail(IWriteHalf* to) {
+    try await to.writeBytesAsync("half".asBytes())
+    return Error(IoError.InvalidInput)
+}
+
+// A writing half that ends unclosed: the other side reads the end all the same, while the reading
+// half is still there; so it does when `split` gives halves of which only one is taken.
+async Result<void, IoError> endedUnclosed() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var server = try await listener.acceptAsync()
+    var one = client.split()
+    var other = server.split()
+    var reader = one.reader
+    match await fail(one.writer) {
+        Ok() => print("not failed")
+        Error(e) => print($"ended with {e}")
+    }
+    var buffer = byte[8]
+    nint got = 0
+    while true {
+        var n = try await other.reader.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        got += n
+    }
+    try await other.writer.writeBytesAsync("back".asBytes())
+    try await other.writer.closeAsync()
+    var n = try await reader.readBytesAsync(ref buffer)
+    print($"{got} bytes and the end, then {string.fromUtf8(buffer[..n]) ?? "not text"}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    try await overTcp()
+    try await throughATunnel()
+    try await oneAfterTheOther()
+    try await endedUnclosed()
+    try await Task.run(overUnix)
+    return Ok()
+}

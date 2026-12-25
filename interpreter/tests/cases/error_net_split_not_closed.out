@@ -1,0 +1,9 @@
+error: `to` is not closed at this `return`, so the error its `closeAsync` gives would be lost
+  --> error_net_split_not_closed.sg:4:5
+ 4 |     return await to.writeBytesAsync("hello".asBytes())
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  it is made here:
+  --> error_net_split_not_closed.sg:3:45
+ 3 | async Result<void, IoError> say(IWriteHalf* to) {
+   |                                             ^^
+  hint: `try await to.closeAsync()`; to drop the error on purpose, `_ = await to.closeAsync()`

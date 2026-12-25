@@ -1,0 +1,6 @@
+// The name of Rust's Tokio for `split` is said (choice 4337).
+Result<void, IoError> main() {
+    var conn = try TcpStream.connect("127.0.0.1:80")
+    var halves = conn.into_split()
+    return halves.writer.close()
+}

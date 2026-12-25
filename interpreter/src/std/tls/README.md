@@ -12,6 +12,8 @@ fourth: the system's check, when a program names no roots and no key, and Mozill
 Then the server of TLS 1.3, which `HttpServer` speaks over as a listener of HTTPS
 ([choices 3496 to 3504](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-13)), and of TLS 1.2
 ([choices 3505 to 3508](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)).
+A connection is split in two by `TlsStream.split()`, for a task that reads and one that writes
+([choices 4336 to 4339](../../../../design/decisions/2026-12-25.md#a-connection-split-in-two)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
 `TlsCertificate`, `TlsCertificateFiles`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every

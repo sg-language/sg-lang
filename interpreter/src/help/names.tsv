@@ -234,11 +234,14 @@ Instant	library type	Types of the library	a type of the library, in Time		https:
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
 IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IReadHalf	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 ISigner	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures#a-key-that-is-not-in-the-program
+ISplitStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Items	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#items
 IValidatable	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
+IWriteHalf	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
@@ -318,6 +321,7 @@ SpecialKind	library type	Types of the library	a type of the library, in Hex, Bas
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sql
 SqlText	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sqltext
+StreamHalves	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#both-ways-at-once
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
 SystemSocket	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#systemsocket

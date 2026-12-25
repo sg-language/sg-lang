@@ -1,0 +1,11 @@
+// The writing half in a variable or a parameter is closed before it ends, as every writer behind a
+// contract is (choice 4336).
+async Result<void, IoError> say(IWriteHalf* to) {
+    return await to.writeBytesAsync("hello".asBytes())
+}
+
+async Result<void, IoError> main() {
+    var conn = try await TcpStream.connectAsync("127.0.0.1:80")
+    var halves = conn.split()
+    return await say(halves.writer)
+}
