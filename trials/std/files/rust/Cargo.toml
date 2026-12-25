@@ -1,0 +1,13 @@
+[package]
+name = "files"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The standard library for files and folders; `walkdir`, which nearly every program that walks a tree takes; `cap-std`
+# for names that may not lead out of a folder, which the library does not have; and `tokio` for the files that are
+# awaited (choice 4321).
+[dependencies]
+cap-std = "4.0.3"
+tokio = { version = "1.55.0", features = ["fs", "rt-multi-thread"] }
+walkdir = "3.1.1"

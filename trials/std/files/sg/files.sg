@@ -1,0 +1,369 @@
+// `files`: `std`'s files and folders measured (choice 4321). Fourteen ways of using them:
+//
+//     files small FOLDER TIMES            each file of FOLDER read whole, as text
+//     files write COUNT SIZE OUT          COUNT files of SIZE bytes written whole, a hundred in a folder
+//     files lines FILE TIMES              each line of a file read
+//     files write-lines COUNT WIDTH OUT   COUNT lines written: a number, a text of WIDTH bytes, a number
+//     files filter WORD                   the lines of the input that hold WORD, printed
+//     files random FILE COUNT SIZE WAY    SIZE bytes read from COUNT places of a file, in no order (`any`) or one
+//                                         behind the other (`rising`)
+//     files copy FOLDER OUT               each file of FOLDER copied
+//     files list FOLDER TIMES             the names in each folder of FOLDER, in order
+//     files walk FOLDER TIMES             everything below FOLDER, and the size of each file
+//     files info FOLDER TIMES             the size of each file FOLDER names, and which are not there
+//     files tree COUNT DEPTH OUT          COUNT folders, each DEPTH deep with a file in it, made and deleted again
+//     files save COUNT SIZE OUT           a file of SIZE bytes written anew and put in the place of the old one
+//     files root FOLDER TIMES             `small`, by names that may not lead out of FOLDER
+//     files async FOLDER TASKS TIMES      `small`, from TASKS tasks at once
+//
+// A FOLDER of files holds them in `files`, and their names, one a line, in `files.txt`. The input is made by
+// `trials/measure.py`, and what is written goes into OUT. An error is told on the standard error, with exit code 1; a
+// wrong use with 2.
+
+const string Usage = "usage: files small FOLDER TIMES | write COUNT SIZE OUT | lines FILE TIMES | write-lines COUNT WIDTH OUT | filter WORD | random FILE COUNT SIZE any|rising | copy FOLDER OUT | list FOLDER TIMES | walk FOLDER TIMES | info FOLDER TIMES | tree COUNT DEPTH OUT | save COUNT SIZE OUT | root FOLDER TIMES | async FOLDER TASKS TIMES"
+
+// The names FOLDER/files.txt holds.
+Result<List<string>, IoError> namesOf(read string folder) {
+    var text = try File.readText(Path.join(folder, "files.txt"))
+    var names = List<string>()
+    for line in text.lines() {
+        names.add(line.clone())
+    }
+    return Ok(names)
+}
+
+// The same, each behind its folder.
+Result<List<string>, IoError> pathsOf(read string folder) {
+    var base = Path.join(folder, "files")
+    var paths = List<string>()
+    for name in try namesOf(folder) {
+        paths.add(Path.join(base, name))
+    }
+    return Ok(paths)
+}
+
+// The letters, over and over, `length` of them.
+string letters(nint length) {
+    var text = string.withCapacity(length)
+    for i in 0..length {
+        text.write((char)(97 + (int)(i % 26)))
+    }
+    return text
+}
+
+Result<void, IoError> small(read string folder, long times) {
+    var paths = try pathsOf(folder)
+    long files = 0
+    long bytes = 0
+    for _ in 0..times {
+        for path in read paths {
+            var text = try File.readText(path)
+            files += 1
+            bytes += text.length()
+        }
+    }
+    print($"files {files}\nbytes {bytes}")
+    return Ok()
+}
+
+Result<void, IoError> write(long count, nint size, read string out) {
+    var text = letters(size + 26)
+    var folder = ""
+    for i in 0..count {
+        if i % 100 == 0 {
+            folder = Path.join(out, $"{i / 100}".toString())
+            try Directory.createAll(folder)
+        }
+        var start = (nint)(i % 26)
+        try File.writeText(Path.join(folder, $"{i}.txt".toString()), text[start..start + size])
+    }
+    print($"files {count}")
+    return Ok()
+}
+
+Result<void, IoError> lines(read string path, long times) {
+    long lines = 0
+    long bytes = 0
+    nint longest = 0
+    var line = string.withCapacity(256)
+    for _ in 0..times {
+        var reader = try File.open(path)
+        while try reader.readLine(ref line) {
+            lines += 1
+            bytes += line.length()
+            if line.length() > longest {
+                longest = line.length()
+            }
+        }
+    }
+    print($"lines {lines}\nbytes {bytes}\nlongest {longest}")
+    return Ok()
+}
+
+Result<void, IoError> writeLines(long count, nint width, read string out) {
+    var text = letters(width)
+    var writer = try File.create(out)
+    for i in 0..count {
+        try writer.writeLine($"{i} {text} {i * 48271 % 1000003}")
+    }
+    try writer.close()
+    print($"lines {count}")
+    return Ok()
+}
+
+Result<void, IoError> filter(read string word) {
+    var line = string.withCapacity(256)
+    while try Stdin.readLine(ref line) {
+        if line.contains(word) {
+            print(line)
+        }
+    }
+    return Ok()
+}
+
+Result<void, IoError> random(read string path, long count, nint size, bool rising) {
+    var reader = try File.open(path)
+    long places = (try reader.info()).size / size
+    var buffer = List<byte>.repeat(0, size)
+    long x = 1
+    long place = 0
+    long bytes = 0
+    long sum = 0
+    for _ in 0..count {
+        x = x * 48271 % 2147483647
+        place = (rising ? place + 1 + x % 16 : x) % places
+        _ = try reader.seek(SeekFrom.Start(place * size))
+        var got = try reader.readBytes(ref buffer[..])
+        bytes += got
+        sum += (long)buffer[0] + (long)buffer[size - 1]
+    }
+    print($"reads {count}\nbytes {bytes}\nsum {sum}")
+    return Ok()
+}
+
+Result<void, IoError> copy(read string folder, read string out) {
+    try Directory.createAll(out)
+    long files = 0
+    for path in try pathsOf(folder) {
+        try File.copy(path, Path.join(out, $"{files}.txt".toString()))
+        files += 1
+    }
+    print($"files {files}")
+    return Ok()
+}
+
+Result<void, IoError> list(read string folder, long times) {
+    var paths = List<string>()
+    for entry in try Directory.list(folder) {
+        paths.add(Path.join(folder, entry.name))
+    }
+    long names = 0
+    long bytes = 0
+    long folders = 0
+    var ends = ""
+    for _ in 0..times {
+        for path in read paths {
+            var entries = try Directory.list(path)
+            for entry in read entries {
+                names += 1
+                bytes += entry.name.length()
+                if entry.kind == FileKind.Directory {
+                    folders += 1
+                }
+            }
+            if entries.length() > 0 {
+                ends = $"{entries[0].name} {entries[^1].name}".toString()
+            }
+        }
+    }
+    print($"names {names}\nbytes {bytes}\nfolders {folders}\nthe last from and to {ends}")
+    return Ok()
+}
+
+struct Totals {
+    long files
+    long folders
+    long bytes
+}
+
+Result<void, IoError> walkInto(read string folder, ref Totals totals) {
+    for entry in try Directory.list(folder) {
+        var path = Path.join(folder, entry.name)
+        if entry.kind == FileKind.Directory {
+            totals.folders += 1
+            try walkInto(path, ref totals)
+        } else {
+            totals.files += 1
+            totals.bytes += (try File.linkInfo(path)).size
+        }
+    }
+    return Ok()
+}
+
+Result<void, IoError> walk(read string folder, long times) {
+    var totals = Totals { files = 0, folders = 0, bytes = 0 }
+    for _ in 0..times {
+        try walkInto(folder, ref totals)
+    }
+    print($"files {totals.files}\nfolders {totals.folders}\nbytes {totals.bytes}")
+    return Ok()
+}
+
+Result<void, IoError> info(read string folder, long times) {
+    var paths = try pathsOf(folder)
+    long files = 0
+    long missing = 0
+    long bytes = 0
+    for _ in 0..times {
+        for path in read paths {
+            match File.info(path) {
+                Ok(found) => {
+                    files += 1
+                    bytes += found.size
+                }
+                Error(NotFound) => missing += 1
+                Error(cause) => return Error(cause)
+            }
+        }
+    }
+    print($"files {files}\nmissing {missing}\nbytes {bytes}")
+    return Ok()
+}
+
+Result<void, IoError> tree(long count, long depth, read string out) {
+    for i in 0..count {
+        var folder = Path.join(out, $"{i}".toString())
+        for level in 1..depth {
+            Path.push(ref folder, $"d{level}".toString())
+        }
+        try Directory.createAll(folder)
+        try File.writeText(Path.join(folder, "file.txt"), "")
+    }
+    try Directory.deleteAll(out)
+    print($"folders {count * depth}\nthere still {Directory.exists(out)}")
+    return Ok()
+}
+
+Result<void, IoError> save(long count, nint size, read string out) {
+    try Directory.createAll(out)
+    var text = letters(size + 26)
+    var path = Path.join(out, "settings.json")
+    var fresh = Path.join(out, "settings.json.new")
+    for i in 0..count {
+        var start = (nint)(i % 26)
+        try File.writeText(fresh, text[start..start + size])
+        try File.replace(fresh, path)
+    }
+    print($"saved {count}")
+    return Ok()
+}
+
+Result<void, IoError> root(read string folder, long times) {
+    var names = try namesOf(folder)
+    var inside = try Directory.openRoot(Path.join(folder, "files"))
+    long files = 0
+    long bytes = 0
+    for _ in 0..times {
+        for name in read names {
+            var reader = try inside.open(name)
+            var text = try reader.readText()
+            files += 1
+            bytes += text.length()
+        }
+    }
+    print($"files {files}\nbytes {bytes}")
+    return Ok()
+}
+
+async Result<long, IoError> someOf(List<string> paths, long times) {
+    long bytes = 0
+    for _ in 0..times {
+        for path in read paths {
+            var text = try await File.readTextAsync(path)
+            bytes += text.length()
+        }
+    }
+    return Ok(bytes)
+}
+
+async Result<void, IoError> together(List<List<string>> shares, long times) {
+    long files = 0
+    var reading = List<Task<Result<long, IoError>>>()
+    for part in shares {
+        files += part.length() * times
+        reading.add(someOf(part, times))
+    }
+    long bytes = 0
+    for got in await Task.whenAll(reading) {
+        bytes += try got
+    }
+    print($"files {files}\nbytes {bytes}")
+    return Ok()
+}
+
+Result<void, IoError> asynchronous(read string folder, long tasks, long times) {
+    var shares = List<List<string>>()
+    for _ in 0..tasks {
+        shares.add(List<string>())
+    }
+    nint next = 0
+    for path in try pathsOf(folder) {
+        shares[next].add(path)
+        next = (next + 1) % shares.length()
+    }
+    return together(shares, times).wait()
+}
+
+// The number an argument is, or 0 where it is none.
+long number(read List<string> args, nint place) {
+    return place < args.length() ? long.parse(args[place]) ?? 0 : 0
+}
+
+// What the arguments ask for, or null where they ask for nothing it knows.
+Result<void, IoError>? run(read List<string> args) {
+    if args.length() < 2 {
+        return null
+    }
+    var way = read args[0]
+    long first = number(args, 1)
+    long second = number(args, 2)
+    if args.length() == 2 && way == "filter" {
+        return filter(args[1])
+    }
+    if args.length() == 3 && way == "copy" {
+        return copy(args[1], args[2])
+    }
+    if args.length() == 3 && second > 0 {
+        if way == "small" { return small(args[1], second) }
+        if way == "lines" { return lines(args[1], second) }
+        if way == "list" { return list(args[1], second) }
+        if way == "walk" { return walk(args[1], second) }
+        if way == "info" { return info(args[1], second) }
+        if way == "root" { return root(args[1], second) }
+    }
+    if args.length() == 4 && first > 0 && second > 0 {
+        if way == "write" { return write(first, (nint)second, args[3]) }
+        if way == "write-lines" { return writeLines(first, (nint)second, args[3]) }
+        if way == "tree" { return tree(first, second, args[3]) }
+        if way == "save" { return save(first, (nint)second, args[3]) }
+    }
+    if args.length() == 4 && way == "async" && second > 0 && number(args, 3) > 0 {
+        return asynchronous(args[1], second, number(args, 3))
+    }
+    if args.length() == 5 && way == "random" && second > 0 && number(args, 3) > 0 && (args[4] == "any" || args[4] == "rising") {
+        return random(args[1], second, (nint)number(args, 3), args[4] == "rising")
+    }
+    return null
+}
+
+void main(List<string> args) {
+    var done = run(args)
+    if done is null {
+        printError(Usage)
+        exit(2)
+    }
+    if done is Error(cause) {
+        printError($"files: {cause}")
+        exit(1)
+    }
+}

@@ -17,7 +17,8 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/command_line std/environment std/path
     python3 trials/measure.py std/uuid std/url std/decimal std/regex
     python3 trials/measure.py std/crypto std/tls
-    python3 trials/measure.py std/json_typed std/date std/process
+    python3 trials/measure.py std/json_typed std/date
+    python3 trials/measure.py std/files std/process
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
@@ -43,7 +44,8 @@ without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into
 `ipaddress` writes of each line of the input (1681). `kv` runs in a folder made anew before each run, empty or
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
 build (1845); `backup` is given a folder that is not there yet, and what it writes into it is opened by Python and held to
-the input, with its manifest and its log (4320); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+the input, with its manifest and its log (4320); what `std/files` writes, names, modes and bytes, is held to be the same in every build, in a
+folder of the system's own for what need not stay, where its inputs lie too (4321); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -199,6 +201,8 @@ OTHER_INPUTS = {
     "small-marks-nfd": "unicode-marks-2-nfd.txt",
     "cases": "unicode-cases-100.txt",
     "small-cases": "unicode-cases-2.txt",
+    "short-lines": "short-lines-50.txt",
+    "small-short-lines": "short-lines-1.txt",
     "short": "unicode-short-100.txt",
     "small-short": "unicode-short-2.txt",
     "access": "access-100.log",
@@ -372,6 +376,124 @@ def hashsum_inputs():
         partial.rename(edges)
     (HASHSUM_DIR / "input.txt").write_bytes(b"what the input holds\n" * 5000)
     return HASHSUM_DIR
+
+
+# The folders of `std/files` (choice 4321), each made from the seed of its name the first time it is needed: (how many files, the least and
+# the most bytes of one). They lie in the system's folder for what need not stay, and not in `trials/target`: what looks at every
+# new file of a home, the search of the system or an editor, would be at work beside what is measured.
+FILES_DIR = Path(tempfile.gettempdir()) / "sg-trials-files"
+FILES_FOLDERS = {
+    "files": (50_000, 1_000, 16_000),
+    "small-files": (300, 0, 16_000),
+    "gone-files": (25_000, 0, 0),
+    "small-gone-files": (150, 0, 100),
+    "deep-files": (5_000, 1_000, 16_000),
+    "small-deep-files": (100, 0, 16_000),
+    "large-files": (4, 50_000_000, 50_000_000),
+    "small-large-files": (2, 1_000_000, 1_000_000),
+    "tens": (20, 10_000_000, 10_000_000),
+    "megabytes": (200, 1_000_000, 1_000_000),
+    "wide": (100_000, 0, 0),
+    "small-wide": (1_000, 0, 0),
+    "twenties": (100_000, 0, 0),
+    "small-twenties": (1_000, 0, 0),
+    "project": (100_000, 0, 200),
+    "small-project": (1_000, 0, 200),
+    "narrow": (8_000, 0, 200),
+    "small-narrow": (100, 0, 200),
+}
+# Words of three writings, two of them past ASCII.
+MANY_WORDS = "şehir çağrı ığdır größe naïve 日本 東京都 注文番号 заказ доставка сегодня the order was sent".split()
+
+
+def files_paths(name, count, rng):
+    """The path of each file of a folder of `std/files`, below its `files`."""
+    kind = name.removeprefix("small-")
+    if kind == "deep-files":
+        return [f"assets/2026/12/shop/pictures/{n % 7}/thumbs/{n % 50}/{n}.txt" for n in range(count)]
+    if kind == "wide":
+        return [f"0/order-{n:06d}.json" for n in rng.sample(range(count), count)]
+    if kind == "twenties":
+        # Two of the twenty names of a folder are folders themselves.
+        return [f"{n // 20}/item-{n % 20}.txt" if n % 10 else f"{n // 20}/more-{n % 20}/item.txt" for n in range(count)]
+    if kind == "project":
+        # A folder for each ten files, put into one made before it, no more than nine deep.
+        folders = [""]
+        while len(folders) <= count // 10:
+            above = rng.choice(folders)
+            if above.count("/") < 9:
+                folders.append(f"{above}module-{len(folders)}/")
+        return [f"{rng.choice(folders)}part-{n}.js" for n in range(count)]
+    if kind == "narrow":
+        # Ten deep, two files in each, their names as people write them.
+        return ["/".join(f"{level} Toplantı notları ve kararlar {n // 20 if level == 0 else level * 7}, 日本" for level in range(n % 20 // 2 + 1))
+                + f"/bütçe görüşmesi {n % 2}.txt" for n in range(count)]
+    return [f"{n // 100}/{n}.txt" for n in range(count)]
+
+
+def files_input(name):
+    """The folder `name` of `std/files`: its files in `files`, and their paths, one a line, in `files.txt`. One of `gone-files` names as
+    many files that are not there."""
+    folder = FILES_DIR / name
+    if folder.exists():
+        return folder
+    count, least, most = FILES_FOLDERS[name]
+    partial = FILES_DIR / f"{name}.part"
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    rng = random.Random(name)
+    text = some_text(rng, 1 << 20, "", "\n")
+    made = set()
+    paths = files_paths(name, count, rng)
+    for path in paths:
+        file = partial / "files" / path
+        if file.parent not in made:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            made.add(file.parent)
+        if name.endswith("large-files"):
+            file.write_bytes(many_words(rng, most, (4, 30)))
+            continue
+        size = rng.randint(least, most)
+        start = rng.randrange(len(text) - 16_000)
+        file.write_bytes((text[start:start + min(size, 16_000)] * (size // 16_000 + 1))[:size])
+    if name.endswith("gone-files"):
+        paths = [listed for path in paths for listed in (path, path + ".gone")]
+    (partial / "files.txt").write_text("".join(f"{path}\n" for path in paths), encoding="utf-8")
+    partial.rename(folder)
+    return folder
+
+
+def many_words(rng, size, words):
+    """About `size` bytes of lines of words in many writings, from the first to the last of `words` in each, drawn from `rng` a megabyte at a time."""
+    megabyte = [" ".join(rng.choices(MANY_WORDS, k=rng.randint(*words))) for _ in range(1_000_000 // (9 * words[1]) + 1)]
+    out = bytearray()
+    while len(out) < size:
+        rng.shuffle(megabyte)
+        out += ("\n".join(megabyte) + "\n").encode()
+    return bytes(out)
+
+
+def left_behind(out):
+    """What a program of `std/files` wrote, a file or a folder, and takes it away: how many names there are and the SHA-256 of all of them, of
+    their modes and of what they hold."""
+    if not out.exists():
+        return b"nothing there"
+    names = [out] if out.is_file() else sorted(out.rglob("*"))
+    digest = hashlib.sha256()
+    for path in names:
+        digest.update(f"{path.relative_to(out)} {path.stat().st_mode:o}\n".encode())
+        if path.is_file():
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    remove(out)
+    return f"{len(names)} names, {digest.hexdigest()}".encode()
+
+
+def remove(path):
+    """Takes a file or a folder away, if it is there."""
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
 
 
 # The GIFs of `giftool` (choices 1878, 1879), made by `trials/giftool/tests/inputs.py` from a seed
@@ -819,6 +941,8 @@ def other_input(placeholder):
             seed = "1" if placeholder.endswith("random") else str(SECOND_SEED)
             megabytes = "2" if placeholder.startswith("small-") else "1000" if placeholder == "noise" else "100"
             subprocess.run([maker, megabytes, seed], stdout=f, check=True)
+    elif placeholder in ("short-lines", "small-short-lines"):
+        path.write_bytes(many_words(random.Random(SECOND_SEED), 1_000_000 if placeholder.startswith("small-") else 50_000_000, (0, 2)))
     elif placeholder in ("bytes-lines", "small-bytes-lines"):
         path.write_bytes(base64_lines(other_input(placeholder.removesuffix("-lines")).read_bytes()))
     elif placeholder == "silesia":
@@ -1985,6 +2109,74 @@ TRIALS_CASES = {
             ("160 documents of 2 MB, one in four refused", ["160", "{rough-uploads}"], None, "log"),
         ],
     },
+    "std/files": {
+        "check": [
+            ("300 files, read whole", ["small", "{small-files}", "2"], None),
+            ("2 files of 1 MB in many writings, read whole", ["small", "{small-large-files}", "1"], None),
+            ("a file that is not there, read whole", ["small", "{small-gone-files}", "1"], None),
+            ("250 files of 4 KB, written whole", ["write", "250", "4000", "{files-out}"], None, "written"),
+            ("2 files of 1 MB, written whole", ["write", "2", "1000000", "{files-out}"], None, "written"),
+            ("2 MB, read by its lines", ["lines", "{small}", "2"], None),
+            ("1 MB of short lines, read", ["lines", "{small-short-lines}", "1"], None),
+            ("an empty file, read by its lines", ["lines", "{empty}", "1"], None),
+            ("a missing file, read by its lines", ["lines", "missing.txt", "1"], None),
+            ("10,000 lines written", ["write-lines", "10000", "20", "{files-out}"], None, "written"),
+            ("1,000 lines of 1 KB written", ["write-lines", "1000", "1000", "{files-out}"], None, "written"),
+            ("the errors among the lines of the input", ["filter", "ERROR"], "{small}"),
+            ("every short line of the input", ["filter", ""], "{small-short-lines}"),
+            ("1,000 places of 4 KB", ["random", "{small-bytes}", "1000", "4096", "any"], None),
+            ("1,000 places of 64 bytes, one behind the other", ["random", "{small-bytes}", "1000", "64", "rising"], None),
+            ("300 files, copied", ["copy", "{small-files}", "{files-out}"], None, "written"),
+            ("100 files from deep folders, copied", ["copy", "{small-deep-files}", "{files-out}"], None, "written"),
+            ("one folder of 1,000 names", ["list", "{small-wide}/files", "2"], None),
+            ("50 folders of 20 names", ["list", "{small-twenties}/files", "2"], None),
+            ("100 folders and 1,000 files, walked", ["walk", "{small-project}/files", "2"], None),
+            ("folders ten deep, walked", ["walk", "{small-narrow}/files", "2"], None),
+            ("the sizes of 300 files", ["info", "{small-files}", "2"], None),
+            ("the sizes of 300 files, half of them not there", ["info", "{small-gone-files}", "2"], None),
+            ("50 folders three deep, made and deleted", ["tree", "50", "3", "{files-out}"], None, "written"),
+            ("2 folders fifty deep, made and deleted", ["tree", "2", "50", "{files-out}"], None, "written"),
+            ("a file of 1 KB saved 50 times", ["save", "50", "1000", "{files-out}"], None, "written"),
+            ("a file of 1 MB saved 3 times", ["save", "3", "1000000", "{files-out}"], None, "written"),
+            ("300 files, opened inside a root", ["root", "{small-files}", "2"], None),
+            ("100 files eight deep, opened inside a root", ["root", "{small-deep-files}", "2"], None),
+            ("300 files, read by 16 tasks", ["async", "{small-files}", "16", "2"], None),
+            ("a file that is not there, awaited", ["async", "{small-gone-files}", "4", "1"], None),
+            ("a wrong use", ["small", "{small-files}", "0"], None),
+        ],
+        "measure": [
+            ("50,000 files of 1 to 16 KB, read whole", ["small", "{files}", "1"], None),
+            ("10,000 files of 4 KB, written whole", ["write", "10000", "4000", "{files-out}"], None, "written"),
+            ("1 GB of a log, read by its lines", ["lines", "{core-log}", "1"], None),
+            ("10,000,000 lines written", ["write-lines", "10000000", "20", "{files-out}"], None, "written"),
+            ("1 GB of a log, its errors printed", ["filter", "ERROR"], "{core-log}"),
+            ("100,000 places of 4 KB in 1 GB", ["random", "{noise}", "100000", "4096", "any"], None),
+            ("20 files of 10 MB, copied", ["copy", "{tens}", "{files-out}"], None, "written"),
+            ("one folder of 100,000 names, 8 times", ["list", "{wide}/files", "8"], None),
+            ("10,000 folders and 100,000 files, walked", ["walk", "{project}/files", "1"], None),
+            ("the sizes of 50,000 files, 4 times", ["info", "{files}", "4"], None),
+            ("1,000 folders three deep, made and deleted", ["tree", "1000", "3", "{files-out}"], None, "written"),
+            ("a file of 1 KB saved 4,000 times", ["save", "4000", "1000", "{files-out}"], None, "written"),
+            ("50,000 files, opened inside a root", ["root", "{files}", "1"], None),
+            ("50,000 files, read by 64 tasks", ["async", "{files}", "64", "1"], None),
+        ],
+        "closing": [
+            ("4 files of 50 MB in many writings, read whole", ["small", "{large-files}", "4"], None),
+            ("10 files of 10 MB, written whole", ["write", "10", "10000000", "{files-out}"], None, "written"),
+            ("50 MB of short lines, read", ["lines", "{short-lines}", "4"], None),
+            ("300,000 lines of 1 KB written", ["write-lines", "300000", "1000", "{files-out}"], None, "written"),
+            ("50 MB of short lines, every one printed", ["filter", ""], "{short-lines}"),
+            ("1,000,000 places of 64 bytes, one behind the other", ["random", "{noise}", "1000000", "64", "rising"], None),
+            ("5,000 files from deep folders, copied", ["copy", "{deep-files}", "{files-out}"], None, "written"),
+            ("5,000 folders of 20 names", ["list", "{twenties}/files", "2"], None),
+            ("8,000 files in folders ten deep, walked", ["walk", "{narrow}/files", "5"], None),
+            ("the sizes of 50,000 files, half of them not there", ["info", "{gone-files}", "4"], None),
+            ("60 folders a hundred deep, made and deleted", ["tree", "60", "100", "{files-out}"], None, "written"),
+            ("a file of 1 MB saved 200 times", ["save", "200", "1000000", "{files-out}"], None, "written"),
+            ("5,000 files eight deep, opened inside a root", ["root", "{deep-files}", "10"], None),
+            ("200 files of 1 MB, read by 8 tasks", ["async", "{megabytes}", "8", "5"], None),
+        ],
+    },
     "std/process": {
         "check": [
             ("10 runs", ["run", "10"], None),
@@ -2455,6 +2647,7 @@ def expand(words, trial):
         "empty": str(OUT / "empty.txt"),
         "readme": str(ROOT / "README.md"),
         "out": str(OUT / trial / "out"),
+        "files-out": str(FILES_DIR / "out"),
     }
     words = [w.format(**values) if "{" in w and "}" in w and w.strip("{}") in values else w for w in words]
     words = [str(json_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in JSON_INPUTS else w
@@ -2462,6 +2655,8 @@ def expand(words, trial):
     words = [str(OUT / "kv" / "store") + w[len("{kvdir}"):] if w.startswith("{kvdir}") else w for w in words]
     words = [str(kv_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in KV_INPUTS else w for w in words]
     words = [str(core_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in CORE_INPUTS else w for w in words]
+    words = [str(files_input(w[1:w.index("}")])) + w[w.index("}") + 1:] if w.startswith("{") and w[1:].split("}")[0] in FILES_FOLDERS else w
+             for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
@@ -2508,11 +2703,12 @@ def kv_prepare(kind):
 
 
 def prepare(kind, args):
-    """What a case needs before each run: the folder of `kv`, or none at all where `backup` will write its own."""
+    """What a case needs before each run: the folder of `kv`, or nothing at all where `backup` and `std/files` will write their own."""
     if kind and kind[0] == "kv":
         kv_prepare(kind)
-    elif kind == ["backup"]:
-        shutil.rmtree(args[-1], ignore_errors=True)
+    elif kind in (["backup"], ["written"]):
+        FILES_DIR.mkdir(exist_ok=True)
+        remove(Path(args[-1]))
 
 
 def kv_log():
@@ -2798,6 +2994,8 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
         code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), zone_of(kind))[:2]
         if kind and kind[0] == "kv":
             output += kv_log()
+        elif kind == ["written"]:
+            output += left_behind(Path(args[-1]))
         elif kind == ["own"]:
             output = b""
         elif kind in (["pool"], ["no Go"]) or zone_of(kind):
@@ -2872,8 +3070,8 @@ def measure(trial, built, cases, runs, seed):
                     errors.clear()
                 if turn > 0:
                     case["runs"].append({"round": turn, "build": build, **used})
-        if kind == ["backup"]:
-            shutil.rmtree(args[-1], ignore_errors=True)
+        if kind in (["backup"], ["written"]):
+            remove(Path(args[-1]))
         case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
         for build in built:
             taken = middle(case, build)

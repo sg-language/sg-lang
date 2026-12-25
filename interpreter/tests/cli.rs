@@ -3255,6 +3255,97 @@ fn std_trial(dir: &Path, module: &str) -> (String, String) {
     (source, built)
 }
 
+/// The trial of `std`'s files and folders (choice 4321), run small on a folder of 120 files, some of them empty and one
+/// in a folder past ASCII: the SG program, interpreted and compiled, reads as many bytes as were written there whole, awaited and
+/// inside a root, sees the names, the folders and the files that are not there, and leaves behind the files, the lines and the copies
+/// it should, and nothing of the folders it deleted.
+#[test]
+fn the_trial_of_files() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_files");
+    let (source, built) = std_trial(&dir, "files");
+    let mut held = Vec::new();
+    for i in 0..120 {
+        let name = if i == 7 { "şehir/日本/7.txt".to_string() } else { format!("{}/{i}.txt", i / 50) };
+        held.push((name, format!("line {i} é\r\n").repeat(i % 40)));
+    }
+    let listed: String = held.iter().map(|(name, _)| format!("{name}\n")).collect();
+    for (name, text) in &held {
+        let path = dir.join("in/files").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::fs::write(dir.join("in/files.txt"), &listed).unwrap();
+    std::fs::create_dir_all(dir.join("gone")).unwrap();
+    std::fs::write(dir.join("gone/files.txt"), "a.txt\nb.txt\n").unwrap();
+    std::fs::create_dir_all(dir.join("gone/files")).unwrap();
+    std::fs::write(dir.join("gone/files/b.txt"), "12345").unwrap();
+    let text = "one ERROR\r\ntwo café\n\nERROR three\nlast".to_string();
+    std::fs::write(dir.join("text.log"), &text).unwrap();
+    let numbers: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(dir.join("numbers.bin"), &numbers).unwrap();
+    let bytes: usize = held.iter().map(|(_, text)| text.len()).sum();
+    // What `random` adds up, the first and the last byte of each place.
+    let places = |count: usize, size: usize, rising: bool| {
+        let (mut x, mut place, mut sum) = (1usize, 0, 0usize);
+        for _ in 0..count {
+            x = x * 48271 % 2147483647;
+            place = if rising { place + 1 + x % 16 } else { x } % (numbers.len() / size);
+            sum += usize::from(numbers[place * size]) + usize::from(numbers[place * size + size - 1]);
+        }
+        format!("reads {count}\nbytes {}\nsum {sum}\n", count * size)
+    };
+    let letters = |from: usize, length: usize| (from..from + length).map(|i| (b'a' + (i % 26) as u8) as char).collect::<String>();
+    for (way, first) in [("interpreted", vec![source.as_str()]), ("compiled", vec![])] {
+        let run = |args: &[&str], input: &str| {
+            let mut command = if way == "compiled" { Command::new(&built) } else { Command::new(env!("CARGO_BIN_EXE_sg")) };
+            command.args(&first).args(args).current_dir(&dir);
+            std::fs::write(dir.join("input"), input).unwrap();
+            ran(&command.stdin(std::fs::File::open(dir.join("input")).unwrap()).finished())
+        };
+        let says = |args: &[&str], expected: String| assert_eq!(run(args, ""), (0, expected, String::new()), "{args:?}, {way}");
+        let both = format!("files 240\nbytes {}\n", bytes * 2);
+        says(&["small", "in", "2"], both.clone());
+        says(&["root", "in", "2"], both.clone());
+        says(&["async", "in", "7", "2"], both);
+        says(&["info", "in", "1"], format!("files 120\nmissing 0\nbytes {bytes}\n"));
+        says(&["info", "gone", "2"], "files 2\nmissing 2\nbytes 10\n".to_string());
+        says(&["walk", "in/files", "1"], format!("files 120\nfolders 5\nbytes {bytes}\n"));
+        // The folders `0`, `1`, `2` and `şehir`, in this order: 49, 50 and 20 files, and a folder of one name.
+        let names: usize = held.iter().map(|(name, _)| if name.starts_with('ş') { "日本".len() } else { name.len() - 2 }).sum();
+        says(&["list", "in/files", "1"], format!("names 120\nbytes {names}\nfolders 1\nthe last from and to 日本 日本\n"));
+        says(&["lines", "text.log", "2"], "lines 10\nbytes 66\nlongest 11\n".to_string());
+        says(&["random", "numbers.bin", "500", "4096", "any"], places(500, 4096, false));
+        says(&["random", "numbers.bin", "500", "64", "rising"], places(500, 64, true));
+        assert_eq!(run(&["filter", "ERROR"], &text), (0, "one ERROR\nERROR three\n".to_string(), String::new()), "{way}");
+        let out = dir.join(way);
+        let name = |rest: &str| format!("{way}/{rest}");
+        says(&["write", "130", "1000", &name("write")], "files 130\n".to_string());
+        assert_eq!(std::fs::read_to_string(out.join("write/1/129.txt")).unwrap(), letters(129 % 26, 1000), "{way}");
+        assert_eq!(std::fs::read_dir(out.join("write/0")).unwrap().count(), 100, "{way}");
+        says(&["write-lines", "300", "30", &name("lines")], "lines 300\n".to_string());
+        let lines: String = (0..300).map(|i| format!("{i} {} {}\n", letters(0, 30), i * 48271 % 1000003)).collect();
+        assert_eq!(std::fs::read_to_string(out.join("lines")).unwrap(), lines, "{way}");
+        says(&["copy", "in", &name("copy")], "files 120\n".to_string());
+        for (i, (_, text)) in held.iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(out.join(format!("copy/{i}.txt"))).unwrap(), *text, "{i}, {way}");
+        }
+        says(&["tree", "3", "4", &name("tree")], "folders 12\nthere still false\n".to_string());
+        assert!(!out.join("tree").exists(), "{way}");
+        says(&["save", "28", "50", &name("save")], "saved 28\n".to_string());
+        assert_eq!(std::fs::read_to_string(out.join("save/settings.json")).unwrap(), letters(1, 50), "{way}");
+        assert_eq!(std::fs::read_dir(out.join("save")).unwrap().count(), 1, "{way}");
+        for missing in [&["small", "gone", "1"][..], &["root", "gone", "1"], &["async", "gone", "2", "1"], &["lines", "missing", "1"], &["list", "missing", "1"]] {
+            assert_eq!(run(missing, "").0, 1, "{missing:?}, {way}");
+        }
+        for wrong in [&[][..], &["small", "in"], &["small", "in", "0"], &["glue", "in", "1"], &["random", "numbers.bin", "1", "1", "up"]] {
+            assert_eq!(run(wrong, "").0, 2, "{wrong:?}, {way}");
+        }
+    }
+}
+
 /// The trial of `std`'s calendar and clocks (choices 1667, 1668, 4307), run small: the SG program,
 /// interpreted and compiled, writes 1,000 moments as `chrono` does, reads seven moments of RFC 3339
 /// (before 1970, with offsets of either sign and fractions of one to nine digits) to the seconds

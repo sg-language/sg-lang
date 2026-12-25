@@ -3,7 +3,7 @@
 The modules of `std` that take bytes and make other bytes of them, whatever they mean, each alone, in SG, Go and Rust:
 `compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317), `streams`, which hand bytes on, and `random`, which makes
 them (choice 4318). With them stands `log`, whose lines leave a program from all of its tasks at once (choice 4319). [Two programs](#two-programs) then have
-many of them at once (choice 4320). The modules of text and data have [a page of their own](README.md), and how anything here is
+many of them at once (choice 4320). The modules of text and data have [a page of their own](README.md), and so have [those of the system](system.md), and how anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
 ## Why these
