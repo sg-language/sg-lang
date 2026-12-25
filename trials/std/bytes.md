@@ -109,9 +109,9 @@ Rust.
 
 - **All three hand the blocks to the processor** where it has instructions for them: for SHA-256 on ARM and x86-64, for SHA-512 on ARM. On x86-64 Go and Rust have
   SHA-512 written out for AVX2, and SG works it out in SG, so a table of SHA-512 made on ARM says nothing of x86-64.
-- **`hmac` favours Go and Rust**, which take the key in once and keep what came of it from one line to the next (`Reset` in Go, a copy of the keyed value in Rust), as a
-  program with many texts under one key does. SG has no such call: `Hmac.sha256` takes the key in each time, which is two blocks more, where a line of the log takes three.
-- **SG wipes what it made of the key before `Hmac.sha256` returns, and has the processor take a time that does not depend on the values** while it works (choices 3321, 3363).
+- **`hmac` takes the key in once** in all three and keeps what came of it from one line to the next (`HmacSha256` in SG, `Reset` in Go, a copy of the keyed value in Rust), as a
+  program with many texts under one key does.
+- **SG wipes what it made of the key before `of` returns, and has the processor take a time that does not depend on the values** while it works (choices 3321, 3363).
   Go and Rust do neither of themselves. It costs SG time in `hmac`, on purpose.
 
 **Left out:** HKDF, which is a few HMACs; SHA-1 and MD5, which are broken, and SHA-3 and BLAKE3, none of which SG's library has; the comparison
@@ -280,7 +280,7 @@ thread of `tracing-appender`, told to leave out none; in `upload` also tokens of
 - **What is compressed is each library's own**, so the programs print nothing that depends on it: the sums are those of the plain bytes, and the length of an answer is the one its gzip says it opens to. Before anything is timed,
   Python opens each part `backup` wrote, holds it to its share of the file, and the manifest to the one it makes itself. How many bytes the parts have stands under the table.
 - **SG and Go keep the compressor of the answers** from one to the next, by the call each has for it (`reset` of `Compression`, `Reset`). The `GzEncoder` of `flate2` has no such call, so Rust begins a new one each time, which counts for something with an answer
-  of 1 KB **and favours SG and Go**. Between the parts of `backup`, which are files, Go keeps its compressor too, and SG and Rust begin a new one. Go and Rust also take the key of the signature in once, and SG for each body.
+  of 1 KB **and favours SG and Go**. Between the parts of `backup`, which are files, Go keeps its compressor too, and SG and Rust begin a new one. The key of the signature is taken in once in all three.
 - **The names in an answer** are lent from the archive in Rust and shared in Go. In SG a struct that lends is not written as JSON by itself, so its program copies them.
 - **A name that leads out of the folder** is refused by SG as it opens an archive. Go and Rust let it through and have a call to look at it (`filepath.IsLocal`, `enclosed_name`), which their programs make. The three do not draw the line at the same
   place: `/etc/passwd` is refused by SG and Go, and taken by `enclosed_name` for `etc/passwd`; `C:/x` is refused by SG alone, and by Go on Windows; two entries of one name are refused by SG alone. No input has one of these.
@@ -305,7 +305,7 @@ python3 trials/measure.py std/compression std/zip std/hash std/checksum std/stre
 - **`compression records`** made a new compressor for each line in Rust until 24 December 2026, and keeps one since then, as people write it who have many; SG's program is as it was.
 - **`zip write`** is told the size of its parts since 24 December 2026, and the first input has the 10,000 bytes it always had.
 - **`hash` and `checksum`** are told how many bytes to give at a time, and `chain` how many it hashes, since 25 December 2026; the first inputs are as they were, 64 KB and 32 bytes.
-- **`hash hmac`** took the key in anew for each line in Rust until 25 December 2026, and takes it in once since then; SG's program is as it was.
+- **`hash hmac`** took the key in anew for each line in Rust and in SG until 25 December 2026, and takes it in once since then.
 - **`streams`** is told how many bytes to take at a time and how many readers to put in one another since 25 December 2026; `small` is `copy` with 16. Its files are read and written with 64 KB before them in Rust since
   then, where they had the 8 KB of `BufReader` and `BufWriter`. The two cases of 2 MB are gone: they took 3 ms.
 - **`random`** is told its range, the size of a piece and of a token since 25 December 2026; the first inputs are as they were.

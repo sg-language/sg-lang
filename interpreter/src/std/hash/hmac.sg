@@ -37,6 +37,142 @@ public struct Hmac {
     }
 }
 
+// A key of HMAC-SHA-256 kept ready for many texts (choice 4360): `of(data)` gives what
+// `Hmac.sha256(key, data)` gives, with the key taken in once. It is not copied, not compared,
+// written as `***`, and wiped where it ends.
+public struct HmacSha256 : IDisposable, IFormattable {
+    // The words of the two hashes after the block of the key, the inner one's and then the outer
+    // one's, in memory of their own: a key that moves copies none of them.
+    List<uint> held
+
+    // The key of these bytes, of any length, which the program wipes when it has no more use for
+    // them (`Memory.zeroSecurely(ref key)`).
+    public HmacSha256 create(read byte[] key) {
+        bool was = System.timingBegin()
+        var inner = uint[8]
+        var outer = uint[8]
+        hmacSha256Keyed(key, ref inner, ref outer)
+        var held = List<uint>.repeat(0, 16)
+        held[0..8].copyFrom(inner)
+        held[8..16].copyFrom(outer)
+        Memory.zeroSecurely(ref inner)
+        Memory.zeroSecurely(ref outer)
+        System.timingEnd(was)
+        return HmacSha256 { held = held }
+    }
+
+    // The HMAC-SHA-256 of `data` under this key. A tag is checked with
+    // `Bytes.equalInConstantTime`, never `==`.
+    public byte[32] of(read this, read byte[] data) {
+        bool was = System.timingBegin()
+        var inner = uint[8]
+        var outer = uint[8]
+        inner.copyFrom(this.held[0..8])
+        outer.copyFrom(this.held[8..16])
+        var tag = byte[32]
+        hmacSha256Under(ref inner, ref outer, data, ref tag)
+        System.timingEnd(was)
+        return tag
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
+// A key of HMAC-SHA-384 kept ready for many texts, as `HmacSha256` is for its hash.
+public struct HmacSha384 : IDisposable, IFormattable {
+    List<ulong> held
+
+    // The key of these bytes, of any length, which the program wipes when it has no more use for
+    // them (`Memory.zeroSecurely(ref key)`).
+    public HmacSha384 create(read byte[] key) {
+        bool was = System.timingBegin()
+        var inner = ulong[8]
+        var outer = ulong[8]
+        hmacSha512FamilyKeyed(Sha384Start, 48, key, ref inner, ref outer)
+        var held = List<ulong>.repeat(0, 16)
+        held[0..8].copyFrom(inner)
+        held[8..16].copyFrom(outer)
+        Memory.zeroSecurely(ref inner)
+        Memory.zeroSecurely(ref outer)
+        System.timingEnd(was)
+        return HmacSha384 { held = held }
+    }
+
+    // The HMAC-SHA-384 of `data` under this key. A tag is checked with
+    // `Bytes.equalInConstantTime`, never `==`.
+    public byte[48] of(read this, read byte[] data) {
+        bool was = System.timingBegin()
+        var inner = ulong[8]
+        var outer = ulong[8]
+        inner.copyFrom(this.held[0..8])
+        outer.copyFrom(this.held[8..16])
+        var tag = byte[48]
+        hmacSha512FamilyUnder(ref inner, ref outer, data, ref tag)
+        System.timingEnd(was)
+        return tag
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
+// A key of HMAC-SHA-512 kept ready for many texts, as `HmacSha256` is for its hash.
+public struct HmacSha512 : IDisposable, IFormattable {
+    List<ulong> held
+
+    // The key of these bytes, of any length, which the program wipes when it has no more use for
+    // them (`Memory.zeroSecurely(ref key)`).
+    public HmacSha512 create(read byte[] key) {
+        bool was = System.timingBegin()
+        var inner = ulong[8]
+        var outer = ulong[8]
+        hmacSha512FamilyKeyed(Sha512Start, 64, key, ref inner, ref outer)
+        var held = List<ulong>.repeat(0, 16)
+        held[0..8].copyFrom(inner)
+        held[8..16].copyFrom(outer)
+        Memory.zeroSecurely(ref inner)
+        Memory.zeroSecurely(ref outer)
+        System.timingEnd(was)
+        return HmacSha512 { held = held }
+    }
+
+    // The HMAC-SHA-512 of `data` under this key. A tag is checked with
+    // `Bytes.equalInConstantTime`, never `==`.
+    public byte[64] of(read this, read byte[] data) {
+        bool was = System.timingBegin()
+        var inner = ulong[8]
+        var outer = ulong[8]
+        inner.copyFrom(this.held[0..8])
+        outer.copyFrom(this.held[8..16])
+        var tag = byte[64]
+        hmacSha512FamilyUnder(ref inner, ref outer, data, ref tag)
+        System.timingEnd(was)
+        return tag
+    }
+
+    // `***`: a key is never written.
+    public void format(read this, ref Formatter f) {
+        f.write("***")
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.held)
+    }
+}
+
 // Keys made from a secret (RFC 5869). `sha256(secret, salt, info, ref target)` fills
 // `target` with as many bytes as it has, made from the secret, a salt that need not be secret (it
 // may be empty) and a text that says what the key is for; a `target` longer than 255 hashes is a
@@ -151,13 +287,18 @@ void hmacSha256Keyed(read byte[] key, ref uint[] inner, ref uint[] outer) {
     Memory.zeroSecurely(ref padded)
 }
 
-// The HMAC-SHA-256 of `data` under `key` into `tag`, 32 bytes: the inner hash, of the key's block
-// and then the data, and the outer one, of the key's block and then the inner hash, each from its
-// first block straight into the words.
+// The HMAC-SHA-256 of `data` under `key` into `tag`, 32 bytes.
 void hmacSha256(read byte[] key, read byte[] data, ref byte[] tag) {
     var inner = uint[8]
     var outer = uint[8]
     hmacSha256Keyed(key, ref inner, ref outer)
+    hmacSha256Under(ref inner, ref outer, data, ref tag)
+}
+
+// The same from the words `hmacSha256Keyed` made, which are wiped: the inner hash, of the key's
+// block and then the data, and the outer one, of the key's block and then the inner hash, each from
+// its first block straight into the words.
+void hmacSha256Under(ref uint[] inner, ref uint[] outer, read byte[] data, ref byte[] tag) {
     nint whole = data.length() / 64 * 64
     if whole > 0 {
         sha256Blocks(ref inner, data[0..whole])
@@ -206,7 +347,7 @@ void hkdfSha256Expand(read byte[] key, read byte[] info, ref byte[] target) {
     Memory.zeroSecurely(ref block)
 }
 
-// The same three for SHA-384 and SHA-512, which differ in the first words of the hash (`start`) and
+// The same for SHA-384 and SHA-512, which differ in the first words of the hash (`start`) and
 // in how many bytes of it are kept: the length of `tag`, 48 or 64.
 void hmacSha512FamilyKeyed(read ulong[] start, nint kept, read byte[] key, ref ulong[] inner, ref ulong[] outer) {
     var padded = byte[128]
@@ -234,10 +375,14 @@ void hmacSha512FamilyKeyed(read ulong[] start, nint kept, read byte[] key, ref u
 }
 
 void hmacSha512Family(read ulong[] start, read byte[] key, read byte[] data, ref byte[] tag) {
-    nint kept = tag.length()
     var inner = ulong[8]
     var outer = ulong[8]
-    hmacSha512FamilyKeyed(start, kept, key, ref inner, ref outer)
+    hmacSha512FamilyKeyed(start, tag.length(), key, ref inner, ref outer)
+    hmacSha512FamilyUnder(ref inner, ref outer, data, ref tag)
+}
+
+void hmacSha512FamilyUnder(ref ulong[] inner, ref ulong[] outer, read byte[] data, ref byte[] tag) {
+    nint kept = tag.length()
     nint whole = data.length() / 128 * 128
     if whole > 0 {
         sha512Blocks(ref inner, data[0..whole])
