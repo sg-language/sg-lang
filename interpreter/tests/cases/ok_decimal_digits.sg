@@ -1,0 +1,120 @@
+// The arithmetic of `decimal` on numbers of every length (choice 4349): each result as text, the numbers at the
+// edges of 32, 64 and 96 bits held to each other and printed, and 1,500 random pairs summed up in one number
+// for each operation.
+struct Sum {
+    string name
+    ulong state = 0xcbf2_9ce4_8422_2325
+    long nulls = 0
+
+    void add(ref this, read string text) {
+        for part in text.asBytes() {
+            this.state = (this.state ^ part).wrappingMultiply(0x100_0000_01b3)
+        }
+    }
+
+    void took(ref this, decimal? value) {
+        if value is null {
+            this.nulls += 1
+            return
+        }
+        this.add($"{value};".toString())
+    }
+}
+
+struct Pairs {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E37_79B9_7F4A_7C15)
+        var mixed = (this.state ^ (this.state >> 30)).wrappingMultiply(0xBF58_476D_1CE4_E5B9)
+        mixed = (mixed ^ (mixed >> 27)).wrappingMultiply(0x94D0_49BB_1331_11EB)
+        return mixed ^ (mixed >> 31)
+    }
+
+    // The text of a number of 1 to 29 digits with up to 28 after the point, one in four of them mostly zeros.
+    string text(ref this) {
+        var text = string.withCapacity(40)
+        if this.next() % 2 == 0 {
+            text.write('-')
+        }
+        var count = 1 + (int)(this.next() % 29)
+        var places = (int)(this.next() % 29)
+        bool zeros = this.next() % 4 == 0
+        for at in 0..count {
+            if at > 0 && count - at == places {
+                text.write('.')
+            }
+            ulong digit = this.next() % 10
+            text.write(zeros && at > 0 ? '0' : (char)('0' + (int)digit))
+        }
+        return text
+    }
+}
+
+string shown(decimal? value) {
+    return value is null ? "none" : $"{value}".toString()
+}
+
+void edges() {
+    var values = List<decimal> {
+        0.00, 1, 0.0000000000000000000000000001, 3, 0.07,
+        4294967295, 4294967296, 42949672.97, 18446744073709551615, 18446744073709551616, 1844674407370.9551617,
+        39614081257132168796771975168, 7922816251426433759354395.0335, 7.9228162514264337593543950335,
+        79228162514264337593543950334, 79228162514264337593543950335, 1000000000, 1e28,
+    }
+    for left in read values {
+        for right in read values {
+            var minus = -right
+            print($"{left} and {right}: {shown(left.tryAdd(right))} {shown(left.trySubtract(right))} {shown(left.tryMultiply(minus))} {shown(left.tryDivide(minus))} {left.compare(right)}")
+        }
+    }
+}
+
+void main() {
+    edges()
+
+    var pairs = Pairs { state = 4349 }
+    var ways = List<Rounding> { Rounding.HalfEven, Rounding.HalfAwayFromZero, Rounding.TowardZero, Rounding.AwayFromZero, Rounding.Floor, Rounding.Ceiling }
+    var parsed = Sum { name = "parse" }
+    var added = Sum { name = "add" }
+    var taken = Sum { name = "subtract" }
+    var multiplied = Sum { name = "multiply" }
+    var divided = Sum { name = "divide" }
+    var left = Sum { name = "remainder" }
+    var kept = Sum { name = "round" }
+    var whole = Sum { name = "whole" }
+    var order = Sum { name = "order" }
+    for turn in 0..1500 {
+        var text = pairs.text()
+        if turn % 8 == 0 {
+            // Digits past the 28th place, an exponent, or a sign written out.
+            text.write(turn % 16 == 0 ? "e-3" : "00000")
+        }
+        var first = decimal.parse(text) ?? 7.5
+        parsed.took(first)
+        var second = decimal.parse(pairs.text()) ?? 0.3
+        if turn % 5 == 0 {
+            // Close to each other: a quotient near one and a difference near nothing.
+            second = first.tryAdd(0.0000001) ?? first
+        }
+        // The operators have short ways of their own, and give what the methods give.
+        var sum = first.tryAdd(second)
+        added.took(sum is null ? null : first + second)
+        assert(sum is null || sum == first + second)
+        var rest = first.trySubtract(second)
+        taken.took(rest is null ? null : first - second)
+        var product = first.tryMultiply(second)
+        multiplied.took(product)
+        multiplied.took(product is null ? null : first * second)
+        divided.took(first.tryDivide(second))
+        if second != 0 {
+            left.took(first % second)
+        }
+        kept.took(first.round((int)(pairs.next() % 29), ways[(nint)(pairs.next() % 6)]))
+        whole.add($"{first.tryToLong() ?? 1} {first.tryToUlong() ?? 1} {(double)first};".toString())
+        order.add($"{first.compare(second)}".toString())
+    }
+    for sum in (List<Sum> { parsed, added, taken, multiplied, divided, left, kept, whole, order }) {
+        print($"{sum.name} {sum.state:x16} {sum.nulls}")
+    }
+}
