@@ -36,5 +36,6 @@ from memory: 7 entries, memory.txt 3600 db02386e
 seven bytes at a time: 7 entries, the text: true
 copied into memory: true
 copied into gzip: true
+two owners: true, true
 not a zip archive
 not a zip archive

@@ -28,15 +28,15 @@ a program reads each entry and decides where it goes.
 | `Result<ZipReader, ZipError> ZipReader.open(read string path)` | The archive in the file at `path`, checked |
 | `Result<ZipReader, ZipError> ZipReader.of(ISeekableReader* source)` | The archive a reader that seeks holds, which it owns: a file or bytes in memory, not a pipe |
 | `read List<ZipEntry> entries(read this)` | The entries, in the order of the archive, where the reader keeps them |
-| `Result<List<byte>, ZipError> readBytes(ref this, read ZipEntry entry, nint limit)` | The bytes of an entry, at most `limit` |
-| `Result<void, ZipError> copyTo(ref this, read ZipEntry entry, ref IWriter target, long limit)` | Writes the bytes of an entry to `target`, any writer, a block at a time |
+| `Result<List<byte>, ZipError> readBytes(read this, read ZipEntry entry, nint limit)` | The bytes of an entry, at most `limit` |
+| `Result<void, ZipError> copyTo(read this, read ZipEntry entry, ref IWriter target, long limit)` | Writes the bytes of an entry to `target`, any writer, a block at a time |
 
 A `ZipEntry` has `name` (the path in the archive, with `/` between folders; a folder's ends in `/`), `size`
 (the bytes it opens into), `compressedSize`, `modified` (a `DateTime` in UTC), `isDirectory` and `method` (0
 stored, 8 deflated, another number for a method that is not read). `entries()` lends the reader's own list,
-so nothing is copied to look at them; since reading an entry changes the reader, an entry that is read is
-first copied out with `entry.clone()`: `for i in 0..zip.entries().length() { var entry =
-zip.entries()[i].clone() ... }`. A reader of an archive of 100,000 entries holds about 20 MB.
+so nothing is copied to look at them or to read them: `for entry in zip.entries() { ... zip.readBytes(entry, limit) ... }`.
+`entry.clone()` makes an entry that is kept after the reader ends. One entry is read at a time: a `target` of `copyTo`
+that reads the same archive as it is written to is a panic. A reader of an archive of 100,000 entries holds about 20 MB.
 
 The directory of an archive is at its end, so a reader seeks: it takes an
 [`ISeekableReader`](./files.md#the-contracts-of-a-stream), a `StreamReader` of a file or a `MemoryReader` of
@@ -53,7 +53,7 @@ Result<void, ZipError> main() {
     _ = File.delete(made)
 
     var archive = try ZipReader.of(new MemoryReader(bytes))
-    var entry = archive.entries()[0].clone()
+    var entry = read archive.entries()[0]
     var kept = MemoryWriter()
     try archive.copyTo(entry, ref kept, 1 << 20)
     print($"{entry.name}: {string.fromUtf8(kept.take()) ?? "not text"}")
@@ -97,8 +97,7 @@ Result<void, ZipError> main() {
     var path = "notes.zip"
     try write(path)
     var zip = try ZipReader.open(path)
-    for i in 0..zip.entries().length() {
-        var entry = zip.entries()[i].clone()
+    for entry in zip.entries() {
         print($"{entry.name}: {entry.size} bytes, {entry.compressedSize} in the archive, {entry.modified}")
         if !entry.isDirectory {
             var bytes = try zip.readBytes(entry, 1 << 20)
@@ -174,8 +173,7 @@ Result<void, ZipError> main() {
     try zip.close()
 
     var reader = try ZipReader.open("names.zip")
-    var first = reader.entries()[0].clone()
-    match reader.readBytes(first, 1000) {
+    match reader.readBytes(reader.entries()[0], 1000) {
         Ok(bytes) => print($"{bytes.length()} bytes")
         Error(e) => print(e)
     }

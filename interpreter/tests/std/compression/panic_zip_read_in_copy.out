@@ -1,0 +1,12 @@
+one.txt: one
+two.txt: two
+written 3 bytes, and the archive is read again
+panic: this `ZipArchive` is being changed, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> compression/panic_zip_read_in_copy.sg:11:21
+ 11 |         var again = this.zip.readBytes(this.zip.entries()[1], 100)
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  it is being changed from here:
+  --> compression/panic_zip_read_in_copy.sg:37:9
+ 37 |     try zip.copyTo(zip.entries()[0], ref looker, 100)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

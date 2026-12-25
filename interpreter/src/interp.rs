@@ -4290,7 +4290,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), called: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -4360,7 +4360,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), called: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4541,6 +4541,8 @@ struct Interp<'a, 'e> {
     /// The borrows of `shared checked` values in progress, the latest last. Each part of the
     /// program that lends one drops what it added when it ends.
     guards: Vec<Guard>,
+    /// Where each call in progress was made, the latest last.
+    called: Vec<Span>,
     /// How many values waited for their `dispose` when the method of the language running
     /// began its own work, its receiver and arguments computed: what it lets go after that
     /// is disposed of before it returns (see `method_let_go`).
@@ -4791,7 +4793,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), called: Vec::new(), let_go_from: None, aliases, started: Vec::new(), started_before: 0, plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -6588,6 +6590,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             me: id,
             in_test: self.in_test,
             guards: Vec::new(),
+            called: Vec::new(),
             let_go_from: None,
             aliases: self.aliases.clone(),
             started: Vec::new(),
@@ -6729,6 +6732,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         for (param, value) in func.params.iter().zip(args) {
             frame.declare(&param.name, value);
         }
+        self.called.push(call_span);
         let result = self.block(&func.body, &mut frame);
         // What the function still holds ends in the reverse order of its names. A stop of the
         // run waits for nothing: the program ends. Otherwise a task left behind (an exit with
@@ -6750,10 +6754,11 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         let result = self.leave(&mut frame, Mark { scopes: 0, temps: 0 }, result);
         let result = match stops {
-            true => result,
-            false => self.disposals_with(result)?,
+            true => Ok(result),
+            false => self.disposals_with(result),
         };
-        match result {
+        self.called.pop();
+        match result? {
             Ok(Flow::Return(value)) | Err(Unwind::Return(value)) => Ok(value),
             Ok(_) => Ok(Value::Void),
             // A panic inside the language's own module or a package is shown at the call of the
@@ -9832,17 +9837,23 @@ impl<'a, 'e> Interp<'a, 'e> {
                 .into());
         }
         let write = how == Opening::LendChange;
+        // A borrow made in a library is told at the call of the program that led there, as a panic
+        // in one is (choice 2285).
+        let span = match in_library(self.libraries, holder.span.start) {
+            true => self.called.iter().rfind(|at| !in_library(self.libraries, at.start)).copied().unwrap_or(holder.span),
+            false => holder.span,
+        };
         match how {
             Opening::Lend | Opening::Reserve | Opening::Target | Opening::LendChange => {
                 let mut lock = lock.borrow_mut();
                 match write {
-                    true => lock.write = Some(holder.span),
-                    false => lock.reads.push(holder.span),
+                    true => lock.write = Some(span),
+                    false => lock.reads.push(span),
                 }
             }
             Opening::Look | Opening::Change => return Ok(()),
         }
-        self.guards.push(Guard { held, write, reserved: matches!(how, Opening::Reserve | Opening::Target), span: holder.span, what });
+        self.guards.push(Guard { held, write, reserved: matches!(how, Opening::Reserve | Opening::Target), span, what });
         Ok(())
     }
 
