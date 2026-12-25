@@ -5,7 +5,7 @@ The modules of `std` that read, check, change and write text and data, each alon
 all of them at once, and two of [a public benchmark](../public/README.md), `json-serde` and `regex-redux`, stand beside them.
 How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
-[`tasks`](../tasks/README.md), and compression, zip archives, hashes, checksums, streams, random numbers and the log on [the page of bytes](bytes.md),
+[`tasks`](../tasks/README.md), and compression, zip archives, hashes, checksums, streams, random numbers and the log on [the page of bytes](bytes.md), files and folders on [the page of the system](system.md),
 with two programs of their own.
 
 ## Why these

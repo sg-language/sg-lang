@@ -96,6 +96,7 @@ updates:
       - /trials/std/date/rust
       - /trials/std/decimal/rust
       - /trials/std/encoding/rust
+      - /trials/std/files/rust
       - /trials/std/hash/rust
       - /trials/std/import/rust
       - /trials/std/json/rust
