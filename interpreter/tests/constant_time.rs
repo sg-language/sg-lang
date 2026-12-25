@@ -74,6 +74,22 @@ fn dit_expected() -> bool {
     true
 }
 
+/// The processor of this machine as the system names it, told with a difference: one may show on one
+/// kind of processor alone, and the machines of the workflows are of a dozen kinds.
+fn processor() -> String {
+    let named = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|info| {
+            info.lines().find(|line| line.starts_with("model name")).and_then(|line| line.split_once(": ")).map(|(_, name)| name.to_string())
+        })
+    } else if cfg!(target_os = "macos") {
+        let asked = Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]).output().ok();
+        asked.map(|answer| String::from_utf8_lossy(&answer.stdout).trim().to_string())
+    } else {
+        std::env::var("PROCESSOR_IDENTIFIER").ok()
+    };
+    named.filter(|name| !name.is_empty()).unwrap_or_else(|| "a processor the system does not name".to_string())
+}
+
 #[test]
 fn the_time_does_not_depend_on_a_secret() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -105,5 +121,5 @@ fn the_time_does_not_depend_on_a_secret() {
             failures.push(format!("--- {name}: the first line should be {said}{written}"));
         }
     }
-    assert!(failures.is_empty(), "the time of {} build(s) depends on a secret:\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "the time of {} build(s) depends on a secret, on {}:\n{}", failures.len(), processor(), failures.join("\n"));
 }
