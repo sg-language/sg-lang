@@ -14667,6 +14667,7 @@ impl<'a> Emitter<'a> {
                 | SystemCall::TimingBegin
                 | SystemCall::TimingEnd
                 | SystemCall::CutText
+                | SystemCall::WriteWord
         );
         if !hardware {
             self.made.insert("files".to_string());
@@ -15336,6 +15337,12 @@ impl<'a> Emitter<'a> {
                 "sg_system_cut_text",
                 vec![Ty::Ref(Box::new(Ty::Str)), Ty::Int(IntTy::Long)],
                 "if (a1 >= 0 && a1 < a0->len && (a0->ptr[a1] & 0xC0) != 0x80) a0->len = a1;".to_string(),
+            ),
+            // Eight bytes are stored whatever the count is, where the text has room for them.
+            SystemCall::WriteWord => (
+                "sg_system_write_word",
+                vec![Ty::Ref(Box::new(Ty::Str)), Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Long)],
+                "uint64_t word = SG_BE64(a1); if (a0->cap - a0->len >= 8) { memcpy(a0->ptr + a0->len, &word, 8); a0->len += a2; } else sg_put(a0, &word, a2);".to_string(),
             ),
             SystemCall::TimingBegin => {
                 self.made.insert("timing".to_string());

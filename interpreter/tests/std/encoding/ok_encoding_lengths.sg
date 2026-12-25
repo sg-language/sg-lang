@@ -1,0 +1,155 @@
+// Hex and Base64 take their digits eight at a time, and Base64 256 at a time where there are many
+// (choices 4375 to 4377). Here each length around those steps is held to digits written and read one
+// at a time, and a wrong digit is told at its own place wherever it stands.
+
+const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// Base64 a digit at a time.
+string slowBase64(read List<byte> data, read string signs, bool pad) {
+    var text = ""
+    var digits = $"{Letters}{signs}".toString()
+    uint held = 0
+    int bits = 0
+    for b in data {
+        held = (held << 8 | b) & 0xffff
+        bits += 8
+        while bits >= 6 {
+            bits -= 6
+            text.write((char)digits[(nint)(held >> bits & 63)])
+        }
+    }
+    if bits > 0 {
+        text.write((char)digits[(nint)(held << 6 - bits & 63)])
+    }
+    while pad && text.length() % 4 != 0 {
+        text.write('=')
+    }
+    return text
+}
+
+string slowHex(read List<byte> data) {
+    var text = ""
+    for b in data {
+        text.write($"{b:x2}")
+    }
+    return text
+}
+
+// Bytes that give every digit, and long runs of the last ones.
+List<byte> sample(nint length, nint kind) {
+    var data = List<byte>.withCapacity(length)
+    for i in 0..length {
+        data.add(kind == 0 ? (byte)(i * 37 % 256) : kind == 1 ? 255 : (byte)(248 + i % 8))
+    }
+    return data
+}
+
+void held(read string made, read string slow, read string what, nint length) {
+    if made != slow {
+        panic($"{what} of {length} bytes: {made}, and {slow} a digit at a time")
+    }
+}
+
+// Whether a list that held 7 and 8 holds them alone.
+bool asBefore(read List<byte> bytes) {
+    return bytes.length() == 2 && bytes[0] == 7 && bytes[1] == 8
+}
+
+string why(Result<List<byte>, EncodingError> result) {
+    return match result {
+        Ok(bytes) => $"read: {bytes}".toString()
+        Error(e) => $"{e}".toString()
+    }
+}
+
+void main() {
+    // Every length up to 70, and those around one block and two.
+    var lengths = List<nint> {}
+    for i in 0..71 {
+        lengths.add(i)
+    }
+    for i in 186..203 {
+        lengths.add(i)
+    }
+    for i in 382..391 {
+        lengths.add(i)
+    }
+    long characters = 0
+    for length in read lengths {
+        for kind in 0..3 {
+            var data = sample(length, kind)
+            var hex = Hex.encode(data)
+            var padded = Base64.encode(data)
+            var url = Base64.encodeUrl(data)
+            held(hex, slowHex(data), "hex", length)
+            held(padded, slowBase64(data, "+/", true), "Base64", length)
+            held(url, slowBase64(data, "-_", false), "Base64 of URLs", length)
+            characters += hex.length() + padded.length() + url.length()
+            if (Hex.decode(hex) ?? panic("hex")) != data || (Base64.decode(padded) ?? panic("Base64")) != data || (Base64.decodeUrl(url) ?? panic("URLs")) != data {
+                panic($"{length} bytes do not read back")
+            }
+        }
+    }
+    print($"{lengths.length()} lengths, {characters} characters")
+
+    // After what a text or a list holds already, with room for all of it, for a part and for none.
+    for room in (List<nint> { 0, 7, 20, 100 }) {
+        var data = sample(30, 0)
+        var text = string.withCapacity(room)
+        text.write("ş:")
+        Base64.encodeInto(ref text, data)
+        text.write('|')
+        nint start = text.length()
+        Hex.encodeInto(ref text, data)
+        var bytes = List<byte> { 9 }
+        match Hex.decodeInto(ref bytes, text[start..]) {
+            Ok => print($"{text} {bytes.length()}")
+            Error(e) => print($"{e}")
+        }
+    }
+
+    // A wrong digit at each place, each kind of wrong that lies next to a right one, and past ASCII.
+    var data = sample(33, 0)
+    var hex = Hex.encode(data)
+    var url = Base64.encodeUrl(data)
+    long told = 0
+    for bad in (List<char> { '/', ':', '@', 'G', '`', 'g', '[', '{', '+', '=', ' ', '\0', 'ş' }) {
+        for at in 0..hex.length() - bad.utf8Length() + 1 {
+            var text = $"{hex[..at]}{bad}{hex[at + bad.utf8Length()..]}".toString()
+            var bytes = List<byte> { 7, 8 }
+            match Hex.decodeInto(ref bytes, text) {
+                Error(InvalidCharacter(place)) => {
+                    if place != at || !asBefore(bytes) {
+                        panic($"hex: `{bad}` at {at} is told at {place}")
+                    }
+                    told += 1
+                }
+                _ => panic($"hex: `{bad}` at {at} is not told")
+            }
+        }
+        if bad == 'G' || bad == 'g' {
+            continue
+        }
+        for at in 0..url.length() - bad.utf8Length() + 1 {
+            var text = $"{url[..at]}{bad}{url[at + bad.utf8Length()..]}".toString()
+            var bytes = List<byte> { 7, 8 }
+            match Base64.decodeUrlInto(ref bytes, text) {
+                Error(InvalidCharacter(place)) => {
+                    if place != at || !asBefore(bytes) {
+                        panic($"Base64: `{bad}` at {at} is told at {place}")
+                    }
+                    told += 1
+                }
+                _ => panic($"Base64: `{bad}` at {at} is not told")
+            }
+        }
+    }
+    print($"{told} wrong digits told at their places")
+
+    // Of two wrong digits the first is told, also when both are among the same eight; capitals of hex
+    // are read; bits past the last byte are refused.
+    print($"{why(Hex.decode("00112x3y"))} {why(Hex.decode("0011223344556z7x"))}")
+    print($"{why(Hex.decode("DEADBEEFdeadbeef0A"))}")
+    print($"{why(Base64.decodeUrl("AAAA*AA!"))} {why(Base64.decodeUrl("AAAAAAAAAAF"))} {why(Base64.decodeUrl("AAAAAAAAAAE"))}")
+    print($"{why(Base64.decode("AAAAAAAAAA=A"))} {why(Base64.decode("AAAAAAAAA==="))} {why(Base64.decode("AAAAAAAAAAB="))}")
+}

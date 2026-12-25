@@ -1619,6 +1619,10 @@ pub enum SystemCall {
     /// kept (choice 4372). Nothing is done when it has no more than those, or when one of its
     /// characters would be cut in two.
     CutText,
+    /// `System.writeWord(ref text, word, count)`: the first `count` bytes of the word, at most eight,
+    /// the highest first, at the end of the text (choice 4375). `std` gives it bytes of ASCII only,
+    /// which nothing checks in compiled code.
+    WriteWord,
     /// `System.executable(path)`: 1 for a file this program may run, 2 for a file it may not, 0
     /// for no file.
     Executable,

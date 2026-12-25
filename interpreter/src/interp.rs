@@ -11526,9 +11526,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         let mut values = Vec::new();
         for (at, arg) in args.iter().enumerate() {
             let value = self.expr(arg, frame)?;
-            // The text `System.run` keeps the output in is written where it is, and the one
-            // `System.cutText` cuts is cut there.
-            let there = call == SystemCall::Run && at == 11 || call == SystemCall::CutText && at == 0;
+            // The text `System.run` keeps the output in is written where it is, as is the one
+            // `System.cutText` cuts and `System.writeWord` writes into.
+            let there = call == SystemCall::Run && at == 11 || matches!(call, SystemCall::CutText | SystemCall::WriteWord) && at == 0;
             values.push(if there { value } else { owned(value) });
         }
         let named = |at: usize| match &values[at] {
@@ -11937,6 +11937,15 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             return Ok(Value::Void);
         }
+        if call == SystemCall::WriteWord {
+            let (Value::Borrow(target), Value::Int(_, word), Value::Int(_, count)) = (&values[0], &values[1], &values[2]) else { unreachable!("the checker makes it a `ref` and two numbers") };
+            let into = behind_borrows(target.clone());
+            let Value::Str(text) = &mut *into.borrow_mut() else { unreachable!("the checker makes it text") };
+            let bytes = (*word as u64).to_be_bytes();
+            let written = std::str::from_utf8(&bytes[..*count as usize]).expect("`std` writes ASCII");
+            Rc::make_mut(text).push_str(written);
+            return Ok(Value::Void);
+        }
         // Names of the system as text and back (choices 1950 and 1952).
         if call == SystemCall::NameBytes {
             let Value::List(into) = &values[1] else { unreachable!("the checker makes it a list") };
@@ -12328,6 +12337,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::TimingBegin
             | SystemCall::TimingEnd
             | SystemCall::CutText
+            | SystemCall::WriteWord
             | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),
             SystemCall::Variable => {
