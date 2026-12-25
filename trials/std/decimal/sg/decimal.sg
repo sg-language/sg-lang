@@ -1,19 +1,26 @@
 // `decimal`: the number type `decimal` measured (choices 4042 to 4045, 4307). Five ways of using it,
-// each with short numbers or with long ones, SIZE being `short` or `long`:
+// each with short numbers or with long ones, SIZE being `short` or `long`, and two with mixed ones, `mixed`:
 //
 //     decimal parse FILE SIZE      each line of FILE, an amount, read and added up
 //     decimal add COUNT SIZE       COUNT additions
 //     decimal invoice COUNT SIZE   COUNT lines of an invoice: a price times a quantity, its tax
-//                                  rounded to 2 digits, or 18, with a tie to the even one, both added up
+//                                  rounded to 2 digits, 18, or 3, with a tie to the even one, both added up
 //     decimal divide COUNT SIZE    COUNT prices divided by 1 to 100, rounded to 4 digits, or 8, and
 //                                  added up
 //     decimal write COUNT SIZE     COUNT prices written as text into a buffer kept from one to the next
 //
 // The prices are 1,024 in turn, made by SplitMix64 from the seed 1: from 0.01 to 10,000.00, or, long,
 // the same with 16 digits more, 18 after the point, and half of them below zero, which nearly all take
-// more than 64 bits. Each prints how many there were and the sums, `write` the bytes written and a sum
-// of one byte of each. A file that cannot be read is told on the standard error, with exit code 1, as
-// is a line that is not a number; a wrong use, with 2.
+// more than 64 bits; mixed, the same digits with none, two and three of them after the point in turn, as in
+// yens, liras and dinars, and one in four below zero, money given back. Each prints how many there were
+// and the sums, `write` the bytes written and a sum of one byte of each. A file that cannot be read is told
+// on the standard error, with exit code 1, as is a line that is not a number; a wrong use, with 2.
+
+enum Size : ICopyable, IEquatable {
+    Short
+    Long
+    Mixed
+}
 
 struct SplitMix {
     ulong state
@@ -27,13 +34,17 @@ struct SplitMix {
     }
 }
 
-List<decimal> priceList(bool wide) {
+List<decimal> priceList(Size size) {
     var random = SplitMix { state = 1 }
     var prices = List<decimal>.withCapacity(1024)
-    for _ in 0..1024 {
+    var units = decimal[3] { 1, 0.01, 0.001 }
+    for i in 0..1024 {
         decimal cents = 1 + random.next() % 1000000
-        decimal price = cents * 0.01
-        if wide {
+        decimal price = cents * (size == Size.Mixed ? units[i % 3] : 0.01)
+        if size == Size.Mixed && random.next() % 4 == 0 {
+            price = -price
+        }
+        if size == Size.Long {
             decimal rest = random.next() % 10000000000000000
             price += rest * 0.000000000000000001
             if random.next() % 2 == 0 {
@@ -68,22 +79,22 @@ Result<void, IoError> parse(read string path, bool wide) {
     return Ok()
 }
 
-void add(long count, bool wide) {
-    var prices = priceList(wide)
+void add(long count, Size size) {
+    var prices = priceList(size)
     decimal total = 0
     for i in 0..count {
         total += prices[(nint)(i % 1024)]
     }
-    if wide {
-        print($"amounts {count}\ntotal {total:F18}")
-    } else {
-        print($"amounts {count}\ntotal {total:F2}")
+    match size {
+        Short => print($"amounts {count}\ntotal {total:F2}")
+        Long => print($"amounts {count}\ntotal {total:F18}")
+        Mixed => print($"amounts {count}\ntotal {total:F3}")
     }
 }
 
-void invoice(long count, bool wide) {
-    var prices = priceList(wide)
-    int places = wide ? 18 : 2
+void invoice(long count, Size size) {
+    var prices = priceList(size)
+    int places = size == Size.Long ? 18 : size == Size.Mixed ? 3 : 2
     var rates = decimal[3] { 0.01, 0.10, 0.20 }
     decimal net = 0
     decimal tax = 0
@@ -92,15 +103,15 @@ void invoice(long count, bool wide) {
         net += line
         tax += (line * rates[(nint)(i % 3)]).round(places, Rounding.HalfEven)
     }
-    if wide {
-        print($"lines {count}\nnet {net:F18}\ntax {tax:F18}\ntotal {net + tax:F18}")
-    } else {
-        print($"lines {count}\nnet {net:F2}\ntax {tax:F2}\ntotal {net + tax:F2}")
+    match size {
+        Short => print($"lines {count}\nnet {net:F2}\ntax {tax:F2}\ntotal {net + tax:F2}")
+        Long => print($"lines {count}\nnet {net:F18}\ntax {tax:F18}\ntotal {net + tax:F18}")
+        Mixed => print($"lines {count}\nnet {net:F3}\ntax {tax:F3}\ntotal {net + tax:F3}")
     }
 }
 
 void divide(long count, bool wide) {
-    var prices = priceList(wide)
+    var prices = priceList(wide ? Size.Long : Size.Short)
     int places = wide ? 8 : 4
     decimal total = 0
     for i in 0..count {
@@ -114,7 +125,7 @@ void divide(long count, bool wide) {
 }
 
 void write(long count, bool wide) {
-    var prices = priceList(wide)
+    var prices = priceList(wide ? Size.Long : Size.Short)
     var text = string.withCapacity(32)
     long bytes = 0
     long sum = 0
@@ -132,8 +143,10 @@ void write(long count, bool wide) {
 }
 
 void main(List<string> args) {
-    bool sized = args.length() == 3 && (args[2] == "short" || args[2] == "long")
+    bool mixed = args.length() == 3 && args[2] == "mixed" && (args[0] == "add" || args[0] == "invoice")
+    bool sized = mixed || (args.length() == 3 && (args[2] == "short" || args[2] == "long"))
     bool wide = sized && args[2] == "long"
+    var size = mixed ? Size.Mixed : wide ? Size.Long : Size.Short
     if sized && args[0] == "parse" {
         if parse(args[1], wide) is Error(e) {
             printError($"decimal: {args[1]}: {e}")
@@ -143,16 +156,16 @@ void main(List<string> args) {
     }
     long count = sized ? long.parse(args[1]) ?? -1 : -1
     if count >= 0 && args[0] == "add" {
-        add(count, wide)
+        add(count, size)
     } else if count >= 0 && args[0] == "invoice" {
-        invoice(count, wide)
+        invoice(count, size)
     } else if count >= 0 && args[0] == "divide" {
         divide(count, wide)
     } else if count >= 0 && args[0] == "write" {
         write(count, wide)
     } else {
         printError("usage: decimal parse FILE SIZE | add COUNT SIZE | invoice COUNT SIZE | divide COUNT SIZE | write COUNT SIZE")
-        printError("SIZE is short or long")
+        printError("SIZE is short or long, and mixed too for add and invoice")
         exit(2)
     }
 }

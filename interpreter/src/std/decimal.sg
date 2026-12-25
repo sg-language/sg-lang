@@ -185,7 +185,8 @@ public struct decimal : ICopyable, IEquatable, IHashable, IComparable, IFormatta
 
     // The operators, which the compiler calls (choice 3901): a result past the range is a panic in
     // every build, as a division by zero is (choice 3894). What most of them are asked stands here, short enough
-    // to be compiled into the place of the operator, and the rest in a function each (choice 4349).
+    // to be compiled into the place of the operator, and the rest in a function each (choice 4349);
+    // that of a sum is kept out of here, which makes the short way short (choice 4383).
     decimal add(decimal left, decimal right) {
         if left.places == right.places && left.negative == right.negative {
             var low = left.low.wrappingAdd(right.low)
