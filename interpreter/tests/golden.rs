@@ -2851,22 +2851,37 @@ __attribute__((constructor)) static void others_begin(void) { for (int i = 0; i 
 /// held to the same `.out` files, alone and under the sanitizers.
 #[test]
 fn compiled_without_the_instructions() {
+    let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof", "ok_aes_gcm_tasks"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))));
+    compiled_with("SG_NO_HARDWARE", &cases, "no-hardware");
+}
+
+/// The random bytes of the system taken from the vDSO of Linux by the runtime itself (choice 4346),
+/// which it leaves to glibc from 2.41 on: `-DSG_OWN_RANDOM` has it do so whatever the C library, so
+/// that this code is run on every Linux. Elsewhere the flag changes nothing.
+#[test]
+fn compiled_with_random_bytes_of_its_own() {
+    let cases: Vec<PathBuf> = ["ok_random_many_tasks", "ok_random_secure", "ok_uuid"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_OWN_RANDOM", &cases, "own-random");
+}
+
+/// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for, and holds what it writes to
+/// its `.out` file, alone and under the sanitizers.
+fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Err(error) = sg::cc::compiler() {
         panic!("{error}: the back end cannot be tested");
     }
-    let work = root.join("target").join("compiled-no-hardware");
+    let work = root.join("target").join(format!("compiled-{folder}"));
     std::fs::create_dir_all(&work).unwrap();
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
-    let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof", "ok_aes_gcm_tasks"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32"].iter().map(|stem| root.join("tests/cases").join(format!("{stem}.sg"))));
     // (the program, under the sanitizers)
     let mut builds = Vec::new();
-    for case in &cases {
+    for case in cases {
         let stem = case.file_stem().unwrap().to_string_lossy().into_owned();
         let sources = if in_library(case) { sg::load(case, false).unwrap() } else { sg::Sources::single(&std::fs::read_to_string(case).unwrap(), &format!("{stem}.sg")) };
         let code = sg::emit_c_sources(&sources, true).unwrap_or_else(|_| panic!("{stem}.sg is not compiled"));
-        assert!(code.contains("SG_NO_HARDWARE"), "{stem}.sg asks the processor for nothing: built without the instructions it tests what the others test");
+        assert!(code.contains(define), "{stem}.sg has nothing that looks at `{define}`: built with it, it tests what the others test");
         std::fs::write(work.join(format!("{stem}.c")), &code).unwrap();
         builds.push((case, false));
         if sanitizers {
@@ -2881,7 +2896,7 @@ fn compiled_without_the_instructions() {
         let label = format!("{stem}{}", if sanitized { "-san" } else { "" });
         let binary = program_at(&work, &label);
         let mut cc = c_command();
-        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
+        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off", &format!("-D{define}")]);
         if sanitized {
             cc.args(sanitizer_flags(&work));
         } else {
@@ -2913,7 +2928,7 @@ fn compiled_without_the_instructions() {
     .into_iter()
     .flatten()
     .collect();
-    assert!(failures.is_empty(), "{} program(s) differ without the instructions of the processor:\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} program(s) differ with `-D{define}`:\n{}", failures.len(), failures.join("\n"));
 }
 
 /// The test command on compiled code. Every program of tests is built into the program that

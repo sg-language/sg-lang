@@ -119,7 +119,9 @@ A `const` cannot use one, since a const calls no function (a `static` can), and 
 
 The random bytes of the system: `getrandom` on Linux, `arc4random_buf` on macOS and the BSDs,
 `ProcessPrng` on Windows. The system does not fail to give them; if it ever did, the program would end with a
-panic rather than go on with numbers someone could guess.
+panic rather than go on with numbers someone could guess. On Linux 6.11 and later a compiled program takes them
+without a call into the kernel, from the code the kernel itself lends each program for this, so a token or a
+`Uuid.newV4()` costs tens of nanoseconds there; the bytes are the kernel's all the same.
 
 | Signature | What it does |
 |---|---|
