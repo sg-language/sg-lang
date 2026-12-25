@@ -1,0 +1,6 @@
+error: `_` passes over a `Task<int>` here, and no one would wait for it
+  every task is waited for, and none is cancelled without being told
+  --> error_tuple_task_inner_passed_over.sg:7:14
+ 7 |     var ((a, _), c) = ((work(1), work(2)), 3)
+   |              ^
+  hint: give it a name in its place, and wait for it

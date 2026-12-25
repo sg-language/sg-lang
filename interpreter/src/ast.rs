@@ -2922,6 +2922,16 @@ impl Expr {
         }
     }
 
+    /// Whether this is a tuple that `var (a, (b, c)) = e` takes apart, or an item of one: what the
+    /// parser reads from the variable no program can name.
+    pub fn taken_apart(&self) -> bool {
+        match &self.kind {
+            ExprKind::Var(name) => name.starts_with('('),
+            ExprKind::Field { recv, .. } => recv.taken_apart(),
+            _ => false,
+        }
+    }
+
     /// Whether the place lies in raw memory: `p[i]`, `p[i].x`, `p[i].values[2]`. It is not
     /// lent, and reading it copies what lies there. Known once the checker has set the kinds.
     pub fn in_raw_memory(&self) -> bool {

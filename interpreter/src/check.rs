@@ -2122,6 +2122,16 @@ fn tuple_lends(at: Span, ty: &Ty) -> Diag {
         .hint("hold a value of its own, a copy or the value moved in; for borrows, a struct with a source: `struct Pair<from source> { ... }`")
 }
 
+/// A task in a tuple that is not taken apart where it is written (choice 4352).
+fn tuple_keeps_task(item: &Expr, ty: &Ty, text: &str) -> Diag {
+    Diag::error(item.span, format!("an item of a tuple is not a `{ty}`, unless the tuple is taken apart where it is written"))
+        .note("every task is waited for, and the compiler sees that only where the task has a name of its own")
+        .hint(match item.is_place() {
+            true => format!("leave `{text}` under its name, outside the tuple"),
+            false => "give each item a name at once, `var (a, b) = (f(), g())`, or the task a line of its own before the tuple".to_string(),
+        })
+}
+
 /// Whether a value of this type is a borrow or carries one inside.
 fn lends(ty: &Ty, names: &Names) -> bool {
     match ty {
@@ -8520,6 +8530,19 @@ fn task_kept(span: Span) -> Diag {
         .note("every task is waited for, and the compiler sees that only where the task stays in one function's hands")
 }
 
+/// Whether a value of this type, which no program may write, hides a task: a `Task<int>?` that
+/// `ready ? work(1) : null` would make, a tuple with a task in it (choice 4352).
+fn hides_task(ty: &Ty) -> bool {
+    let ty = ty.strip_borrow();
+    !keeps_tasks(ty) && task_inside(ty)
+}
+
+/// A value whose type was found, and which hides a task (choice 4352).
+fn task_hidden(span: Span, ty: &Ty) -> Diag {
+    Diag::error(span, format!("this is a `{ty}`, and a `Task` or a `TaskGroup` is kept only in a local variable, a parameter or a return value; a task also in a `List<Task<R>>` or a `TaskGroup`"))
+        .note("every task is waited for, and the compiler sees that only where the task stays in one function's hands")
+}
+
 /// A type whose value holds tasks that are waited for before it ends: a `Task`, or a
 /// `List<Task<R>>`.
 fn keeps_tasks(ty: &Ty) -> bool {
@@ -11136,6 +11159,9 @@ struct Checker<'a> {
     /// type is declared for it, so each value it returns says how it is given, and one that
     /// is lent has `read` in front of it.
     ret_found: bool,
+    /// The tuple written on the right of `var (a, b) = (f(), g())`, or one written inside it, until
+    /// it is met: its items get names at once, so they may be tasks (choice 4352).
+    apart: std::cell::Cell<Option<Span>>,
     /// The call the head of the `for` being checked is, where one of an iterator function may
     /// stand (choice 2866), until that call is met.
     iter_head: std::cell::Cell<Option<Span>>,
@@ -11557,6 +11583,7 @@ impl<'a> Checker<'a> {
             gives: None,
             lambda: None,
             ret_found: false,
+            apart: std::cell::Cell::new(None),
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
@@ -14747,6 +14774,12 @@ impl<'a> Checker<'a> {
             });
         }
         for (place, (name, at)) in unpack.places.iter().enumerate() {
+            // An item passed over ends with the tuple, and a task is waited for (choice 4352).
+            if name.is_none() && task_inside(&items[place]) {
+                return Err(Diag::error(*at, format!("`_` passes over a `{}` here, and no one would wait for it", items[place]))
+                    .note("every task is waited for, and none is cancelled without being told")
+                    .hint("give it a name in its place, and wait for it"));
+            }
             let Some(name) = name.as_deref().filter(|name| !name.starts_with('(')) else { continue };
             let Some(own) = labels.iter().position(|label| label == name) else { continue };
             if own == place {
@@ -14844,6 +14877,7 @@ impl<'a> Checker<'a> {
         let stmt_span = stmt.span;
         match &mut stmt.kind {
             StmtKind::Let { ty, name, name_span, init, unpack } => {
+                self.apart.set((unpack.is_some() && matches!(init.kind, ExprKind::Tuple(_))).then_some(init.span));
                 let ty = match ty {
                     Some(written) => {
                         if written.mode.is_some() {
@@ -14886,8 +14920,11 @@ impl<'a> Checker<'a> {
                         ty => ty,
                     },
                 };
-                if let Some(unpack) = unpack {
-                    self.unpack_fits(unpack, &ty, init)?;
+                match unpack {
+                    Some(unpack) => self.unpack_fits(unpack, &ty, init)?,
+                    // `var (a, c) = ((f(), g()), 3)`: `a` would be a tuple with tasks in it.
+                    None if hides_task(&ty) => return Err(task_hidden(*name_span, &ty).hint("give its items names too, in parentheses of their own: `var ((a, b), c) = ...`")),
+                    None => {}
                 }
                 // A `ref` copied out of a place (`var b = w.items`) lends what it borrows again,
                 // to be changed: it goes with no other borrow of that, and is not reached
@@ -19468,6 +19505,11 @@ impl<'a> Checker<'a> {
         let found = self.expr_untyped(expr, expected);
         self.carried.pop();
         let mut ty = found?;
+        // A type found is held to what a type written is (choice 4352). A tuple looks at its items
+        // itself, and one taken apart is in no name the program can write.
+        if hides_task(&ty) && !matches!(expr.kind, ExprKind::Tuple(_)) && !expr.taken_apart() {
+            return Err(task_hidden(expr.span, &ty));
+        }
         // A value with no name that nothing takes ends inside its line.
         if !taking {
             self.unnamed_ends(expr, &ty)?;
@@ -20805,6 +20847,7 @@ impl<'a> Checker<'a> {
             // `(a, b)` (choice 2744): each item takes the type the place expects of it, and the
             // tuple the names of its items from there (2757).
             ExprKind::Tuple(items) => {
+                let apart = self.apart.take() == Some(span);
                 let wanted = match expected.map(|ty| match ty {
                     Ty::Nullable(inner) => &**inner,
                     other => other,
@@ -20814,6 +20857,7 @@ impl<'a> Checker<'a> {
                 };
                 let mut types = Vec::new();
                 for (at, item) in items.iter_mut().enumerate() {
+                    self.apart.set((apart && matches!(item.kind, ExprKind::Tuple(_))).then_some(item.span));
                     let ty = match &wanted {
                         Some((types, _)) => {
                             self.typed(item, &types[at])?;
@@ -20832,6 +20876,7 @@ impl<'a> Checker<'a> {
                             return Err(Diag::error(item.span, "a formatted text is written out before a tuple holds it").hint(format!("`{text}.toString()`")));
                         }
                         _ if self.holds(&ty) => return Err(tuple_lends(item.span, &ty)),
+                        _ if !apart && task_inside(&ty) => return Err(tuple_keeps_task(item, &ty, &self.src[item.span.start..item.span.end])),
                         _ => {}
                     }
                     types.push(ty);

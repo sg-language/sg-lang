@@ -1,0 +1,9 @@
+async int work(int n) {
+    await Task.delay(1)
+    return n * 2
+}
+
+async void main() {
+    var ((a, _), c) = ((work(1), work(2)), 3)
+    print(await a + c)
+}

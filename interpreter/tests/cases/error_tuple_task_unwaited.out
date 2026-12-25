@@ -1,0 +1,6 @@
+error: `b` is not waited for before its block ends
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_tuple_task_unwaited.sg:7:13
+ 7 |     var (a, b) = (work(1), work(2))
+   |             ^
+  hint: `await b`

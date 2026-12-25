@@ -1,0 +1,6 @@
+error: an item of a tuple is not a `Task<int>`, unless the tuple is taken apart where it is written
+  every task is waited for, and the compiler sees that only where the task has a name of its own
+  --> error_tuple_task.sg:7:17
+ 7 |     var pair = (work(1), 5)
+   |                 ^^^^^^^
+  hint: give each item a name at once, `var (a, b) = (f(), g())`, or the task a line of its own before the tuple

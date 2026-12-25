@@ -456,6 +456,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `std::thread::available_parallelism()` | `Task.processorCount()` | built | An `nint`, at least 1, counted the same way; on Windows the process's affinity too |
 | `thread::Builder::new().stack_size(n)` | nothing to write | built | Every task has 1 GB; a stack that overflows is `panic: stack overflow`, exit code 1, where Rust's says `thread '...' has overflowed its stack` and aborts (1815); the interpreter says the same, naming the call, about 380,000 calls deep (1823) |
 | `JoinHandle<R>` | `Task<R>` | built | |
+| `let (a, b) = (spawn(f()), spawn(g()));`, a tuple of handles kept | `var (a, b) = (f(), g())` | built | Each task gets a name at once. A tuple that keeps a task is an error, as a field that does: the compiler would not see it waited for |
 | `h.join().unwrap()` | `t.wait()` | built | A panic stops the process, so there is nothing to unwrap |
 | dropping a `JoinHandle` (the thread goes on) | a compile error | built | Every task is waited for on every path |
 | `Send`, `Sync` | the thread rule | built | No borrow, no `shared checked`, no `Task` crosses, also inside fields |

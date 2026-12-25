@@ -1,0 +1,9 @@
+async int work(int n) {
+    await Task.delay(1)
+    return n * 2
+}
+
+async void main() {
+    var pair = (work(1), 5)
+    print(pair.1)
+}

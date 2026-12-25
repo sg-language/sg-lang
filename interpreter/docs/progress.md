@@ -1471,3 +1471,7 @@ finds that the other side has to be told, the writing one sends.
 
 A connection inside a `shared` value is neither written nor read through it, as a `shared` connection is not
 ([choice 4351](../../design/decisions/2026-12-25.md#a-connection-inside-a-shared-value)): each owner of the value could, at once.
+
+A task does not hide in a value whose type the compiler finds, a tuple or a `Task<int>?`, as it does not in one whose type
+is written ([choice 4352](../../design/decisions/2026-12-25.md#a-task-in-a-value-whose-type-is-found)): it was let go without a
+word. `var (a, b) = (f(), g())` gives each a name, and goes.
