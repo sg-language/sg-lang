@@ -15,6 +15,9 @@ true
 01a25a23_7d48-7c41-9a07-5e1f3b8d2c64 -> InvalidText(8)
 01a25a23-7d48-7c41-9a07-5e1f3b8d2cé -> InvalidText(34)
 urn:uuid:01a25a23-7d48-7c41-9a07-5e1f3b8d2c64 -> InvalidText(0)
+éa25a23-7d48-7c41-9a07-5e1f3b8d2c6é -> InvalidText(0)
+01a25a23-7d48-7c41-9a07-5e1f3b8d2é -> InvalidText(33)
+708 of 4608 taken
 true 1 0 true false
 [00000000-0000-0000-0000-000000000000, 017f22e2-79b0-7cc3-98c4-dc0c0c07398f, 7fffffff-ffff-4fff-bfff-ffffffffffff, 80000000-0000-4000-8000-000000000000, 919108f7-52d1-4320-9bac-f847db4148a8, ffffffff-ffff-ffff-ffff-ffffffffffff]
 1 seven again

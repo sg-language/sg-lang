@@ -597,8 +597,30 @@ static const char sg_digit_pairs[] =
     "4041424344454647484950515253545556575859"
     "6061626364656667686970717273747576777879"
     "8081828384858687888990919293949596979899";
+/* The eight digits of `value`, below a hundred million, as the bytes of their characters, the first digit
+   first in memory: parted into two numbers of four digits, those into four of two and those into eight, each step
+   for all of them at once, a multiplication and a shift in place of a division (choice 4343). */
+static inline uint64_t sg_eight_digits(uint32_t value) {
+    uint64_t fours = value / 10000 | (uint64_t)(value % 10000) << 32;
+    uint64_t hundreds = (fours * 10486) >> 20 & 0x0000007F0000007Full;
+    uint64_t twos = hundreds | (fours - 100 * hundreds) << 16;
+    uint64_t tens = (twos * 103) >> 10 & 0x000F000F000F000Full;
+    uint64_t digits = (tens | (twos - 10 * tens) << 8) + 0x3030303030303030ull;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return __builtin_bswap64(digits);
+#else
+    return digits;
+#endif
+}
 /* The digits of `left` written back from `end`; where the first of them is. */
 static inline uint8_t* sg_digits_back(uint8_t* end, unsigned long long left) {
+    while (left >= 100000000) {
+        unsigned long long rest = left / 100000000;
+        uint64_t eight = sg_eight_digits((uint32_t)(left - rest * 100000000));
+        end -= 8;
+        memcpy(end, &eight, 8);
+        left = rest;
+    }
     while (left >= 100) {
         unsigned long long rest = left / 100;
         end -= 2;
@@ -2761,8 +2783,8 @@ SG_COLD static _Noreturn void sg_assert_fail_b(const char* text, bool l, bool r,
 
 /* A fractional number as text: the fewest digits that read back as the same number (as a
    `float` when `single`), and of those the nearest (Dragonbox, see `shortest.rs`), laid out as
-   JavaScript does it: `0.1`, `100`, `1.5e+21`, `1e-7`. Writes at most 32 bytes into `out` and
-   gives how many. Only a program that prints a fractional number has the tables
+   JavaScript does it: `0.1`, `100`, `1.5e+21`, `1e-7`. Gives how many bytes that is;
+   `out` has room for 40, of which those past them may be written over. Only a program that prints a fractional number has the tables
    (`SG_FLOATS`); in the others this is never called. */
 #if SG_FLOATS
 static void sg_dragon(double v, bool single, uint64_t* digits, int* exp);
@@ -2775,30 +2797,34 @@ static int sg_shortest(char* out, double v, bool single) {
     uint64_t whole;
     int exp;
     sg_dragon(v, single, &whole, &exp);
-    char written[24];
-    char* end = written + sizeof written;
-    char* at = end;
-    do { *--at = (char)('0' + whole % 10); whole /= 10; } while (whole);
-    int count = (int)(end - at);
+    /* A short number, a price or a share, comes with zeros after it up to its sixteenth digit. */
+    uint64_t rest = whole / 100000000;
+    if (rest && rest * 100000000 == whole) { whole = rest; exp += 8; }
+    /* The digits, 17 at most, end in the middle, so that 24 bytes can be read from the first of them wherever it
+       is: a copy of a fixed size is a few moves, one of as many as there are a call. What it writes past the
+       digits is written over or left out, and `out` has room for it (choice 4343). */
+    char written[48] = { 0 };
+    const char* at = (const char*)sg_digits_back((uint8_t*)written + 24, whole);
+    int count = (int)(written + 24 - at);
     int point = exp + count;
     const char* digits = at;
     int n = 0;
     while (count > 1 && digits[count - 1] == '0') count--;
     if (v < 0) out[n++] = '-';
     if (count <= point && point <= 21) {
-        memcpy(out + n, digits, (size_t)count); n += count;
+        memcpy(out + n, digits, 24); n += count;
         for (int i = count; i < point; i++) out[n++] = '0';
     } else if (0 < point && point <= 21) {
-        memcpy(out + n, digits, (size_t)point); n += point;
+        memcpy(out + n, digits, 24); n += point;
         out[n++] = '.';
-        memcpy(out + n, digits + point, (size_t)(count - point)); n += count - point;
+        memcpy(out + n, digits + point, 16); n += count - point;
     } else if (-6 < point && point <= 0) {
         out[n++] = '0'; out[n++] = '.';
         for (int i = 0; i < -point; i++) out[n++] = '0';
-        memcpy(out + n, digits, (size_t)count); n += count;
+        memcpy(out + n, digits, 24); n += count;
     } else {
         out[n++] = digits[0];
-        if (count > 1) { out[n++] = '.'; memcpy(out + n, digits + 1, (size_t)(count - 1)); n += count - 1; }
+        if (count > 1) { out[n++] = '.'; memcpy(out + n, digits + 1, 16); n += count - 1; }
         int power = point - 1;
         out[n++] = 'e';
         out[n++] = power < 0 ? '-' : '+';
@@ -4680,14 +4706,55 @@ static void sg_put_int_least(sg_string* out, long long value, int least) {
 static void sg_put_uint_least(sg_string* out, unsigned long long value, int least) {
     sg_put_digits(out, value, false, least);
 }
+/* How many hex digits `value` is written with, `least` of them at least. Nearly every `{n:x8}` has no more
+   than it asks for, which is one look. */
+static inline int sg_hex_size(unsigned long long value, int least) {
+    if (least > 0 && (least >= 16 || !(value >> (4 * least)))) return least;
+    int count = 1;
+    for (value >>= 4; value; value >>= 4) count++;
+    return count < least ? least : count;
+}
+/* The eight hex digits of `value` as the bytes of their characters, the first digit first in memory: each
+   four bits put into a byte of its own, then `0` added to all of them at once, and to those above 9 what lies
+   between `9` and the letters (choice 4341). */
+static inline uint64_t sg_hex_eight(uint32_t value, bool upper) {
+    uint64_t v = value;
+    v = (v | v << 16) & 0x0000FFFF0000FFFFull;
+    v = (v | v << 8) & 0x00FF00FF00FF00FFull;
+    v = (v | v << 4) & 0x0F0F0F0F0F0F0F0Full;
+    uint64_t letters = (v + 0x0606060606060606ull) >> 4 & 0x0101010101010101ull;
+    v += 0x3030303030303030ull + letters * (upper ? 7 : 39);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return v;
+#else
+    return __builtin_bswap64(v);
+#endif
+}
+/* The last `count` hex digits of `value` at `at`, zeros before them where it has fewer; what comes after
+   them. Eight or four are written at once, and once more over some of them where there are a few besides. */
+static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int count, bool upper) {
+    while (count > 16) { *at++ = '0'; count--; }
+    if (count >= 8) {
+        uint64_t eight;
+        if (count > 8) {
+            eight = sg_hex_eight((uint32_t)(value >> (4 * (count - 8))), upper);
+            memcpy(at, &eight, 8);
+        }
+        eight = sg_hex_eight((uint32_t)value, upper);
+        memcpy(at + count - 8, &eight, 8);
+    } else {
+        uint64_t eight = sg_hex_eight((uint32_t)value, upper);
+        const uint8_t* digits = (const uint8_t*)&eight;
+        if (count >= 4) { memcpy(at, digits + 8 - count, 4); memcpy(at + count - 4, digits + 4, 4); }
+        else for (int i = 0; i < count; i++) at[i] = digits[8 - count + i];
+    }
+    return at + count;
+}
 /* `{n:x}`, `{n:X4}`: the hex digits of `value` at the start of `at`, which has room for 20, with
    `least` of them at least (1 to 20); how many. */
 static int sg_hex_digits(char* at, unsigned long long value, int least, bool upper) {
-    const char* figures = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    int count = 1;
-    for (unsigned long long rest = value; rest >= 16; rest >>= 4) count++;
-    if (count < least) count = least;
-    for (int i = count - 1; i >= 0; i--) { at[i] = figures[value & 15]; value >>= 4; }
+    int count = sg_hex_size(value, least);
+    sg_at_hex((uint8_t*)at, value, count, upper);
     return count;
 }
 static void sg_put_hex(sg_string* out, unsigned long long value, int least, bool upper) {
@@ -4703,11 +4770,6 @@ static inline int sg_uint_size(unsigned long long value, int least) {
 }
 static inline int sg_int_size(long long value, int least) {
     return value < 0 ? 1 + sg_uint_size(0ULL - (unsigned long long)value, least) : sg_uint_size((unsigned long long)value, least);
-}
-static inline int sg_hex_size(unsigned long long value, int least) {
-    int count = 1;
-    for (value >>= 4; value; value >>= 4) count++;
-    return count < least ? least : count;
 }
 static inline uint8_t* sg_at_put(uint8_t* at, const void* bytes, int64_t count) {
     if (count <= 0) return at;
@@ -4732,11 +4794,6 @@ static inline uint8_t* sg_at_int_least(uint8_t* at, long long value, int count) 
     memset(at, '0', (size_t)count);
     return sg_at_int(at, value, count);
 }
-static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int count, bool upper) {
-    const char* figures = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    for (int i = count - 1; i >= 0; i--) { at[i] = (uint8_t)figures[value & 15]; value >>= 4; }
-    return at + count;
-}
 /* What the compiler cannot see and may count on: a line takes at least the bytes that are written in
    the program. Without it GCC warns of a line written into the empty text a new one starts as. */
 #define SG_SURE(is) do { if (!(is)) __builtin_unreachable(); } while (0)
@@ -4746,14 +4803,14 @@ static inline sg_string sg_text_of(int64_t n) {
     if (!bytes) abort();
     return (sg_string){ bytes, n, n };
 }
-static void sg_put_double(sg_string* out, double value) {
+/* Into the text itself where it has the room `sg_shortest` asks for. */
+static void sg_put_shortest(sg_string* out, double value, bool single) {
+    if (out->cap - out->len >= 40) { out->len += sg_shortest((char*)out->ptr + out->len, value, single); return; }
     char text[40];
-    sg_put(out, text, sg_shortest(text, value, false));
+    sg_put(out, text, sg_shortest(text, value, single));
 }
-static void sg_put_float(sg_string* out, float value) {
-    char text[40];
-    sg_put(out, text, sg_shortest(text, value, true));
-}
+static void sg_put_double(sg_string* out, double value) { sg_put_shortest(out, value, false); }
+static void sg_put_float(sg_string* out, float value) { sg_put_shortest(out, value, true); }
 /* Where a struct, an enum or a collection is written before it is printed. One block for the
    whole program, or for each thread where several run (a task gives its block back when it
    ends, see `sg_thread_let_go`): a statement writes above what is there and gives the room back

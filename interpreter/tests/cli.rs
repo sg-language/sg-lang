@@ -3791,7 +3791,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
                   \"https://shop.example.com/\" \"curl/8.11.0\"\n";
     std::fs::write(dir.join("access.log"), access).unwrap();
     std::fs::write(dir.join("words.txt"), "Größe STRAßE güneş GÜNEŞ Москва МОСКВА 日本 123\n").unwrap();
-    let cases: [(&str, &[&str], i32, &str); 53] = [
+    let cases: [(&str, &[&str], i32, &str); 54] = [
         ("uuid", &["v4", "1000", "alone"], 0, "ids 1000\nnamed true\nbits near half true\n"),
         ("uuid", &["v4", "1500", "batches"], 0, "ids 1500\nnamed true\nbits near half true\n"),
         ("uuid", &["v7", "1000", "alone"], 0, "ids 1000\nnamed true\nin time true\nbits near half true\n"),
@@ -3800,6 +3800,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
         ("uuid", &["write", "1500", "batches"], 0, "ids 1500\ncharacters 55500\nsum 99462\n"),
         ("uuid", &["read", "1000", "good"], 0, "ids 1000\nrefused 0\nsum 127420\n"),
         ("uuid", &["read", "2000", "mixed"], 0, "ids 2000\nrefused 500\nsum 182269\n"),
+        ("uuid", &["read", "1000", "late"], 0, "ids 1000\nrefused 500\nsum 67337\n"),
         ("uuid", &["sort", "1", "v4"], 0, "ids 1\nSORTED"),
         ("uuid", &["sort", "40", "v7"], 0, "ids 40\nNEARLY"),
         ("uuid", &["v5", "1", "alone"], 2, ""),

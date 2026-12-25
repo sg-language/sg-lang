@@ -43,6 +43,12 @@ void main() {
     long wide = -16
     print($"{small:x} {middle:x} {minus:x} {wide:X} {int.MinValue:x}")
     print($"{ulong.MaxValue:x} {0:x} {0:x0} {0:x4} {3054:x8}")
+    // Every count of digits a number can have, and more and fewer of them asked for than it has.
+    ulong digits = 0x0123_4567_89ab_cdef
+    for places in 0..17 {
+        print($"{digits:x} {digits:X1} {digits:x3} {digits:x6} {digits:X9} {digits:x15} {digits:X20}")
+        digits = places == 0 ? 0xfedc_ba98_7654_3210 : digits >> 4
+    }
     nint at = 4096
     uint crc = 12648430
     print($"{at:x} {crc:x8} {crc:X}")

@@ -570,9 +570,9 @@ void main() {
         Ok(value) => print($"{dense.length()} bytes of objects in objects: read, {(value.asArray() ?? panic("no array")).length()} items")
         Error(e) => print($"{dense.length()} bytes of objects in objects: {e}")
     }
-    // With 31 times its bytes the same text is too large.
-    match Json.parse(dense, JsonOptions { maxMemory = (long)dense.length() * 31 }) {
-        Ok(_) => print("read with 31 times its bytes")
+    // With 25 times its bytes the same text is too large.
+    match Json.parse(dense, JsonOptions { maxMemory = (long)dense.length() * 25 }) {
+        Ok(_) => print("read with 25 times its bytes")
         Error(e) => print(e)
     }
     // A type may pass it: an item of 128 bytes from every 3. Under 1 MiB it is read whatever the

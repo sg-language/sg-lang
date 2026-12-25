@@ -12,18 +12,18 @@ true: the same value; 0 bytes, read with them true; nothing to take away
 [{}]: the same value; 32 bytes, read with them true; one less: line 1, column 3: the value takes more memory than 31 bytes
 [1]: the same value; 32 bytes, read with them true; one less: line 1, column 3: the value takes more memory than 31 bytes
 [1,2.5,"three",true,false,null,[],{}]: the same value; 261 bytes, read with them true; one less: line 1, column 36: the value takes more memory than 260 bytes
-{"":0}: the same value; 160 bytes, read with them true; one less: line 1, column 6: the value takes more memory than 159 bytes
-{"a":1}: the same value; 161 bytes, read with them true; one less: line 1, column 7: the value takes more memory than 160 bytes
-{"":{"":{"":0}}}: the same value; 480 bytes, read with them true; one less: line 1, column 14: the value takes more memory than 479 bytes
-{"name":"Ada","tags":["x","yz"],"at":{"line":3,"column":-0}}: the same value; 578 bytes, read with them true; one less: line 1, column 59: the value takes more memory than 577 bytes
-{"é":"é","\u00e9é":"\ud83d\ude00"}: the same value; 228 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 227 bytes
-{"a":1,"a":2}: the same errors, Twice; 162 bytes, read with them true; one less: line 1, column 12: the value takes more memory than 161 bytes
-{"long name":1,"b":2,"long name":[1,2,{"long name":3,"long name":4}]}: the same errors, Twice; 235 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 234 bytes
-{"a":{"b":1,"b":2},"a":3,"c":[{"d":1,"d":[]}]}: the same errors, Twice Twice Twice; 575 bytes, read with them true; one less: line 1, column 42: the value takes more memory than 574 bytes
+{"":0}: the same value; 128 bytes, read with them true; one less: line 1, column 6: the value takes more memory than 127 bytes
+{"a":1}: the same value; 129 bytes, read with them true; one less: line 1, column 7: the value takes more memory than 128 bytes
+{"":{"":{"":0}}}: the same value; 384 bytes, read with them true; one less: line 1, column 14: the value takes more memory than 383 bytes
+{"name":"Ada","tags":["x","yz"],"at":{"line":3,"column":-0}}: the same value; 514 bytes, read with them true; one less: line 1, column 59: the value takes more memory than 513 bytes
+{"é":"é","\u00e9é":"\ud83d\ude00"}: the same value; 196 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 195 bytes
+{"a":1,"a":2}: the same errors, Twice; 130 bytes, read with them true; one less: line 1, column 12: the value takes more memory than 129 bytes
+{"long name":1,"b":2,"long name":[1,2,{"long name":3,"long name":4}]}: the same errors, Twice; 203 bytes, read with them true; one less: line 1, column 34: the value takes more memory than 202 bytes
+{"a":{"b":1,"b":2},"a":3,"c":[{"d":1,"d":[]}]}: the same errors, Twice Twice Twice; 479 bytes, read with them true; one less: line 1, column 42: the value takes more memory than 478 bytes
 99999999999999999999: the same errors, OutOfRange; 0 bytes, read with them true; nothing to take away
 [9223372036854775807,9223372036854775808,-9223372036854775808,-9223372036854775809]: the same errors, OutOfRange OutOfRange; 128 bytes, read with them true; one less: line 1, column 83: the value takes more memory than 127 bytes
 [1e308,1e309,-1e309,1e-400]: the same errors, OutOfRange OutOfRange; 128 bytes, read with them true; one less: line 1, column 27: the value takes more memory than 127 bytes
-{"a":1e999,"a":1,"b":[123456789012345678901234567890]}: the same errors, OutOfRange Twice OutOfRange; 251 bytes, read with them true; one less: line 1, column 53: the value takes more memory than 250 bytes
+{"a":1e999,"a":1,"b":[123456789012345678901234567890]}: the same errors, OutOfRange Twice OutOfRange; 219 bytes, read with them true; one less: line 1, column 53: the value takes more memory than 218 bytes
 [-0.0,-0.0,0,-0.0] true false
 [0, 0]
 ok {"name":"made","data":{"id":1,"tags":["a",null,-0.0]},"more":[1],"items":[1,"two",[3],{"four":4},null],"named":{"a":true,"b":{"c":[]}}} (more is held)
@@ -65,7 +65,7 @@ read ""
 2 3 line 2, column 3: the value takes more memory than 63 bytes
 2 3 line 2, column 3: the value takes more memory than 63 bytes
 2038401 bytes of objects in objects: read, 3200 items
-line 1, column 1977699: the value takes more memory than 63190431 bytes
+line 1, column 1992887: the value takes more memory than 50960025 bytes
 8192 of Wide in 24577 bytes: read, 8192
 8193 of Wide in 24580 bytes: line 1, column 24580: the value takes more memory than 1048576 bytes
 30000 of Wide in 90001 bytes: line 1, column 67504: the value takes more memory than 2880032 bytes

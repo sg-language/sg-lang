@@ -206,7 +206,7 @@ Names of 128 bits: `Uuid` of `std.uuid`, `uuid` of Go's library, the crate `uuid
 | `v4` | An id of random bits | The id of a request, of an upload | One after another | Into a list, 1,000 at a time, as the rows of one insert are made |
 | `v7` | An id that begins with the time | The key of a row, in the order rows are made | One after another | The same lists |
 | `write` | An id written as text | Every answer, log and address that names a row | Into a text of 36 characters, made empty for each | 1,000 with commas into one text, as a query with `IN (...)` or a list in an answer has them |
-| `read` | An id read from its text | Every request that names one | 1,024 good texts in turn, small letters | In capitals, and one in four no id: a wrong letter, one character too few or too many, a hyphen missing. What a refusal costs shows |
+| `read` | An id read from its text | Every request that names one | 1,024 good texts in turn, small letters | Half of them wrong in their last character alone, in small letters and in capitals by turns: what a refusal costs that shows only at the end |
 | `sort` | Ids put in order | Rows brought together from several places | 5,000,000 of version 4: no order at all | 10,000,000 of version 7 from machines whose clocks are a few milliseconds apart: nearly in order, as such rows are |
 
 The ids of `write`, `read` and `sort` are made by each program, the same in all. Those of `v4` and `v7` differ from run to run, so
@@ -374,6 +374,10 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
   them eight at a time since then. The bytes are the same. `hex` is told the size of its values and `tokens` the least and the most of theirs.
 - **`uuid read`** ended at the first text that was no id until 24 December 2026, and counts them since then; the first input has none.
   `uuid`, `url resolve` and `url build` are told which of two inputs they have, and the first ones are the same as before.
+- **`uuid read`** has another second input since 25 December 2026
+  ([4342](../../design/decisions/2026-12-25.md#eight-hex-digits-at-once)). The one planned, in capitals with one in four no id of four
+  kinds, was run by mistake while the reading of an id was being made quicker, so it was no longer one that nobody had seen. It stays among the
+  checks. The new one was chosen, and not run at its size, after that work was done.
 - **`time format` and `time local`** had fractions of a second that end in a zero until 24 December 2026, one in ten. The last digit of
   those is 1 since then, for Go's sake (above). `decimal`, `time` and `date` are told which of two inputs they have, and the other first
   inputs are the same as before.

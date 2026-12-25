@@ -54,31 +54,18 @@ public struct Uuid : ICopyable, IEquatable, IHashable, IComparable, IFormattable
     // without hyphens; `InvalidText` names the first character that does not fit, the length of
     // the text when it stops too soon, and 36 when it goes on.
     public Result<Uuid, UuidError> parse(read string text) {
-        ulong high = 0
-        ulong low = 0
-        nint at = 0
-        while at < 36 {
-            if at == text.length() {
-                return Error(UuidError.InvalidText(at))
+        var bytes = text.asBytes()
+        if bytes.length() == 36 && bytes[8] == 45 && bytes[13] == 45 && bytes[18] == 45 && bytes[23] == 45 {
+            ulong wrong = 0
+            var first = eightDigits(ulong.fromBigEndian(bytes[0..8]), ref wrong)
+            var second = eightDigits((ulong)uint.fromBigEndian(bytes[9..13]) << 32 | uint.fromBigEndian(bytes[14..18]), ref wrong)
+            var third = eightDigits((ulong)uint.fromBigEndian(bytes[19..23]) << 32 | uint.fromBigEndian(bytes[24..28]), ref wrong)
+            var fourth = eightDigits(ulong.fromBigEndian(bytes[28..36]), ref wrong)
+            if wrong == 0 {
+                return Ok(Uuid { high = first << 32 | second, low = third << 32 | fourth })
             }
-            if at == 8 || at == 13 || at == 18 || at == 23 {
-                if text[at] != '-' {
-                    return Error(UuidError.InvalidText(at))
-                }
-            } else {
-                var digit = text[at].toDigit(16) ?? return Error(UuidError.InvalidText(at))
-                if at < 19 {
-                    high = (high << 4) | (ulong)digit
-                } else {
-                    low = (low << 4) | (ulong)digit
-                }
-            }
-            at += 1
         }
-        if text.length() > 36 {
-            return Error(UuidError.InvalidText(36))
-        }
-        return Ok(Uuid { high = high, low = low })
+        return Error(UuidError.InvalidText(firstWrong(text)))
     }
 
     // Any 16 bytes, in the order of the text: a UUID read from outside may be of any version, the
@@ -120,4 +107,37 @@ public open union UuidError : ICopyable, IEquatable, IHashable, IFormattable {
 // The bits 64 to 127 with the variant of RFC 9562, `10` in the two highest.
 ulong withVariant(ulong bits) {
     return (bits & 0x3fff_ffff_ffff_ffff) | 0x8000_0000_0000_0000
+}
+
+// The number eight hex digits give, in either case, their bytes in `word` with the first digit
+// highest: all eight at once, each byte apart from the others (choice 4341). `wrong` is 0 after it only when it
+// was before and all eight are digits.
+ulong eightDigits(ulong word, ref ulong wrong) {
+    // Each byte of `plain` is below 128, so a sum of it with less than 128 stays in its byte, and says by its
+    // highest bit whether the byte was large enough: `0` and up but not past `9`, or, as a small letter, `a`
+    // and up but not past `f`. A byte of 128 or more is no digit whatever its other bits are.
+    var plain = word & 0x7f7f_7f7f_7f7f_7f7f
+    var small = plain | 0x2020_2020_2020_2020
+    var number = (plain + 0x5050_5050_5050_5050) & ~(plain + 0x4646_4646_4646_4646)
+    var letter = (small + 0x1f1f_1f1f_1f1f_1f1f) & ~(small + 0x1919_1919_1919_1919)
+    wrong = wrong | (~((number | letter) & ~word) & 0x8080_8080_8080_8080)
+    // The low four bits of a digit are its value, and those of a letter 9 less.
+    var values = (word & 0x0f0f_0f0f_0f0f_0f0f) + ((word >> 6) & 0x0101_0101_0101_0101) * 9
+    values = (values | values >> 4) & 0x00ff_00ff_00ff_00ff
+    values = (values | values >> 8) & 0x0000_ffff_0000_ffff
+    return (values | values >> 16) & 0xffff_ffff
+}
+
+// The first character of a text that is no `Uuid` that does not fit, the length of the text when it stops too
+// soon, and 36 when it goes on.
+nint firstWrong(read string text) {
+    nint at = 0
+    while at < 36 && at < text.length() {
+        bool hyphen = at == 8 || at == 13 || at == 18 || at == 23
+        if hyphen ? text[at] != '-' : text[at].toDigit(16) is null {
+            return at
+        }
+        at += 1
+    }
+    return at
 }
