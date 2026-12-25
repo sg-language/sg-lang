@@ -72,7 +72,7 @@ Result<int, string> again(int id) {
 }
 
 // The text of a writer is computed in the line that writes it, which only lends the writer.
-Result<int, IoError> write(string path, int id) {
+Result<int, IoError> write(read string path, int id) {
     var out = try File.create(path)
     try out.write($"{find(id) ?? 0}\n")
     var n = find(id) ?? return Error(IoError.NotFound)
@@ -100,5 +100,7 @@ void main() {
     }
     print($"{again(1) ?? -1}")
     print($"{again(0) ?? -1}")
-    print($"{write("/dev/null", 1) ?? -1} {write("/dev/null", 0) ?? -1}")
+    var path = File.createTempPath() ?? panic("no temporary file")
+    print($"{write(path, 1) ?? -1} {write(path, 0) ?? -1}")
+    _ = File.delete(path)
 }
