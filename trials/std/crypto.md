@@ -1,7 +1,7 @@
 # std: cryptography and TLS
 
 The modules of `std` that keep a secret and that speak with a stranger, each alone, in SG, Go and Rust: `crypto`, with its keys and its chains of
-certificates (choices 4042, 4333), and `tls` (choices 4042, 4334). [One program](#a-program) has signatures at once with JSON and Base64 (choice 4335).
+certificates (choices 4042, 4333), and `tls` (choices 4042, 4334). [Two programs](#two-programs) have them at once with what stands beside them: `identity`, with JSON and Base64 (choice 4335), and `tunnel`, with the network (choice 4350).
 The modules of [text and data](README.md), those of [bytes](bytes.md) and those of [the system](system.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -13,11 +13,11 @@ The modules of [text and data](README.md), those of [bytes](bytes.md) and those 
 - **The parts are measured, and then the whole.** A handshake is an agreement, a signature, two checks of a chain and some hashes. Whoever sees it slow can find here which of them it is.
 - **Only what stands today**: TLS 1.3 with AES-GCM or ChaCha20-Poly1305, X25519 and the curves of NIST, Ed25519, ECDSA and RSA. What is old is spoken by `std` where a stranger needs it, and is not what anybody waits for.
 - **What goes wrong is part of the work.** A port that is open to the world is spoken to by programs that want something else, all day long, and a server that is slow to turn them away is slow for the others.
-- They are in [`measure.py`](../measure.py), `std/crypto`, `std/tls` and `std/identity`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/crypto`, `std/tls`, `std/identity` and `std/tunnel`, with their inputs.
 
 **What had been seen before.** Twelve of the first inputs of `crypto` and six of those of `tls` were run in all three languages on 22 December 2026, and SG was behind in most of them. What was seen of the case of 1,000 connections then is of no use: the first of them had done all their rounds before the last was open,
 and no more than sixty were ever open at once. Those of P-384, `keys` and `chain`, those of `streams`, `idle`
-and `refused`, and the program are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. **The second inputs** are not run while SG is mended (choice 4057).
+and `refused`, and the two programs are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. **The second inputs** are not run while SG is mended (choice 4057).
 
 ## crypto
 
@@ -90,7 +90,9 @@ The keys and the certificates are made by `openssl` the first time they are need
 **Left out:** the difference between HTTPS and HTTP, which belongs to the server of HTTP; TLS 1.2, which SG speaks only with a stranger who has nothing newer, so that no run of SG with itself can show it; the certificate of a client, which
 `std.tls` does not ask for; and a source of certificates (`ICertificateSource`), which is asked once in a handshake.
 
-## A program
+## Two programs
+
+### identity
 
 `identity` is what a service of identities does, on one thread and with no network: it writes the claims of an account as JSON, signs them as a token (JWT), and holds each token that comes back to its key, its signature, its time and whom it is for. A
 token is made once and comes back with each request, so each is checked many times.
@@ -117,6 +119,34 @@ token is made once and comes back with each request, so each is checked many tim
 
 **Left out:** the list of keys fetched from its address (JWKS), which is JSON and a request; tokens that are sealed (JWE), which few use; and those signed with a secret both sides know (`HS256`), which is HMAC, measured in [the bytes](bytes.md).
 
+### tunnel
+
+`tunnel` is what stands before most services: a proxy that takes TLS off at the door, and carries the bytes to a service that speaks none, and those of the service back, without looking at them. It cannot know who speaks next, so it reads both sides at
+once.
+
+| | First input | Second input, and why |
+|---|---|---|
+| `tunnel` **new** | 100 visitors at once, each asking 400 times with 200 bytes for a page of 16 KB: the bytes carried | 2,000 visits of 8 visitors, each with one request and gone: a handshake, a connection to the service and two ends for each page |
+
+| Module | What `tunnel` asks of it |
+|---|---|
+| `tls` | A handshake for each visit, and each byte opened or sealed once by the visitor and once by the tunnel |
+| `net` | Two connections for each visit, each read and written at once, and the end of each side passed on to the other |
+| tasks | Two for each visit in the tunnel, and one each for the visitor and the service |
+
+**The builds.** Those of `tls`. All of them count.
+
+**Whom it favours, and what to know.**
+
+- **Each carries as its own people would.** SG splits both connections (`split()`, [choice 4336](../../design/decisions/2026-12-25.md#a-connection-split-in-two)) and gives each way a task; Go runs `io.Copy` twice, with a goroutine for one of them; Rust has
+  `copy_bidirectional` of Tokio, which does both ways in one task.
+- **The room each way is 16 KB in SG and Rust**, a record of TLS, and 32 KB in Go, which `io.Copy` takes by itself. Tokio's would be 8 KB with nothing said, and would cut each page in two.
+- **The visitors and the service are measured with the tunnel**, in one program of the same language. Half of the work of TLS is the visitors'.
+- **The service ends each connection**, the tunnel passes the end on, and the visitor closes last, so that the ports of the visitors are free again.
+- What favours SG in `tls` does so here: nobody resumes, and the agreement is X25519 alone.
+
+**Left out:** a tunnel that passes the bytes on as they are (by the name in the hello), which seals nothing; the headers a proxy of HTTP adds, which belong to the server of HTTP; and connections to the service kept for the next visitor, which are a pool.
+
 ## Running
 
 ```sh
@@ -125,4 +155,4 @@ python3 trials/measure.py std/crypto --closing  # the second inputs
 python3 trials/measure.py std/crypto --check    # only that every build says the same
 ```
 
-`std/tls` and `std/identity` in the place of `std/crypto` do the same.
+`std/tls`, `std/identity` and `std/tunnel` in the place of `std/crypto` do the same.

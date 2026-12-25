@@ -3100,7 +3100,7 @@ fn the_trial_of_encoding() {
     let cases: [(&[&str], &str); 6] = [
         (&["hex", "1000", "32"], "values 1000\ndigits 64000\nsum 70274\nxor 3d9a57b94c0389b7\n"),
         (&["hex", "3", "100000"], "values 3\ndigits 600000\nsum 208\nxor 18db7c6085178650\n"),
-        (&["tokens", "1000", "16", "48"], "tokens 1000\ncharacters 43427\nsum 86011\nxor b502de436bbdaa56\n"),
+        (&["tokens", "1000", "16", "48"], "tokens 1000\ncharacters 43507\nsum 86011\nxor b502de436bbdaa56\n"),
         (&["tokens", "100", "768", "1280"], "tokens 100\ncharacters 136739\nsum 8459\nxor 86e6625c570af0d8\n"),
         (&["percent", "100", "plain"], "values 100\ncharacters 2096\nbytes 1658\nsum 16417\n"),
         (&["percent", "100", "letters"], "values 100\ncharacters 4488\nbytes 1496\nsum 24514\n"),
@@ -3901,8 +3901,8 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     assert!(taken.0 == 0 && taken.1.starts_with(&format!("lines {lines}\n")), "{taken:?}");
 }
 
-/// The trials of `std.crypto` and `std.tls` and the program of tokens (choices 4042, 4046, 4333 to 4335), run small, compiled, and the
-/// quick ones interpreted: each prints what its versions in Go and in Rust print. The keys and the
+/// The trials of `std.crypto` and `std.tls` and their two programs, the tokens and the tunnel (choices 4042, 4046, 4333 to 4335, 4350),
+/// run small, compiled, and the quick ones interpreted: each prints what its versions in Go and in Rust print. The keys and the
 /// certificates are those of `ok_tls_cut_write`.
 #[test]
 fn the_trials_of_crypto_and_tls() {
@@ -3938,8 +3938,9 @@ fn the_trials_of_crypto_and_tls() {
     let twice = format!("bytes 2096000\nsum 4375138\n{agreed}");
     let held = format!("bytes 20000\nsum 20\n{agreed}");
     let tokens = "tokens 8\nbytes 3336\ngood 8\nthat may write 8\nrefused: signature 2, over 2, key 2, not for us 2\n";
+    let carried = format!("bytes 40500\nsum 3807\n{agreed}");
     // The trial, its arguments, whether it is interpreted too, its exit code and what it prints.
-    let cases: [(&str, &[&str], bool, i32, &str); 19] = [
+    let cases: [(&str, &[&str], bool, i32, &str); 21] = [
         ("crypto", &["aead", "aes128", "65536", "1"], true, 0, "pieces 16\ntags 1816\nsum 2040\n"),
         ("crypto", &["aead", "aes256", "65536", "1"], false, 0, "pieces 16\ntags 1946\nsum 2040\n"),
         ("crypto", &["aead", "chacha20", "65536", "1"], true, 0, "pieces 16\ntags 2156\nsum 2040\n"),
@@ -3959,9 +3960,11 @@ fn the_trials_of_crypto_and_tls() {
         ("tls", &["refused", ".", "9", "4", "http"], true, 0, "connections 9\nrefused 9\n"),
         ("tls", &["refused", ".", "9", "4", "protocol"], false, 0, "connections 9\nrefused 9\n"),
         ("identity", &["keys.txt", "accounts.txt", "8", "2", "2"], true, 0, tokens),
+        ("tunnel", &[".", "9", "4", "3", "200", "1500"], true, 0, &carried),
+        ("tunnel", &["none", "1", "1", "1", "1", "1"], false, 1, ""),
     ];
     let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
-        let built: Vec<_> = ["crypto", "tls", "identity"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        let built: Vec<_> = ["crypto", "tls", "identity", "tunnel"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
         built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
     });
     for (trial, args, both, code, expected) in cases {

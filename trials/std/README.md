@@ -6,7 +6,7 @@ all of them at once, and two of [a public benchmark](../public/README.md), `json
 How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md), and compression, zip archives, hashes, checksums, streams, random numbers and the log on [the page of bytes](bytes.md), files, paths, the environment, the command line and other programs on [the page of the system](system.md),
-each of the two with two programs of its own, and cryptography and TLS on [a page](crypto.md) with one.
+and cryptography and TLS on [a page](crypto.md) too, each of the three with two programs of its own.
 
 ## Why these
 

@@ -2555,6 +2555,22 @@ TRIALS_CASES = {
              ["{keys/identity/rs256.txt}", "{keys/identity/many-roles.txt}", "500", "20", "4"], None),
         ],
     },
+    "std/tunnel": {
+        "check": [
+            ("100 visitors at once, 5 requests each", ["{keys}", "100", "100", "5", "200", "16384"], None),
+            ("50 visits of 8 visitors, 1 request each", ["{keys}", "50", "8", "1", "200", "16384"], None),
+            ("11 visits of 3 visitors, requests and answers of 1 byte", ["{keys}", "11", "3", "7", "1", "1"], None),
+            ("4 visitors, requests and answers of 100 KB, RSA", ["{keys/rsa}", "4", "4", "5", "100000", "100000"], None),
+            ("no certificates", ["missing", "1", "1", "1", "1", "1"], None),
+            ("a wrong use", ["{keys}", "1", "1", "1", "0", "1"], None),
+        ],
+        "measure": [
+            ("100 visitors at once, 400 requests each", ["{keys}", "100", "100", "400", "200", "16384"], None),
+        ],
+        "closing": [
+            ("2,000 visits of 8 visitors, 1 request each", ["{keys}", "2000", "8", "1", "200", "16384"], None),
+        ],
+    },
     "std/log": {
         "check": [
             ("1,000 lines", ["lines", "1000", "short"], None, "log"),
