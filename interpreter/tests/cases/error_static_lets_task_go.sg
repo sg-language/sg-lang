@@ -1,0 +1,22 @@
+// What gives the value of a static does not wait, for a task it lets go neither (4355).
+int one(int n) {
+    return n
+}
+
+int add(Task<int> task, int n) {
+    return task.wait() + n
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+int? begin(int id) {
+    return add(Task.run(one, 1), try find(id))
+}
+
+static int Ready = begin(0) ?? 7
+
+void main() {
+    print(Ready)
+}

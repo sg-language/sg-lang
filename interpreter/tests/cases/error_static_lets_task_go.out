@@ -1,0 +1,9 @@
+error: the value of the static `Ready` is found where it is first used, and `begin` waits
+  a task that finds the value of a static never waits, so every task that reads the static meanwhile goes on
+  --> error_static_lets_task_go.sg:18:20
+ 18 | static int Ready = begin(0) ?? 7
+    |                    ^^^^^
+  `begin` waits here for a task with no name, which this `try` lets go:
+  --> error_static_lets_task_go.sg:15:34
+ 15 |     return add(Task.run(one, 1), try find(id))
+    |                                  ^^^^^^^^^^^^

@@ -1,0 +1,10 @@
+error: `task` is not waited for at this `return`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_task_in_hand_given_on.sg:17:41
+ 17 |     return await both(task, find(id) ?? return 7)
+    |                                         ^^^^^^^^
+  the task is given on here, and what takes it has not begun:
+  --> error_task_in_hand_given_on.sg:17:23
+ 17 |     return await both(task, find(id) ?? return 7)
+    |                       ^^^^
+  hint: compute what may leave on a line of its own first, and start the task after it

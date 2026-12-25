@@ -1,0 +1,78 @@
+// Where a task is let go around a `lock`, and no task that holds a lock waits (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+// Made before the block: the lock is given back first, and the task is waited for after that.
+Result<int, string> before(shared locked Counter counter, int id) {
+    var task = Task.run(raise, share counter)
+    lock counter as c {
+        c.n += try check(id)
+    }
+    return Ok(task.wait())
+}
+
+async Result<int, string> beforeAsync(shared locked Counter counter, int id) {
+    var task = Task.run(raise, share counter)
+    lock counter as c {
+        c.n += 1
+        if id == 0 {
+            return Error($"no, at {c.n > 0}".toString())
+        }
+    }
+    return Ok(await task)
+}
+
+// What may leave comes first, and the task after it.
+Result<int, string> after(shared locked Counter counter, int id) {
+    var tasks = List<Task<int>>()
+    var other = share counter
+    lock counter as c {
+        c.n += try check(id)
+        tasks.add(Task.run(raise, other))
+    }
+    return Ok(Task.whenAll(tasks).wait().sum())
+}
+
+// Lets a task go, and is called where no lock is held.
+Result<int, string> apart(shared locked Counter counter, int id) {
+    var task = Task.run(raise, share counter)
+    var n = try check(id)
+    lock counter as c {
+        c.n += n
+    }
+    return Ok(task.wait())
+}
+
+void run() {
+    var counter = new shared locked Counter { n = 0 }
+    print($"{before(share counter, 0) ?? -1} {after(share counter, 0) ?? -1} {apart(share counter, 0) ?? -1}")
+    print($"{(before(share counter, 1) ?? -1) > 0} {(after(share counter, 1) ?? -1) > 0} {(apart(share counter, 1) ?? -1) > 0}")
+    lock counter as c {
+        print(c.n)
+    }
+}
+
+async void runAsync() {
+    var counter = new shared locked Counter { n = 0 }
+    print($"{(await beforeAsync(share counter, 0)) ?? -1} {((await beforeAsync(share counter, 1)) ?? -1) > 0}")
+    lock counter as c {
+        print(c.n)
+    }
+}
+
+void main() {
+    run()
+    runAsync().wait()
+}

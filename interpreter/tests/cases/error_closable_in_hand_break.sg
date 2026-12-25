@@ -1,0 +1,38 @@
+// One behind an interface, and a `break` out of an arm of the line that holds it (4356).
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+interface ISink : IClosable {
+    void put(ref this, int n)
+
+    Result<int, string> close(this)
+}
+
+struct Sum : ISink {
+    int total
+
+    void put(ref this, int n) {
+        this.total += n
+    }
+
+    Result<int, string> close(this) {
+        return this.total > 0 ? Ok(this.total) : Error("nothing was put")
+    }
+}
+
+int end(ISink* sink, int n) {
+    return (sink.close() ?? 0) + n
+}
+
+void main() {
+    int all = 0
+    for i in 0..3 {
+        ISink* sink = new Sum { total = i }
+        all += end(sink, match find(2 - i) {
+            null => { break }
+            n => n
+        })
+    }
+    print(all)
+}

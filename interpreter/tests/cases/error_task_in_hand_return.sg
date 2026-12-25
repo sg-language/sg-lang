@@ -1,0 +1,21 @@
+// `save` runs on after the `return`, and nobody would wait for it (choice 4354).
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async int both(Task<int> task, int n) {
+    return await task + n
+}
+
+async int store(int id) {
+    return await both(save(id), find(id) ?? return 7)
+}
+
+async void main() {
+    print(await store(0))
+}

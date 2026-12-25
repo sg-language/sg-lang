@@ -96,6 +96,45 @@ A task is kept in a local variable, a parameter, a return value, a `List<Task<R>
 field, a `T?` or a tuple, where nobody would see that it is not waited for. Two tasks started on one line get
 their names at once: `var (a, b) = (slow(1, 30), slow(2, 10))`.
 
+A line that has started a task and is left before the task is given on would lose it, so that is an error too. What
+may leave is computed on a line of its own first, and the task started after it:
+
+```sg error
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+async int both(Task<int> task, int n) {
+    return await task + n
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async int store(int id) {
+    return await both(save(id), find(id) ?? return 0)
+}
+
+async void main() {
+    print(await store(0))
+}
+```
+
+```text
+error: a task with no name is not waited for at this `return`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> example.sg:15:45
+ 15 |     return await both(save(id), find(id) ?? return 0)
+    |                                             ^^^^^^^^
+  the task comes from here:
+  --> example.sg:15:23
+ 15 |     return await both(save(id), find(id) ?? return 0)
+    |                       ^^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the task after it
+```
+
 ### An exit with an error lets the tasks go
 
 The one way out that leaves a task unawaited is an error (`try`, `return Error(...)`). There the tasks
@@ -106,6 +145,14 @@ Each goes out by its own way of an error, so nothing is cut in the middle of a l
 program for ever. A delay or a channel without a token cannot say it was cancelled, so it runs on and is
 waited for, as is work that never waits and a task of `Task.run` held in a call that blocks; give those a
 token where they must end.
+
+An async function awaits the tasks it lets go, so another task gets its thread meanwhile. A function that is not
+async holds the thread while it waits for them, so an async function cannot call it: start the task after the last
+line that may leave with an error, or make the function `async`.
+
+A `lock` block does not wait, so no exit in it lets go of a task started there, and it calls no function that lets one
+go: the task might want the very lock that is held ([`lock`](../../words/lock.md#an-exit-that-lets-a-task-go)). One
+started before the block is waited for after the lock is given back.
 
 `Task.whenAll` waits for every task and gives what each gave, errors among them. To stop at the first
 error, empty the list with `Task.whenAny` and `try`: the tasks left in it are let go.

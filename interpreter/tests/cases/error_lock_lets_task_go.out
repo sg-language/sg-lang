@@ -1,0 +1,10 @@
+error: `begin` waits, and a `lock` block does not wait
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
+  --> error_lock_lets_task_go.sg:38:13
+ 38 |         _ = begin(group, other, 0)
+    |             ^^^^^
+  `begin` waits here for `task`, which this `try` lets go:
+  --> error_lock_lets_task_go.sg:19:9
+ 19 |     _ = try check(id)
+    |         ^^^^^^^^^^^^^
+  hint: call `begin` before the block or after it

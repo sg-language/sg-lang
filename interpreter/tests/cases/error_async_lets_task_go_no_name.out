@@ -1,0 +1,10 @@
+error: `add` holds the thread until it is done, and an async function does not hold its thread
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_async_lets_task_go_no_name.sg:21:9
+ 21 |     _ = add(group, 0)
+    |         ^^^
+  `add` waits here for a task with no name, which this `return` lets go:
+  --> error_async_lets_task_go_no_name.sg:16:49
+ 16 |     return Ok(keep(group, tell(id), find(id) ?? return Error("no")))
+    |                                                 ^^^^^^^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error, or make `add` async: it then awaits the task there

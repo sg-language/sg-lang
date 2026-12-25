@@ -1,0 +1,19 @@
+// A program with no name, in an async function, and an `exit` (4356).
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async Result<int, IoError> finish(Process process, int n) {
+    _ = try await process.waitAsync()
+    return Ok(n)
+}
+
+async Result<int, IoError> run(int id) {
+    var command = Command("sleep")
+    command.arg("0")
+    return Ok(try await finish(try command.start(), find(id) ?? exit(3)))
+}
+
+async void main() {
+    print((await run(0)) ?? -1)
+}

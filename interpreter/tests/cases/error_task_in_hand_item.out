@@ -1,0 +1,10 @@
+error: a task with no name is not waited for at this `return`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_task_in_hand_item.sg:12:61
+ 12 |     var tasks = List<Task<int>> { save(1), save(find(id) ?? return 7) }
+    |                                                             ^^^^^^^^
+  the task comes from here:
+  --> error_task_in_hand_item.sg:12:35
+ 12 |     var tasks = List<Task<int>> { save(1), save(find(id) ?? return 7) }
+    |                                   ^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the task after it

@@ -1,0 +1,10 @@
+error: the tasks in a list with no name are not waited for at this `break`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_task_in_hand_break.sg:22:27
+ 22 |             Error(_) => { break }
+    |                           ^^^^^
+  the list comes from here:
+  --> error_task_in_hand_break.sg:20:20
+ 20 |         print(both(List<Task<int>> { save(id) }, match check(id) {
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the tasks after it

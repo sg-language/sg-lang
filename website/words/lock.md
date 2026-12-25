@@ -32,7 +32,9 @@ therefore cannot deadlock one another. A read or a write may stand in the block,
 for its other end: a read whose other end needs the same lock waits for ever, as in C#, Go and Rust. Values needed
 together are locked in one block: `lock a as x, b as y` takes them in the order of their addresses, whatever order
 it names them in, so two tasks never hold one each. A task may be started in a `lock` block; since it is not waited
-for there, it goes into a list of tasks or a `TaskGroup` made before the block, and is waited for after it.
+for there, it goes into a list of tasks or a `TaskGroup` made before the block, and is waited for after it. An exit
+with an error (`try`, `return Error(...)`) waits for the tasks it lets go, so in the block none may leave behind a
+task started there, and a function that has such an exit counts as one that waits.
 
 `when` waits before the block, not in it. The condition is computed under the lock, with each name lent to
 read; while it fails the lock is let go and the task sleeps. Each `lock` block on the value that ends wakes
@@ -442,6 +444,49 @@ error: `ask` waits, and a `lock` block does not wait
 ```
 
 The compiler follows the calls, and shows where the wait is.
+
+### An exit that lets a task go
+
+```sg error
+int add(shared locked int total, int n) {
+    lock total as t {
+        t += n
+        return t
+    }
+}
+
+Result<int, string> check(int n) {
+    return n > 0 ? Ok(n) : Error("not a count")
+}
+
+Result<int, string> start(shared locked int total, int n) {
+    var tasks = List<Task<int>>()
+    var other = share total
+    lock total as t {
+        var task = Task.run(add, other, 1)
+        t += try check(n)
+        tasks.add(task)
+    }
+    return Ok(Task.whenAll(tasks).wait().sum())
+}
+
+void main() {
+    print(start(new shared locked 0, 5) ?? -1)
+}
+```
+
+```text
+error: this `try` waits for `task`, which it lets go, and a `lock` block does not wait
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
+  --> example.sg:17:14
+ 17 |         t += try check(n)
+    |              ^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error
+```
+
+At the `try` the task would be waited for with the lock held, and the task waits for that lock. With `try check(n)`
+above the line that starts the task, nothing is let go; a task started before the block is waited for after the lock
+is given back.
 
 ### `await` inside
 

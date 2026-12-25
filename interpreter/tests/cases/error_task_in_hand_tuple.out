@@ -1,0 +1,10 @@
+error: a task with no name is not waited for at this `return`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_task_in_hand_tuple.sg:11:44
+ 11 |     var (task, n) = (save(id), find(id) ?? return 7)
+    |                                            ^^^^^^^^
+  the task comes from here:
+  --> error_task_in_hand_tuple.sg:11:22
+ 11 |     var (task, n) = (save(id), find(id) ?? return 7)
+    |                      ^^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the task after it

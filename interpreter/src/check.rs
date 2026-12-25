@@ -3487,6 +3487,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     CALLED.with(|found| found.borrow_mut().clear());
     ITER_LOOPS.with(|found| found.borrow_mut().clear());
     LENT_CALLS.with(|found| found.borrow_mut().clear());
+    LET_GO.with(|found| found.borrow_mut().clear());
     LAMBDAS.with(|count| count.set(0));
     FOUND_RESULTS.with(|found| found.borrow_mut().clear());
     TYPE_ARGS.with(|found| found.borrow_mut().clear());
@@ -5218,7 +5219,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             let held = |name: &String| if enums.contains_key(name) { Ty::Enum(name.clone()) } else { Ty::Struct(name.clone()) };
             fields.insert(interface.clone(), types.iter().map(held).collect());
         }
-        if let Err(diag) = crate::waits::check(prog, &fields) {
+        let let_go = LET_GO.with(|found| std::mem::take(&mut *found.borrow_mut()));
+        if let Err(diag) = crate::waits::check(prog, &fields, &let_go) {
             found.at(diag);
         }
         if let Err(diag) = crate::lent::check(prog) {
@@ -6003,6 +6005,31 @@ fn closings(ty: &Ty, structs: &Structs, names: &Names, in_async: bool) -> Vec<Cl
 /// A method that takes the value and says how ending it went: a closing of an `IClosable` struct.
 fn ends_the_value(sig: &FuncSig) -> bool {
     sig.this == Some(This::Value) && sig.holder.is_none() && matches!(sig.ret, Ty::Result(..))
+}
+
+/// The error that is lost where a value is not closed, for a message. `own`: as `closable` gives it.
+fn error_of_closing(own: Option<&str>, closings: &[Closing]) -> String {
+    match own {
+        None => "an error writing its buffer".to_string(),
+        Some(_) => format!("the error its {} gives", closing_names(closings)),
+    }
+}
+
+/// The note for a value that is not closed at an `exit`, which ends nothing.
+fn closed_by_no_exit(diag: Diag, exit: Option<(Span, &str)>, own: Option<&str>) -> Diag {
+    match (exit, own) {
+        (Some((_, "exit")), None) => diag.note("`exit` ends the program at once: a writer that is not closed loses what its buffer holds"),
+        (Some((_, "exit")), Some(_)) => diag.note("`exit` ends the program at once, and nothing is closed or disposed of"),
+        _ => diag,
+    }
+}
+
+/// The note for a program that is not waited for at this way out.
+fn stopped_unasked(diag: Diag, exit: Option<(Span, &str)>) -> Diag {
+    match exit {
+        Some((_, "exit")) => diag.note("`exit` ends this program at once, and leaves the other one running"),
+        _ => diag.note("a program that is not waited for is stopped where its `Process` ends, with the signal 9"),
+    }
 }
 
 /// The names of the closings, for a message: `close`, or `commitAsync` or `rollbackAsync`.
@@ -7981,6 +8008,8 @@ thread_local! {
     /// is: the function it is in, the one it calls, whether it only gives the parameter on, and
     /// where (choice 3020).
     static LENT_CALLS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every way out with an error that lets a task go (choices 4353, 4355).
+    static LET_GO: std::cell::RefCell<Vec<crate::waits::LetGo>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many lambdas have been checked: the number of the next, less one (`Lambda::id`).
     static LAMBDAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// What each lambda read to find the type it returns was found to return (choice 3036), by
@@ -10701,6 +10730,21 @@ fn same_loan(a: &Loan, b: &Loan) -> bool {
     a.root == b.root && a.path == b.path && a.mutable == b.mutable && a.held == b.held
 }
 
+/// A value that is not let go of in silence, which an expression has made or taken and holds while
+/// the rest of it is computed: the task `save(1)` while `next()` of `both(save(1), next())` is. A
+/// task, a list of tasks or a `TaskGroup` (choice 4354), or a value that is closed before it ends
+/// or a `Process` (choice 4356).
+struct InHand {
+    span: Span,
+    ty: Ty,
+    /// It has a name: it is given on here.
+    named: bool,
+    /// How many scopes were open where it was made.
+    scopes: usize,
+    /// The arms it was made in, as `Point` keeps them.
+    branches: Vec<(usize, usize)>,
+}
+
 /// Where in the function something happens: its position, the branches of `if` and `match`
 /// it is in, and the loops around it.
 #[derive(Clone, Default)]
@@ -11035,6 +11079,7 @@ struct Saved {
     type_args: usize,
     iter_loops: usize,
     lent_calls: usize,
+    let_go: usize,
     wanted: usize,
     windows: std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>,
     lambdas: usize,
@@ -11127,6 +11172,9 @@ struct Checker<'a> {
     locks: Vec<Lock>,
     /// The `lock` blocks the code being checked is in, the innermost last: each value as written and the name it is lent as.
     lock_blocks: Vec<Vec<(String, String)>>,
+    /// How many scopes were open around the `lock` block being checked, or its condition: what is
+    /// made in a scope after them ends before the lock is given back.
+    locked_from: Option<usize>,
     borrows: Borrows,
     loops: usize,
     /// The enclosing loops, the innermost last.
@@ -11169,6 +11217,9 @@ struct Checker<'a> {
     /// The tuple written on the right of `var (a, b) = (f(), g())`, or one written inside it, until
     /// it is met: its items get names at once, so they may be tasks (choice 4352).
     apart: std::cell::Cell<Option<Span>>,
+    /// The values the expressions around the one being checked hold that are not let go of in
+    /// silence, each made and not given on yet, the oldest first (choices 4354, 4356).
+    in_hand: Vec<InHand>,
     /// The call the head of the `for` being checked is, where one of an iterator function may
     /// stand (choice 2866), until that call is met.
     iter_head: std::cell::Cell<Option<Span>>,
@@ -11583,6 +11634,7 @@ impl<'a> Checker<'a> {
             scopes: vec![scope],
             locks: Vec::new(),
             lock_blocks: Vec::new(),
+            locked_from: None,
             borrows: Borrows::default(),
             loops: 0,
             loop_cx: Vec::new(),
@@ -11591,6 +11643,7 @@ impl<'a> Checker<'a> {
             lambda: None,
             ret_found: false,
             apart: std::cell::Cell::new(None),
+            in_hand: Vec::new(),
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
@@ -11911,10 +11964,7 @@ impl<'a> Checker<'a> {
                 _ => format!("`try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
             };
             let ends = if var.param { "the function ends" } else { "its block ends" };
-            let lost = match own {
-                None => "an error writing its buffer".to_string(),
-                Some(_) => format!("the error its {} gives", closing_names(&with)),
-            };
+            let lost = error_of_closing(own, &with);
             let diag = match (exit, var.moved.whole.is_some()) {
                 (_, true) => Diag::error(var.at, format!("`{name}` is closed on some paths but not on all of them, so {lost} could be lost"))
                     .note("close it on every path, or once where the paths meet"),
@@ -11922,14 +11972,95 @@ impl<'a> Checker<'a> {
                     .related(var.at, if own.is_none() { "it is opened here" } else { "it is made here" }),
                 (None, false) => Diag::error(var.at, format!("`{name}` is not closed before {ends}, so {lost} would be lost")),
             };
-            let diag = match (exit, own) {
-                (Some((_, "exit")), None) => diag.note("`exit` ends the program at once: a writer that is not closed loses what its buffer holds"),
-                (Some((_, "exit")), Some(_)) => diag.note("`exit` ends the program at once, and nothing is closed or disposed of"),
-                _ => diag,
-            };
-            return Err(diag.hint(hint));
+            return Err(closed_by_no_exit(diag, exit, own).hint(hint));
         }
-        Ok(())
+        match exit.and_then(|exit| Some((self.left_in_hand(from, |_| true)?, exit))) {
+            Some((held, exit)) => Err(self.left_in_line(held, exit)),
+            None => Ok(()),
+        }
+    }
+
+    /// The value the expressions around this place hold, made in the scopes from `from` on, which
+    /// a way out from here would leave (choices 4354, 4356), of the types that count.
+    fn left_in_hand(&self, from: usize, counts: fn(&Ty) -> bool) -> Option<&InHand> {
+        // What an arm holds is not there in another arm of the same expression.
+        let here = |held: &InHand| held.branches.iter().all(|(node, arm)| !self.borrows.branches.iter().any(|(other, taken)| other == node && taken != arm));
+        self.in_hand.iter().find(|held| held.scopes > from && counts(&held.ty) && here(held))
+    }
+
+    /// Notes a way out with an error, the `try` or the `return` at `at`, that lets a task go: it is
+    /// waited for there. In code that is not async that holds the thread (choice 4353), and in a
+    /// `lock` block a task waits that holds the lock (choice 4355). `key`: the expression by which
+    /// `waits` finds it in the body.
+    fn lets_go(&self, key: Span, at: Span, word: &'static str) {
+        let base = self.lambda.map_or(0, |(_, base)| base);
+        let Some(what) = self.task_left(base) else { return };
+        // One made before the block ends after it, when the lock is given back.
+        let locked = self.locked_from.and_then(|from| self.task_left(from.max(base)));
+        LET_GO.with(|found| found.borrow_mut().push(crate::waits::LetGo { key, at, word, what, locked }));
+    }
+
+    /// The task that the scopes from `from` on hold, as a message names it.
+    fn task_left(&self, from: usize) -> Option<String> {
+        let named = self.scopes[from..].iter().flat_map(|scope| &scope.vars).find(|var| keeps_tasks(&var.declared) && (var.moved.whole.is_none() || var.moved.partly));
+        match (named, self.left_in_hand(from, keeps_tasks)) {
+            (Some(var), _) => Some(match var.declared {
+                Ty::Task(_) => format!("`{}`", var.name),
+                _ => format!("the tasks of `{}`", var.name),
+            }),
+            (None, Some(held)) => {
+                let text = &self.src[held.span.start..held.span.end];
+                Some(match (&held.ty, held.named) {
+                    (Ty::Task(_), true) => format!("`{text}`"),
+                    (Ty::Task(_), false) => "a task with no name".to_string(),
+                    (_, true) => format!("the tasks of `{text}`"),
+                    (_, false) => "tasks with no name".to_string(),
+                })
+            }
+            (None, None) => None,
+        }
+    }
+
+    /// What the line holds, given no name yet or given on already, is not waited for, or not
+    /// closed, at this way out.
+    fn left_in_line(&self, held: &InHand, exit: (Span, &str)) -> Diag {
+        let (span, word) = exit;
+        let text = &self.src[held.span.start..held.span.end];
+        let first = "compute what may leave on a line of its own first";
+        if is_process(&held.ty) {
+            let (what, at) = match held.named {
+                true => (format!("the program in `{text}`"), "it is given on here, and what takes it has not begun"),
+                false => ("a program with no name".to_string(), "it comes from here"),
+            };
+            let diag = Diag::error(span, format!("{what} is not waited for at this `{word}`")).related(held.span, at);
+            return stopped_unasked(diag, Some(exit)).hint(format!("{first}, and start the program after it"));
+        }
+        if let Some(own) = closable(&held.ty, self.structs, self.names) {
+            let lost = error_of_closing(own, &closings(&held.ty, self.structs, self.names, self.is_async));
+            let (what, at) = match held.named {
+                true => (format!("`{text}`"), "it is given on here, and what takes it has not begun"),
+                false => (format!("a `{}` with no name", held.ty), "it comes from here"),
+            };
+            let diag = Diag::error(span, format!("{what} is not closed at this `{word}`, so {lost} would be lost")).related(held.span, at);
+            return closed_by_no_exit(diag, Some(exit), own).hint(match own {
+                None => format!("{first}, and open the writer after it"),
+                Some(name) => format!("{first}, and make the `{name}` after it"),
+            });
+        }
+        let (what, at, starts) = match (&held.ty, held.named) {
+            (Ty::Task(_), true) => (format!("`{text}` is"), "the task is given on here, and what takes it has not begun", "start the task"),
+            (Ty::Task(_), false) => ("a task with no name is".to_string(), "the task comes from here", "start the task"),
+            (Ty::Group, true) => (format!("the tasks of `{text}` are"), "the group is given on here, and what takes it has not begun", "start the tasks"),
+            (Ty::Group, false) => ("the tasks of a group with no name are".to_string(), "the group comes from here", "start the tasks"),
+            (_, true) => (format!("the tasks in `{text}` are"), "the list is given on here, and what takes it has not begun", "start the tasks"),
+            (_, false) => ("the tasks in a list with no name are".to_string(), "the list comes from here", "start the tasks"),
+        };
+        let diag = Diag::error(span, format!("{what} not waited for at this `{word}`")).related(held.span, at);
+        let diag = match word {
+            "exit" => diag.note("`exit` ends the program at once, and would cut the task off"),
+            _ => diag.note("every task is waited for: its error is not lost, and no work is cut off"),
+        };
+        diag.hint(format!("{first}, and {starts} after it"))
     }
 
     /// A value that ends with `disposeAsync` ends only in an async function, which awaits it where
@@ -12074,11 +12205,7 @@ impl<'a> Checker<'a> {
                 .related(var.at, "it is started here"),
             (None, false) => Diag::error(var.at, format!("the program in `{name}` is not waited for before {ends}")),
         };
-        let diag = match exit {
-            Some((_, "exit")) => diag.note("`exit` ends this program at once, and leaves the other one running"),
-            _ => diag.note("a program that is not waited for is stopped where its `Process` ends, with the signal 9"),
-        };
-        diag.hint(match self.is_async {
+        stopped_unasked(diag, exit).hint(match self.is_async {
             true => format!("`var status = try await {name}.waitAsync()`; to stop it first, `{name}.kill()`"),
             false => format!("`var status = try {name}.wait()`; to stop it first, `{name}.kill()`"),
         })
@@ -14873,7 +15000,10 @@ impl<'a> Checker<'a> {
 
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {
         let from = self.borrows.next_id;
-        self.stmt_within(stmt)?;
+        let held = self.in_hand.len();
+        let result = self.stmt_within(stmt);
+        self.in_hand.truncate(held);
+        result?;
         self.unnamed_over(from, stmt.span.end);
         Ok(())
     }
@@ -15985,6 +16115,7 @@ impl<'a> Checker<'a> {
                 // `when`: computed under the locks, each name lent to read.
                 if let Some(when) = when {
                     self.lock_blocks.push(named.clone());
+                    let outer = self.locked_from.replace(self.scopes.len());
                     self.scopes.push(Scope::default());
                     self.borrows.binds = loans.clone();
                     let reads = binds.iter().map(|(name, ty, span): &(String, Ty, Span)| (name.clone(), Ty::Read(Box::new(ty.strip_borrow().clone())), *span)).collect();
@@ -15992,6 +16123,7 @@ impl<'a> Checker<'a> {
                     let checked = self.declare_binds(reads).and_then(|()| self.typed(when, &Ty::Bool)).and_then(|()| self.no_read_in_front(written, CONDITION_LOOKS));
                     // The names are lent to read here, whatever the parameters are.
                     self.lock_blocks.pop();
+                    self.locked_from = outer;
                     checked.map_err(|mut diag| {
                         if diag.hint.as_deref() == Some("take the value as `ref` instead of `read`") {
                             diag = diag.hint("the condition only looks at what is locked; change it in the block");
@@ -16010,7 +16142,9 @@ impl<'a> Checker<'a> {
                 self.borrows.binds = loans;
                 self.borrows.opening = true;
                 self.lock_blocks.push(named);
+                let outer = self.locked_from.replace(self.scopes.len());
                 let result = self.block_with(body, &[], binds);
+                self.locked_from = outer;
                 self.lock_blocks.pop();
                 if cancelled.is_some() {
                     self.borrows.branches.pop();
@@ -16097,9 +16231,15 @@ impl<'a> Checker<'a> {
         // An exit with an error is let go, as an exit through `try` is: the error the caller
         // gets is the one that counts, and the writer's buffer is written as it ends.
         let error = value.as_ref().is_some_and(|value| matches!(&value.kind, ExprKind::Call { name, .. } if name == "Error"));
-        self.returned_value(value, span)?;
-        if !error {
-            self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?;
+        let at = value.as_ref().map_or(span, |value| value.span);
+        let held = self.in_hand.len();
+        let given = self.returned_value(value, span);
+        // The value itself goes to the caller.
+        self.in_hand.truncate(held);
+        given?;
+        match error {
+            true => self.lets_go(at, span, "return"),
+            false => self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?,
         }
         self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))
     }
@@ -16410,6 +16550,7 @@ impl<'a> Checker<'a> {
             type_args: TYPE_ARGS.with(|list| list.borrow().len()),
             iter_loops: ITER_LOOPS.with(|list| list.borrow().len()),
             lent_calls: LENT_CALLS.with(|list| list.borrow().len()),
+            let_go: LET_GO.with(|list| list.borrow().len()),
             wanted: WANTED.with(|list| list.borrow().len()),
             windows: WINDOWS.with(|windows| windows.borrow().clone()),
             lambdas: LAMBDAS.with(std::cell::Cell::get),
@@ -16432,6 +16573,7 @@ impl<'a> Checker<'a> {
         TYPE_ARGS.with(|list| list.borrow_mut().truncate(saved.type_args));
         ITER_LOOPS.with(|list| list.borrow_mut().truncate(saved.iter_loops));
         LENT_CALLS.with(|list| list.borrow_mut().truncate(saved.lent_calls));
+        LET_GO.with(|list| list.borrow_mut().truncate(saved.let_go));
         WANTED.with(|list| list.borrow_mut().truncate(saved.wanted));
         WINDOWS.with(|windows| *windows.borrow_mut() = saved.windows);
         LAMBDAS.with(|count| count.set(saved.lambdas));
@@ -19509,8 +19651,11 @@ impl<'a> Checker<'a> {
         let mark = self.borrows.touched.len();
         let stored = self.borrows.stored.len();
         self.carried.push(carried_parts(expr));
+        let held = self.in_hand.len();
         let found = self.expr_untyped(expr, expected);
         self.carried.pop();
+        // What its parts held is in its value now, or was waited for.
+        self.in_hand.truncate(held);
         let mut ty = found?;
         // A type found is held to what a type written is (choice 4352). A tuple looks at its items
         // itself, and one taken apart is in no name the program can write.
@@ -19568,6 +19713,12 @@ impl<'a> Checker<'a> {
             if let Some(&to) = self.callees.borrow().get(&expr.span.start).filter(|_| passes) {
                 LENT_CALLS.with(|found| found.borrow_mut().push((self.me, to, true, expr.span)));
             }
+        }
+        // The type's own methods are what closes it: `this` is held to nothing here.
+        let closed = || is_process(&ty) || closable(&ty, self.structs, self.names).is_some();
+        if keeps_tasks(&ty) || (closed() && self.src[expr.span.start..expr.span.end] != *"this") {
+            let named = expr.is_place();
+            self.in_hand.push(InHand { span: expr.span, ty: ty.clone(), named, scopes: self.scopes.len(), branches: self.borrows.branches.clone() });
         }
         Ok(ty)
     }
@@ -21831,6 +21982,7 @@ impl<'a> Checker<'a> {
     /// gives the value or returns `null`.
     fn try_expr(&mut self, inner: &mut Expr, kind: &mut TryKind, span: Span) -> Res<Ty> {
         let ty = self.try_expr_in(inner, kind, span)?;
+        self.lets_go(span, span, "try");
         // The way out with the error ends what the function holds.
         self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "try")))?;
         Ok(ty)

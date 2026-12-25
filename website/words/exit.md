@@ -32,7 +32,8 @@ a `match`. A function that ends in `exit` needs no `return` after it, and a line
 since it never runs.
 
 A writer that the program has not closed loses what its buffer holds, so the compiler refuses an `exit` while a
-`StreamWriter` kept in a local variable is open: close it first. One kept in a field or a list is not followed.
+`StreamWriter` is open that is kept in a local variable or held by the line itself: close it first. One kept in a
+field or a list is not followed.
 
 In a test, `exit` fails the test: a test cannot end the run of the others, and `exit(0)` must not make a test
 pass by ending before its `assert`.

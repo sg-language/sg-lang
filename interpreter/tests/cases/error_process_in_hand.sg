@@ -1,0 +1,20 @@
+// A program that runs is given on, and the line is left: it would be stopped without a word (4356).
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+Result<int, IoError> finish(Process process, int n) {
+    _ = try process.wait()
+    return Ok(n)
+}
+
+Result<int, IoError> run(int id) {
+    var command = Command("sleep")
+    command.arg("0")
+    var process = try command.start()
+    return finish(process, find(id) ?? return Ok(7))
+}
+
+void main() {
+    print(run(0) ?? -1)
+}

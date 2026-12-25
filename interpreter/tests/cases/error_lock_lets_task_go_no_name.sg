@@ -1,0 +1,34 @@
+// A task with no name yet, in an async function (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+Task<int> after(Task<int> task, int n) {
+    print(n)
+    return task
+}
+
+async Result<int, string> start(shared locked Counter counter, int id) {
+    var tasks = List<Task<int>>()
+    var other = share counter
+    lock counter as c {
+        c.n += 1
+        tasks.add(after(Task.run(raise, other), try check(id)))
+    }
+    return Ok((await Task.whenAll(tasks)).sum())
+}
+
+async void main() {
+    print((await start(new shared locked Counter { n = 0 }, 0)) ?? -1)
+}

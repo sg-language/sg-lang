@@ -1475,3 +1475,12 @@ A connection inside a `shared` value is neither written nor read through it, as 
 A task does not hide in a value whose type the compiler finds, a tuple or a `Task<int>?`, as it does not in one whose type
 is written ([choice 4352](../../design/decisions/2026-12-25.md#a-task-in-a-value-whose-type-is-found)): it was let go without a
 word. `var (a, b) = (f(), g())` gives each a name, and goes.
+
+A task is not let go in silence ([choices 4353 and 4354](../../design/decisions/2026-12-25.md#a-task-let-go-in-silence)): a `return`,
+a `break`, a `continue` or an `exit` in the middle of a line that holds a task is an error, as it is for a task with a name, and
+an async function does not call one that is not async and waits for the task it lets go when it leaves with an error.
+
+A task is not let go under a lock ([choice 4355](../../design/decisions/2026-12-25.md#a-task-let-go-under-a-lock)): a `try` or a
+`return Error(...)` in a `lock` block that lets go of a task started there is an error, and so is a call there of a function that lets
+one go as it leaves with an error, since either waits for it. And a line that is left without an error leaves no writer, no value of an
+`IClosable` type and no `Process` behind ([choice 4356](../../design/decisions/2026-12-25.md#a-writer-a-line-leaves-open)).

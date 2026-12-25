@@ -1,0 +1,31 @@
+// The way out is in the block itself, and the task was made there (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+Result<int, string> start(shared locked Counter counter, int id) {
+    var tasks = List<Task<int>>()
+    var other = share counter
+    lock counter as c {
+        c.n += 1
+        var task = Task.run(raise, other)
+        c.n += try check(id)
+        tasks.add(task)
+    }
+    return Ok(Task.whenAll(tasks).wait().sum())
+}
+
+void main() {
+    print(start(new shared locked Counter { n = 0 }, 0) ?? -1)
+}

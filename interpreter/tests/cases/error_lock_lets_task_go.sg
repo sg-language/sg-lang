@@ -1,0 +1,41 @@
+// `begin` lets its task go at the `try` and waits for it there; the task waits for the lock (4355).
+struct Counter {
+    int n
+}
+
+int raise(shared locked Counter counter) {
+    lock counter as c {
+        c.n += 1
+        return c.n
+    }
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+Result<void, string> begin(read TaskGroup group, shared locked Counter counter, int id) {
+    var task = add(counter)
+    _ = try check(id)
+    group.add(task)
+    return Ok()
+}
+
+Task<void> add(shared locked Counter counter) {
+    return Task.run(plus, counter)
+}
+
+void plus(shared locked Counter counter) {
+    _ = raise(counter)
+}
+
+void main() {
+    var counter = new shared locked Counter { n = 0 }
+    var other = share counter
+    var group = TaskGroup()
+    lock counter as c {
+        c.n += 1
+        _ = begin(group, other, 0)
+    }
+    group.whenAll().wait()
+}

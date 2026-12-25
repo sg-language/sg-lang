@@ -1,0 +1,6 @@
+error: this `return` waits for `task`, which it lets go, and a `lock` block does not wait
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
+  --> error_lock_lets_task_go_return.sg:24:13
+ 24 |             return Error($"no {c.n}".toString())
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error
