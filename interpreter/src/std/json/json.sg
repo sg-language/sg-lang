@@ -19,8 +19,8 @@ const char[16] JsonHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9
 // `JsonOptions.maxDepth` says another depth.
 const int JsonDepthLimit = 128
 
-// An object finds a name by looking at each while it has this many members or fewer, and through
-// a table past them.
+// An object finds a name by its marks while it has this many members or fewer, and through a table
+// past them.
 const nint JsonIndexAfter = 16
 
 // A value of JSON.
@@ -247,8 +247,8 @@ public union JsonValue : IEquatable, IFormattable, IEncodable, IDecodable {
     }
 }
 
-// The members of a JSON object, in the order they were read or added, found by name: by looking
-// at each name while there are few, through a table once there are more than 16.
+// The members of a JSON object, in the order they were read or added, found by name: by a byte made of
+// each name while there are few, through a table once there are more than 16.
 // `var o = JsonObject()`, `o.add("name", JsonValue.String("Ada"))`. Its members are kept on the
 // heap, behind one pointer, so that a `JsonValue` takes the room of a list, 32 bytes, and not 96;
 // an empty object has none (choice 1639).
@@ -309,34 +309,44 @@ public struct JsonObject : IEquatable {
         if inner is null {
             return null
         }
-        if inner.places.length() > 0 {
-            return inner.places.get(name)
+        var places = read inner.places
+        if places is not null {
+            return places.get(name)
         }
-        for i in 0..inner.keys.length() {
-            if inner.keys[i] == name {
-                return i
-            }
+        var mark = jsonMark(name) * 0x0101_0101_0101_0101
+        var place = inner.among(name, inner.marks ^ mark, 0)
+        if place is null && inner.keys.length() > 8 {
+            place = inner.among(name, inner.more ^ mark, 8)
         }
-        return null
+        return place
     }
 
     // A member whose name the object does not have yet, at the end.
     void append(ref this, string name, JsonValue value) {
         if this.inner is null {
-            this.inner = new JsonMembers { keys = List<string>(), values = List<JsonValue>(), places = HashMap<string, nint>() }
+            this.inner = new JsonMembers { keys = List<string>(), values = List<JsonValue>(), marks = 0, more = 0, places = null }
         }
         var inner = ref this.inner
         if inner is null {
             return
         }
         nint place = inner.keys.length()
-        if place >= JsonIndexAfter {
-            if inner.places.length() == 0 {
+        if place < 8 {
+            inner.marks = inner.marks | jsonMark(name) << (int)(8 * place)
+        } else if place < JsonIndexAfter {
+            inner.more = inner.more | jsonMark(name) << (int)(8 * (place - 8))
+        } else {
+            var places = ref inner.places
+            if places is null {
+                var made = new HashMap<string, nint>()
                 for i in 0..place {
-                    inner.places.add(inner.keys[i].clone(), i)
+                    made.add(inner.keys[i].clone(), i)
                 }
+                made.add(name.clone(), place)
+                inner.places = made
+            } else {
+                places.add(name.clone(), place)
             }
-            inner.places.add(name.clone(), place)
         }
         inner.keys.add(name)
         inner.values.add(value)
@@ -424,9 +434,39 @@ static List<JsonValue> JsonNoValues = List<JsonValue>()
 struct JsonMembers {
     List<string> keys
     List<JsonValue> values
+    // The byte `jsonMark` makes of each of the first 16 names, those of the first eight in `marks`, the
+    // first of them lowest, and of the next eight in `more`: a name is looked for among eight at once
+    // (choice 4344).
+    ulong marks
+    ulong more
     // The place of each name in `keys`, made once the object has more than `JsonIndexAfter`
-    // members; empty before.
-    HashMap<string, nint> places
+    // members; none before.
+    HashMap<string, nint>*? places
+
+    // The place of `name` among the eight from `from` on, where `differ` is their marks held to that of
+    // `name` bit by bit, 0 in the byte of each that has the same. The name itself is looked at for those alone:
+    // most often for the one it is, and for none when the object does not have it.
+    nint? among(read this, read string name, ulong differ, nint from) {
+        // The highest bit of each byte that is 0, and now and then of one that is not.
+        var same = differ.wrappingSubtract(0x0101_0101_0101_0101) & ~differ & 0x8080_8080_8080_8080
+        while same != 0 {
+            nint place = from + same.trailingZeros() / 8
+            if place < this.keys.length() && this.keys[place] == name {
+                return place
+            }
+            same = same & (same - 1)
+        }
+        return null
+    }
+}
+
+// A byte made of a name's length, its first byte and its last, in which the names of one object seldom agree.
+ulong jsonMark(read string name) {
+    var bytes = name.asBytes()
+    if bytes.length() == 0 {
+        return 0
+    }
+    return ((ulong)bytes.length() + (ulong)bytes[0] * 7 + (ulong)bytes[bytes.length() - 1] * 31) & 255
 }
 
 // Why a text is not JSON.
@@ -1928,18 +1968,13 @@ void jsonWriteWords(ref string target, read string text, bool html) {
 
 // A `double` always has a `.` or an exponent, so that it is read back as a `Number`: `2.0`.
 void jsonWriteDouble(ref string target, double value) {
-    nint start = target.length()
     target.write(value)
-    // Only the bytes just written are looked at: the interpreter makes a cell of each byte it is
-    // given, and the whole text, given for every number, made writing a document take the square
-    // of its length there.
-    var bytes = target[start..].asBytes()
-    for b in bytes {
-        if b == '.' || b == 'e' {
-            return
-        }
+    // A whole number is written with neither below 1e21, and one with a fraction with one of them. From 2^53
+    // on every `double` is whole.
+    var size = value.abs()
+    if size < 1e21 && (size >= 9007199254740992.0 || (double)(long)size == size) {
+        target.write(".0")
     }
-    target.write(".0")
 }
 
 // A writer of the tokens of JSON (choices 3240 and 3252): the beginning and the end of an object and

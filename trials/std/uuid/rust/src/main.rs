@@ -4,7 +4,7 @@ use std::process::exit;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const USAGE: &str = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed | sort COUNT v4|v7";
+const USAGE: &str = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7";
 
 struct SplitMix {
     state: u64,
@@ -145,10 +145,24 @@ fn spoiled(random: &mut SplitMix, i: usize) -> String {
     text
 }
 
-fn read(count: i64, mixed: bool) {
+/// The text of an id in small letters or in capitals, by turns; in two of four the last character is no digit.
+fn late(random: &mut SplitMix, i: usize) -> String {
+    let mut text = drawn(random).to_string();
+    if i % 4 >= 2 {
+        text.replace_range(35..36, "g");
+    }
+    if i % 2 == 1 { text.to_ascii_uppercase() } else { text }
+}
+
+fn read(count: i64, form: &str) {
     let mut random = SplitMix { state: 1 };
-    let texts: Vec<String> =
-        (0..1024).map(|i| if mixed { spoiled(&mut random, i) } else { drawn(&mut random).to_string() }).collect();
+    let texts: Vec<String> = (0..1024)
+        .map(|i| match form {
+            "mixed" => spoiled(&mut random, i),
+            "late" => late(&mut random, i),
+            _ => drawn(&mut random).to_string(),
+        })
+        .collect();
     let (mut refused, mut sum) = (0i64, 0i64);
     for i in 0..count {
         match Uuid::parse_str(&texts[(i % 1024) as usize]) {
@@ -189,7 +203,7 @@ fn main() {
             ("v4", "alone" | "batches") => return v4(count, form == "batches"),
             ("v7", "alone" | "batches") => return v7(count, form == "batches"),
             ("write", "alone" | "batches") => return write(count, form == "batches"),
-            ("read", "good" | "mixed") => return read(count, form == "mixed"),
+            ("read", "good" | "mixed" | "late") => return read(count, form),
             ("sort", "v4" | "v7") => return sort(count, form == "v7"),
             _ => {}
         }

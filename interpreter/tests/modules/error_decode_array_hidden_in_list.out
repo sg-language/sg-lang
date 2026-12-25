@@ -5,7 +5,7 @@ error: `decode` asks for an `IDecodable` type as `T`, and `List<parts.Point[2]>`
  6 |     print(Json.decode<List<parts.Point[2]>>("[]") is Ok(_))
    |                       ^^^^^^^^^^^^^^^^^^^^
   asked for here:
-  --> <built-in>/std/json/json.sg:817:99
- 817 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+  --> <built-in>/std/json/json.sg:857:99
+ 857 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
      |                                                                                                   ^^^^^^^^^^^^^^^^^^^^
   hint: a `List<parts.Point>` holds as many items as the input gives

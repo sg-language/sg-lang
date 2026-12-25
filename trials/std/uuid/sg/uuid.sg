@@ -7,7 +7,8 @@
 //     uuid write COUNT alone   COUNT ids written as text into a buffer kept from one to the next.
 //     uuid write COUNT batches `batches`: 1,000 with commas into one text
 //     uuid read COUNT good     COUNT texts read, 1,024 of them in turn. `mixed`: in capitals, and one in
-//     uuid read COUNT mixed    four is no id
+//     uuid read COUNT mixed    four is no id. `late`: in small letters and in capitals by turns, and one in two
+//     uuid read COUNT late     wrong in its last character alone
 //     uuid sort COUNT v4       COUNT ids of version 4 put in order. `v7`: of version 7, as several machines
 //     uuid sort COUNT v7       made them, nearly in order already
 //
@@ -175,12 +176,26 @@ string spoiled(ref SplitMix random, nint i) {
     return $"{text[..at]}{(kind == 0 ? 'G' : '_')}{text[at + 1..]}".toString()
 }
 
-void parse(long count, bool mixed) {
+// The text of an id in small letters or in capitals, by turns; in two of four the last character is no digit.
+string late(ref SplitMix random, nint i) {
+    var text = $"{drawn(ref random)}".toString()
+    if i % 4 >= 2 {
+        text = $"{text[..35]}g".toString()
+    }
+    if i % 2 == 1 {
+        return text.toUpper()
+    }
+    return text
+}
+
+void parse(long count, read string form) {
     var random = SplitMix { state = 1 }
     var texts = List<string>.withCapacity(1024)
     for i in 0..1024 {
-        if mixed {
+        if form == "mixed" {
             texts.add(spoiled(ref random, i))
+        } else if form == "late" {
+            texts.add(late(ref random, i))
         } else {
             texts.add($"{drawn(ref random)}".toString())
         }
@@ -238,8 +253,8 @@ void main(List<string> args) {
         v7(count, batches)
     } else if args[0] == "write" && (args[2] == "alone" || batches) {
         write(count, batches)
-    } else if args[0] == "read" && (args[2] == "good" || args[2] == "mixed") {
-        parse(count, args[2] == "mixed")
+    } else if args[0] == "read" && (args[2] == "good" || args[2] == "mixed" || args[2] == "late") {
+        parse(count, args[2])
     } else if args[0] == "sort" && (args[2] == "v4" || args[2] == "v7") {
         sort(count, args[2] == "v7")
     } else {
@@ -248,6 +263,6 @@ void main(List<string> args) {
 }
 
 void wrong() {
-    printError("usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed | sort COUNT v4|v7")
+    printError("usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7")
     exit(2)
 }

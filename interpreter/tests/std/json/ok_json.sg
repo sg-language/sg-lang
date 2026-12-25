@@ -36,6 +36,60 @@ string textOf(read JsonValue value, JsonOptions options = JsonOptions {}) {
     return Json.encode(value, options) ?? "not written"
 }
 
+// Names an object finds among the first 16 by a byte made of their length, their first byte and their last
+// (choice 4344), and beyond them through a table: alike in all three, the empty name, names that are not there,
+// and each count of members on both sides of 8 and of 16.
+void names() {
+    var asked = List<string> { "n99e", "n9e", "", "a", "e00n", "zz" }
+    long wrong = 0
+    long found = 0
+    for count in 0..21 {
+        for alike in 0..2 {
+            var o = JsonObject()
+            var had = List<string>()
+            for i in 0..count {
+                var name = $"{(char)('a' + i)}{i}".toString()
+                if alike == 1 {
+                    name = $"n{i:d2}e".toString()
+                } else if i == 3 {
+                    name = ""
+                }
+                o.add(name, JsonValue.Integer(i))
+                had.add(name)
+            }
+            for i in 0..count {
+                var value = o.get(had[i])
+                if value is null || value.asLong() != (long)i {
+                    wrong += 1
+                } else {
+                    found += 1
+                }
+            }
+            for name in read asked {
+                bool there = had.contains(name)
+                if o.contains(name) != there {
+                    wrong += 1
+                }
+            }
+            if count > 5 {
+                // One taken out: the places of those after it move.
+                _ = o.remove(had[4])
+                for i in 0..count {
+                    var value = o.get(had[i])
+                    if (value is null) != (i == 4) || value is not null && value.asLong() != (long)i {
+                        wrong += 1
+                    }
+                }
+                o.set(had[5], JsonValue.Integer(-5))
+                if o.length() != count - 1 {
+                    wrong += 1
+                }
+            }
+        }
+    }
+    print($"names: {found} found, {wrong} wrong")
+}
+
 void main() {
     // Reading: every kind of value, spaces around it.
     var text = """
@@ -298,4 +352,5 @@ void main() {
     var kept = JsonOptions { maxDepth = 512, indent = 1 }
     print(textOf(small, kept))
     print(Json.parse(textOf(small, kept), kept) ?? JsonValue.Null)
+    names()
 }

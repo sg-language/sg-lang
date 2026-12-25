@@ -546,7 +546,7 @@ A program that needs the digits of such a number reads into a type (a `ulong`, a
 A reading counts what its value holds as it is read: an item of a list, an entry of a map and what a box owns by
 the bytes they are held in, and a text by its length. Past the `maxMemory` of the options the reading stops, and
 the error is `TooLarge(limit)`, placed where it stopped. A `JsonValue` counts 32 bytes for each value inside an
-array or an object, the length of each string, 24 bytes and its length for each name, and 104 bytes for an object
+array or an object, the length of each string, 24 bytes and its length for each name, and 72 bytes for an object
 that has members.
 
 With no `maxMemory`, a reading may count 32 times the bytes of its text, and no less than 1 MiB. No text makes a

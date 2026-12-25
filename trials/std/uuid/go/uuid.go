@@ -14,7 +14,7 @@ import (
 	"uuid"
 )
 
-const usage = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed | sort COUNT v4|v7"
+const usage = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7"
 
 type splitMix struct{ state uint64 }
 
@@ -154,13 +154,28 @@ func spoiled(random *splitMix, i int) string {
 	}
 }
 
-func read(count int64, mixed bool) {
+// The text of an id in small letters or in capitals, by turns; in two of four the last character is no digit.
+func late(random *splitMix, i int) string {
+	text := drawn(random).String()
+	if i%4 >= 2 {
+		text = text[:35] + "g"
+	}
+	if i%2 == 1 {
+		return strings.ToUpper(text)
+	}
+	return text
+}
+
+func read(count int64, form string) {
 	random := splitMix{1}
 	texts := make([]string, 1024)
 	for i := range texts {
-		if mixed {
+		switch form {
+		case "mixed":
 			texts[i] = spoiled(&random, i)
-		} else {
+		case "late":
+			texts[i] = late(&random, i)
+		default:
 			texts[i] = drawn(&random).String()
 		}
 	}
@@ -214,8 +229,8 @@ func main() {
 			case ways[way] != nil && (form == "alone" || form == "batches"):
 				ways[way](count, form == "batches")
 				return
-			case way == "read" && (form == "good" || form == "mixed"):
-				read(count, form == "mixed")
+			case way == "read" && (form == "good" || form == "mixed" || form == "late"):
+				read(count, form)
 				return
 			case way == "sort" && (form == "v4" || form == "v7"):
 				sort(count, form == "v7")
