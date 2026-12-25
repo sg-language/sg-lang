@@ -1,0 +1,20 @@
+1 to 5: 1826 days, the last a Saturday
+1899 to 1901: 1095 days, the last a Tuesday
+1999 to 2001: 1096 days, the last a Monday
+9998 to 9999: 730 days, the last a Friday
+4: 732 steps of months
+1900: 732 steps of months
+2000: 732 steps of months
+2027: 732 steps of months
+9999-12-31 0001-01-31
+2026-12-25: 70 spoiled
+2026-12-25T09:41:30: 133 spoiled
+2026:12-25: InvalidText(4) InvalidText(4)
+2026-12:25: InvalidText(7) InvalidText(7)
+2026-12-25t09:41:30Z: InvalidText(10) InvalidText(10)
+2026-12-25T09-41:30Z: InvalidText(10) InvalidText(13)
+2026-12-25T09:41-30Z: InvalidText(10) InvalidText(16)
+202é-12-25: InvalidText(3) InvalidText(3)
+2026-12-2é: InvalidText(9) InvalidText(9)
+2026-12-250: InvalidText(10) InvalidText(10)
+2026-02-29: InvalidDay InvalidText(10)

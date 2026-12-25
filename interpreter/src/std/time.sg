@@ -560,18 +560,24 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
     // `DateTime.utc` checks them (a second of 60 is `InvalidSecond`: a `DateTime` counts no leap
     // seconds), the offset as `withOffset` checks it, and the moment against the range.
     public Result<DateTimeOffset, DateError> parse(read string text) {
-        nint at = 0
-        var year = try digitsAt(text, ref at, 4)
-        try expect(text, ref at, '-')
-        var month = try digitsAt(text, ref at, 2)
-        try expect(text, ref at, '-')
-        var day = try digitsAt(text, ref at, 2)
-        try expect(text, ref at, 'T')
-        var hour = try digitsAt(text, ref at, 2)
-        try expect(text, ref at, ':')
-        var minute = try digitsAt(text, ref at, 2)
-        try expect(text, ref at, ':')
-        var second = try digitsAt(text, ref at, 2)
+        var bytes = text.asBytes()
+        if bytes.length() < 19 {
+            return Error(DateError.InvalidText(firstUnlike(text, "0000-00-00T00:00:00")))
+        }
+        ulong wrong = 0
+        var first = pairsIn(bytes[0..8], "0000-00-", ref wrong)
+        var middle = pairsIn(bytes[8..16], "00T00:00", ref wrong)
+        var last = pairsIn(bytes[11..19], "00:00:00", ref wrong)
+        if wrong != 0 {
+            return Error(DateError.InvalidText(firstUnlike(text, "0000-00-00T00:00:00")))
+        }
+        int year = pair(first, 0) * 100 + pair(first, 2)
+        int month = pair(first, 5)
+        int day = pair(middle, 0)
+        int hour = pair(last, 0)
+        int minute = pair(last, 3)
+        int second = pair(last, 6)
+        nint at = 19
         var part = try fractionAt(text, ref at)
         var offset = 0
         var offsetValid = true
@@ -739,16 +745,17 @@ public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable
     // A day written as RFC 3339's `full-date`, `2026-12-20`, and in no other form (choice 3925):
     // `InvalidText` at the first byte that does not fit, then the parts checked as `of` checks them.
     public Result<Date, DateError> parse(read string text) {
-        nint at = 0
-        var year = try digitsAt(text, ref at, 4)
-        try expect(text, ref at, '-')
-        var month = try digitsAt(text, ref at, 2)
-        try expect(text, ref at, '-')
-        var day = try digitsAt(text, ref at, 2)
-        if at != text.length() {
-            return Error(DateError.InvalidText(at))
+        var bytes = text.asBytes()
+        if bytes.length() != 10 {
+            return Error(DateError.InvalidText(firstUnlike(text, "0000-00-00")))
         }
-        return Date.of(year, month, day)
+        ulong wrong = 0
+        var first = pairsIn(bytes[0..8], "0000-00-", ref wrong)
+        var last = pairsIn(bytes[2..10], "00-00-00", ref wrong)
+        if wrong != 0 {
+            return Error(DateError.InvalidText(firstUnlike(text, "0000-00-00")))
+        }
+        return Date.of(pair(first, 0) * 100 + pair(first, 2), pair(first, 5), pair(last, 6))
     }
 
     public int year(read this) {
@@ -784,17 +791,19 @@ public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable
     // `plusDays`.
     public Date plusMonths(read this, int count) {
         var date = civilFromDays(this.days)
-        long months = date.year
-        months = months * 12 + date.month - 1 + count
-        var year = floorDivide(months, 12)
-        if year < 1 || year > 9999 {
+        // The months from January of the year 0.
+        long months = date.year * 12 + date.month - 1
+        months += count
+        if months < 12 || months >= 120000 {
             panic($"Date.plusMonths({count}) from {this} is outside the years 1 to 9999")
         }
-        var month = (int)floorModulo(months, 12) + 1
-        var day = date.day
-        var last = daysInMonth(year, month)
-        if day > last {
-            day = last
+        uint counted = (uint)months
+        int year = (int)(counted / 12)
+        int month = (int)(counted % 12) + 1
+        int day = date.day
+        if day > 28 {
+            int last = daysInMonth(year, month)
+            day = day > last ? last : day
         }
         return Date { days = (int)daysFromCivil(year, month, day) }
     }
@@ -1036,9 +1045,9 @@ Result<DateTimeOffset, DateError> localMoment(long wall, int part) {
     return Ok(DateTimeOffset { ns = momentNanoseconds(found, part), ahead = (int)(wall - found) })
 }
 
-// The day of the week of a day counted from 1970-01-01, which was a Thursday.
+// The day of the week of a day counted from 1970-01-01: 719162 days before it, 0001-01-01 was a Monday.
 DayOfWeek weekday(long days) {
-    var day = floorModulo(days + 3, 7)
+    uint day = (uint)(days + 719162) % 7
     if day == 0 {
         return DayOfWeek.Monday
     } else if day == 1 {
@@ -1121,6 +1130,36 @@ Result<int, DateError> httpLongDay(read string text, ref nint at) {
     return Ok(i)
 }
 
+// The numbers of two digits in eight bytes of the form given, all at once (choice 4370): `pair` takes the one at a
+// place. `form` has a `0` where a digit stands, as `0000-00-`. `wrong` is 0 after it only when it was before and the
+// eight bytes are of the form.
+ulong pairsIn(read byte[] bytes, read string form, ref ulong wrong) {
+    // A byte is 0 to 9 where the form has a digit, and 0 elsewhere. Of a byte that is more than that, or of 128 or
+    // above, the highest bit is set once 118 is added, or 127.
+    var shape = ulong.fromLittleEndian(form.asBytes())
+    var values = ulong.fromLittleEndian(bytes) ^ shape
+    // 1 in the bytes that are `0`, 0x30, and in none that are `-`, `:` or `T`.
+    var digits = (shape >> 4) & ~(shape >> 3) & ~(shape >> 2) & 0x0101_0101_0101_0101
+    wrong = wrong | ((values.wrappingAdd(0x7f7f_7f7f_7f7f_7f7f - digits * 9) | values) & 0x8080_8080_8080_8080)
+    return values.wrappingMultiply(10).wrappingAdd(values >> 8)
+}
+
+int pair(ulong pairs, int place) {
+    return (int)((pairs >> (place * 8)) & 0xff)
+}
+
+// Where a text stops being of a form, whose digits are each a `0`: the first byte unlike it, or the end of the shorter.
+nint firstUnlike(read string text, read string form) {
+    nint at = 0
+    while at < text.length() && at < form.length() {
+        if form[at] == '0' ? text[at] < '0' || text[at] > '9' : text[at] != form[at] {
+            break
+        }
+        at += 1
+    }
+    return at
+}
+
 // The number written in exactly `count` digits at `at`, which moves past them; `InvalidText` at
 // the first byte that is not a digit.
 Result<int, DateError> digitsAt(read string text, ref nint at, int count) {
@@ -1199,56 +1238,45 @@ long floorModulo(long a, long b) {
     return rest
 }
 
-bool isLeapYear(long year) {
-    return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+bool isLeapYear(int year) {
+    // A year that 100 divides and 16 divides is one that 400 divides.
+    return year % 100 != 0 ? year % 4 == 0 : year % 16 == 0
 }
 
-int daysInMonth(long year, int month) {
+int daysInMonth(int year, int month) {
     if month == 2 {
-        if isLeapYear(year) {
-            return 29
-        }
-        return 28
+        return isLeapYear(year) ? 29 : 28
     }
-    if month == 4 || month == 6 || month == 9 || month == 11 {
-        return 30
-    }
-    return 31
+    // 31 for the odd months up to July and for the even ones from August on.
+    return 30 | (month ^ (month >> 3))
 }
 
-// The days from 1970-01-01 to a date, and back: Howard Hinnant's algorithms, which count in eras
-// of 400 years that start on the first of March.
-long daysFromCivil(long year, int month, int day) {
-    var y = year
-    if month <= 2 {
-        y -= 1
-    }
-    var era = floorDivide(y, 400)
-    var yearOfEra = y - era * 400
-    long shifted = month + 9
-    if month > 2 {
-        shifted = month - 3
-    }
-    var dayOfYear = (153 * shifted + 2) / 5 + day - 1
-    var dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
-    return era * 146097 + dayOfEra - 719468
+// The days from 1970-01-01 to a date of the years 1 to 9999, and back, after Cassio Neri and Lorenz Schneider
+// ("Euclidean affine functions and their application to calendar algorithms", 2022), who find the parts of a date by
+// few divisions, each by a number known beforehand (choice 4370). Both count from 0000-03-01, 719468 days before
+// 1970: a leap day is then the last day of its year, and January and February are the months 13 and 14 of the year
+// before.
+long daysFromCivil(int year, int month, int day) {
+    bool early = month <= 2
+    uint y = (uint)(early ? year - 1 : year)
+    uint m = (uint)(early ? month + 12 : month)
+    uint century = y / 100
+    uint days = 1461 * y / 4 - century + century / 4 + (979 * m - 2919) / 32 + (uint)day
+    return (long)days - 719469
 }
 
 Civil civilFromDays(long days) {
-    var z = days + 719468
-    var era = floorDivide(z, 146097)
-    var dayOfEra = z - era * 146097
-    var yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
-    var dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
-    var shifted = (5 * dayOfYear + 2) / 153
-    var day = dayOfYear - (153 * shifted + 2) / 5 + 1
-    var month = shifted + 3
-    if shifted >= 10 {
-        month = shifted - 9
-    }
-    var year = yearOfEra + era * 400
-    if month <= 2 {
-        year += 1
-    }
-    return Civil { year = (int)year, month = (int)month, day = (int)day }
+    uint day = (uint)(days + 719468)
+    uint century = (4 * day + 3) / 146097
+    // With the leap days that three centuries of four leave out, every fourth year has one, and a year is 1461
+    // quarters of a day. The product with 2^32 / 1461 has the year above its low 32 bits, and in them how much of the
+    // year is gone, 4 * 2939745 for each day.
+    ulong scaled = (ulong)(4 * (day + century - century / 4) + 3) * 2939745
+    int year = (int)(scaled >> 32)
+    uint dayOfYear = (uint)(scaled & 0xffff_ffff) / 11758980
+    // The month above the low 16 bits, and in them the day of the month times 2141.
+    uint months = 2141 * dayOfYear + 197913
+    int month = (int)(months >> 16)
+    bool early = dayOfYear >= 306
+    return Civil { year = early ? year + 1 : year, month = early ? month - 12 : month, day = (int)((months & 0xffff) / 2141) + 1 }
 }
