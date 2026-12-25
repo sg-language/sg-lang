@@ -384,6 +384,34 @@ static void not_begun(void) {
     free(behind);
     balanced("the count is off after a thread that had not begun");
 }
+/* The first task of a line that was empty is counted anew: what was seen of those before it, which may only have waited, had as
+   many of these start at once (choice 4361). The clock's thread does not look here, so nothing else clears the count. */
+static void line_begins(void) {
+    int cores = sg_cores();
+    work* holds = calloc((size_t)cores, sizeof *holds);
+    if (!holds) hurt("no memory");
+    let_go = held = 0;
+    __atomic_sub_fetch(&sg_awake, __atomic_exchange_n(&sg_me.counts, 1, __ATOMIC_SEQ_CST) - 1, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < cores; i++) starts(&holds[i], stays, i);
+    while (__atomic_load_n(&held, __ATOMIC_SEQ_CST) < cores) rest(100000);
+    sg_core_mtx_lock(&sg_spares_lock);
+    if (sg_tasks_waiting) hurt("a task waits for a core that nobody started");
+    sg_tasks_seen = 100;
+    sg_core_mtx_unlock(&sg_spares_lock);
+    work first;
+    starts(&first, adds_one, 0);
+    sg_core_mtx_lock(&sg_spares_lock);
+    int seen = sg_tasks_seen;
+    sg_core_mtx_unlock(&sg_spares_lock);
+    if (seen) hurt("the first task of a line was taken for one of those before it, which only waited");
+    __atomic_store_n(&let_go, cores, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < cores; i++) {
+        if (ends(&holds[i]) != i + 1) hurt("a task that held a core gave something else");
+    }
+    if (ends(&first) != 1) hurt("the first task of a line gave something else");
+    free(holds);
+    balanced("the count is off after the first task of a line");
+}
 #endif
 
 int main(void) {
@@ -423,6 +451,7 @@ int main(void) {
         asked_for();
         in_turn();
         not_begun();
+        line_begins();
     }
 #else
     int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
@@ -436,15 +465,22 @@ int main(void) {
     balanced("the count is off after tasks without an end");
 #if SG_TASKS_LOOK >= 10000000
     /* A thread that wants a core and has none for a while still counts as one that computes: on macOS those
-       that had computed much were taken for asleep, and 11 to 13 for each core were at work in the end, in place of 4. */
+       that had computed much were taken for asleep, and 11 to 13 for each core were at work in the end, in place of 4.
+       They come right after tasks that wait unseen, whose number must not have as many of these start at once (choice 4361):
+       on four cores up to 81 computed at once that way, in place of 9; beside thirty such programs up to 27 do. */
 #if defined(__APPLE__)
     int too_many = 9 * sg_cores();
 #else
-    int too_many = 20 * sg_cores();
+    int too_many = 10 * sg_cores();
 #endif
     int crowd = 30 * sg_cores();
     work* many = calloc((size_t)crowd, sizeof *many);
     if (!many) hurt("no memory");
+    inside = 0;
+    for (int i = 0; i < MANY; i++) starts(&all[i], waits_for_all, i);
+    for (int i = 0; i < MANY; i++) {
+        if (ends(&all[i]) != i + 1) hurt("a task that waits for the others gave something else");
+    }
     most_at_once = 0;
     for (int i = 0; i < crowd; i++) starts(&many[i], computes_long, i);
     for (int i = 0; i < crowd; i++) {
