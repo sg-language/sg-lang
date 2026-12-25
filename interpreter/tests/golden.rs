@@ -2311,25 +2311,33 @@ fn compiled_small_pools() {
     std::fs::create_dir_all(&work).unwrap();
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
     let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_slots", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
-    // (the program, the most threads of the pool, the pauses, the address sanitizer in place of the thread one)
+    // Those with the most tasks also as a release build has them, with the blocks of ended tasks kept for the next ones.
+    let kept_stems = ["ok_pool_queues", "ok_async_results", "ok_wake_races", "ok_channel_async", "ok_select_async", "ok_limits_on_every_thread"];
+    // (the program, the most threads of the pool, the pauses, the address sanitizer in place of the thread one, the blocks kept)
     let mut builds = Vec::new();
     for stem in stems {
         let source = std::fs::read_to_string(root.join("tests/cases").join(format!("{stem}.sg"))).unwrap();
         std::fs::write(work.join(format!("{stem}.c")), sg::emit_c(&source, &format!("{stem}.sg"), true).unwrap()).unwrap();
-        for (most, paused, address) in [(1, false, false), (2, false, false), (2, true, false), (2, true, true)] {
-            if paused && !sanitizers {
+        if kept_stems.contains(&stem) {
+            std::fs::write(work.join(format!("{stem}-kept.c")), sg::emit_c(&source, &format!("{stem}.sg"), false).unwrap()).unwrap();
+        }
+        for (most, paused, address, kept) in [(1, false, false, false), (2, false, false, false), (2, true, false, false), (2, true, true, false), (2, true, false, true)] {
+            if paused && !sanitizers || kept && !kept_stems.contains(&stem) {
                 continue;
             }
-            builds.push((stem, most, paused, address));
+            builds.push((stem, most, paused, address, kept));
         }
     }
-    let failures: Vec<String> = in_parallel(&builds, |&(stem, most, paused, address)| {
+    let failures: Vec<String> = in_parallel(&builds, |&(stem, most, paused, address, kept)| {
         let expected = std::fs::read_to_string(root.join("tests/cases").join(format!("{stem}.out"))).unwrap();
-        let c_file = work.join(format!("{stem}.c"));
-        let label = format!("{stem}-{most}{}{}", if paused { "-paused" } else { "" }, if address { "-address" } else { "" });
+        let c_file = work.join(format!("{stem}{}.c", if kept { "-kept" } else { "" }));
+        let label = format!("{stem}-{most}{}{}{}", if paused { "-paused" } else { "" }, if address { "-address" } else { "" }, if kept { "-kept" } else { "" });
         let binary = program_at(&work, &label);
         let mut cc = c_command();
         cc.args(["-std=c11", "-O1", "-g"]).arg(format!("-DSG_POOL_MOST={most}"));
+        if kept {
+            cc.arg("-DSG_BLOCKS_KEPT=1");
+        }
         if paused {
             cc.arg("-DSG_PAUSE_WAKES");
         }
@@ -2536,6 +2544,45 @@ fn compiled_locks_alone() {
         let run = output_within(&mut std::process::Command::new(&binary), &format!("lock-{label}"));
         let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
         (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the lock of the runtime ({label}), {}\n{actual}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The blocks of tasks that ended, which the threads of the pool of a release build keep for the next ones
+/// (`tests/runtime/blocks.c`), after the C of a small program with tasks: nine threads that start tasks and end those of
+/// the others, and what each keeps, and what is on its way from one to another, counted after.
+#[test]
+fn compiled_blocks_kept() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-blocks");
+    std::fs::create_dir_all(&work).unwrap();
+    let program = "int one() {\n    return 1\n}\n\nvoid main() {\n    print(Task.run(one).wait())\n}\n";
+    let runtime = sg::emit_c(program, "blocks.sg", false).unwrap();
+    let own = std::fs::read_to_string(root.join("tests/runtime/blocks.c")).unwrap();
+    let c_file = work.join("blocks.c");
+    std::fs::write(&c_file, format!("#define main sg_program_main\n{runtime}\n{own}")).unwrap();
+    // (the label, the flags)
+    let mut builds: Vec<(&str, Vec<String>)> = vec![("plain", vec!["-O2".to_string()])];
+    if std::env::var_os("SG_NO_SANITIZERS").is_none() {
+        builds.push(("address", [vec!["-O1".to_string()], sanitizer_flags(&work)].concat()));
+        if !cfg!(windows) {
+            builds.push(("thread", ["-O1", "-fsanitize=thread", BLOCK_SITES].map(String::from).to_vec()));
+        }
+    }
+    let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
+        let binary = program_at(&work, &format!("blocks-{label}"));
+        let mut cc = c_command();
+        let built = cc.args(["-std=c11", "-g", "-DSG_BLOCKS_KEPT=1"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected blocks.c ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("blocks-{label}"));
+        let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the blocks of tasks ({label}), {}\n{actual}", exit_line(run.status.code())))
     })
     .into_iter()
     .flatten()

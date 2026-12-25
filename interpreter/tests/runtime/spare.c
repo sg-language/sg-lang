@@ -259,7 +259,7 @@ static void asked_for(void) {
     for (int i = 0; i < FEW; i++) {
         work* w = malloc(sizeof *w);
         if (!w) hurt("no memory");
-        w->head.aligned = false;
+        w->head.block = 0;
         starts(w, adds_up, i);
         sg_tgroup_add(group, &w->head);
     }

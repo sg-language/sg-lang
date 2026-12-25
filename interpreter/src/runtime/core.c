@@ -2015,10 +2015,11 @@ typedef struct sg_task {
 #endif
     int kind;
     int state;
-    /* Whether the block of the task came aligned beyond 16 bytes, by what it holds: its
-       arguments may be, and they are not in the type that frees it (`sg_task_free`). */
-    bool aligned;
-    /* The task holds the input (choice 1746, `sg_in_hold`). In the room after `aligned`. */
+    /* How the block of the task came, for what gives it back (`sg_task_free`), whose type does not say what
+       the task holds: 0 from `malloc`, `SG_BLOCK_ALIGNED` aligned beyond 16 bytes, as its arguments may be, and
+       else how many times 32 bytes it has, for a thread of the pool to keep it (`sg_task_block`). */
+    uint8_t block;
+    /* The task holds the input (choice 1746, `sg_in_hold`). In the room after `block`. */
     bool holds_in;
     /* A task of `Task.run`: somebody was seen to wait for it (`sg_task_ask`); and somebody waits for it alone, also
        where no task waited for a core then (`sg_core_unasked`). */
