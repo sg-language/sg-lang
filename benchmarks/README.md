@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on, and [the core](core.md) is the first that is closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md) and [the tasks](tasks.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -12,6 +12,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | Page | What it holds |
 |---|---|
 | [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; and what a service that lives long holds of memory, on macOS and Linux |
+| [Tasks against Go and Rust](tasks.md) | Tasks, channels, the clock and values shared between tasks, a log summed up on every core, the sieve of a public benchmark, and how long a service lets its users wait: time, time of the processor and memory, with two inputs each, on four servers with Linux and on macOS; [every number](tasks-numbers.md) has a page of its own |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -40,6 +41,26 @@ cases SG is within 5% or faster in 34, and in 37 in time of the processor and 24
 | A log of 1 GB summed up | 1.18 | 1.18 | 1.03 |
 | 6,000,000 rows of CSV written as HTML | 0.86 | 0.86 | 0.99 |
 | A service with a million sessions, three rushes with a quiet time after each (not among the 47) | 0.38 | 0.38 | 0.69 |
+
+## At a glance: tasks against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, the lowest and the highest on four servers with Linux; below 1 SG is faster. Of 25
+cases SG is within 5% or faster in 20 or 21 of them, by the server, in 19 or 20 in time of the processor and in 8 to 11 in memory, where most of the others
+are 0.1 to 0.8 MB away ([all of them, and why the others are not](tasks.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| A million tasks alive at once | 0.32 to 0.51 | 0.14 to 0.31 | 1.24 to 1.33 |
+| Tasks that start ten tasks each, down to a million | 0.17 to 0.21 | 0.04 to 0.05 | 0.03 |
+| A million tasks of which a thousand run at once | 0.38 to 0.60 | 0.19 to 0.49 | 0.74 to 0.79 |
+| Two tasks that ask and answer | 0.41 to 0.57 | 0.36 to 0.52 | 1.09 to 1.30 |
+| Tasks that take work from one channel | 0.49 to 2.27 | 0.45 to 3.50 | 1.06 to 1.26 |
+| Answers waited for with a limit of time | 0.40 to 0.47 | 0.29 to 0.31 | 0.82 to 0.95 |
+| A lock nobody else wants | 1.07 to 1.43 | 1.07 to 1.43 | 1.06 to 1.27 |
+| A map under a lock, many tasks | 0.69 to 1.06 | 1.20 to 1.65 | 1.51 to 1.73 |
+| A list under a lock, waited for by threads (Go's goroutines take turns on one) | 0.99 to 1.79 | 1.73 to 3.15 | 1.08 to 1.33 |
+| A log of 1 GB summed up on every core | 1.01 to 1.20 | 1.01 to 1.23 | 1.14 to 1.23 |
+| A service asked 12,000 times a second, the middle answer (not among the 25; on a virtual machine) | 0.77 | 1.01 | 2.00 |
 
 ## At a glance: against C
 

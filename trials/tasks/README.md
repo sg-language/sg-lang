@@ -2,7 +2,8 @@
 
 The ordinary operations of tasks, channels, the clock and values shared between tasks, each alone, and two programs that
 use them together, in SG, Go and Rust with Tokio (choice 4093). The [sieve](../public/README.md) of the public benchmark
-stands beside them. How anything here is measured is in [How it is measured](../../benchmarks/method.md).
+stands beside them. The numbers are in [Tasks against Go and Rust](../../benchmarks/tasks.md), and how anything here is measured in
+[How it is measured](../../benchmarks/method.md).
 
 ## Why these
 
