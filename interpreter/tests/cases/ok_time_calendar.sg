@@ -1,0 +1,130 @@
+// The calendar against a plain count of its days (choice 4370): from the first day of a span of years each day is
+// made from the one before by the lengths of the months, and `Date` has to have the same parts, the same day of the
+// week, and the same day back from the parts. The spans hold the first years and the last, and the years that 100
+// divides, of which one in four has a 29 February. After them the steps of months from the ends of months, and
+// each byte of a day and of a moment spoiled in turn, whose place `parse` has to tell.
+int lengthOf(int year, int month) {
+    var lengths = "\u{1f}\u{1c}\u{1f}\u{1e}\u{1f}\u{1e}\u{1f}\u{1f}\u{1e}\u{1f}\u{1e}\u{1f}".asBytes()
+    bool leap = year % 400 == 0 || (year % 4 == 0 && year % 100 != 0)
+    return month == 2 && leap ? 29 : lengths[(nint)month - 1]
+}
+
+// How many days of the years from `first` to `last` were counted, and the day of the week of the last of them.
+void count(int first, int last) {
+    int year = first
+    int month = 1
+    int day = 1
+    var start = Date.of(first, 1, 1) ?? panic("a day of the calendar")
+    var shown = start
+    var week = List<DayOfWeek> {}
+    for i in 0..7 {
+        week.add(start.plusDays(i).dayOfWeek())
+    }
+    int counted = 0
+    while true {
+        if shown.year() != year || shown.month() != month || shown.day() != day {
+            panic($"{shown} is {year}-{month}-{day}")
+        }
+        if shown.dayOfWeek() != week[(nint)(counted % 7)] {
+            panic($"{shown} is a {shown.dayOfWeek()}")
+        }
+        if Date.of(year, month, day) is not Ok(made) || made != shown || made.daysSince(start) != counted {
+            panic($"{year}-{month}-{day} is not {shown}")
+        }
+        counted += 1
+        day += 1
+        if day > lengthOf(year, month) {
+            if Date.of(year, month, day) is Ok(none) {
+                panic($"{year}-{month}-{day} is {none}")
+            }
+            day = 1
+            month += 1
+        }
+        if month > 12 {
+            month = 1
+            year += 1
+        }
+        if year > last {
+            break
+        }
+        shown = shown.plusDays(1)
+    }
+    print($"{first} to {last}: {counted} days, the last a {shown.dayOfWeek()}")
+}
+
+// The same steps of months from the last day of each month of a year, told by the lengths of the months.
+void months(int year) {
+    long steps = 0
+    for month in 1..13 {
+        var from = Date.of(year, month, lengthOf(year, month)) ?? panic("a day of the calendar")
+        for count in -30..31 {
+            int to = year * 12 + month - 1 + count
+            int length = lengthOf(to / 12, to % 12 + 1)
+            var wanted = Date.of(to / 12, to % 12 + 1, from.day() < length ? from.day() : length) ?? panic("a day of the calendar")
+            if from.plusMonths(count) != wanted {
+                panic($"{from} and {count} months is {from.plusMonths(count)}, not {wanted}")
+            }
+            steps += 1
+        }
+    }
+    print($"{year}: {steps} steps of months")
+}
+
+// What `Date.parse` makes of a text, or `DateTime.parse` for a moment.
+string told(read string text, bool moment) {
+    return moment ? momentOf(text) : dayOf(text)
+}
+
+string dayOf(read string text) {
+    match Date.parse(text) {
+        Ok(day) => return $"{day}".toString()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+string momentOf(read string text) {
+    match DateTime.parse(text) {
+        Ok(moment) => return $"{moment}".toString()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// Each byte of `text` in turn as each of `others`, none of which the text can have there.
+void spoiled(read string text, read string others, bool moment) {
+    int count = 0
+    for at in 0..text.length() {
+        for other in others.asBytes() {
+            var bytes = List<byte> {}
+            bytes.addAll(text.asBytes())
+            bytes[at] = other
+            var given = string.fromUtf8(bytes) ?? panic("a text")
+            if told(given, moment) != $"InvalidText({at})".toString() {
+                panic($"{given}: {told(given, moment)}, not at {at}")
+            }
+            count += 1
+        }
+        if told(text[0..at], moment) != $"InvalidText({at})".toString() {
+            panic($"{text[0..at]}: {told(text[0..at], moment)}")
+        }
+    }
+    print($"{text}: {count} spoiled")
+}
+
+void main() {
+    count(1, 5)
+    count(1899, 1901)
+    count(1999, 2001)
+    count(9998, 9999)
+    months(4)
+    months(1900)
+    months(2000)
+    months(2027)
+    print($"{(Date.of(1, 1, 31) ?? panic("a day")).plusMonths(119987)} {(Date.of(9999, 12, 31) ?? panic("a day")).plusMonths(-119987)}")
+    spoiled("2026-12-25", "/;?@pP\u{0}", false)
+    spoiled("2026-12-25T09:41:30", "/;?@pP\u{0}", true)
+    // A minus where a colon stands and the other way round, a small t, an accent whose bytes are 128 and above, and
+    // more than a day.
+    for text in (List<string> { "2026:12-25", "2026-12:25", "2026-12-25t09:41:30Z", "2026-12-25T09-41:30Z", "2026-12-25T09:41-30Z", "202é-12-25", "2026-12-2é", "2026-12-250", "2026-02-29" }) {
+        print($"{text}: {dayOf(text)} {momentOf(text)}")
+    }
+}
