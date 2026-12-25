@@ -13,12 +13,18 @@ async int work(int n) {
     return n * 2
 }
 
+// Says nothing: which of two tasks under way ends first is not told.
+async int quiet(int n) {
+    await Task.delay(n)
+    return n * 2
+}
+
 int busy(int n) {
     return n + 1
 }
 
 async void show(int n) {
-    print($"shown {await work(n)}")
+    print($"shown {await quiet(n)}")
 }
 
 Result<int, string> refused(int n) {
@@ -50,10 +56,10 @@ async Result<int, string> after(int n) {
 
 async int lists() {
     var tasks = List<Task<int>>()
-    tasks.add(work(1))
+    tasks.add(quiet(1))
     var (moved, group, start) = (tasks, TaskGroup(), 100)
     group.add(show(5))
-    moved.add(work(10))
+    moved.add(quiet(10))
     var sum = start
     for n in await Task.whenAll(moved) {
         sum += n
@@ -68,9 +74,9 @@ void notAsync() {
 }
 
 async void main() {
-    var (first, second) = (work(1), work(20))
+    var (first, second) = (quiet(1), quiet(20))
     print(await first + await second)
-    var ((a, b), c) = ((work(1), work(20)), 3)
+    var ((a, b), c) = ((quiet(1), quiet(20)), 3)
     print(await a + await b + c)
     print(await lists())
     await Task.run(notAsync)
