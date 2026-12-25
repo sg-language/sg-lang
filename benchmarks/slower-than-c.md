@@ -229,11 +229,12 @@ SG over the best build of either, for the first input / the second where both ar
   text, checked to be UTF-8, where Zig's `takeDelimiter` lends the bytes of its buffer. Candidates: the
   question of the processor asked once for a program; the last block made in C beside the rounds.
 
-- **A moment in the time zone** (`std/time`, 3.8 times `chrono` on a million moments, 0.203 s against 0.054,
+- **A moment in the time zone on macOS** (`std/time`, 3.8 times `chrono` on a million moments, 0.203 s against 0.054,
   as Zig's program that also calls `localtime_r`, 0.189; choice 1675): each `toLocal()` asks the C library,
   which takes a lock and looks at `TZ` again on every call. `chrono` reads the TZif file of the zone once and
-  finds each offset by a search through its transitions. Candidate: a reader of TZif of SG's own on Linux and
-  macOS, the transitions kept once a program asks; Windows keeps the rules of its system.
+  finds each offset by a search through its transitions. On Linux SG does so too (choice 4371) and is ahead of it.
+  Kept so on purpose on macOS, whose library follows a zone that is set while a program runs, as on a laptop that
+  travels; Windows keeps the rules of its system.
 
 - **A token from the random bytes of the system** (`std/random`, 4.7 times Zig on a million tokens of 32
   bytes, 0.242 s against 0.051, four times as fast as Rust's `SysRng`, 0.957; choice 1676): `SecureRandom`

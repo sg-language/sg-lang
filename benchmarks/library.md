@@ -437,7 +437,7 @@ seeing the zone with `with_timezone(&Local)`; its clock is `std::time::Instant`.
 calendar before 1970, no ISO 8601 and no time zones: its program writes the calendar by hand (the days of
 Howard Hinnant), the text with `std.fmt`, reads RFC 3339 by hand, asks the C library's `localtime_r` for the
 zone, and reads `std.Io.Clock.awake`. Before choice 1673 SG wrote the moments in 1.183 s, each part of a date going through `snprintf`, and before 1674 read the clock in 0.178 s (`CLOCK_MONOTONIC` of macOS, where Rust and Zig read `CLOCK_UPTIME_RAW`). `chrono` sees a zone 3.8 times as fast, having read its TZif file once;
-SG asks `localtime_r` each time, as Zig does ([Slower than C](slower-than-c.md#the-library)).
+SG asks `localtime_r` each time on macOS, as Zig does ([Slower than C](slower-than-c.md#the-library)); on Linux it reads the file once (choice 4371).
 
 ## random
 

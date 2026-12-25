@@ -236,7 +236,7 @@ const C_LIBRARY: &[&str] = &[
 
 /// The runtime's C, every part of it, as `c_names_taken` reads it.
 const RUNTIME_PARTS: &[&str] = &[
-    FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, SORT_RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
+    FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, SORT_RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, ZONE_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
     UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
@@ -377,6 +377,11 @@ const RANDOM_RUNTIME: &str = concat!("\n", include_str!("runtime/random.c"));
 /// The two clocks the language's own module reads (`System.monotonic()`, `System.wall()`): the
 /// nanoseconds of the monotonic clock, and of the clock of the system since 1970.
 const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
+
+/// The time zone of the system (`System.offsetAt(seconds)`): how far its clocks are ahead of UTC at
+/// a moment. On Linux the file of the zone is read once and asked without a lock (choice 4371);
+/// elsewhere, and for what such a file does not hold, the system is asked each time.
+const ZONE_RUNTIME: &str = concat!("\n", include_str!("runtime/zone.c"));
 
 /// The processor's own instructions for CRC-32 and SHA-256 (choices 1656, 1657): ARMv8's `crc32`
 /// and SHA2, x86-64's PCLMULQDQ and SHA-NI, each used only when the processor says it has them,
@@ -1336,6 +1341,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("clock") {
         out.push_str(CLOCK_RUNTIME);
+    }
+    if emitter.made.contains("zone") {
+        out.push_str(ZONE_RUNTIME);
     }
     if emitter.made.contains("processors") {
         out.push_str(PROCESSORS_RUNTIME);
@@ -19853,7 +19861,7 @@ impl<'a> Emitter<'a> {
                     Ok("sg_processor_count()".to_string())
                 }
                 Callee::Clock(ClockCall::OffsetAt) => {
-                    self.made.insert("clock".to_string());
+                    self.made.extend(["clock".to_string(), "zone".to_string()]);
                     Ok(format!("sg_local_offset({})", self.first(&args[0], head)?))
                 }
                 Callee::Clock(call) => {
