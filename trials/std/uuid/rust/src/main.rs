@@ -4,7 +4,7 @@ use std::process::exit;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const USAGE: &str = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7";
+const USAGE: &str = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7|owners";
 
 struct SplitMix {
     state: u64,
@@ -180,10 +180,16 @@ fn later(random: &mut SplitMix, i: i64) -> Uuid {
     Uuid::from_u64_pair(at << 16 | 0x7000 | bits & 0xFFF, random.next() & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000)
 }
 
-fn sort(count: i64, nearly: bool) {
+fn sort(count: i64, form: &str) {
     let mut random = SplitMix { state: 1 };
-    let mut ids: Vec<Uuid> =
-        (0..count).map(|i| if nearly { later(&mut random, i) } else { drawn(&mut random) }).collect();
+    let owners: Vec<Uuid> = (0..if form == "owners" { 1000 } else { 0 }).map(|_| drawn(&mut random)).collect();
+    let mut ids: Vec<Uuid> = (0..count)
+        .map(|i| match form {
+            "v7" => later(&mut random, i),
+            "owners" => owners[(random.next() % 1000) as usize],
+            _ => drawn(&mut random),
+        })
+        .collect();
     ids.sort_unstable();
     println!("ids {count}");
     for tenth in 0..10 {
@@ -204,7 +210,7 @@ fn main() {
             ("v7", "alone" | "batches") => return v7(count, form == "batches"),
             ("write", "alone" | "batches") => return write(count, form == "batches"),
             ("read", "good" | "mixed" | "late") => return read(count, form),
-            ("sort", "v4" | "v7") => return sort(count, form == "v7"),
+            ("sort", "v4" | "v7" | "owners") => return sort(count, form),
             _ => {}
         }
     }

@@ -2037,6 +2037,7 @@ TRIALS_CASES = {
             ("2,000 read, half of them wrong in their last character", ["read", "2000", "late"], None),
             ("1,000 in order", ["sort", "1000", "v4"], None),
             ("1,000 of version 7 in order", ["sort", "1000", "v7"], None),
+            ("5,000 ids of 1,000 owners in order", ["sort", "5000", "owners"], None),
             ("3 in order", ["sort", "3", "v4"], None),
             ("none", ["sort", "0", "v4"], None),
             ("a wrong use", ["v5", "10", "alone"], None),
@@ -2054,7 +2055,7 @@ TRIALS_CASES = {
             ("10,000,000 of version 7 in lists of 1,000", ["v7", "10000000", "batches"], None),
             ("20,000,000 written, 1,000 in one text", ["write", "20000000", "batches"], None),
             ("10,000,000 read, half of them wrong in their last character", ["read", "10000000", "late"], None),
-            ("10,000,000 of version 7, nearly in order, in order", ["sort", "10000000", "v7"], None),
+            ("10,000,000 ids of 1,000 owners in order", ["sort", "10000000", "owners"], None),
         ],
     },
     "std/url": {

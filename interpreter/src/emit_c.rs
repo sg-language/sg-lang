@@ -355,6 +355,10 @@ const RAW_RUNTIME: &str = concat!("\n", include_str!("runtime/raw.c"));
 /// It is the plan of Rust's sort (driftsort, by Orson Peters and Lukas Bergdoll), and like it takes
 /// no branch on what a comparison gives where items are parted and merged: a branch the processor
 /// cannot foresee costs more than the comparison.
+///
+/// Items that cannot be told apart where neither goes before the other (`Emitter::alike`) are parted
+/// where they are, with no room beside them (`sg_sort_here`, choice 4378), as Rust's
+/// `sort_unstable` does (ipnsort, by the same two); runs that make half of the list are merged all the same.
 const SORT_RUNTIME: &str = concat!("\n", include_str!("runtime/sort.c"));
 
 /// `Task.processorCount()` (1856): how many processors the program may run on, at least 1, as
@@ -8051,19 +8055,120 @@ impl<'a> Emitter<'a> {
     /// The body of a function that sorts the items of `v` (a window for `v.`, a list for `v->`),
     /// each `held` in C, by the function `compare`, which is given `by`. The room for a few items
     /// and for the pivot of the quicksort is on the stack, where the C compiler knows their type.
-    /// Integers and characters in their own order (`plain`, the type of the items where `compare`
-    /// is theirs) may be put in order with no comparison.
+    /// Items in their own order (`plain`, their type where `compare` is theirs) may be put in order
+    /// with no comparison, integers and characters, or with no room, those that are `alike`.
     fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, compare: &str, by: &str) -> String {
-        let number = match plain {
-            Some(Ty::Int(int)) if int.signed() => -1,
-            Some(Ty::Int(_) | Ty::Char) => 1,
-            _ => 0,
+        let (number, alike) = match plain {
+            Some(Ty::Int(int)) if int.signed() => (-1, 0),
+            Some(Ty::Int(_) | Ty::Char) => (1, 0),
+            Some(item) => (0, u8::from(self.alike(item))),
+            None => (0, 0),
         };
         self.made.insert("sort".to_string());
         format!(
-            "{held} sg_few[sizeof({held}) <= 64 ? SG_SORT_FEW : 1]; {held} sg_pivot; \
-             sg_sort({v}ptr, {v}len, sizeof({held}) <= 64 ? (uint8_t*)sg_few : NULL, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {compare}, {by});"
+            "{held} sg_few[SG_SORT_KEPT(sizeof({held}), {alike})]; {held} sg_pivot; \
+             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {compare}, {by});"
         )
+    }
+
+    /// Whether two items of this type cannot be told apart where neither goes before the other, and
+    /// comparing them runs nothing that can panic: then `sort` may change the places of the two
+    /// (`sg_sort_here`). Fractional numbers are not: `-0.0` and `0.0` are in no order.
+    fn alike(&self, item: &Ty) -> bool {
+        match item {
+            Ty::Int(_) | Ty::Char | Ty::Bool | Ty::Str => true,
+            _ if is_text_view(item) => true,
+            Ty::Struct(owner) => self.compares_all(self.structs[owner.as_str()]),
+            _ => false,
+        }
+    }
+
+    /// Whether the `compare` of a struct compares each of its fields, one after another, and does
+    /// nothing else. It is seen where it is written as such a `compare` is:
+    ///
+    /// ```text
+    /// var first = this.high.compare(other.high)
+    /// if first != 0 {
+    ///     return first
+    /// }
+    /// return this.low.compare(other.low)
+    /// ```
+    ///
+    /// or with `return first != 0 ? first : this.low.compare(other.low)` at its end. Of a `compare`
+    /// written in another way nothing is known, and `sort` keeps equal items in their order.
+    fn compares_all(&self, decl: &StructDecl) -> bool {
+        /// The fields that are equal when the value of `expr` is 0.
+        fn equal<'e>(expr: &'e Expr, other: &str, kept: &HashMap<&str, Vec<&'e str>>) -> Option<Vec<&'e str>> {
+            match &expr.kind {
+                ExprKind::Method { recv, name, args, .. } if name == "compare" => {
+                    let [arg] = &args[..] else { return None };
+                    match (part(recv)?, part(arg)?) {
+                        ((a, field), (b, same)) if field == same && (a == "this" && b == other || a == other && b == "this") => Some(vec![field]),
+                        _ => None,
+                    }
+                }
+                ExprKind::Var(name) => kept.get(name.as_str()).cloned(),
+                ExprKind::Cond { cond, then, els } => {
+                    let first = not_zero(cond).filter(|first| is_var(then, first))?;
+                    Some([kept.get(first)?.clone(), equal(els, other, kept)?].concat())
+                }
+                _ => None,
+            }
+        }
+        /// `value.field`: the two names.
+        fn part(expr: &Expr) -> Option<(&str, &str)> {
+            match &expr.kind {
+                ExprKind::Borrow { mutable: false, expr } => part(expr),
+                ExprKind::Field { recv, name, .. } => match &recv.kind {
+                    ExprKind::Var(value) => Some((value, name)),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        /// `first != 0`: the name.
+        fn not_zero(cond: &Expr) -> Option<&str> {
+            match &cond.kind {
+                ExprKind::Binary(BinOp::Ne, left, right) => match (&left.kind, &right.kind) {
+                    (ExprKind::Var(name), ExprKind::Int(0, _)) => Some(name),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        fn is_var(expr: &Expr, named: &str) -> bool {
+            matches!(&expr.kind, ExprKind::Var(name) if name == named)
+        }
+        let Some(func) = decl.methods.iter().find(|func| func.name == "compare") else { return false };
+        let [other] = &func.params[..] else { return false };
+        let mut kept: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut compared: Vec<&str> = Vec::new();
+        for stmt in &func.body {
+            let found = match &stmt.kind {
+                StmtKind::Let { name, init, unpack: None, .. } => match equal(init, &other.name, &kept) {
+                    Some(fields) => {
+                        kept.insert(name, fields);
+                        continue;
+                    }
+                    None => return false,
+                },
+                StmtKind::If { cond, then, els: None, .. } => match (not_zero(cond), &then[..]) {
+                    (Some(first), [Stmt { kind: StmtKind::Return(Some(given)), .. }]) if is_var(given, first) => kept.get(first).cloned(),
+                    _ => None,
+                },
+                StmtKind::Return(Some(last)) => {
+                    let Some(fields) = equal(last, &other.name, &kept) else { return false };
+                    compared.extend(fields);
+                    return decl.fields.iter().all(|field| compared.contains(&field.name.as_str()) && self.written(&field.ty).is_ok_and(|ty| self.alike(&ty)));
+                }
+                _ => None,
+            };
+            match found {
+                Some(fields) => compared.extend(fields),
+                None => return false,
+            }
+        }
+        false
     }
 
     /// The function `sg_sort` compares two items of this type with, written once.

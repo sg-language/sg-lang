@@ -2865,6 +2865,13 @@ fn compiled_with_random_bytes_of_its_own() {
     compiled_with("SG_OWN_RANDOM", &cases, "own-random");
 }
 
+/// What a sort does with items its quicksort does not come to an end with (`sg_sort_heap`, `sg_sort_slow`), which no
+/// ordinary list has it do: with `-DSG_SORT_SLOWLY` the quicksort gives up at once.
+#[test]
+fn compiled_with_no_quicksort() {
+    compiled_with("SG_SORT_SLOWLY", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_sort_alike.sg")], "no-quicksort");
+}
+
 /// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for, and holds what it writes to
 /// its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {

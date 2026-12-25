@@ -14,7 +14,7 @@ import (
 	"uuid"
 )
 
-const usage = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7"
+const usage = "usage: uuid v4|v7|write COUNT alone|batches | read COUNT good|mixed|late | sort COUNT v4|v7|owners"
 
 type splitMix struct{ state uint64 }
 
@@ -201,13 +201,23 @@ func later(random *splitMix, i int64) uuid.UUID {
 	return id
 }
 
-func sort(count int64, nearly bool) {
+func sort(count int64, form string) {
 	random := splitMix{1}
+	var owners []uuid.UUID
+	if form == "owners" {
+		owners = make([]uuid.UUID, 1000)
+		for i := range owners {
+			owners[i] = drawn(&random)
+		}
+	}
 	ids := make([]uuid.UUID, count)
 	for i := range ids {
-		if nearly {
+		switch form {
+		case "v7":
 			ids[i] = later(&random, int64(i))
-		} else {
+		case "owners":
+			ids[i] = owners[random.next()%1000]
+		default:
 			ids[i] = drawn(&random)
 		}
 	}
@@ -232,8 +242,8 @@ func main() {
 			case way == "read" && (form == "good" || form == "mixed" || form == "late"):
 				read(count, form)
 				return
-			case way == "sort" && (form == "v4" || form == "v7"):
-				sort(count, form == "v7")
+			case way == "sort" && (form == "v4" || form == "v7" || form == "owners"):
+				sort(count, form)
 				return
 			}
 		}
