@@ -1,0 +1,160 @@
+// A part of what a call lends, an item or a field of it, given beside the place it was lent from
+// as `ref`: the call may change that place while it reads the part.
+interface IEater {
+    void take(ref this, read string one)
+}
+
+struct Item {
+    string name
+    List<string> tags
+}
+
+struct Bag : IEater {
+    List<Item> items
+    List<int> numbers
+    HashMap<string, string> byName
+
+    read List<Item> all(read this) {
+        return this.items
+    }
+
+    read Item first(read this) {
+        return this.items[0]
+    }
+
+    read List<int> counts(read this) {
+        return this.numbers
+    }
+
+    read HashMap<string, string> names(read this) {
+        return this.byName
+    }
+
+    void eat(ref this, read string one) {
+        this.items.clear()
+        print(one)
+    }
+
+    void eatItem(ref this, read Item one) {
+        this.items.clear()
+        print(one.name)
+    }
+
+    void eatMaybe(ref this, read string? one) {
+        this.items.clear()
+        print(one ?? read "none")
+    }
+
+    void eatNumber(ref this, read int one) {
+        this.numbers.clear()
+        print(one)
+    }
+
+    public void take(ref this, read string one) {
+        this.items.clear()
+        print(one)
+    }
+}
+
+struct Shelf {
+    Bag bag
+
+    ref Bag inner(ref this) {
+        return ref this.bag
+    }
+
+    read Bag look(read this) {
+        return this.bag
+    }
+}
+
+read List<Item> itemsOf(read Bag bag) {
+    return bag.items
+}
+
+void eat(ref Bag bag, read string one) {
+    bag.items.clear()
+    print(one)
+}
+
+void eatAny<T>(ref T bag, read string one) where T : IEater {
+    bag.take(one)
+}
+
+void renamed(ref string into, read string from) {
+    into = "a new name, long enough to be on the heap".clone()
+    print(from)
+}
+
+async void eatLater(ref Bag bag, read string one) {
+    bag.items.clear()
+    print(one)
+}
+
+void anItem(ref Bag bag) {
+    bag.eatItem(bag.all()[0])
+}
+
+void aFieldOfAnItem(ref Bag bag) {
+    bag.eat(bag.all()[0].name)
+}
+
+void anItemOfAnItem(ref Bag bag) {
+    bag.eat(bag.all()[0].tags[0])
+}
+
+void aFieldOfWhatIsLent(ref Bag bag) {
+    bag.eat(bag.first().name)
+}
+
+void inParentheses(ref Bag bag) {
+    bag.eatItem((bag.all())[0])
+}
+
+void ofAMap(ref Bag bag) {
+    bag.eat(bag.names()["a"])
+}
+
+void ofAFunction(ref Bag bag) {
+    bag.eat(itemsOf(bag)[0].name)
+}
+
+void toAFunction(ref Bag bag) {
+    eat(ref bag, bag.all()[0].name)
+}
+
+void whereNoneMayBe(ref Bag bag) {
+    bag.eatMaybe(bag.all()[0].name)
+}
+
+void aNumber(ref Bag bag) {
+    bag.eatNumber(bag.counts()[0])
+}
+
+void throughAnInterface(ref Bag bag) {
+    eatAny(ref bag, bag.all()[0].name)
+}
+
+void besideAPartOfIt(ref Bag bag) {
+    renamed(ref bag.items[0].name, bag.all()[0].name)
+}
+
+void throughAnotherName(ref Bag bag) {
+    var other = ref bag
+    other.eat(other.all()[0].name)
+}
+
+void changedThroughACall(ref Shelf shelf) {
+    shelf.inner().eat(shelf.look().items[0].name)
+}
+
+void changedByItsName(ref Shelf shelf) {
+    shelf.bag.eat(shelf.look().items[0].name)
+}
+
+async void awaited(ref Bag bag) {
+    await eatLater(ref bag, bag.all()[0].name)
+}
+
+void main() {
+}

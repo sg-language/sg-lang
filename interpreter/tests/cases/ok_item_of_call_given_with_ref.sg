@@ -1,0 +1,45 @@
+// A part of what a call lends, given to a call that changes something: a copy of the part, a
+// number, which is copied, a part of another value, and a part beside a place only looked at.
+struct Item {
+    string name
+    int size
+}
+
+struct Bag {
+    List<Item> items
+
+    read List<Item> all(read this) {
+        return this.items
+    }
+
+    void eat(ref this, read string one) {
+        this.items.clear()
+        print($"{one}, {this.items.length()} left")
+    }
+
+    void grow(ref this, int by) {
+        this.items[0].size += by
+        print(this.items[0].size)
+    }
+
+    bool holds(read this, read string name) {
+        return this.items.any(item => item.name == name)
+    }
+}
+
+Bag bagOf(read string name) {
+    return Bag { items = List<Item> { Item { name = name.clone(), size = 2 } } }
+}
+
+void eat(ref Bag bag, read string one) {
+    bag.eat(one)
+}
+
+void main() {
+    var bag = bagOf("a name long enough to be on the heap")
+    var other = bagOf("another name long enough to be on the heap")
+    print(bag.holds(bag.all()[0].name))
+    bag.grow(bag.all()[0].size)
+    bag.eat(other.all()[0].name)
+    eat(ref other, other.all()[0].name.clone())
+}
