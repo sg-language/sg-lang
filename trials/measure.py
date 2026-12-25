@@ -1058,7 +1058,8 @@ def core_cases(which):
 # being mended, which a second input never is, so another that had not been run took its place (choice 4113). That of `group`,
 # 1000 tasks until the same day, went the same way (choice 4115), and so did those of the channels and of `timeout`, room for 1
 # and 1000 tasks (choice 4123); `timeout` had 400 pairs then until 25 December (choice 4138). `await-when` was added that day, after its two programs in SG and Go had been timed; its rounds
-# are those of `lock-when` (choice 4132).
+# are those of `lock-when` (choice 4132). `lock-work` was added on 25 December, after two builds of SG had been timed on a program
+# like it, and before any program of Go or Rust had (choice 4139).
 TASKS_OPERATIONS = {
     "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
     "run-all": ("pieces of a millisecond on every core", (1000, 5), (100, 45), [(4, 2)]),
@@ -1078,6 +1079,7 @@ TASKS_OPERATIONS = {
     "cancel": ("tasks that wait an hour, cancelled", (100_000, 20), (100, 15_000), [(1000, 2)]),
     "lock-alone": ("a lock nobody else wants", (1000, 85_000), (1, 85_000_000), [(100, 7)]),
     "lock-shared": ("a lock many tasks want", (16, 2_500_000), (2, 30_000_000), [(16, 1000)]),
+    "lock-work": ("a lock taken between pieces of work", (4, 1_000_000), (64, 62_500), [(4, 200), (64, 100)]),
     "lock-map": ("a map under a lock, many tasks", (16, 650_000), (2, 9_500_000), [(16, 1000)]),
     "atomic-shared": ("an atomic number many tasks add to", (16, 550_000), (2, 60_000_000), [(16, 1000)]),
     "lock-when": ("a queue under a lock, waited for", (100, 10_000_000), (2, 2_000_000), [(100, 10_000), (1, 1000)]),

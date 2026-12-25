@@ -1,7 +1,7 @@
 // Values several tasks share: under a lock, and atomic.
 
 use crate::collections::HashMap;
-use crate::draw::{below, key_of};
+use crate::draw::{below, key_of, mixed};
 use crate::locks::{Condvar, Mutex, RwLock};
 use crate::starting::added_up;
 use std::sync::Arc;
@@ -33,6 +33,35 @@ pub async fn lock_shared(count: i64, rounds: i64) -> i64 {
     });
     added_up(tasks.collect()).await;
     *total.lock()
+}
+
+// They take 50 to 75 nanoseconds.
+const LOCK_WORK_STEPS: usize = 25;
+
+// So many steps from a number, each of which needs the one before.
+fn worked(from: u64, steps: usize) -> u64 {
+    (0..steps).fold(from, |x, _| mixed(x))
+}
+
+// `lock-work`: `count` tasks work for a moment, then take one lock and work as long on the number under it, `rounds`
+// times each.
+pub async fn lock_work(count: i64, rounds: i64) -> i64 {
+    let total = Arc::new(Mutex::new(0u64));
+    let tasks = (0..count).map(|place| {
+        let total = Arc::clone(&total);
+        tokio::spawn(async move {
+            let mut own = place as u64;
+            for _ in 0..rounds {
+                own = worked(own, LOCK_WORK_STEPS);
+                let mut total = total.lock();
+                *total = worked(*total, LOCK_WORK_STEPS);
+            }
+            (own & 1023) as i64
+        })
+    });
+    let sum = added_up(tasks.collect()).await;
+    let total = *total.lock();
+    sum + (total >> 2) as i64
 }
 
 pub const SESSIONS: i64 = 100_000;

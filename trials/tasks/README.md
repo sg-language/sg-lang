@@ -16,7 +16,7 @@ stands beside them. How anything here is measured is in [How it is measured](../
   tasks and a thousand, one pair of tasks and four hundred pairs. A scheduler that is quick with one is often slow with the
   other.
 - They are in [`measure.py`](../measure.py) (`TASKS_OPERATIONS`) with their sizes, and were merged before the first number
-  was taken (choice 4057), all but `await-when`. That one, and what was changed after, is named [below](#changed-since).
+  was taken (choice 4057), all but `await-when` and `lock-work`. Those two, and what was changed after, are named [below](#changed-since).
 
 Each program prints a number that follows from its work, which must be the same in all three; that also keeps a compiler
 from taking the work away. The rounds are such that SG took about 0.4 s on the day it was written (choice 4094); the
@@ -66,6 +66,7 @@ once more.
 |---|---|---|---|
 | `lock-alone` | A lock nobody else wants, taken and let go | What a lock costs when all is well, which is nearly always | `shared locked` and `lock`; `sync.Mutex`; `Mutex` |
 | `lock-shared` | COUNT tasks add to one total under a lock | What it costs when all want it at once, for a moment each | The same |
+| `lock-work` | COUNT tasks work for a moment, then take one lock and work as long on the number under it | How most locks are used: something is worked out, then put with what the others found. `lock-shared` takes its lock again at once, so it cannot tell how a lock does that is free for a moment between two takings, where one that waits looks too often or too late | The same as `lock-shared`. The work is 25 steps of `mixed`, 50 to 75 nanoseconds. Each needs the one before, so no compiler can take it out from under the lock. **Added after numbers were seen**, see [below](#changed-since) |
 | `lock-map` | COUNT tasks look sessions up in one map of 100,000; every tenth time one is changed | The table every service has | **Favours Go and Rust in what they may do**: they take a lock that lets readers in together (`sync.RWMutex`, `RwLock`), as their people would; SG has one kind of lock |
 | `atomic-shared` | COUNT tasks add to one atomic number | Counters | `shared atomic`; `atomic.Int64`; `AtomicI64`. **Favours Rust**, which makes everyone write an order, and for a counter people write `Relaxed`; SG's call with no order written keeps the strictest, as Go's only one does |
 | `lock-when` | A list with room for COUNT under a lock; one puts numbers in and waits while it is full, the other takes them out and waits while it is empty | Waiting for a value to become something, without a channel | `lock … when`; `sync.Cond`; `Condvar`, on threads that may be held (`spawn_blocking`) |
@@ -137,12 +138,18 @@ python3 trials/measure.py --linux tasks    # on Linux, in a container (podman); 
 
 ## Changed since
 
-**One operation was added when its numbers were known**, `await-when`, on 24 December 2026 (choice
+**Two operations were added when numbers were known.** The first is `await-when`, on 24 December 2026 (choice
 [4132](../../design/decisions/2026-12-24.md#a-list-waited-for-by-tasks)). `lock-when` holds a thread for each of its two in SG and in Rust,
 while Go's goroutines give theirs back, and SG was behind Go in it on servers with Linux. The other way of SG had been timed there
 against Go's program: with room for 100 it was level with Go or ahead on four servers, with room for 1000 Go was ahead. So
 `lock-when` stays as it is and counts as before, and `await-when` stands beside it. It has the first input of `lock-when`, and its second is at the end where Go was
 ahead, with room for 5000, which had not been run when it was chosen.
+
+The second is `lock-work`, on 25 December 2026 (choice [4139](../../design/decisions/2026-12-25.md#a-lock-taken-between-pieces-of-work)). A change to
+the lock of SG made `lock-shared` and `workers` quicker on servers with Linux, and a program written beside the trial, four tasks that
+work for a moment under the lock and as long between, up to 1.45 times slower on two kinds of Xeon. No operation here showed that. The change
+was not merged, and this case came in, which does show it: 1.14 to 1.25 times on three machines of one of the two kinds. What was known of its numbers is how two builds of SG did against each other; no program of Go or
+Rust had been run. The first input is the case that got slower, and the second has 64 tasks, which had not been run.
 
 The other programs and the measured inputs: nothing. Twelve times a second input, on 24 and 25 December 2026, because the old ones were run before SG was
 mended for the last time, and a second input is there to show a case nobody looked at. Those in their place had not been run when they were chosen.

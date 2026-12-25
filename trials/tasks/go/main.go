@@ -31,6 +31,7 @@ var operations = map[string]func(count, rounds int64) int64{
 	"cancel":        cancels,
 	"lock-alone":    lockAlone,
 	"lock-shared":   lockShared,
+	"lock-work":     lockWork,
 	"lock-map":      lockMap,
 	"atomic-shared": atomicShared,
 	"lock-when":     lockWhen,

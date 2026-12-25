@@ -36,6 +36,46 @@ async long lockShared(long count, long rounds) {
     }
 }
 
+// `lock-work`: COUNT tasks work for a moment, 50 to 75 nanoseconds, then take one lock and work as long on the number
+// under it, ROUNDS times each.
+const long LockWorkSteps = 25
+
+// So many steps from a number, each of which needs the one before.
+ulong worked(ulong from, long steps) {
+    ulong x = from
+    for _ in 0..steps {
+        x = mixed(x)
+    }
+    return x
+}
+
+long worksLocked(shared locked ulong total, long place, long rounds) {
+    ulong own = (ulong)place
+    for _ in 0..rounds {
+        own = worked(own, LockWorkSteps)
+        lock total as t {
+            t = worked(t, LockWorkSteps)
+        }
+    }
+    return (long)(own & 1023)
+}
+
+async long lockWork(long count, long rounds) {
+    ulong zero = 0
+    var total = new shared locked zero
+    var tasks = List<Task<long>>()
+    for i in 0..count {
+        tasks.add(Task.run(worksLocked, share total, i, rounds))
+    }
+    long sum = 0
+    for own in await Task.whenAll(tasks) {
+        sum += own
+    }
+    lock total as t {
+        return sum + (long)(t >> 2)
+    }
+}
+
 // `lock-map`: COUNT tasks look sessions up in one map of 100,000, ROUNDS times each; every tenth time one is changed.
 const long Sessions = 100_000
 
