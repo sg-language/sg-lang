@@ -419,7 +419,8 @@ time that does not depend on a secret is a test of safety, and runs from the sli
   over P-256 and over P-384, and for the public key of a key of P-384, which times SG's points with the key as
   the scalar: a signature does not show them, its nonce being drawn afresh under either key; *with the fourth,*
   for a signature of RSA-2048 under two keys made for the test, measured a fiftieth as often as the others
-  ([choice 3371](../../decisions/2026-12-12.md#signatures-rsa)).
+  ([choice 3371](../../decisions/2026-12-12.md#signatures-rsa)). What is measured is made
+  [before any of it is timed](../../decisions/2026-12-25.md#what-is-timed-is-made-ahead).
   It holds for a release build: a debug build makes no such promise ([choice 3334](../../decisions/2026-12-11.md#encryption-aes-gcm)).
 - **The bit of the processor for such time:** on ARM64 from ARMv8.4 (DIT), `std` sets it for the length of each
   operation on a secret and puts back what was there after it: HMAC and HKDF, `Bytes.equalInConstantTime`, the
