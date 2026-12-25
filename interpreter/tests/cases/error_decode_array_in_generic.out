@@ -5,6 +5,6 @@ error: `decode` asks for an `IDecodable` type as `T`, and `Holder<Spot[2]>` is n
  13 |     print(Json.decode<Holder<Spot[2]>>("{}") is Ok(_))
     |                       ^^^^^^^^^^^^^^^
   asked for here:
-  --> <built-in>/std/json/json.sg:817:99
- 817 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+  --> <built-in>/std/json/json.sg:857:99
+ 857 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
      |                                                                                                   ^^^^^^^^^^^^^^^^^^^^
