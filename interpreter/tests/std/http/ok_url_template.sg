@@ -1,0 +1,101 @@
+// A `Url` made from a template, whose own pieces are looked at once, as they are written, and whose
+// values are encoded where they lie (choice 4372): each way a piece may begin an address, a value
+// of every length around the block it is encoded in, and what `parse` tells of a text with more
+// than one mistake.
+
+void show(read Url url) {
+    print($"{url} [{url.scheme()}|{url.host()}|{url.port()}|{url.path()}|{url.queryText()}|{url.fragment()}] {url.origin()} {url.target()} {url.isAbsolute()}")
+}
+
+string repeated(read string piece, int count) {
+    var text = ""
+    for _ in 0..count {
+        text.write(piece)
+    }
+    return text
+}
+
+void main() {
+    print("-- the start of an address")
+    var id = 42
+    Url usual = $"https://shop.example.com/orders/{id}"
+    show(usual)
+    Url upper = $"HTTPS://Shop.Example.com/orders/{id}"
+    show(upper)
+    Url host = $"https://Shop.example.com/orders/{id}"
+    show(host)
+    Url own = $"https://shop.example.com:443/orders/{id}"
+    show(own)
+    Url other = $"http://shop.example.com:443/orders/{id}"
+    show(other)
+    Url zeros = $"http://shop.example.com:0081/orders/{id}"
+    show(zeros)
+    Url six = $"http://[::1]:8080/orders/{id}"
+    show(six)
+    Url sixUpper = $"http://[2001:DB8::A]/orders/{id}"
+    show(sixUpper)
+    Url four = $"http://10.0.0.1/orders/{id}"
+    show(four)
+    Url noPath = $"https://shop.example.com?id={id}"
+    show(noPath)
+    Url noPathEither = $"https://shop.example.com#{id}"
+    show(noPathEither)
+    Url alone = $"https://shop.example.com"
+    show(alone)
+    Url folder = $"/orders/{id}?all=true"
+    show(folder)
+    Url name = $"orders/{id}#top"
+    show(name)
+    Url value = $"{id}/lines"
+    show(value)
+    Url query = $"?id={id}&n={id}"
+    show(query)
+    Url fragment = $"#{id}"
+    show(fragment)
+
+    print("-- a piece that is not whole")
+    var hex = "41"
+    Url split = $"https://shop.example.com/%{hex}/x"
+    show(split)
+    Url escaped = $"https://shop.example.com/%C3%A7/{id}?q=%20{id}#%23{id}?"
+    show(escaped)
+
+    print("-- an address in another")
+    Url api = $"http://API.example.com:8080/v2/?ignored=1#gone"
+    Url joined = $"{api}orders/{id}?next={api}#{id}"
+    show(joined)
+    Url relative = $"v2/x"
+    Url joinedRelative = $"{relative}/orders/{id}"
+    show(joinedRelative)
+
+    print("-- values")
+    var turkish = "ığüşöç"
+    for count in 0..5 {
+        var text = repeated("a", 18 + count)
+        Url plain = $"/{text}/{text}/"
+        var mixed = $"{text}ç/{text} ".toString()
+        Url last = $"/{mixed}/{mixed}{text}{mixed}"
+        print($"{plain} {last}")
+    }
+    for count in 1..5 {
+        var text = repeated(turkish, count)
+        Url first = $"/{text}?{text}={text}#{text}"
+        print(first)
+    }
+    double price = 1234.5
+    Url letters = $"/items/{price:F2}/{id:D5}/{id:X}?ok={true}&at={"a.b-c_d~e"}&to={'ş'}&x={' '}"
+    show(letters)
+    Url dots = $"/{"."}{"."}{"x"}/{"..."}/a{".."}/{".."}b?{".."}"
+    show(dots)
+    Url empty = $"/a{""}/b?{""}={""}#{""}"
+    show(empty)
+
+    print("-- more than one mistake")
+    var texts = List<string> { "ftp://a b/", "https://user@a..b/", "https://a..b:0/ç", "https://a:99999/%4", "https://user@a:0/", "https://[::1/@", "https://[x]@/", "//a/ ", "https://a.example/[%zz", "https://a.example/##%", "https://127.1:0/", "https://a.example:0/#a#b" }
+    for text in read texts {
+        match Url.parse(text) {
+            Ok(url) => show(url)
+            Error(error) => print($"{text}: {error}")
+        }
+    }
+}

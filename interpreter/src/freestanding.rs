@@ -104,6 +104,7 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                     | SystemCall::Barrier
                     | SystemCall::TimingBegin
                     | SystemCall::TimingEnd
+                    | SystemCall::CutText
                     | SystemCall::NearestDouble,
                 ) => return None,
                 Callee::System(_) | Callee::SystemAsync(_) => "it calls the system".to_string(),

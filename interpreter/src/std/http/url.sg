@@ -78,11 +78,12 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
     // The template the address was made from; null when it was read by `parse` or put together by
     // `resolve`, `segment` or `query`.
     TemplateText? from
-    // While it is made from a template: the part the next value lands in, and where the last
-    // value starts and ends when it began a segment of the path, -1 when it did not.
+    // While it is made from a template: the part the next value lands in; whether all that is
+    // written so far is known to be right, with the places above found; and where the values at the
+    // end start when the first of them began a segment of the path, -1 when none did.
     UrlPart part
+    bool known
     nint aloneAt
-    nint aloneEnd
     Place? alone
 
     // The address a text writes, checked by RFC 3986: `http` or `https` and a host, or a relative
@@ -91,140 +92,205 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
     // 65535, a character an address does not hold and a `%` without two hex digits are refused,
     // never encoded.
     public Result<Url, UrlError> parse(read string text) {
-        for at in 0..text.length() {
-            var c = text[at]
-            if !urlByte(c) {
-                return Error(UrlError.Character)
-            }
-            if c == '%' && (at + 2 >= text.length() || !text[at + 1].isAsciiHexDigit() || !text[at + 2].isAsciiHexDigit()) {
-                return Error(UrlError.Escape)
-            }
+        match Url.read(text) {
+            Ok(url) => return Ok(url)
+            Error(error) => return Error(wrongByte(text) ?? error)
         }
-        // Where the first of `:`, `/`, `?` and `#` is: a `:` first ends a scheme.
-        nint first = text.length()
-        for at in 0..text.length() {
-            var c = text[at]
-            if c == ':' || c == '/' || c == '?' || c == '#' {
-                first = at
-                break
+    }
+
+    // What `parse` gives, but that a text with several mistakes may be told another of them than the
+    // first byte an address does not hold.
+    Result<Url, UrlError> read(read string text) {
+        var secure = text.startsWith("https://")
+        nint at = secure ? 8 : text.startsWith("http://") ? 7 : 0
+        var lower = at != 0
+        if !lower {
+            // Where the first of `:`, `/`, `?` and `#` is: a `:` first ends a scheme.
+            nint first = 0
+            while first < text.length() && !(text[first] == ':' || text[first] == '/' || text[first] == '?' || text[first] == '#') {
+                first += 1
             }
-        }
-        if first == text.length() || text[first] != ':' {
-            if text.startsWith("//") {
-                return Error(UrlError.Host)
-            }
-            return Url.relative(text)
-        }
-        var scheme = text[..first]
-        var secure = scheme.equalsIgnoreAsciiCase("https")
-        if !secure && !scheme.equalsIgnoreAsciiCase("http") {
-            return Error(UrlError.Scheme)
-        }
-        if !text[first + 1..].startsWith("//") {
-            return Error(UrlError.Scheme)
-        }
-        var authorityAt = first + 3
-        var authorityEnd = text.length()
-        for at in authorityAt..text.length() {
-            var c = text[at]
-            if c == '/' || c == '?' || c == '#' {
-                authorityEnd = at
-                break
-            }
-        }
-        var authority = text[authorityAt..authorityEnd]
-        if authority.contains('@') {
-            return Error(UrlError.UserPart)
-        }
-        var made = string.withCapacity(text.length() + 1)
-        made.write(secure ? "https://" : "http://")
-        nint hostAt = 0
-        nint hostEnd = 0
-        // Where the port's `:` is in the authority, -1 for none.
-        nint colon = -1
-        if authority.startsWith('[') {
-            var close = authority.indexOf(']') ?? -1
-            if close < 0 {
-                return Error(UrlError.Host)
-            }
-            var inside = authority[1..close]
-            if inside.contains('%') || !inside.contains(':') || SocketAddress.parse($"[{inside}]:1".toString()) is Error(_) {
-                return Error(UrlError.Host)
-            }
-            if close + 1 < authority.length() {
-                if authority[close + 1] != ':' {
+            if first == text.length() || text[first] != ':' {
+                if text.startsWith("//") {
                     return Error(UrlError.Host)
                 }
-                colon = close + 1
+                return Url.followed(Url.whole(text))
             }
-            made.write('[')
-            hostAt = made.length()
-            writeLower(ref made, inside)
-            hostEnd = made.length()
-            made.write(']')
-        } else {
-            colon = authority.indexOf(':') ?? -1
-            var host = colon < 0 ? authority : authority[..colon]
-            if !hostName(host) {
-                return Error(UrlError.Host)
+            secure = text[..first].equalsIgnoreAsciiCase("https")
+            if !secure && !text[..first].equalsIgnoreAsciiCase("http") || !text[first + 1..].startsWith("//") {
+                return Error(UrlError.Scheme)
             }
-            hostAt = made.length()
-            writeLower(ref made, host)
-            hostEnd = made.length()
+            at = first + 3
         }
-        var number = 0
-        if colon >= 0 {
-            var port = authority[colon + 1..]
-            if port.length() == 0 || port.length() > 5 {
-                return Error(UrlError.Port)
+        var url = Url.whole(text)
+        var same = try url.authority(at, secure)
+        if !lower || !same || url.pathAt == text.length() || text[url.pathAt] != '/' {
+            var made = string.withCapacity(text.length() + 1)
+            made.write(secure ? "https://" : "http://")
+            var bracket = text[at] == '['
+            if bracket {
+                made.write('[')
             }
-            for at in 0..port.length() {
-                var c = port[at]
-                if c < '0' || c > '9' {
-                    return Error(UrlError.Port)
-                }
-                number = number * 10 + (c - '0')
+            var hostAt = made.length()
+            writeLower(ref made, text[url.hostAt..url.hostEnd])
+            url.hostAt = hostAt
+            url.hostEnd = made.length()
+            if bracket {
+                made.write(']')
             }
-            if number < 1 || number > 65535 {
-                return Error(UrlError.Port)
+            if url.number != 0 {
+                made.write($":{url.number}")
             }
-            if number == (secure ? 443 : 80) {
-                number = 0
-            } else {
-                made.write($":{number}")
+            var rest = url.pathAt
+            url.pathAt = made.length()
+            if rest == text.length() || text[rest] != '/' {
+                made.write('/')
             }
+            made.write(text[rest..])
+            url.written = made
         }
-        var pathAt = made.length()
-        var rest = text[authorityEnd..]
-        if rest.length() == 0 || rest[0] != '/' {
-            made.write('/')
-        }
-        made.write(rest)
-        return Url.marked(made, hostAt, hostEnd, pathAt, number)
+        return Url.followed(url)
     }
 
-    // A relative address: a path, a query and a fragment, with no scheme and no host.
-    Result<Url, UrlError> relative(read string text) {
-        return Url.marked(text.clone(), 0, 0, 0, 0)
+    // The text as an address whose places are not looked for yet.
+    Url whole(read string text) {
+        return Url { written = text.clone(), hostAt = 0, hostEnd = 0, pathAt = 0, queryAt = -1, fragmentAt = -1, number = 0, from = null, part = UrlPart.Path, known = true, aloneAt = -1, alone = null }
     }
 
-    // The address `written` with its host and its path where they are; a bracket or a second `#`
-    // after the path is `Character`.
-    Result<Url, UrlError> marked(string written, nint hostAt, nint hostEnd, nint pathAt, int number) {
-        var hashes = 0
-        for at in pathAt..written.length() {
-            var c = written[at]
-            if c == '[' || c == ']' {
-                return Error(UrlError.Character)
-            }
-            if c == '#' {
-                hashes += 1
-            }
-        }
-        if hashes > 1 {
+    // The address when what is written from its path on is right.
+    Result<Url, UrlError> followed(Url start) {
+        var url = start
+        if !url.follow(url.pathAt) {
             return Error(UrlError.Character)
         }
-        return Ok(Url.found(written, hostAt, hostEnd, pathAt, number))
+        url.part = UrlPart.Start
+        return Ok(url)
+    }
+
+    // Finds the host and the port written from `at` on, up to a `/`, a `?`, a `#` or the end, where
+    // `pathAt` is left. True when they are written as an address keeps them: the host in lower case,
+    // the port not the scheme's own and with no zero before it.
+    //
+    // The host is a name or a v4 address: labels of letters, digits, `-` and `_` between dots, none
+    // empty or longer than 63, 253 at most in all. A name whose last label is a number (`127.1`) or
+    // starts with `0x` is a v4 address as a system's `inet_aton` reads it, so it must be one of four
+    // numbers, as RFC 3986 writes it.
+    Result<bool, UrlError> authority(ref this, nint at, bool secure) {
+        if at < this.written.length() && this.written[at] == '[' {
+            return this.bracketed(at, secure)
+        }
+        var text = read this.written
+        var end = at
+        var labelAt = at
+        // What every byte of the last label is, and what any byte of the host is.
+        byte all = 255
+        byte any = 0
+        while end < text.length() {
+            var kind = UrlBytes[text[end]]
+            if kind & UrlName != 0 {
+                all &= kind
+                any |= kind
+            } else if text[end] == '.' && end > labelAt && end - labelAt <= 63 {
+                labelAt = end + 1
+                all = 255
+            } else {
+                break
+            }
+            end += 1
+        }
+        if end == labelAt || end - labelAt > 63 || end - at > 253 {
+            return Error(wrongHost(text, at, UrlError.Host))
+        }
+        if (all & UrlDigit != 0 || hexNumber(text[labelAt..end])) && SocketAddress.parse($"{text[at..end]}:1".toString()) is Error(_) {
+            return Error(wrongHost(text, at, UrlError.Host))
+        }
+        this.hostAt = at
+        this.hostEnd = end
+        this.pathAt = end
+        this.number = 0
+        if end < text.length() && !endsAuthority(text[end]) {
+            return Ok(try this.portAfter(at, secure) && any & UrlUpper == 0)
+        }
+        return Ok(any & UrlUpper == 0)
+    }
+
+    // `authority` for a v6 host, in brackets.
+    Result<bool, UrlError> bracketed(ref this, nint at, bool secure) {
+        var text = read this.written
+        var close = at
+        var same = true
+        while close < text.length() && text[close] != ']' && !endsAuthority(text[close]) {
+            same = same && UrlBytes[text[close]] & UrlUpper == 0
+            close += 1
+        }
+        var inside = text[at + 1..close]
+        if close == text.length() || text[close] != ']' || inside.contains('%') || !inside.contains(':') || SocketAddress.parse($"[{inside}]:1".toString()) is Error(_) {
+            return Error(wrongHost(text, at, UrlError.Host))
+        }
+        this.hostAt = at + 1
+        this.hostEnd = close
+        this.pathAt = close + 1
+        this.number = 0
+        if close + 1 < text.length() && !endsAuthority(text[close + 1]) {
+            return Ok(try this.portAfter(at, secure) && same)
+        }
+        return Ok(same)
+    }
+
+    // The rest of `authority` after the host, which starts at `at`: a `:` and the port.
+    Result<bool, UrlError> portAfter(ref this, nint at, bool secure) {
+        var text = read this.written
+        if text[this.pathAt] != ':' {
+            return Error(wrongHost(text, at, UrlError.Host))
+        }
+        var first = this.pathAt + 1
+        var end = first
+        var number = 0
+        while end < text.length() && text[end].isAsciiDigit() && end - first < 6 {
+            number = number * 10 + (text[end] - '0')
+            end += 1
+        }
+        if (end < text.length() && !endsAuthority(text[end])) || end - first > 5 || number < 1 || number > 65535 {
+            return Error(wrongHost(text, at, UrlError.Port))
+        }
+        var usual = number == (secure ? 443 : 80)
+        this.number = usual ? 0 : number
+        this.pathAt = end
+        return Ok(!usual && text[first] != '0')
+    }
+
+    // Goes over what is written from `start` on, a part of the path, the query or the fragment, and
+    // keeps where the `?` and the `#` are. False when it is not right on its own: a byte an address
+    // does not hold there, a second `#`, a `%` with no two hex digits after it.
+    bool follow(ref this, nint start) {
+        var part = this.part
+        var queryAt = this.queryAt
+        var fragmentAt = this.fragmentAt
+        var bytes = this.written.asBytes()
+        for at in start..bytes.length() {
+            var c = bytes[at]
+            if UrlBytes[c] & UrlLook == 0 {
+                continue
+            }
+            if c == '?' {
+                if part == UrlPart.Path {
+                    part = UrlPart.Query
+                    queryAt = at
+                }
+            } else if c == '#' {
+                if part == UrlPart.Fragment {
+                    return false
+                }
+                part = UrlPart.Fragment
+                fragmentAt = at
+            } else if c != '%' || at + 2 >= bytes.length() || !bytes[at + 1].isAsciiHexDigit() || !bytes[at + 2].isAsciiHexDigit() {
+                return false
+            }
+        }
+        this.part = part
+        this.queryAt = queryAt
+        this.fragmentAt = fragmentAt
+        return true
     }
 
     // The address `written`, checked already, with the `?` and the `#` found after the path.
@@ -241,7 +307,7 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
                 queryAt = at
             }
         }
-        return Url { written = written, hostAt = hostAt, hostEnd = hostEnd, pathAt = pathAt, queryAt = queryAt, fragmentAt = fragmentAt, number = number, from = null, part = UrlPart.Start, aloneAt = -1, aloneEnd = -1, alone = null }
+        return Url { written = written, hostAt = hostAt, hostEnd = hostEnd, pathAt = pathAt, queryAt = queryAt, fragmentAt = fragmentAt, number = number, from = null, part = UrlPart.Start, known = true, aloneAt = -1, alone = null }
     }
 
     // The whole address as it is sent, lent: what `print(url)` writes, with no copy made.
@@ -415,7 +481,7 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
 
     // A copy that owns its text; the template it was made from is the same.
     public Url clone(read this) {
-        return Url { written = this.written.clone(), hostAt = this.hostAt, hostEnd = this.hostEnd, pathAt = this.pathAt, queryAt = this.queryAt, fragmentAt = this.fragmentAt, number = this.number, from = this.from, part = this.part, aloneAt = this.aloneAt, aloneEnd = this.aloneEnd, alone = this.alone }
+        return Url { written = this.written.clone(), hostAt = this.hostAt, hostEnd = this.hostEnd, pathAt = this.pathAt, queryAt = this.queryAt, fragmentAt = this.fragmentAt, number = this.number, from = this.from, part = this.part, known = this.known, aloneAt = this.aloneAt, alone = this.alone }
     }
 
     // Equal when they are written the same, wherever they were made.
@@ -426,7 +492,8 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
     // ---- made from a template (choices 3396 to 3404)
 
     Url begin(TemplateText template) {
-        return Url { written = string.withCapacity(template.text().length() + 16), hostAt = 0, hostEnd = 0, pathAt = 0, queryAt = -1, fragmentAt = -1, number = 0, from = template, part = UrlPart.Start, aloneAt = -1, aloneEnd = -1, alone = null }
+        var room = template.text().length() + 16
+        return Url { written = string.withCapacity(room), hostAt = 0, hostEnd = 0, pathAt = 0, queryAt = -1, fragmentAt = -1, number = 0, from = template, part = UrlPart.Start, known = false, aloneAt = -1, alone = null }
     }
 
     void text(ref this, read string piece) {
@@ -434,31 +501,82 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
             this.checkAlone()
         }
         this.aloneAt = -1
+        var at = this.written.length()
         this.written.write(piece)
-        for at in 0..piece.length() {
-            this.part = stepOf(this.part, piece[at])
+        if at == 0 && this.part == UrlPart.Start {
+            this.known = this.opened()
+            if this.known {
+                return
+            }
+        } else if this.known && this.follow(at) {
+            return
         }
+        this.known = false
+        for i in 0..piece.length() {
+            this.part = stepOf(this.part, piece[i])
+        }
+    }
+
+    // Whether the first piece of a template, all that is written, is a scheme, a host and the
+    // start of a path as an address keeps them, or the start of a path alone; the places are kept
+    // when it is. Another piece may be right too: `end` reads the whole address then.
+    bool opened(ref this) {
+        var secure = this.written.startsWith("https://")
+        if secure || this.written.startsWith("http://") {
+            var same = this.authority(secure ? 8 : 7, secure) ?? false
+            if !same || this.pathAt == this.written.length() || this.written[this.pathAt] != '/' {
+                return false
+            }
+        } else if this.written.length() < 2 || this.written[0] != '/' || this.written[1] == '/' {
+            return false
+        }
+        this.part = UrlPart.Path
+        if this.follow(this.pathAt) {
+            return true
+        }
+        this.part = UrlPart.Start
+        return false
     }
 
     void value<T>(ref this, read T value, Place place) where T : IFormattable {
         if place.width() != 0 {
             this.refuse(place, "takes no width")
         }
-        this.put(place.format(value), place)
+        this.landed(place)
+        var at = this.written.length()
+        if place.letter() == "" {
+            this.written.write($"{value}")
+        } else {
+            this.written.write(place.format(value))
+        }
+        this.encodeFrom(at)
+        this.wrote(at, place)
     }
 
     void join(ref this, read Url other) {
         if this.part == UrlPart.Start && this.written.length() == 0 {
             this.written.write(other.written[..other.pathEnd()])
             this.part = UrlPart.Path
+            this.hostAt = other.hostAt
+            this.hostEnd = other.hostEnd
+            this.pathAt = other.pathAt
+            this.number = other.number
+            this.known = other.isAbsolute()
             return
         }
-        this.put(other.written, null)
+        this.landed(null)
+        var at = this.written.length()
+        Percent.encodeInto(ref this.written, other.written.asBytes())
+        this.wrote(at, null)
     }
 
     void end(ref this) {
         if this.aloneAt >= 0 {
             this.checkAlone()
+        }
+        if this.known {
+            this.part = UrlPart.Start
+            return
         }
         match Url.parse(this.written) {
             Ok(made) => {
@@ -481,35 +599,74 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
         this.part = UrlPart.Start
     }
 
-    // A value's text written where the template is: encoded in the path, the query and the
-    // fragment, a panic in the scheme, the host and the port.
-    void put(ref this, read string value, Place? place) {
+    // A value is a part of the path, the query or the fragment, and a panic in the scheme, the host
+    // and the port. One before any text starts a path.
+    void landed(ref this, Place? place) {
         match this.part {
             Colon or Slash or Authority => this.refuse(place, "is in the host of an address, which the template writes")
-            Start or Scheme => this.part = UrlPart.Path
+            Start or Scheme => {
+                this.part = UrlPart.Path
+                this.known = false
+            }
             _ => {}
         }
-        var at = this.written.length()
-        Percent.encodeInto(ref this.written, value.asBytes())
+    }
+
+    // Encodes the value written as it is from `at` on. What needs no escape, as a number or an id,
+    // stays where it lies; from the first byte that needs one the rest is written again.
+    void encodeFrom(ref this, nint at) {
+        var bytes = this.written.asBytes()
+        nint plain = at
+        while plain < bytes.length() && UrlBytes[bytes[plain]] & UrlPlain != 0 {
+            plain += 1
+        }
+        if plain == bytes.length() {
+            return
+        }
+        // A short rest, each of its bytes three at most, goes through one block.
+        if bytes.length() - plain <= 21 {
+            var block = byte[64]
+            nint n = 0
+            for i in plain..bytes.length() {
+                var c = bytes[i]
+                if UrlBytes[c] & UrlPlain != 0 {
+                    block[n] = c
+                    n += 1
+                } else {
+                    block[n] = '%'
+                    block[n + 1] = UrlHexDigits[c >> 4]
+                    block[n + 2] = UrlHexDigits[c & 15]
+                    n += 3
+                }
+            }
+            System.cutText(ref this.written, plain)
+            this.written.write(string.fromUtf8(block[..n]) ?? "")
+            return
+        }
+        var kept = this.written[plain..].clone()
+        System.cutText(ref this.written, plain)
+        Percent.encodeInto(ref this.written, kept.asBytes())
+    }
+
+    // Keeps whether the value written from `at` on begins a segment of the path, or goes on with
+    // one that a value began.
+    void wrote(ref this, nint at, Place? place) {
         // Values one after another with no text between them make one segment together:
         // `/{a}{b}/` is `..` when `a` is `..` and `b` is empty.
         var begins = at == 0 || this.written[at - 1] == '/'
-        if this.part == UrlPart.Path && this.aloneAt >= 0 {
-            this.aloneEnd = this.written.length()
-        } else if this.part == UrlPart.Path && begins {
+        if this.part == UrlPart.Path && this.aloneAt < 0 && begins {
             this.aloneAt = at
-            this.aloneEnd = this.written.length()
             this.alone = place
-        } else {
-            this.aloneAt = -1
         }
     }
 
     // A value that was a whole segment of the path: `""`, `.` and `..` are a panic.
     void checkAlone(ref this) {
-        var alone = this.written[this.aloneAt..this.aloneEnd]
-        if alone == "" || alone == "." || alone == ".." {
-            this.refuse(this.alone, $"is a whole segment of the path, and is `{alone}`, which a server reads as another path".toString())
+        if this.written.length() - this.aloneAt <= 2 {
+            var alone = this.written[this.aloneAt..]
+            if alone == "" || alone == "." || alone == ".." {
+                this.refuse(this.alone, $"is a whole segment of the path, and is `{alone}`, which a server reads as another path".toString())
+            }
         }
         this.aloneAt = -1
     }
@@ -573,57 +730,78 @@ UrlPart stepOf(UrlPart part, byte c) {
     }
 }
 
-// Whether an address may hold the byte: the unreserved characters, the delimiters of RFC 3986 and
-// `%`.
-bool urlByte(byte c) {
-    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-        return true
-    }
-    match c {
-        '-' or '.' or '_' or '~' or ':' or '/' or '?' or '#' or '[' or ']' or '@' or '!' or '$' or '&' or '\'' or '(' or ')' or '*' or '+' or ',' or ';' or '=' or '%' => return true
-        _ => return false
-    }
+// Whether the byte ends the host and the port.
+bool endsAuthority(byte c) {
+    return c == '/' || c == '?' || c == '#'
 }
 
-// Whether `host` is a name or a v4 address: labels of letters, digits, `-` and `_` between dots,
-// none empty or longer than 63, 253 at most in all. A name whose last label is a number (`127.1`)
-// or starts with `0x` is a v4 address as a system's `inet_aton` reads it, so it must be one of four
-// numbers, as RFC 3986 writes it.
-bool hostName(read string host) {
-    if host.length() == 0 || host.length() > 253 {
+// What is wrong with the host and the port that start at `at`: a user's part when they have an
+// `@`, which is told first, and `error` when not.
+UrlError wrongHost(read string text, nint at, UrlError error) {
+    var end = at
+    while end < text.length() && !endsAuthority(text[end]) {
+        if text[end] == '@' {
+            return UrlError.UserPart
+        }
+        end += 1
+    }
+    return error
+}
+
+// What each byte is in an address: `UrlPlain`, one a value keeps as it is; `UrlName`, one of the name
+// of a host; `UrlDigit` and `UrlUpper`, a digit and a letter in upper case; `UrlLook`, one to look at
+// from the path on: `?`, `#`, `%` and what an address does not hold there.
+const byte UrlPlain = 1
+const byte UrlName = 2
+const byte UrlDigit = 4
+const byte UrlUpper = 8
+const byte UrlLook = 16
+const byte[256] UrlBytes = {
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 0, 16, 16, 0, 16, 0, 0, 0, 0, 0, 0, 0, 3, 1, 0,
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 0, 0, 16, 0, 16, 16,
+    0, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
+    11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 16, 16, 16, 16, 3,
+    16, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 16, 16, 16, 1, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
+}
+
+const byte[16] UrlHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F' }
+
+// The first byte of a text that an address does not hold, or a `%` with no two hex digits after
+// it, as a mistake; null when there is none.
+UrlError? wrongByte(read string text) {
+    for at in 0..text.length() {
+        var c = text[at]
+        if c == '%' {
+            if at + 2 >= text.length() || !text[at + 1].isAsciiHexDigit() || !text[at + 2].isAsciiHexDigit() {
+                return UrlError.Escape
+            }
+        } else if UrlBytes[c] & UrlLook != 0 && c != '?' && c != '#' && c != '[' && c != ']' {
+            return UrlError.Character
+        }
+    }
+    return null
+}
+
+// Whether the text is `0x` and hex digits, or `0x` alone.
+bool hexNumber(read string text) {
+    if text.length() < 2 || text[0] != '0' || (text[1] != 'x' && text[1] != 'X') {
         return false
     }
-    nint labelAt = 0
-    for at in 0..host.length() + 1 {
-        if at == host.length() || host[at] == '.' {
-            if at == labelAt || at - labelAt > 63 {
-                return false
-            }
-            labelAt = at + 1
-            continue
-        }
-        var c = host[at]
-        if !c.isAsciiAlphanumeric() && c != '-' && c != '_' {
+    for at in 2..text.length() {
+        if !text[at].isAsciiHexDigit() {
             return false
         }
-    }
-    var last = host[(host.lastIndexOf('.') ?? -1) + 1..]
-    var numeric = true
-    for at in 0..last.length() {
-        if !last[at].isAsciiDigit() {
-            numeric = false
-        }
-    }
-    var hex = last.length() >= 2 && last[0] == '0' && (last[1] == 'x' || last[1] == 'X')
-    if hex {
-        for at in 2..last.length() {
-            if !last[at].isAsciiHexDigit() {
-                hex = false
-            }
-        }
-    }
-    if numeric || hex {
-        return !(SocketAddress.parse($"{host}:1".toString()) is Error(_))
     }
     return true
 }

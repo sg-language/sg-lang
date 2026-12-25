@@ -179,7 +179,7 @@ Addresses: `Url` of `std.http`, `net/url` in Go, the crate `url` in Rust, on whi
 |---|---|---|---|---|
 | `parse` | An address read, and its host, port, path, query and fragment asked for | Every request a client sends and every link a crawler, a proxy or a log has | A million of 80 bytes: names and IPv4 addresses, ports, some letters written `%C5%9F` | 100,000 of 1 to 2 KB, nearly all of it a query of what is to be followed, as links in mails have, and a host in four an IPv6 address: how the time grows with the length |
 | `resolve` | A link put on the address of its page | Following a link or a redirect | Eight links of a page two folders deep in turn, one of them a whole address | Eight links of a page six folders deep: `../../../..`, more `..` than there are folders, `./` inside the path, two whole addresses |
-| `build` | An address made from a name and two values, each encoded for its place | Calling another service | Eight names and eight states, most of them ASCII | Names and states in Turkish, Polish, Russian, Japanese, Korean, Greek and others, most of whose bytes become three |
+| `build` | An address made from a name and two values, each encoded for its place | Calling another service | Eight names and eight states, most of them ASCII | The names of documents and addresses to come back to, of 60 to 90 bytes, a few of whose bytes need an escape: how the time grows with the length of a value |
 
 The addresses come from [`inputs/url.sg`](../inputs/url.sg), of the seed 1 and, `long`, of the seed 2. They are written as each of the three
 writes them again, so that none has more to change than the others.
@@ -187,7 +187,8 @@ writes them again, so that none has more to change than the others.
 **Whom it favours, and what to know.**
 
 - **`build` favours Go**, which puts texts together, as its people do, and never looks whether the whole is an address. SG
-  reads the address it made once more, and Rust builds it from its parts.
+  checks each piece of the template as it writes it ([4372](../../design/decisions/2026-12-25.md#an-address-checked-as-it-is-made)), and Rust builds
+  the address from its parts.
 - **Each reads an address by rules of its own.** Rust follows the browsers, which mend what is wrong; SG follows RFC 3986 and refuses it; Go
   is the most lenient. The inputs have nothing that is read in two ways.
 - **An IPv6 host has its brackets in Rust** and none in SG and Go; the program in Rust takes them off before it counts.
@@ -378,6 +379,10 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
   ([4342](../../design/decisions/2026-12-25.md#eight-hex-digits-at-once)). The one planned, in capitals with one in four no id of four
   kinds, was run by mistake while the reading of an id was being made quicker, so it was no longer one that nobody had seen. It stays among the
   checks. The new one was chosen, and not run at its size, after that work was done.
+- **`url build`** has another second input since 25 December 2026
+  ([4374](../../design/decisions/2026-12-25.md#an-address-checked-as-it-is-made)). The one planned, names and states in letters past ASCII, was
+  run once by mistake, in all three languages, as the making of an address began to be made quicker. It stays among the checks. The new one was
+  chosen, and not run at its size, after most of that work was done.
 - **`time format` and `time local`** had fractions of a second that end in a zero until 24 December 2026, one in ten. The last digit of
   those is 1 since then, for Go's sake (above). `decimal`, `time` and `date` are told which of two inputs they have, and the other first
   inputs are the same as before.

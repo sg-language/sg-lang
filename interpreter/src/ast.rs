@@ -1615,6 +1615,10 @@ pub enum SystemCall {
     TimingBegin,
     /// `System.timingEnd(was)`: the bit put back as it was, given what `timingBegin` answered.
     TimingEnd,
+    /// `System.cutText(ref text, length)`: the text ends after its first `length` bytes, its room
+    /// kept (choice 4372). Nothing is done when it has no more than those, or when one of its
+    /// characters would be cut in two.
+    CutText,
     /// `System.executable(path)`: 1 for a file this program may run, 2 for a file it may not, 0
     /// for no file.
     Executable,
