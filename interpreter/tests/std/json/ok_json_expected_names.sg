@@ -1,0 +1,119 @@
+// The member a type expects next is found by holding its name to the text as it stands (choice 4345), and any
+// other by looking for it. A text written with spaces around its names is read the second way, so each text here
+// is read both ways and the two are held to each other, in each case of the names; and every text cut short is
+// the error `Json.parse` gives of it.
+struct Place : IDecodable, IEncodable {
+    int x = 0
+    int xAxis = 0
+}
+
+struct Row : IDecodable, IEncodable {
+    long id
+    string? idName = null
+    Place homePlace = Place {}
+    List<Place> otherPlaces = List<Place>()
+    bool isOpen = false
+}
+
+// The text with a space on both sides of each `:` and after each `,` outside its strings.
+string spaced(read string text) {
+    var wide = string.withCapacity(text.length() * 2)
+    bool inside = false
+    bool escaped = false
+    for c in text.chars() {
+        if !inside && c == ':' {
+            wide.write(" : ")
+            continue
+        }
+        wide.write(c)
+        if inside {
+            if escaped {
+                escaped = false
+            } else if c == '\\' {
+                escaped = true
+            } else if c == '"' {
+                inside = false
+            }
+        } else if c == '"' {
+            inside = true
+        } else if c == ',' || c == '{' {
+            wide.write(' ')
+        }
+    }
+    return wide
+}
+
+string readAs(read string text, NameCase names) {
+    match Json.decode<Row>(text, JsonOptions { names = names }) {
+        Ok(row) => return Json.encode(row) ?? "not written"
+        Error(e) => {
+            // The place in the line differs by the spaces: what is wrong and its path do not.
+            var told = "error:"
+            match read e.kind {
+                InvalidValue(errors) => {
+                    for found in errors {
+                        told = $"{told} {found.path} {found.message()};".toString()
+                    }
+                }
+                _ => {
+                    var written = $"{e}".toString()
+                    nint at = written.indexOf(": ") ?? 0
+                    told = $"{told}{written[at + 1..]}".toString()
+                }
+            }
+            return told
+        }
+    }
+}
+
+void both(read string text, NameCase names) {
+    var tight = readAs(text, names)
+    var loose = readAs(spaced(text), names)
+    print(tight == loose ? tight : $"DIFFERENT: {tight} | {loose}".toString())
+}
+
+void main() {
+    both("""{"id":1,"idName":"a","homePlace":{"x":1,"xAxis":2},"otherPlaces":[{"x":3,"xAxis":4},{"xAxis":5,"x":6},{}],"isOpen":true}""", NameCase.AsWritten)
+    // Out of order, some left out, some unknown whose names begin as those of the type do.
+    both("""{"isOpen":true,"id":2}""", NameCase.AsWritten)
+    both("""{"id":3,"isOpen":true,"idName":"b"}""", NameCase.AsWritten)
+    both("""{"i":0,"id":4,"idNam":0,"idName":"c","idNames":0,"homePlace":{"xA":1,"x":2,"xAxi":[{"x":1}],"xAxis":3}}""", NameCase.AsWritten)
+    // The same name twice, one after another and apart; a name with an escape; a value of another kind.
+    both("""{"id":5,"id":6}""", NameCase.AsWritten)
+    both("""{"id":5,"idName":"d","id":6}""", NameCase.AsWritten)
+    both("""{"\u0069d":7,"idName":"e"}""", NameCase.AsWritten)
+    both("""{"id":"8","idName":9}""", NameCase.AsWritten)
+    both("""{"idName":null}""", NameCase.AsWritten)
+    // The names in the other cases, and in one that is not asked for.
+    both("""{"id":10,"id_name":"f","home_place":{"x":1,"x_axis":2},"other_places":[{"x":1,"x_axis":3}],"is_open":true}""", NameCase.Snake)
+    both("""{"id":11,"id-name":"g","home-place":{"x":1,"x-axis":2},"is-open":true}""", NameCase.Kebab)
+    both("""{"Id":12,"IdName":"h","HomePlace":{"X":1,"XAxis":2},"IsOpen":true}""", NameCase.Pascal)
+    both("""{"ID":13,"ID_NAME":"i","HOME_PLACE":{"X":1,"X_AXIS":2},"IS_OPEN":true}""", NameCase.UpperSnake)
+    both("""{"id":14,"id_name":"j","is_open":true}""", NameCase.AsWritten)
+    // Mistakes of the text right after a name that was expected.
+    both("""{"id":}""", NameCase.AsWritten)
+    both("""{"id":1,"idName"}""", NameCase.AsWritten)
+    both("""{"id":1,"idName":,"isOpen":true}""", NameCase.AsWritten)
+    both("""{"id":1,,"idName":"k"}""", NameCase.AsWritten)
+    // Cut short at each byte.
+    string whole = """{"id":1,"idName":"a","homePlace":{"x":1,"xAxis":2},"otherPlaces":[{"x":3,"xAxis":4},{"x":5}],"isOpen":true}"""
+    long same = 0
+    for end in 0..whole.length() {
+        var typed = Json.decode<Row>(whole[..end])
+        var parsed = Json.parse(whole[..end])
+        match typed {
+            Ok(_) => print($"READ: {whole[..end]}")
+            Error(a) => match parsed {
+                Ok(_) => print($"PARSED: {whole[..end]}")
+                Error(b) => {
+                    if $"{a}".toString() == $"{b}".toString() {
+                        same += 1
+                    } else {
+                        print($"{end}: {a} | {b}")
+                    }
+                }
+            }
+        }
+    }
+    print($"cut short: {same} of {whole.length()} the same")
+}
