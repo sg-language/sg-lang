@@ -151,7 +151,7 @@ work for a moment under the lock and as long between, up to 1.45 times slower on
 was not merged, and this case came in, which does show it: 1.14 to 1.25 times on three machines of one of the two kinds. What was known of its numbers is how two builds of SG did against each other; no program of Go or
 Rust had been run. The first input is the case that got slower, and the second has 64 tasks, which had not been run.
 
-The other programs and the measured inputs: nothing. Twelve times a second input, on 24 and 25 December 2026, because the old ones were run before SG was
+The other programs and the measured inputs: nothing. Sixteen times a second input, on 24 and 25 December 2026, because the old ones were run before SG was
 mended for the last time, and a second input is there to show a case nobody looked at. Those in their place had not been run when they were chosen.
 
 | Operation | Second input before | Now | Choice |
@@ -163,5 +163,9 @@ mended for the last time, and a second input is there to show a case nobody look
 | `many-senders`, `workers` | 1000 tasks | 400 tasks | [4123](../../design/decisions/2026-12-24.md#an-item-goes-to-the-one-that-waits) |
 | `summary` | 2,000,000 long paths | 300 pages, 3,000,000 visitors | [4135](../../design/decisions/2026-12-24.md#a-table-begins-with-a-quick-hash) |
 | `timeout` | 400 pairs | 10,000 pairs | [4138](../../design/decisions/2026-12-25.md#each-thread-keeps-its-own-limits-of-time) |
+| `start-many` | 1000 tasks | 10,000 tasks | [4331](../../design/decisions/2026-12-25.md#four-second-inputs-nobody-has-run) |
+| `group` | 2000 tasks | 10,000 tasks | [4331](../../design/decisions/2026-12-25.md#four-second-inputs-nobody-has-run) |
+| `when-any` | 10 tasks | 3 tasks | [4331](../../design/decisions/2026-12-25.md#four-second-inputs-nobody-has-run) |
+| `timeout` | 10,000 pairs | 3000 pairs | [4331](../../design/decisions/2026-12-25.md#four-second-inputs-nobody-has-run) |
 | `service long`, a quiet hour | 2,000 a second | 3,000 a second | [4133](../../design/decisions/2026-12-24.md#one-that-is-waited-for-behind-others-that-are) |
 | `service long`, nearly full | 24,000 a second | 25,000 a second | [4133](../../design/decisions/2026-12-24.md#one-that-is-waited-for-behind-others-that-are) |
