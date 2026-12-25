@@ -1,0 +1,12 @@
+// Nor on one that is an item of a list inside a `shared` value, however deep it is (choice 4351).
+struct Room {
+    List<UnixStream> visitors
+}
+
+async Result<void, IoError> greet(shared Room room, read List<read byte[]> pieces) {
+    try await room.visitors[0].writePiecesAsync(pieces)
+    return Ok()
+}
+
+void main() {
+}

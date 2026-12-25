@@ -1,0 +1,16 @@
+// A connection inside a `shared` value has the owners of that value, so none of them reads it
+// (choice 4351).
+struct Visitor {
+    string name
+    TcpStream conn
+}
+
+Result<void, IoError> first(shared Visitor visitor) {
+    var reader = visitor.conn.reader()
+    var line = ""
+    try reader.readLine(ref line)
+    return Ok()
+}
+
+void main() {
+}

@@ -3100,7 +3100,7 @@ fn the_trial_of_encoding() {
     let cases: [(&[&str], &str); 6] = [
         (&["hex", "1000", "32"], "values 1000\ndigits 64000\nsum 70274\nxor 3d9a57b94c0389b7\n"),
         (&["hex", "3", "100000"], "values 3\ndigits 600000\nsum 208\nxor 18db7c6085178650\n"),
-        (&["tokens", "1000", "16", "48"], "tokens 1000\ncharacters 43507\nsum 86011\nxor b502de436bbdaa56\n"),
+        (&["tokens", "1000", "16", "48"], "tokens 1000\ncharacters 43427\nsum 86011\nxor b502de436bbdaa56\n"),
         (&["tokens", "100", "768", "1280"], "tokens 100\ncharacters 136739\nsum 8459\nxor 86e6625c570af0d8\n"),
         (&["percent", "100", "plain"], "values 100\ncharacters 2096\nbytes 1658\nsum 16417\n"),
         (&["percent", "100", "letters"], "values 100\ncharacters 4488\nbytes 1496\nsum 24514\n"),

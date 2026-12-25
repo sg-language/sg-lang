@@ -1,0 +1,66 @@
+// What a connection inside a value with several owners still does (choice 4351): one task owns a
+// `shared checked` value, a `lock` lets one task in at a time, and the options and the addresses of a
+// connection inside a `shared` value take none of its bytes.
+struct Visitor {
+    string name
+    TcpStream conn
+}
+
+// The two sides of a connection of this machine, over a port the system picks.
+Result<(TcpStream, TcpStream), IoError> pair() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var near = try TcpStream.connect($"127.0.0.1:{listener.port()}".toString())
+    var far = try listener.accept()
+    return Ok((near, far))
+}
+
+Result<void, IoError> printLine(read TcpStream conn) {
+    var reader = conn.reader()
+    var line = ""
+    _ = try reader.readLine(ref line)
+    print(line)
+    return Ok()
+}
+
+Result<void, IoError> inOneTask() {
+    var (near, far) = try pair()
+    var visitor = new shared checked Visitor { name = "one", conn = near }
+    var other = share visitor
+    try visitor.conn.writeBytes("checked, ".asBytes())
+    try other.conn.writeBytes("by two owners\n".asBytes())
+    try printLine(far)
+    try far.writeBytes("answered\n".asBytes())
+    read visitor as inside {
+        try printLine(inside.conn)
+    }
+    return Ok()
+}
+
+Result<void, IoError> underLock() {
+    var (near, far) = try pair()
+    var visitor = new shared locked Visitor { name = "two", conn = near }
+    lock visitor as inside {
+        try inside.conn.writeBytes("locked\n".asBytes())
+    }
+    try printLine(far)
+    return Ok()
+}
+
+Result<void, IoError> options() {
+    var (near, far) = try pair()
+    var visitor = new shared Visitor { name = "three", conn = near }
+    var from = try far.remoteAddress()
+    var here = visitor.conn.localAddress()
+    print(from == here)
+    try visitor.conn.setNoDelay(true)
+    try visitor.conn.closeSending()
+    var buffer = List<byte>.repeat(0, 10)
+    print(try far.readBytes(ref buffer[..]))
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    try inOneTask()
+    try underLock()
+    return options()
+}

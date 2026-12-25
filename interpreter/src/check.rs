@@ -27747,7 +27747,7 @@ impl<'a> Checker<'a> {
     /// reader made with `reader()` borrows it; a reader holds that borrow, so `readBytes` cannot
     /// take bytes from under it. Neither is done through a `shared` stream, which several tasks may own.
     /// An async method lends what it is called on, so it is awaited where it is written.
-    /// `shared`: the stream is reached through a `shared` value that is not `checked`.
+    /// `shared`: what `recv` names is a `shared` value that is not `checked`.
     #[allow(clippy::too_many_arguments)]
     fn net_method(
         &mut self,
@@ -27768,6 +27768,12 @@ impl<'a> Checker<'a> {
             None => (name, false),
         };
         let bytes = |mode: fn(Box<Ty>) -> Ty| mode(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))));
+        // The two halves of a connection that was split own it together, through a `shared` struct of
+        // the language's own module, which gives each half one side of it (choice 4336): there, and
+        // nowhere else, a connection is read and written through a `shared` value.
+        let half = through_shared(recv) && self.names.module(recv.span) == STD_MODULE;
+        // A connection that is a field of a `shared` value has the owners of that value (choice 4351).
+        let shared = (shared || through_shared(recv)) && !half;
         if let (Ty::Socket(_), "reader") = (target, base) {
             return self.socket_reader(recv, shared, name, is_async, args, callee, span);
         }
@@ -27868,16 +27874,12 @@ impl<'a> Checker<'a> {
         // while it sends; not through a `shared` one, which tasks on other threads may own.
         if matches!(call, NetCall::Send | NetCall::SendPieces) {
             if shared {
-                return Err(Diag::error(recv.span, format!("`{name}` cannot go through a `shared` connection: several tasks could send on it at once"))
+                return Err(Diag::error(recv.span, format!("`{name}` cannot go through {}: several tasks could send on it at once", self.shared_connection(recv)))
                     .note("a connection is sent on by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves"));
             }
             self.touch(recv, Access::Read);
         }
-        // Receiving takes what has come from the stream: it goes through a `ref`. The two halves of a
-        // connection that was split own it together, through a `shared` struct of the language's own
-        // module, and only one of them reads (choice 4336): there, and nowhere else, a connection is
-        // read through a `shared` value.
-        let half = through_shared(recv) && self.names.module(recv.span) == STD_MODULE;
+        // Receiving takes what has come from the stream: it goes through a `ref`.
         if call == NetCall::Receive && !half {
             if !writable {
                 if let Some(diag) = self.readonly(recv) {
@@ -28127,6 +28129,16 @@ impl<'a> Checker<'a> {
         Ok(Ty::Str)
     }
 
+    /// A connection that several tasks may own, as an error names it: one that is `shared` itself, or
+    /// one that is a part of a `shared` value.
+    fn shared_connection(&self, recv: &Expr) -> String {
+        let own = matches!(&recv.kind, ExprKind::Field { recv: of, .. } | ExprKind::Index { recv: of, .. } if through_shared(of));
+        match own {
+            true => format!("`{}`, a connection inside a `shared` value", &self.src[recv.span.start..recv.span.end]),
+            false => "a `shared` connection".to_string(),
+        }
+    }
+
     /// `conn.reader()`, `conn.reader(limit)`: a `StreamReader` that reads the connection
     /// through a block of its own and borrows it (`Ty::Reader(true)`). Making it does not wait,
     /// so it has no async version and is called in an async function as it is. Not through a
@@ -28140,8 +28152,8 @@ impl<'a> Checker<'a> {
             return Err(if args.is_empty() { diag.fix(span, format!("{conn}.reader()")) } else { diag });
         }
         if shared {
-            return Err(Diag::error(recv.span, "a reader cannot read a `shared` connection: several tasks could read it at once")
-                .note("a connection read by one task and sent on by another is not here yet"));
+            return Err(Diag::error(recv.span, format!("a reader cannot read {}: several tasks could read it at once", self.shared_connection(recv)))
+                .note("a connection is read by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves"));
         }
         if args.len() > 1 {
             return Err(Diag::error(span, format!("`reader` takes 0 arguments, or 1 (the longest line it reads, in bytes); {} given", args.len())));

@@ -1,0 +1,14 @@
+// A connection inside a `shared` value has the owners of that value, so none of them sends on it
+// (choice 4351).
+struct Visitor {
+    string name
+    TcpStream conn
+}
+
+Result<void, IoError> greet(shared Visitor visitor) {
+    try visitor.conn.writeBytes("hello".asBytes())
+    return Ok()
+}
+
+void main() {
+}
