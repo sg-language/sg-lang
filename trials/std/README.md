@@ -237,8 +237,8 @@ crate `rust_decimal`. SG and Rust keep one in 16 bytes, 96 bits of them its digi
 | Operation | What it does | Why it is here | First input | Second input, and why |
 |---|---|---|---|---|
 | `parse` | An amount read from a line and added up | A file of a bank, a column of a CSV, a field of a request | 10,000,000 amounts up to a million, half of them with two digits after the point | 5,000,000 with twelve to eighteen digits after the point, half of them below zero, as a ledger of a currency with eighteen has them |
-| `add` | A price added to a sum | The sum of an account, of a report | 1,024 prices in turn, up to 10,000.00 | The same with sixteen digits more, half of them below zero |
-| `invoice` | A price times a quantity, its tax rounded half to even, both added up | What a shop does for every line it sells | The same prices, the tax to two digits | The long ones, the tax to eighteen |
+| `add` | A price added to a sum | The sum of an account, of a report | 1,024 prices in turn, up to 10,000.00 | The same digits with none, two and three of them after the point in turn, as in yens, liras and dinars, one in four below zero: money given back. Neither the places nor the signs of two are most often the same |
+| `invoice` | A price times a quantity, its tax rounded half to even, both added up | What a shop does for every line it sells | The same prices, the tax to two digits | Those of `add`, the tax to three digits |
 | `divide` | A price divided by 1 to 100 and rounded | A price a piece, a share of a sum, an average | The same prices, to four digits | The long ones, to eight |
 | `write` | A price written as text | Every amount in a page, a file or an answer | The same prices, two digits after the point | The long ones, all eighteen |
 
@@ -383,6 +383,10 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
   ([4374](../../design/decisions/2026-12-25.md#an-address-checked-as-it-is-made)). The one planned, names and states in letters past ASCII, was
   run once by mistake, in all three languages, as the making of an address began to be made quicker. It stays among the checks. The new one was
   chosen, and not run at its size, after most of that work was done.
+- **`decimal add` and `decimal invoice`** have other second inputs since 25 December 2026
+  ([4384](../../design/decisions/2026-12-25.md#the-long-way-of-a-sum)). The ones planned, prices of sixteen digits more, half of them below zero, were
+  run by mistake, in SG alone, as the sum of two was made quicker, and one of three ways to do it was put aside by what they said. They stay among
+  the checks. The new ones were chosen, and not run at their size, after that work was done, and they ask mostly for what it did not make quicker.
 - **`uuid sort`** has another second input since 25 December 2026
   ([4379](../../design/decisions/2026-12-25.md#a-sort-with-no-room-beside-the-list)). The one planned, 10,000,000 ids of version 7 nearly in
   order, was run by mistake with 5,000,000 of them, in all three languages, as the sort began to be made quicker. It stays among the checks. The

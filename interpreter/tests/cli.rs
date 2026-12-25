@@ -1894,6 +1894,18 @@ fn emits_c_into_an_output_closed_early() {
     assert_eq!(out.status.code(), Some(0));
 }
 
+/// The long way of a sum of two `decimal`s is kept out of the short one, which the C compiler then puts
+/// into the loop that adds (choice 4383): the emitter knows it by its name, which this holds it to.
+#[test]
+fn the_long_way_of_a_sum_is_kept_apart() {
+    let dir = work("the_long_way_of_a_sum");
+    write(&dir, "sum.sg", "void main() {\n    decimal total = 0\n    for i in 0..3 {\n        total += i\n    }\n    print(total)\n}\n");
+    let (code, out, err) = ran(&sg(&dir, &["emit-c", "sum.sg", "--release"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let head = |line: &&str| line.contains(" f_3std_anySum(") && line.ends_with(';') && line.starts_with("static ");
+    assert_eq!(out.lines().filter(head).map(|line| line.starts_with("static __attribute__((noinline)) ")).collect::<Vec<_>>(), [true]);
+}
+
 #[test]
 fn emits_c() {
     let dir = work("emits_c");

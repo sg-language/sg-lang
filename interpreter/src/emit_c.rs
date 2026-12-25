@@ -3374,6 +3374,12 @@ const PROBE_FROM: u64 = 4096;
 /// The most statements of a function written `inline` for the C compiler (choice 2297).
 const INLINE_STATEMENTS: usize = 4;
 
+/// The functions of `std` that hold the long way of an operator whose short way stands before the call:
+/// each is kept out of what calls it (choice 4383). The C compiler puts a function called from one
+/// place there, however long it is, and what has the short way is then too long to be put into the
+/// loop that asks for it, and saves the registers of the long way each time.
+const APART: [&str; 1] = ["std.anySum"];
+
 /// Whether a function is small enough to be offered to the C compiler to inline (choice 2297):
 /// no loop and no `lock` (whose work is in the loop, or waits), and few statements, counted
 /// through the blocks of `if`, `unsafe` and `as`.
@@ -9259,7 +9265,11 @@ impl<'a> Emitter<'a> {
         // A small function is offered to the C compiler to put in the place of its calls, which
         // it may still not do (choice 2297): clang at `-O2` leaves a function called from a few
         // places apart unless it is told, even one of four lines.
-        let inline = if small_body(&func.body) { "inline " } else { "" };
+        let inline = match owner.is_none() && APART.contains(&func.name.as_str()) {
+            true => "__attribute__((noinline)) ",
+            false if small_body(&func.body) => "inline ",
+            false => "",
+        };
         let mut head = format!("static {inline}{ret_c} {name}({params})");
         // The head of a copy of an iterator function is written once its body is: whether the
         // copy is put into the loop it was made for depends on what the body holds.

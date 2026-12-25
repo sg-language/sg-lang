@@ -11,7 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const usage = "usage: decimal parse FILE SIZE | add COUNT SIZE | invoice COUNT SIZE | divide COUNT SIZE | write COUNT SIZE\nSIZE is short or long"
+const usage = "usage: decimal parse FILE SIZE | add COUNT SIZE | invoice COUNT SIZE | divide COUNT SIZE | write COUNT SIZE\nSIZE is short or long, and mixed too for add and invoice"
 
 type splitMix struct{ state uint64 }
 
@@ -29,12 +29,19 @@ func fail(code int, args ...any) {
 }
 
 // The prices, the short ones or the long.
-func priceList(long bool) []decimal.Decimal {
+func priceList(size string) []decimal.Decimal {
 	random := splitMix{1}
 	prices := make([]decimal.Decimal, 1024)
 	for i := range prices {
-		prices[i] = decimal.New(1+int64(random.next()%1000000), -2)
-		if long {
+		digits := int32(2)
+		if size == "mixed" {
+			digits = [3]int32{0, 2, 3}[i%3]
+		}
+		prices[i] = decimal.New(1+int64(random.next()%1000000), -digits)
+		if size == "mixed" && random.next()%4 == 0 {
+			prices[i] = prices[i].Neg()
+		}
+		if size == "long" {
 			prices[i] = prices[i].Add(decimal.New(int64(random.next()%10000000000000000), -18))
 			if random.next()%2 == 0 {
 				prices[i] = prices[i].Neg()
@@ -42,6 +49,18 @@ func priceList(long bool) []decimal.Decimal {
 		}
 	}
 	return prices
+}
+
+func sized(long bool) string {
+	if long {
+		return "long"
+	}
+	return "short"
+}
+
+// The digits after the point `add` and `invoice` give their results with.
+func kept(size string) int32 {
+	return map[string]int32{"short": 2, "long": 18, "mixed": 3}[size]
 }
 
 // The digits after the point: those of the short numbers, or of the long.
@@ -75,18 +94,18 @@ func parse(path string, long bool) {
 	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(places(long, 4, 18)))
 }
 
-func add(count int64, long bool) {
-	prices := priceList(long)
+func add(count int64, size string) {
+	prices := priceList(size)
 	total := decimal.Zero
 	for i := range count {
 		total = total.Add(prices[i%1024])
 	}
-	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(places(long, 2, 18)))
+	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(kept(size)))
 }
 
-func invoice(count int64, long bool) {
-	prices := priceList(long)
-	kept := places(long, 2, 18)
+func invoice(count int64, size string) {
+	prices := priceList(size)
+	kept := kept(size)
 	rates := [3]decimal.Decimal{decimal.New(1, -2), decimal.New(10, -2), decimal.New(20, -2)}
 	net, tax := decimal.Zero, decimal.Zero
 	for i := range count {
@@ -98,7 +117,7 @@ func invoice(count int64, long bool) {
 }
 
 func divide(count int64, long bool) {
-	prices := priceList(long)
+	prices := priceList(sized(long))
 	kept := places(long, 4, 8)
 	total := decimal.Zero
 	for i := range count {
@@ -108,7 +127,7 @@ func divide(count int64, long bool) {
 }
 
 func write(count int64, long bool) {
-	prices := priceList(long)
+	prices := priceList(sized(long))
 	kept := places(long, 2, 18)
 	bytes, sum := 0, 0
 	for i := range int(count) {
@@ -120,7 +139,8 @@ func write(count int64, long bool) {
 }
 
 func main() {
-	if len(os.Args) != 4 || os.Args[3] != "short" && os.Args[3] != "long" {
+	mixed := len(os.Args) == 4 && os.Args[3] == "mixed" && (os.Args[1] == "add" || os.Args[1] == "invoice")
+	if len(os.Args) != 4 || os.Args[3] != "short" && os.Args[3] != "long" && !mixed {
 		fail(2, usage)
 	}
 	long := os.Args[3] == "long"
@@ -128,11 +148,17 @@ func main() {
 		parse(os.Args[2], long)
 		return
 	}
-	ways := map[string]func(int64, bool){"add": add, "invoice": invoice, "divide": divide, "write": write}
+	size := os.Args[3]
+	ways := map[string]func(int64){
+		"add":     func(count int64) { add(count, size) },
+		"invoice": func(count int64) { invoice(count, size) },
+		"divide":  func(count int64) { divide(count, long) },
+		"write":   func(count int64) { write(count, long) },
+	}
 	way, known := ways[os.Args[1]]
 	count, err := strconv.ParseInt(os.Args[2], 10, 64)
 	if !known || err != nil || count < 0 {
 		fail(2, usage)
 	}
-	way(count, long)
+	way(count)
 }
