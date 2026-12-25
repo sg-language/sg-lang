@@ -11526,8 +11526,10 @@ impl<'a, 'e> Interp<'a, 'e> {
         let mut values = Vec::new();
         for (at, arg) in args.iter().enumerate() {
             let value = self.expr(arg, frame)?;
-            // The text `System.run` keeps the output in is written where it is.
-            values.push(if call == SystemCall::Run && at == 11 { value } else { owned(value) });
+            // The text `System.run` keeps the output in is written where it is, and the one
+            // `System.cutText` cuts is cut there.
+            let there = call == SystemCall::Run && at == 11 || call == SystemCall::CutText && at == 0;
+            values.push(if there { value } else { owned(value) });
         }
         let named = |at: usize| match &values[at] {
             Value::Str(text) => text.clone(),
@@ -11925,6 +11927,16 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::TimingEnd {
             return Ok(Value::Void);
         }
+        if call == SystemCall::CutText {
+            let (Value::Borrow(target), Value::Int(_, length)) = (&values[0], &values[1]) else { unreachable!("the checker makes it a `ref` and a number") };
+            let into = behind_borrows(target.clone());
+            let Value::Str(text) = &mut *into.borrow_mut() else { unreachable!("the checker makes it text") };
+            let length = usize::try_from(*length).unwrap_or(usize::MAX);
+            if length < text.len() && text.is_char_boundary(length) {
+                Rc::make_mut(text).truncate(length);
+            }
+            return Ok(Value::Void);
+        }
         // Names of the system as text and back (choices 1950 and 1952).
         if call == SystemCall::NameBytes {
             let Value::List(into) = &values[1] else { unreachable!("the checker makes it a list") };
@@ -12315,6 +12327,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::Barrier
             | SystemCall::TimingBegin
             | SystemCall::TimingEnd
+            | SystemCall::CutText
             | SystemCall::NearestDouble
             | SystemCall::ErrorAt => unreachable!("done above"),
             SystemCall::Variable => {

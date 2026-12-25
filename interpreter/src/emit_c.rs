@@ -13493,6 +13493,9 @@ impl<'a> Emitter<'a> {
                 let ctype = self.ctype(want, span)?;
                 match found {
                     Ty::Nullable(_) | Ty::Never => Ok(value),
+                    // Written whole where it is one word: GCC clears a whole struct first, with
+                    // `rep stos`, when a part of its literal is left out (choice 4373).
+                    Ty::Null if matches!(**inner, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Place | Ty::TemplateText) => Ok(format!("(({ctype}){{ false, 0 }})")),
                     Ty::Null => Ok(format!("(({ctype}){{ false }})")),
                     _ => Ok(format!("(({ctype}){{ true, {} }})", self.lift(value, found, inner, span)?)),
                 }
@@ -14663,6 +14666,7 @@ impl<'a> Emitter<'a> {
                 | SystemCall::Barrier
                 | SystemCall::TimingBegin
                 | SystemCall::TimingEnd
+                | SystemCall::CutText
         );
         if !hardware {
             self.made.insert("files".to_string());
@@ -15328,6 +15332,11 @@ impl<'a> Emitter<'a> {
             // without an operating system, which has no system to ask whether the processor has it.
             SystemCall::TimingBegin if self.written_stmts.is_some() => ("sg_system_timing_begin", Vec::new(), "return false;".to_string()),
             SystemCall::TimingEnd if self.written_stmts.is_some() => ("sg_system_timing_end", vec![Ty::Bool], "(void)a0;".to_string()),
+            SystemCall::CutText => (
+                "sg_system_cut_text",
+                vec![Ty::Ref(Box::new(Ty::Str)), Ty::Int(IntTy::Long)],
+                "if (a1 >= 0 && a1 < a0->len && (a0->ptr[a1] & 0xC0) != 0x80) a0->len = a1;".to_string(),
+            ),
             SystemCall::TimingBegin => {
                 self.made.insert("timing".to_string());
                 ("sg_system_timing_begin", Vec::new(), "return sg_dit_begin() != 0;".to_string())

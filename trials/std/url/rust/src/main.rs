@@ -5,7 +5,7 @@ use std::io::{self, BufRead, BufReader};
 use std::process::exit;
 use url::Url;
 
-const USAGE: &str = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters";
+const USAGE: &str = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters|long";
 const PAGE: &str = "https://docs.example.com/guide/start/index.html?lang=en";
 const DEEP_PAGE: &str = "https://www.example.org/docs/2026/guides/setup/linux/server/index.html?lang=en&v=12#install";
 const NEAR: [&str; 8] = ["install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png", "https://cdn.example.com/x.js"];
@@ -14,6 +14,8 @@ const PEOPLE: [&str; 8] = ["ada", "grace hopper", "a/b", "ayşe", "50%", "linus"
 const STATES: [&str; 8] = ["open", "open&paid", "a=b", "café", "x+y", "sent", "100%", "a/b"];
 const FAR_PEOPLE: [&str; 8] = ["Ayşe Yılmaz", "Łukasz Żółć", "Дмитрий", "山田太郎", "김민준", "Χρήστος", "Søren Ærø", "渋谷区神南一丁目"];
 const FAR_STATES: [&str; 8] = ["açık", "отправлен", "発送済み", "완료", "εξέλιξη", "übermäßig", "zrušeno", "çözüldü"];
+const TITLES: [&str; 8] = ["Quarterly report 2026 - final version reviewed by the board.pdf", "Minutes of the meeting on the new warehouse in Rotterdam - part 2.docx", "How to move a database of two terabytes without stopping the shop", "Invoice 2026-004417 for Hansen and Sons Shipping - corrected copy.pdf", "Photos of the autumn exhibition 0001 to 0480 - selected by Marta.zip", "Answers to the questions of the auditors about the travel costs of 2025.xlsx", "A long walk along the coast from Whitby to Scarborough in three days", "Release notes of version 14.2.1 with everything that changed since 14.1.0.md"];
+const RETURNS: [&str; 8] = ["https://shop.example.com/cart?item=48213&from=mail#delivery", "https://www.example.org/account/orders/2026/11/A-99120?tab=invoices&print=1", "https://shop.example.com/search?q=winter-boots&size=42&color=brown&page=3", "https://help.example.com/articles/1182/return-a-parcel?lang=en#step-4", "https://www.example.org/calendar/2026/12/25?view=week&zone=Europe/Istanbul", "https://shop.example.com/lists/holiday/shared?token=b1946ac92492d2347c6235b4d2611184", "https://news.example.net/2026/12/the-year-in-numbers.html?ref=front&position=2", "https://shop.example.com/checkout/payment?step=2&method=card&retry=1"];
 
 fn parse(path: &str) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(65536, File::open(path)?);
@@ -106,6 +108,7 @@ fn main() {
             ("resolve", "far") => resolve(count, DEEP_PAGE, FAR),
             ("build", "plain") => build(count, PEOPLE, STATES),
             ("build", "letters") => build(count, FAR_PEOPLE, FAR_STATES),
+            ("build", "long") => build(count, TITLES, RETURNS),
             _ => wrong(),
         },
         _ => wrong(),

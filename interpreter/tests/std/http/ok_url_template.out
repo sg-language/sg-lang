@@ -1,0 +1,50 @@
+-- the start of an address
+https://shop.example.com/orders/42 [https|shop.example.com|443|/orders/42||] https://shop.example.com /orders/42 true
+https://shop.example.com/orders/42 [https|shop.example.com|443|/orders/42||] https://shop.example.com /orders/42 true
+https://shop.example.com/orders/42 [https|shop.example.com|443|/orders/42||] https://shop.example.com /orders/42 true
+https://shop.example.com/orders/42 [https|shop.example.com|443|/orders/42||] https://shop.example.com /orders/42 true
+http://shop.example.com:443/orders/42 [http|shop.example.com|443|/orders/42||] http://shop.example.com:443 /orders/42 true
+http://shop.example.com:81/orders/42 [http|shop.example.com|81|/orders/42||] http://shop.example.com:81 /orders/42 true
+http://[::1]:8080/orders/42 [http|::1|8080|/orders/42||] http://[::1]:8080 /orders/42 true
+http://[2001:db8::a]/orders/42 [http|2001:db8::a|80|/orders/42||] http://[2001:db8::a] /orders/42 true
+http://10.0.0.1/orders/42 [http|10.0.0.1|80|/orders/42||] http://10.0.0.1 /orders/42 true
+https://shop.example.com/?id=42 [https|shop.example.com|443|/|id=42|] https://shop.example.com /?id=42 true
+https://shop.example.com/#42 [https|shop.example.com|443|/||42] https://shop.example.com / true
+https://shop.example.com/ [https|shop.example.com|443|/||] https://shop.example.com / true
+/orders/42?all=true [||0|/orders/42|all=true|]  /orders/42?all=true false
+orders/42#top [||0|orders/42||top]  orders/42 false
+42/lines [||0|42/lines||]  42/lines false
+?id=42&n=42 [||0||id=42&n=42|]  ?id=42&n=42 false
+#42 [||0|||42]   false
+-- a piece that is not whole
+https://shop.example.com/%41/x [https|shop.example.com|443|/%41/x||] https://shop.example.com /%41/x true
+https://shop.example.com/%C3%A7/42?q=%2042#%2342? [https|shop.example.com|443|/%C3%A7/42|q=%2042|%2342?] https://shop.example.com /%C3%A7/42?q=%2042 true
+-- an address in another
+http://api.example.com:8080/v2/orders/42?next=http%3A%2F%2Fapi.example.com%3A8080%2Fv2%2F%3Fignored%3D1%23gone#42 [http|api.example.com|8080|/v2/orders/42|next=http%3A%2F%2Fapi.example.com%3A8080%2Fv2%2F%3Fignored%3D1%23gone|42] http://api.example.com:8080 /v2/orders/42?next=http%3A%2F%2Fapi.example.com%3A8080%2Fv2%2F%3Fignored%3D1%23gone true
+v2/x/orders/42 [||0|v2/x/orders/42||]  v2/x/orders/42 false
+-- values
+/aaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaa/ /aaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaa%20/aaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaa%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaa%20
+/aaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaa/ /aaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaa%20/aaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaa%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaa%20
+/aaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaa/ /aaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaa%20/aaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaa%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaa%20
+/aaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaa/ /aaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaa%20/aaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaa%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaa%20
+/aaaaaaaaaaaaaaaaaaaaaa/aaaaaaaaaaaaaaaaaaaaaa/ /aaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaaa%20/aaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaaa%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%C3%A7%2Faaaaaaaaaaaaaaaaaaaaaa%20
+/%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7?%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7=%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7#%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7
+/%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7?%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7=%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7#%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7
+/%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7?%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7=%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7#%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7
+/%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7?%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7=%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7#%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7%C4%B1%C4%9F%C3%BC%C5%9F%C3%B6%C3%A7
+/items/1234.50/00042/2A?ok=true&at=a.b-c_d~e&to=%C5%9F&x=%20 [||0|/items/1234.50/00042/2A|ok=true&at=a.b-c_d~e&to=%C5%9F&x=%20|]  /items/1234.50/00042/2A?ok=true&at=a.b-c_d~e&to=%C5%9F&x=%20 false
+/..x/.../a../..b?.. [||0|/..x/.../a../..b|..|]  /..x/.../a../..b?.. false
+/a/b?=# [||0|/a/b|=|]  /a/b?= false
+-- more than one mistake
+ftp://a b/: a character an address does not hold
+https://user@a..b/: an address has no user's part
+https://a..b:0/ç: a character an address does not hold
+https://a:99999/%4: a % without two hex digits
+https://user@a:0/: an address has no user's part
+https://[::1/@: the host is not one
+https://[x]@/: an address has no user's part
+//a/ : a character an address does not hold
+https://a.example/[%zz: a % without two hex digits
+https://a.example/##%: a % without two hex digits
+https://127.1:0/: the host is not one
+https://a.example:0/#a#b: the port is not a number from 1 to 65535

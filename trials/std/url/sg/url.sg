@@ -5,14 +5,15 @@
 //     url resolve COUNT far     each read and put on the address of the page. `far`: of a page six
 //                               folders deep, with many `..` and whole addresses
 //     url build COUNT plain     COUNT addresses made from a name and two values of a query, encoded.
-//     url build COUNT letters   `letters`: names and values in letters past ASCII
+//     url build COUNT letters   `letters`: names and values in letters past ASCII. `long`: the names of
+//     url build COUNT long      documents and addresses to come back to, of 60 to 90 bytes
 //
 // `parse` prints how many lines there were, the bytes of their hosts, paths, queries and fragments,
 // and the sum of their ports; `resolve` and `build` how many they made, the bytes of them all and a
 // sum of one byte of each. A file that cannot be read is told on the standard error, with exit code
 // 1, as is a line that is not an address; a wrong use, with 2.
 
-const string Usage = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters"
+const string Usage = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters|long"
 const string Page = "https://docs.example.com/guide/start/index.html?lang=en"
 const string DeepPage = "https://www.example.org/docs/2026/guides/setup/linux/server/index.html?lang=en&v=12#install"
 
@@ -77,13 +78,15 @@ void resolve(long count, bool deep) {
     print($"addresses {made.count}\nbytes {made.bytes}\nsum {made.sum}")
 }
 
-void build(long count, bool letters) {
+void build(long count, read string form) {
     var plainPeople = List<string> { "ada", "grace hopper", "a/b", "ayşe", "50%", "linus", "日本", "x?y#z" }
     var plainStates = List<string> { "open", "open&paid", "a=b", "café", "x+y", "sent", "100%", "a/b" }
     var farPeople = List<string> { "Ayşe Yılmaz", "Łukasz Żółć", "Дмитрий", "山田太郎", "김민준", "Χρήστος", "Søren Ærø", "渋谷区神南一丁目" }
     var farStates = List<string> { "açık", "отправлен", "発送済み", "완료", "εξέλιξη", "übermäßig", "zrušeno", "çözüldü" }
-    var people = letters ? farPeople : plainPeople
-    var states = letters ? farStates : plainStates
+    var titles = List<string> { "Quarterly report 2026 - final version reviewed by the board.pdf", "Minutes of the meeting on the new warehouse in Rotterdam - part 2.docx", "How to move a database of two terabytes without stopping the shop", "Invoice 2026-004417 for Hansen and Sons Shipping - corrected copy.pdf", "Photos of the autumn exhibition 0001 to 0480 - selected by Marta.zip", "Answers to the questions of the auditors about the travel costs of 2025.xlsx", "A long walk along the coast from Whitby to Scarborough in three days", "Release notes of version 14.2.1 with everything that changed since 14.1.0.md" }
+    var returns = List<string> { "https://shop.example.com/cart?item=48213&from=mail#delivery", "https://www.example.org/account/orders/2026/11/A-99120?tab=invoices&print=1", "https://shop.example.com/search?q=winter-boots&size=42&color=brown&page=3", "https://help.example.com/articles/1182/return-a-parcel?lang=en#step-4", "https://www.example.org/calendar/2026/12/25?view=week&zone=Europe/Istanbul", "https://shop.example.com/lists/holiday/shared?token=b1946ac92492d2347c6235b4d2611184", "https://news.example.net/2026/12/the-year-in-numbers.html?ref=front&position=2", "https://shop.example.com/checkout/payment?step=2&method=card&retry=1" }
+    var people = form == "letters" ? farPeople : form == "long" ? titles : plainPeople
+    var states = form == "letters" ? farStates : form == "long" ? returns : plainStates
     var made = Made { count = 0, bytes = 0, sum = 0 }
     for i in 0..count {
         var person = people[(nint)(i % 8)]
@@ -105,8 +108,8 @@ void main(List<string> args) {
     long count = args.length() == 3 ? long.parse(args[1]) ?? -1 : -1
     if count >= 0 && args[0] == "resolve" && (args[2] == "near" || args[2] == "far") {
         resolve(count, args[2] == "far")
-    } else if count >= 0 && args[0] == "build" && (args[2] == "plain" || args[2] == "letters") {
-        build(count, args[2] == "letters")
+    } else if count >= 0 && args[0] == "build" && (args[2] == "plain" || args[2] == "letters" || args[2] == "long") {
+        build(count, args[2])
     } else {
         printError(Usage)
         exit(2)

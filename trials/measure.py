@@ -2066,6 +2066,7 @@ TRIALS_CASES = {
             *((f"{count} links of a page deep in folders", ["resolve", str(count), "far"], None) for count in (1, 2, 3, 4, 5, 6, 7, 8, 1000)),
             ("6,400 made", ["build", "6400", "plain"], None),
             ("6,400 made from letters past ASCII", ["build", "6400", "letters"], None),
+            ("6,400 made from long values", ["build", "6400", "long"], None),
             ("a missing file", ["parse", "missing.txt"], None),
             ("a wrong use", ["build", "many", "plain"], None),
             ("a wrong form", ["build", "10", "far"], None),
@@ -2078,7 +2079,7 @@ TRIALS_CASES = {
         "closing": [
             ("100,000 addresses of 1 to 2 KB read", ["parse", "{long-urls}"], None),
             ("2,500,000 links put on a page deep in folders", ["resolve", "2500000", "far"], None),
-            ("1,000,000 made from letters past ASCII", ["build", "1000000", "letters"], None),
+            ("1,000,000 made from long values", ["build", "1000000", "long"], None),
         ],
     },
     "std/decimal": {
