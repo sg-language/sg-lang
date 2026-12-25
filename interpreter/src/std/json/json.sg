@@ -910,17 +910,15 @@ public struct Json {
     // and `reader.error(code)` the `JsonError` `Json.decodeBytes` gives of the same bytes.
     public JsonInPlace inPlace(ref byte[] bytes, JsonOptions options = JsonOptions {}) from bytes {
         options.check()
-        var reader = JsonInPlace {
+        return JsonInPlace {
             front = InPlaceBytes { bytes = ref bytes, view = bytes[..], lent = 0 },
-            decoder = jsonDecoderOf(bytes[..], options, options.maxDepth, bytes.length(), false),
+            decoder = jsonDecoderOf(bytes[..], options, options.maxDepth, bytes.length(), false, true),
             rewritten = List<JsonRewritten>(),
             originals = List<byte>(),
             text = "",
             data = List<byte>(),
             closed = false
         }
-        reader.decoder.limited(options.maxMemory)
-        return reader
     }
 
     // A value of `T` read from a stream that holds one (choices 3241 and 3293), with the result
@@ -1015,16 +1013,29 @@ public struct Json {
     }
 }
 
+// How long bytes may be to be checked to be UTF-8 in one look before they are read (choice 4382): what a processor keeps
+// near it. Longer ones would come from memory twice.
+const nint JsonWholeAtMost = 65536
+
+// The bytes as the text they are, or "" where they are not UTF-8.
+read string jsonBytesText(read byte[] bytes) from bytes {
+    return string.fromUtf8(bytes) ?? ""
+}
+
 // The decoder of `bytes` that have not been made a text, which may open `limit` arrays and
 // objects. The value ends at `ends`: the length of the bytes of a text, where only spaces may
 // come before it; of a value gathered from a stream, where it was found to end, with the byte
 // after it, if one came, behind. `apart` says the value is one of several written one after
-// another.
-JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nint ends, bool apart) from bytes {
+// another. With `whole` the bytes, where they are not many, are checked to be UTF-8 here, all of them at once, and each
+// name and string only where that fails, which finds the place of the mistake: bytes that go on past
+// the value are not looked at so, since each value of a stream would look at them again.
+JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nint ends, bool apart, bool whole) from bytes {
+    long memory = options.maxMemory ?? (ends * JsonMemoryTimes).max(JsonMemoryLeast)
+    var text = whole && ends <= JsonWholeAtMost ? jsonBytesText(bytes) : ""
     return JsonDecoder {
-        text = "",
+        text = text,
         bytes = bytes,
-        trusted = false,
+        trusted = whole && text.length() == bytes.length() && ends <= JsonWholeAtMost,
         reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true, comments = options.comments, trailing = options.trailingCommas },
         s = jsonNoScan(),
         have = false,
@@ -1033,8 +1044,8 @@ JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nin
         case = options.names,
         refuse = options.refuseUnknown,
         most = options.maxErrors,
-        memory = 0,
-        room = 0,
+        memory = memory,
+        room = memory,
         kept = List<JsonKept>(),
         faulted = false,
         faultAt = 0,
@@ -1050,8 +1061,7 @@ JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nin
 
 // A value of `T` read from `bytes` that have not been made a text, which ends at `ends`.
 Result<T, JsonError> jsonDecodeBytes<T>(read byte[] bytes, JsonOptions options, int limit, nint ends, bool apart) where T : IDecodable {
-    var from = jsonDecoderOf(bytes, options, limit, ends, apart)
-    from.limited(options.maxMemory)
+    var from = jsonDecoderOf(bytes, options, limit, ends, apart, true)
     match T.decode(ref from) {
         Ok(value) => {
             JsonError? wrong = from.end(null)
@@ -1069,8 +1079,7 @@ Result<T, JsonError> jsonDecodeBytes<T>(read byte[] bytes, JsonOptions options, 
 // stops the reading inside the value, a mistake of the text or as many errors as are kept, which
 // is the error of the whole text too.
 Result<T, JsonError> jsonDecodeOne<T>(read byte[] bytes, JsonOptions options, int limit, nint ends, ref bool rest) where T : IDecodable {
-    var from = jsonDecoderOf(bytes, options, limit, ends, false)
-    from.limited(options.maxMemory)
+    var from = jsonDecoderOf(bytes, options, limit, ends, false, true)
     match T.decode(ref from) {
         Ok(value) => {
             JsonError? wrong = from.end(null)
@@ -1095,7 +1104,7 @@ Result<T, JsonError> jsonDecodeOne<T>(read byte[] bytes, JsonOptions options, in
 // `jsonDecodeBytes` reads it, which gives the same value or says what is wrong. `item` says it
 // is an item of the array at the top.
 Result<T, bool> jsonDecodeAhead<T>(read byte[] bytes, JsonOptions options, int limit, bool item, bool last, ref nint ends) where T : IDecodable {
-    var from = jsonDecoderOf(bytes, options, limit, 0, true)
+    var from = jsonDecoderOf(bytes, options, limit, 0, true, false)
     // No more than the value may take once its length is known.
     from.limited(options.maxMemory ?? (bytes.length() * JsonMemoryTimes).max(JsonMemoryLeast))
     match T.decode(ref from) {

@@ -2872,6 +2872,13 @@ fn compiled_with_no_quicksort() {
     compiled_with("SG_SORT_SLOWLY", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_sort_alike.sg")], "no-quicksort");
 }
 
+/// The digits of a `double` as every other processor finds them, by `sg_dragon` alone, which on these is asked only for
+/// what `sg_near_digits` leaves (choice 4380).
+#[test]
+fn compiled_with_digits_by_dragon() {
+    compiled_with("SG_FLOATS_BY_DRAGON", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_double_digits.sg")], "digits-by-dragon");
+}
+
 /// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for, and holds what it writes to
 /// its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {

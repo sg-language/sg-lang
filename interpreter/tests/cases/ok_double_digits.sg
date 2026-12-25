@@ -1,0 +1,52 @@
+// The fewest digits that give a `double` back: samples of each way they are written, and a sum of the text of many
+// more, which the interpreter finds by another road than compiled code does.
+ulong next(ref ulong seed) {
+    seed = seed ^ (seed << 13)
+    seed = seed ^ (seed >> 7)
+    seed = seed ^ (seed << 17)
+    return seed
+}
+
+void main() {
+    var samples = List<double> {
+        0.1, 0.3, 1.5, 2.0, 3.0, 5.0, 10.0, 12.5, 99.99, 100.0, 1234.5678, 700798.59, 51.698769, -48.40969, 0.000001234,
+        0.0000001234, 123456789012345.6, 1234567890123456.7, 12345678901234567.0, 9007199254740993.0, 1e16, 3e16, 1e17,
+        3e17, 1e20, 3e20, 1e21, 3e21, 1e22, 65.613616999999977, 43.420273000000009, 0.1 + 0.2, 1.0 / 3.0, 2.0 / 3.0,
+        5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 4.35, 0.5, 0.25, 0.75, 8.41, 9.5, 1e-5, 9.999999999999999,
+        9999999999999998.0, 99999999999999980.0, 1.0000000000000002, 12345678.0, 123456789.0, 1234567.8, 12345678.9
+    }
+    for value in samples {
+        print($"{value} {-value}")
+    }
+    ulong seed = 88172645463325252
+    string text = ""
+    for i in 0..3000 {
+        ulong bits = next(ref seed)
+        // Any bits, bits whose exponent needs no `e`, a decimal of few digits, and a whole number.
+        double value = match i % 4 {
+            0 => double.fromBits(bits)
+            1 => double.fromBits(bits & 0x800FFFFFFFFFFFFF | (ulong)(1000 + i % 80) << 52)
+            2 => (double)((long)(bits >> 34) - 500000000) / 1000.0
+            _ => (double)(bits >> (i / 4) % 64).wrappingToLong()
+        }
+        text.write(value)
+        text.write('\n')
+    }
+    print($"{text.length()} {Crc32.of(text.asBytes())}")
+    // Whole numbers of each length, at each end of it.
+    string whole = ""
+    ulong ten = 1
+    for _ in 0..20 {
+        whole.write(ten - 1)
+        whole.write(' ')
+        whole.write(ten)
+        whole.write(' ')
+        if ten < 1000000000000000000 {
+            whole.write(-(long)ten)
+            whole.write(' ')
+            ten *= 10
+        }
+    }
+    print(whole)
+    print($"{long.MinValue} {long.MaxValue} {ulong.MaxValue} {0}")
+}

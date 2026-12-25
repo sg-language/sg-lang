@@ -8,6 +8,9 @@
 //! and read each back. The interpreter prints with Rust's own shortest digits (`{:e}`), so the
 //! two agree by the rule, whatever algorithm each uses.
 //!
+//! For a `double` on x86-64 and Arm one long multiplication by the same tables settles most numbers
+//! first (`sg_near_digits`, choice 4380), and Dragonbox finds the digits of the rest.
+//!
 //! The tables are only in a program that prints a fractional number (`SG_FLOATS`).
 
 use std::fmt::Write as _;

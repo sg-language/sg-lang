@@ -145,3 +145,38 @@ static void sg_dragon(double v, bool single, uint64_t* digits, int* exp) {
         sg_dragon64(bits & 0x7fffffffffffffffULL, digits, exp);
     }
 }
+
+#if defined(SG_NEAR_DIGITS)
+/* Seventeen digits that give a `double` back, zeros at their end where fewer do, and the power of ten they are times:
+   those `sg_dragon` finds, with one long multiplication and with next to no branch that the number decides (choice
+   4380). The number is `x * 2^e`, and `10^-d` brings its last bit to between 1 and 10, so what may be written is a
+   step of ten wide at most: the multiple of ten beside the number where it lies nearer than half its last bit, and
+   the nearest whole number otherwise. `at` is how far past the multiple of ten below it the number lies and `half`
+   is half its last bit, both with 60 bits of fraction. `false` for what lies too near an edge for the bits kept here
+   to say, and for a power of two and a number below the least exponent, whose neighbours lie otherwise. */
+static bool sg_near_digits(uint64_t bits, uint64_t* out, int* exp) {
+    uint64_t fraction = bits & ((1ULL << 52) - 1);
+    int biased = (int)(bits >> 52 & 0x7ff);
+    if (biased == 0 || biased == 0x7ff || fraction == 0) return false;
+    int e = biased - 1075;
+    int d = sg_log10_pow2(e);
+    int shift = e + sg_log2_pow10(-d) + 1;
+    const unsigned long long* tens = sg_tens128[-d - SG_TENS128_LEAST];
+    uint64_t x = (fraction | 1ULL << 52) << shift;
+    unsigned __int128 z = (unsigned __int128)x * tens[0] + (((unsigned __int128)x * tens[1]) >> 64);
+    uint64_t whole = (uint64_t)(z >> 64), part = (uint64_t)z;
+    uint64_t last = whole % 10;
+    uint64_t at = last << 60 | part >> 4;
+    uint64_t half = tens[0] >> (5 - shift);
+    uint64_t left = (10ULL << 60) - at;
+    if ((at - half + 4 < 8) | (left - half + 4 < 8) | (part - (1ULL << 63) + 4 < 8)) return false;
+    /* Seventeen digits, zeros at the end where fewer say it. */
+    uint64_t digits = whole + (part >> 63);
+    digits = at < half ? whole - last : digits;
+    digits = left < half ? whole - last + 10 : digits;
+    bool fewer = digits < 10000000000000000ULL;
+    *out = fewer ? digits * 10 : digits;
+    *exp = d - fewer;
+    return true;
+}
+#endif

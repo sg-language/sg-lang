@@ -232,8 +232,13 @@ public struct JsonInPlace<from source> : ILendingDecoder {
 
     public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
         nint? field = try this.decoder.nextField(names)
+        // Only the end of an object can be the end of the value.
+        if field is not null {
+            nint index = field
+            return Ok(index)
+        }
         try this.after()
-        return Ok(field)
+        return Ok(null)
     }
 
     public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
@@ -276,6 +281,11 @@ public struct JsonInPlace<from source> : ILendingDecoder {
         }
         nint start = this.decoder.s.from
         nint end = this.decoder.s.to
+        if this.decoder.trusted && !this.decoder.s.escaped {
+            _ = this.front.lend(start, end)
+            try this.after()
+            return Ok(this.decoder.text[start..end])
+        }
         if this.decoder.s.escaped {
             var written = try this.decoder.written()
             this.text.clear()
