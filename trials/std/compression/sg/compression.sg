@@ -51,9 +51,14 @@ Result<void, CompressError> records(read string path) {
     long bytes = 0
     long same = 0
     long compressed = 0
+    // Kept and begun again for each line, as a program with many small texts keeps it.
+    var packer = Zlib.compression(6)
     while try reader.readLine(ref line) {
         var data = line.asBytes()
-        var packed = Zlib.compress(data, 6)
+        packer.write(data)
+        packer.finish()
+        var packed = packer.take()
+        packer.reset()
         var opened = try Zlib.decompress(packed[..], data.length())
         lines += 1
         bytes += (long)data.length()

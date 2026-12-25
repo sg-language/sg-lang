@@ -130,9 +130,14 @@ Result<Document, Refusal> documentOf(List<byte> body) {
     return Ok(Document { archive = archive, text = text })
 }
 
-List<byte> packed<T>(read T value) where T : IEncodable {
+// The value in JSON, in gzip. The compressor is kept from one answer to the next.
+List<byte> packed<T>(ref Compression packer, read T value) where T : IEncodable {
     var text = Json.encode(value) ?? panic("an answer is JSON")
-    return Gzip.compress(text.asBytes(), 6)
+    packer.write(text.asBytes())
+    packer.finish()
+    var whole = packer.take()
+    packer.reset()
+    return whole
 }
 
 // A line of the log for each upload, kept or refused.
@@ -140,14 +145,14 @@ void told(long upload, int status, read string why, long bytes, long entries, re
     Log.info($"upload {upload} gave {status}, {why}: {bytes} bytes, {entries} entries, SHA-256 {sha256}")
 }
 
-Answer refused(long upload, read Refusal refusal, long bytes, read string name) {
+Answer refused(ref Compression packer, long upload, read Refusal refusal, long bytes, read string name) {
     int status = refusal.status()
     var why = refusal.why()
     told(upload, status, why, bytes, 0, name)
-    return Answer { status = status, entries = 0, text = 0, id = 0, packed = packed(Problem { status = status, error = why }) }
+    return Answer { status = status, entries = 0, text = 0, id = 0, packed = packed(ref packer, Problem { status = status, error = why }) }
 }
 
-Answer accepted(long upload, read Document document, long bytes, string name, ulong id) {
+Answer accepted(ref Compression packer, long upload, read Document document, long bytes, string name, ulong id) {
     var entries = List<Entry>.withCapacity(document.archive.entries().length())
     for entry in document.archive.entries() {
         entries.add(Entry { name = entry.name.clone(), size = entry.size })
@@ -157,19 +162,19 @@ Answer accepted(long upload, read Document document, long bytes, string name, ul
     told(upload, 201, "kept", bytes, count, name)
     var link = $"https://files.example.com/d/{SecureRandom.hexString(64)}".toString()
     var kept = Kept { name = name, link = link, bytes = bytes, text = text, entries = entries }
-    return Answer { status = 201, entries = count, text = text, id = id, packed = packed(kept) }
+    return Answer { status = 201, entries = count, text = text, id = id, packed = packed(ref packer, kept) }
 }
 
-Answer answered(read byte[] key, read string signature, List<byte> body, long upload) {
+Answer answered(ref Compression packer, read byte[] key, read string signature, List<byte> body, long upload) {
     long bytes = body.length()
     if !isSigned(key, signature, body) {
-        return refused(upload, Refusal.NotSigned, bytes, "")
+        return refused(ref packer, upload, Refusal.NotSigned, bytes, "")
     }
     var hash = Sha256.of(body)
     var name = Hex.encode(hash)
     match documentOf(body) {
-        Ok(document) => return accepted(upload, document, bytes, name, ulong.fromBigEndian(hash[..8]))
-        Error(refusal) => return refused(upload, refusal, bytes, name)
+        Ok(document) => return accepted(ref packer, upload, document, bytes, name, ulong.fromBigEndian(hash[..8]))
+        Error(refusal) => return refused(ref packer, upload, refusal, bytes, name)
     }
 }
 
@@ -199,11 +204,12 @@ void serve(long count, read Inbox inbox) {
     long text = 0
     ulong ids = 0
     long bytes = 0
+    var packer = Gzip.compression(6)
     for upload in 0..count {
         var request = read inbox.requests[(nint)(upload % inbox.requests.length())]
         // Received: a body is bytes of its own, as a server reads it from a connection.
         var body = inbox.bodies[request.body].clone()
-        var answer = answered(inbox.key, request.signature, body, upload)
+        var answer = answered(ref packer, inbox.key, request.signature, body, upload)
         answers[statuses.indexOf(answer.status) ?? panic("a status is one of five")] += 1
         entries += answer.entries
         text += answer.text

@@ -1,0 +1,15 @@
+deflate 0: as a new one: true
+deflate 1: as a new one: true
+deflate 6: as a new one: true
+deflate 9: as a new one: true
+zlib 0: as a new one: true
+zlib 1: as a new one: true
+zlib 6: as a new one: true
+zlib 9: as a new one: true
+gzip 0: as a new one: true
+gzip 1: as a new one: true
+gzip 6: as a new one: true
+gzip 9: as a new one: true
+0 bytes: true
+250 bytes: true
+500 bytes: true

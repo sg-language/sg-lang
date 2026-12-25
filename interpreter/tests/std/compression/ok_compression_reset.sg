@@ -1,0 +1,111 @@
+// `reset` begins a new stream in a compressor that is kept (choice 4359): wherever the stream before it
+// was left, with bytes written and not flushed, flushed, taken in part, finished or empty, short or longer
+// than the window, what comes after is, call for call, what a new compressor gives, in the three formats
+// and at the levels of each kind of block.
+
+List<byte> text(int from, int lines) {
+    var made = List<byte>()
+    for i in from..from + lines {
+        made.addAll($"{i}: the quick brown fox {i % 7} jumps over the lazy dog\n".toString().asBytes())
+    }
+    return made
+}
+
+Compression compressionOf(int format, int level) {
+    if format == 0 {
+        return Deflate.compression(level)
+    }
+    if format == 1 {
+        return Zlib.compression(level)
+    }
+    return Gzip.compression(level)
+}
+
+Result<List<byte>, CompressError> opened(int format, read byte[] stream) {
+    if format == 0 {
+        return Deflate.decompress(stream, 1 << 20)
+    }
+    if format == 1 {
+        return Zlib.decompress(stream, 1 << 20)
+    }
+    return Gzip.decompress(stream, 1 << 20)
+}
+
+// The ways a stream is left before `reset`.
+void leave(ref Compression packing, int way, read List<byte> long) {
+    if way == 0 {
+        packing.write(text(5, 3))
+    } else if way == 1 {
+        packing.write(text(5, 3))
+        packing.flush()
+        _ = packing.take()
+        packing.write(text(8, 2))
+    } else if way == 2 {
+        packing.write(text(5, 30))
+        packing.finish()
+    } else if way == 3 {
+        packing.finish()
+        _ = packing.take()
+    } else if way == 4 {
+        packing.write(long)
+    }
+}
+
+// Whether the kept compressor and a new one give the same, a message at a time, and the whole opens.
+Result<bool, CompressError> alike(ref Compression kept, int format, int level) {
+    var fresh = compressionOf(format, level)
+    var given = List<byte>()
+    var whole = List<byte>()
+    bool same = !kept.isFinished()
+    for i in 0..3 {
+        var message = text(i, 4)
+        given.addAll(message)
+        kept.write(message)
+        fresh.write(message)
+        if i == 1 {
+            kept.flush()
+            fresh.flush()
+        }
+        var part = kept.take()
+        same = same && part == fresh.take()
+        whole.addAll(part)
+    }
+    kept.finish()
+    fresh.finish()
+    var last = kept.take()
+    same = same && last == fresh.take()
+    whole.addAll(last)
+    return Ok(same && try opened(format, whole) == given)
+}
+
+Result<void, CompressError> main() {
+    var names = List<string> { "deflate", "zlib", "gzip" }
+    // Longer than the window and the block it is read by.
+    var long = text(0, 1500)
+    for format in 0..3 {
+        for level in (List<int> { 0, 1, 6, 9 }) {
+            var kept = compressionOf(format, level)
+            bool same = true
+            for way in 0..6 {
+                if way != 4 || (format == 2 && level == 1) {
+                    leave(ref kept, way, long)
+                    kept.reset()
+                    same = (try alike(ref kept, format, level)) && same
+                    kept.reset()
+                }
+            }
+            print($"{names[format]} {level}: as a new one: {same}")
+        }
+    }
+    // An answer after another, each a gzip of its own: the bytes of `Gzip.compress`.
+    var packer = Gzip.compression(6)
+    for i in 0..3 {
+        var answer = text(i * 10, i * 5)
+        packer.write(answer)
+        packer.finish()
+        var packed = packer.take()
+        packer.reset()
+        print($"{answer.length()} bytes: {packed == Gzip.compress(answer, 6)}")
+    }
+    return Ok()
+}

@@ -55,8 +55,8 @@ names for speed, each also [tuned](../../benchmarks/method.md). All of them coun
   quicker and leaves the file a little larger.
 - **Go's own library compresses by the way of `klauspost/compress`** since Go 1.27, so in `compress` and `fast` its two builds do nearly the same. They open by
   code of their own.
-- **`records` favours Go and Rust**, which keep a compressor and what it writes into from one line to the next, by the calls they have for it (`Reset`, `reset`).
-  SG has none: `Zlib.compress` and `Zlib.decompress` make what they need and give a new list each time.
+- **`records` keeps the compressor** from one line to the next in all three, by the call each has for it (`reset` of `Compression`, `Reset`, `reset`). What opens a record,
+  and the lists both write into, **Go and Rust keep too, which favours them**: SG has no such call for opening, `Zlib.decompress` makes what it needs, and each record is a new list twice.
 - **All three write 64 KB at a time.** SG's writer gathers as much by itself, and Rust and Go are given a buffer before the file.
 
 **Left out:** level 9, which is the way of level 6 with a longer search; Brotli and Zstandard, which SG's and Go's libraries do not
@@ -279,8 +279,8 @@ thread of `tracing-appender`, told to leave out none; in `upload` also tokens of
 
 - **What is compressed is each library's own**, so the programs print nothing that depends on it: the sums are those of the plain bytes, and the length of an answer is the one its gzip says it opens to. Before anything is timed,
   Python opens each part `backup` wrote, holds it to its share of the file, and the manifest to the one it makes itself. How many bytes the parts have stands under the table.
-- **Go keeps its compressor** from one part and one answer to the next, by the call it has for it (`Reset`). SG has no such call, and neither has the `GzEncoder` of `flate2`, so both begin a new one each time, which counts for something with an answer
-  of 1 KB. Go and Rust also take the key of the signature in once, and SG for each body.
+- **SG and Go keep the compressor of the answers** from one to the next, by the call each has for it (`reset` of `Compression`, `Reset`). The `GzEncoder` of `flate2` has no such call, so Rust begins a new one each time, which counts for something with an answer
+  of 1 KB **and favours SG and Go**. Between the parts of `backup`, which are files, Go keeps its compressor too, and SG and Rust begin a new one. Go and Rust also take the key of the signature in once, and SG for each body.
 - **The names in an answer** are lent from the archive in Rust and shared in Go. In SG a struct that lends is not written as JSON by itself, so its program copies them.
 - **A name that leads out of the folder** is refused by SG as it opens an archive. Go and Rust let it through and have a call to look at it (`filepath.IsLocal`, `enclosed_name`), which their programs make. The three do not draw the line at the same
   place: `/etc/passwd` is refused by SG and Go, and taken by `enclosed_name` for `etc/passwd`; `C:/x` is refused by SG alone, and by Go on Windows; two entries of one name are refused by SG alone. No input has one of these.
