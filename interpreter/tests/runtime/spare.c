@@ -345,6 +345,45 @@ static void in_turn(void) {
     free(holds);
     balanced("the count is off after tasks in their turn");
 }
+/* A thread that was given its task and has had no core since keeps its place at a look (choice 4340), which takes that of the
+   others, whose tasks only wait. */
+static void not_begun(void) {
+    int cores = sg_cores();
+    work* holds = calloc((size_t)cores, sizeof *holds);
+    work* behind = calloc(MANY, sizeof *behind);
+    if (!holds || !behind) hurt("no memory");
+    let_go = held = 0;
+    __atomic_sub_fetch(&sg_awake, __atomic_exchange_n(&sg_me.counts, 1, __ATOMIC_SEQ_CST) - 1, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < cores; i++) starts(&holds[i], stays, i);
+    while (__atomic_load_n(&held, __ATOMIC_SEQ_CST) < cores) rest(100000);
+    for (int i = 0; i < MANY; i++) starts(&behind[i], adds_one, i);
+    sg_spare* one = NULL;
+    sg_core_mtx_lock(&sg_spares_lock);
+    for (sg_spare* s = sg_runners; s; s = s->below) {
+        if (s != &sg_main_spare) one = s;
+    }
+    if (!one) hurt("no thread has a task");
+    __atomic_store_n(&one->begun, false, __ATOMIC_RELAXED);
+    sg_core_mtx_unlock(&sg_spares_lock);
+    /* (The second look is the first that sees a thread stay where it was. One seen just as it is awake counts as one that computes, so there may be more.) */
+    for (int i = 0; i < 3 || (cores > 1 && __atomic_load_n(&sg_tasks_waiting, __ATOMIC_SEQ_CST)); i++) {
+        if (i == 10000) hurt("the looks left every core to tasks that only wait");
+        (void)sg_tasks_look();
+        if (__atomic_load_n(&one->me->counts, __ATOMIC_ACQUIRE) != SG_A_CORE + 1) hurt("a look took the core of a thread that has not begun its task");
+        rest(1000000);
+    }
+    __atomic_store_n(&one->begun, true, __ATOMIC_RELAXED);
+    __atomic_store_n(&let_go, cores, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < cores; i++) {
+        if (ends(&holds[i]) != i + 1) hurt("a task that held a core gave something else");
+    }
+    for (int i = 0; i < MANY; i++) {
+        if (ends(&behind[i]) != i + 1) hurt("a task behind one that has not begun gave something else");
+    }
+    free(holds);
+    free(behind);
+    balanced("the count is off after a thread that had not begun");
+}
 #endif
 
 int main(void) {
@@ -383,6 +422,7 @@ int main(void) {
     for (int round = 0; round < 5; round++) {
         asked_for();
         in_turn();
+        not_begun();
     }
 #else
     int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
@@ -411,7 +451,10 @@ int main(void) {
         if (ends(&many[i]) != i + 1) hurt("a task that computes for long gave something else");
     }
     free(many);
-    if (most_at_once > too_many) hurt("too many tasks computed at once");
+    if (most_at_once > too_many) {
+        fprintf(stderr, "%d on %d cores: ", most_at_once, sg_cores());
+        hurt("too many tasks computed at once");
+    }
 #if defined(__APPLE__)
     /* And once no more threads want a core than there are cores, nobody is ahead of another. */
     work after;

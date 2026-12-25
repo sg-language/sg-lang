@@ -492,8 +492,8 @@ typedef struct sg_spare {
     bool computes;
     bool beside;
     bool newest;
-    /* It runs before those that compute (`sg_spare_keen`); and it has begun the task it was given, which the
-       look takes for one that computes only then. */
+    /* It runs before those that compute (`sg_spare_keen`); and it has begun the task it was given: until then
+       the look takes it neither for one that computes nor for one that waits, and leaves it its core. */
     bool keen;
     bool begun;
     sg_me_t* me;
@@ -1063,7 +1063,10 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
    A thread that wants a core and had none since the last look computes too (choice 4105). Taken for one that
    sleeps, it had another start in its place, which then had less of a core still: of a thousand tasks
    that compute 940 ran at once on sixteen cores, and 35 this way. So tasks that wait awake, in a loop, for
-   one that has not started have it start at this pace, and no sooner. */
+   one that has not started have it start at this pace, and no sooner.
+   One that was given its task and has had no core since is in no task yet, so it keeps its place (choice 4340).
+   Where other programs keep the cores busy that takes a while, and with its place given to another, which had
+   to wait as long, twice as many tasks computed at once. */
 #ifndef SG_TASKS_LOOK
 #define SG_TASKS_LOOK 10000000
 #endif
@@ -1099,7 +1102,7 @@ static int64_t sg_tasks_look(void) {
         if (!has && !s->beside && !s->newest && !s->keen) continue;
         uint32_t turn = __atomic_load_n(&s->me->turns, __ATOMIC_RELAXED);
         int64_t used = sg_used(s->of);
-        bool stays = turn == s->turn;
+        bool stays = turn == s->turn && __atomic_load_n(&s->begun, __ATOMIC_RELAXED);
 #if defined(__APPLE__)
         if (s->keen && s->looked + 1 == look) spent += used - s->used;
         s->looked = look;
@@ -1107,7 +1110,7 @@ static int64_t sg_tasks_look(void) {
         s->idle = stays && used - s->used < little ? s->idle + 1 : 0;
         /* (On Linux the answer is read from a file: asked for once, and then at every eighth look.) */
         bool ready = !s->idle || (s->idle % 8 == 1 ? sg_used_ready(s->of, s->idle) : s->computes);
-        s->computes = stays && ready && __atomic_load_n(&s->begun, __ATOMIC_RELAXED);
+        s->computes = stays && ready;
         s->turn = turn;
         s->used = used;
         if (s->computes) sg_spare_keen(s, false);
