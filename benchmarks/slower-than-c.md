@@ -202,6 +202,12 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   streams no longer kept in registers, and 64 bytes in a register where the processor has AVX-512.
   Candidates: the reading of a line; sixteen streams written out by hand rather than as a loop.
 
+- **A file read a few bytes at a time** (`std/streams`, 100 MB copied, on four servers 1.13 to 1.51 times Rust and
+  0.88 to 0.91 of Go one byte at a time, 1.05 to 1.30 times and 0.91 to 0.99 with 16; reading a piece and writing it
+  takes 1 to 3.4 ns more than Rust's; choice 4389). What a call does besides the copy is in functions apart since 4389, and its
+  `Result` is made where the caller wants it, which took 40 to 60% off the time of one byte at a time. **Why**: what
+  is left was not looked into.
+
 - **Opening DEFLATE** (`gunzip`, 1.31 times zlib on macOS, 1.74 before the CRC-32 of 1656 and 2.60 before choice 1647; choice 1486): the
   decoder reads its codes from tables as zlib's does, with the bits, the place in the input and the length of
   the output in locals and the lists looked at through slices, and copies a match eight bytes at a time when

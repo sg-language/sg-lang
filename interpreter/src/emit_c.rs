@@ -21858,7 +21858,7 @@ fn lets_go_of_borrow(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{far_output, hoisted, nodebug_temps, Kept, FAR_OUTPUT};
+    use super::{far_output, hoisted, laid_open, nodebug_temps, Kept, FAR_OUTPUT};
 
     /// The headers of Windows define these words as macros, `near` and `far` as nothing at all, so a
     /// variable of the runtime named so breaks every program there and none elsewhere.
@@ -22081,5 +22081,18 @@ sg_out_give(); sg_out_putx(1); sg_out_uint (1, 1); sg_out_str(t);
         assert!(far.starts_with(r#"sg_out_put_far("sg_out_put(", 11); /* sg_out_str( */ // sg_out_int(
 sg_out_give(); sg_out_putx(1); sg_out_uint (1, 1); sg_out_str_far(t);
 "#), "{}", &far[..200]);
+    }
+
+    /// Choice 4389: a `return` of a block with a value makes the value in the place of the caller.
+    /// Only a block that is all of the text is laid open, and only where its last statement is a
+    /// value alone.
+    #[test]
+    fn a_returned_block_is_laid_open_before_its_last_value() {
+        assert_eq!(laid_open("({ f(1); (T){ .tag = 1, .u.v1 = { g(2) } }; })"), Some((" f(1);", "(T){ .tag = 1, .u.v1 = { g(2) } }")));
+        assert_eq!(laid_open("({ f(\";\"); x; })"), Some((" f(\";\");", "x")));
+        // A value alone, a block that ends before the text does, and blocks that end in a statement.
+        for code in ["x", "({ x; })", "({ a; b; }) + ({ c; d; })", "({ a; if (b) c; })", "({ a; if (b) { c; } d; })", "({ a; { b; } })", "({ a; return b; })", "({ a; while (b) c; })"] {
+            assert_eq!(laid_open(code), None, "{code}");
+        }
     }
 }
