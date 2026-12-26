@@ -9934,7 +9934,10 @@ impl<'a> Emitter<'a> {
             return code_line(0, self.copy_machine());
         }
         match (self.awaits.is_some(), value) {
-            (false, Some(value)) => format!("return {value};"),
+            (false, Some(value)) => match laid_open(value) {
+                Some((before, last)) => format!("{{{before} return {last}; }}"),
+                None => format!("return {value};"),
+            },
             (false, None) => "return;".to_string(),
             (true, Some(value)) => format!("sg_f->sg_ret = {value}; return true;"),
             (true, None) => "return true;".to_string(),
@@ -15788,16 +15791,23 @@ impl<'a> Emitter<'a> {
             };
             let failed = |cause: &str| give(format!("({gives}){{ .tag = 1, .u.v1 = {{ {cause} }} }}"));
             let (take, put) = if now { ("", "") } else { ("SG_IN_TAKE(a0); ", "SG_IN_GIVE(a0); ") };
+            // `sg_read_bytes` and `sg_read_some` take the lock of the input themselves; `_n` holds it.
+            let read = |name: &str| match now {
+                false => format!("{name}(a0, a1.ptr, a1.len, &got)"),
+                true => format!("sg_read_held(a0, a1.ptr, a1.len, &got) ? 0 : {name}_more(a0, a1.ptr, a1.len, &got)"),
+            };
             match call {
                 StreamCall::ReadBytes => format!(
-                    "{}int64_t got = 0; {take}int code = sg_read_bytes(a0, a1.ptr, a1.len, &got); {put}if (code) {} {}",
+                    "{}int64_t got = 0; int code = {}; if (code) {} {}",
                     if now { "if (!a0->ended && a0->len - a0->at < a1.len) return false; " } else { "" },
+                    read("sg_read_bytes"),
                     failed("sg_io_error(code)"),
                     give(format!("({gives}){{ .tag = 0, .u.v0 = {{ got }} }}"))
                 ),
                 StreamCall::ReadSome => format!(
-                    "{}int64_t got = 0; {take}int code = sg_read_some(a0, a1.ptr, a1.len, &got); {put}if (code) {} {}",
+                    "{}int64_t got = 0; int code = {}; if (code) {} {}",
                     if now { "if (!a0->ended && a0->at == a0->len && a1.len > 0) return false; " } else { "" },
+                    read("sg_read_some"),
                     failed("sg_io_error(code)"),
                     give(format!("({gives}){{ .tag = 0, .u.v0 = {{ got }} }}"))
                 ),
@@ -21270,6 +21280,31 @@ fn c_statements(text: &str) -> Vec<(usize, usize)> {
         }
     }
     found
+}
+
+/// The statements and the last value of a `({ ...; value; })` that is all of the C text, for a
+/// `return`: GCC makes the value of such an expression in a place of its own and copies it to where
+/// the caller wants it, and a value just written in parts and read whole makes the processor wait
+/// (choice 4389). None for all else, and where the value stands behind a block or a loop.
+fn laid_open(code: &str) -> Option<(&str, &str)> {
+    let inner = code.strip_prefix("({")?.strip_suffix("})")?.trim_end().strip_suffix(';')?;
+    let (mut depth, mut from, mut first) = (0usize, None, None);
+    for (tok, start, end) in c_tokens(inner) {
+        match tok {
+            CTok::Punct(b';') if depth == 0 => {
+                (from, first) = (Some(end), None);
+                continue;
+            }
+            CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+            // The block ends before the text does: `({ a; }) + ({ b; })`.
+            CTok::Punct(b')' | b']' | b'}') => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        first.get_or_insert(&inner[start..end]);
+    }
+    let statement = ["{", "if", "for", "while", "do", "switch", "return", "goto", "else"];
+    let (from, first) = (from?, first?);
+    (!statement.contains(&first)).then(|| (&inner[..from], inner[from..].trim()))
 }
 
 /// Whether the C text is a name alone, and no other place.
