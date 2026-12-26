@@ -846,6 +846,7 @@ typedef struct sg_net_name {
     char port[6];
     /* `UnixStream.connectAsync(path)`: the path, connected to when the call starts. */
     sg_str path;
+    int64_t hunt;
 } sg_net_name;
 /* An async call makes the socket stop blocking, once. */
 static inline sg_net_op sg_net_accept_op(sg_listener* l, sg_cancel* token, const char* loc) {
@@ -927,6 +928,7 @@ static bool sg_net_connect_next(sg_net_op* op) {
     while (op->name->next) {
         const sg_addrinfo* a = op->name->next;
         op->name->next = a->ai_next;
+        op->name->hunt = sg_monotonic();
         int code = sg_net_try(a, &op->fd, true);
         if (!code) { op->out = op->fd; return sg_net_finish(op, 0); }
         if (code == SG_E_PROGRESS) {
@@ -1095,6 +1097,59 @@ static bool sg_net_go(sg_net_op* op) {
         return sg_net_finish(op, st == SG_CANCELLED ? SG_CUT : st);
     }
 }
+#if defined(_WIN32)
+#ifndef SO_CONNECT_TIME
+#define SO_CONNECT_TIME 0x700C
+#endif
+/* The hunt: what the system and the slot say of a connect that waited over a second. */
+static void sg_hunt_look(FILE* f, int fd, const char* when) {
+    WSAPOLLFD p = { .fd = SG_SOCK(fd), .events = POLLOUT };
+    int polled = WSAPoll(&p, 1, 0);
+    DWORD up = 0;
+    int size = sizeof up;
+    getsockopt(SG_SOCK(fd), SOL_SOCKET, SO_CONNECT_TIME, (char*)&up, &size);
+    fprintf(f, "  %s: WSAPoll %d revents %x, connected for %ld s;", when, polled, (unsigned)p.revents, (long)up);
+    sg_slot* s = sg_slot_at(fd);
+    sg_mtx* m = sg_slot_lock(fd);
+    sg_mtx_lock(m);
+    int owner = s->owner;
+    fprintf(f, " slot on %d ready %d tick %u gen %u owner %d question %s", s->on, s->ready, s->tick, s->gen, owner, s->poll ? "out" : "none");
+    if (s->poll) fprintf(f, " status %lx events %lx", (unsigned long)s->poll->io.u.status, (unsigned long)s->poll->info.handles[0].events);
+    sg_mtx_unlock(m);
+    for (int i = 0; i < sg_pool.threads; i++) {
+        sg_worker* w = &sg_pool.workers[i];
+        fprintf(f, "%s thread %d: polling %d rounds %u ran %u asleep %d driving %d notified %d sockets %lld has %d", i + 1 == owner ? "; ITS" : ";", i + 1,
+                __atomic_load_n(&w->polling, __ATOMIC_ACQUIRE), w->rounds, w->ran, w->asleep, w->driving, w->notified, (long long)w->sockets, (int)sg_worker_has(w));
+    }
+    fprintf(f, "\n");
+}
+static void sg_hunt(sg_net_op* op, const char* how) {
+    int64_t began = op->name->hunt;
+    int64_t ms = (sg_monotonic() - began) / 1000000;
+    const char* path = getenv("SG_HUNT");
+    if (!path || ms < 1000) return;
+    FILE* f = fopen(path, "a");
+    if (!f) return;
+    struct sockaddr_in me;
+    int size = sizeof me;
+    memset(&me, 0, sizeof me);
+    getsockname(SG_SOCK(op->fd), (struct sockaddr*)&me, &size);
+    int port = ntohs(me.sin_port);
+    fprintf(f, "HUNT %s after %lld ms, from port %d to %s:%s\n", how, (long long)ms, port, op->name->host, op->name->port);
+    sg_hunt_look(f, op->fd, "now");
+    fclose(f);
+    char command[600];
+    snprintf(command, sizeof command, "netstat -ano -p tcp | findstr :%d >> \"%s\" & netstat -ano -p tcp | findstr :%s | find /c \"TIME_WAIT\" >> \"%s\"", port, path, op->name->port, path);
+    system(command);
+    f = fopen(path, "a");
+    if (!f) return;
+    sg_hunt_look(f, op->fd, "after netstat");
+    WSAPOLLFD p = { .fd = SG_SOCK(op->fd), .events = POLLOUT };
+    int polled = WSAPoll(&p, 1, 15000);
+    fprintf(f, "  waited on: WSAPoll %d revents %x, %lld ms after it began\n", polled, (unsigned)p.revents, (long long)((sg_monotonic() - began) / 1000000));
+    fclose(f);
+}
+#endif
 /* After the task is woken: whether the call is done. */
 static bool sg_net_more(sg_net_op* op) {
     if (op->phase == SG_NET_DONE) return true;
@@ -1111,6 +1166,9 @@ static bool sg_net_more(sg_net_op* op) {
         return sg_net_connect_next(op);
     }
     if (op->phase == SG_NET_CONNECT) {
+#if defined(_WIN32)
+        sg_hunt(op, state == SG_CANCELLED ? "cut" : "told");
+#endif
         if (state == SG_CANCELLED) { sg_net_close(op->fd); return sg_net_finish(op, SG_CUT); }
         int code = sg_net_made(op->fd);
         if (!code) { op->out = op->fd; return sg_net_finish(op, 0); }
