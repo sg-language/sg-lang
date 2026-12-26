@@ -269,6 +269,8 @@ struct Builder<'a> {
     params: HashSet<usize>,
     /// Where the name of each symbol starts.
     declared: HashSet<usize>,
+    /// Where the value of each default held by a const of the parser's own is written, by its name.
+    defaults: HashMap<&'a str, Span>,
 }
 
 /// The name a const or a static of a block is written by: its full name ends in `#` and where
@@ -325,6 +327,20 @@ impl<'a> Builder<'a> {
         Some(id)
     }
 
+    /// The default of a parameter as it is written, ` = 80`; of one that takes more than a line,
+    /// its first.
+    fn default_of(&self, default: &crate::ast::FieldDefault) -> String {
+        let at = match default {
+            crate::ast::FieldDefault::Expr(value) => Some(value.span),
+            crate::ast::FieldDefault::Const(full) => self.defaults.get(full.as_str()).copied(),
+        };
+        match at.and_then(|at| self.text(at)).map(|text| (text, text.split_once('\n'))) {
+            Some((_, Some((first, _)))) => format!(" = {} ...", first.trim_end()),
+            Some((text, None)) => format!(" = {text}"),
+            None => String::new(),
+        }
+    }
+
     /// How a function or a method is written at its head.
     fn head(&self, func: &Func, owner: Option<&str>, name: &str) -> (String, Option<Ty>) {
         let key = if owner.is_some() { name } else { func.name.as_str() };
@@ -334,7 +350,10 @@ impl<'a> Builder<'a> {
             This::Read => "read this",
             This::Ref => "ref this",
         });
-        let params: Vec<String> = this.map(str::to_string).into_iter().chain(signature.params.iter().map(|(name, ty)| format!("{ty} {name}"))).collect();
+        let params: Vec<String> = this.map(str::to_string).into_iter().chain(signature.params.iter().map(|(name, ty)| {
+            let default = func.params.iter().find(|param| param.name == *name).and_then(|param| param.default.as_ref());
+            format!("{ty} {name}{}", default.map_or(String::new(), |default| self.default_of(default)))
+        })).collect();
         let words = format!("{}{}{}", if func.public { "public " } else { "" }, if signature.is_async { "async " } else { "" }, if func.yields { "yield " } else { "" });
         // The type parameters of a generic function, and what each is asked for.
         let types = match func.generics.is_empty() {
@@ -828,7 +847,7 @@ impl Index {
     /// of the cache of packages, to tell whose code a file is.
     pub fn build(prog: &Program, decls: &Decls, sources: &Sources, cache: &[PathBuf]) -> Index {
         let index = Index { files: sources.files.iter().map(|_| FileIndex::default()).collect(), ..Index::default() };
-        let mut builder = Builder { sources, decls, cache, extents: &prog.extents, index, members: HashMap::new(), locals: HashMap::new(), params: HashSet::new(), declared: HashSet::new() };
+        let mut builder = Builder { sources, decls, cache, extents: &prog.extents, index, members: HashMap::new(), locals: HashMap::new(), params: HashSet::new(), declared: HashSet::new(), defaults: prog.consts.iter().filter(|decl| decl.name.contains('#')).map(|decl| (decl.name.as_str(), decl.init.span)).collect() };
         for file in 0..sources.files.len() {
             builder.index.files[file].origin = builder.origin(file);
         }

@@ -189,7 +189,7 @@ It prints:
 | `Result<StreamWriter, IoError> File.openAppend(read string path)` | One that writes after what the file holds |
 | `Result<StreamWriter, IoError> File.openWrite(read string path)` | One that writes from the start over what the file holds; a missing file is made |
 | `Result<StreamWriter, IoError> File.openUpdate(read string path)` | The same of a file that is there, opened to be read too (see [One file, read and written](#one-file-read-and-written)) |
-| `Result<void, IoError> write(ref this, x)`, `writeLine(ref this, x)` | Writes whatever `print` takes, with or without a line end |
+| `Result<void, IoError> write<T>(ref this, read T value) where T : IFormattable`, `Result<void, IoError> writeLine<T>(ref this, read T value) where T : IFormattable` | Writes whatever `print` takes, with or without a line end |
 | `Result<void, IoError> writeBytes(ref this, read byte[] bytes)` | Writes the bytes as they are |
 | `Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)` | Writes every piece in turn, as `writeBytes` of each would; what the block has no room for goes to the file with one call of the system (`writev`) on Linux and macOS |
 | `Result<void, IoError> flush(ref this)` | Hands what the block holds to the system |
@@ -207,7 +207,7 @@ In an async function, awaited, each giving what the call without `Async` gives (
 | Signature | What it does |
 |---|---|
 | `File.createAsync(read string path)`, `File.openAppendAsync(read string path)`, `File.openWriteAsync(read string path)`, `File.openUpdateAsync(read string path)` | What `create`, `openAppend`, `openWrite` and `openUpdate` give |
-| `writeAsync(ref this, x)`, `writeLineAsync(ref this, x)`, `writeBytesAsync(ref this, read byte[] bytes)`, `writePiecesAsync(ref this, read List<read byte[]> pieces)` | What `write`, `writeLine`, `writeBytes` and `writePieces` give |
+| `writeAsync<T>(ref this, read T value) where T : IFormattable`, `writeLineAsync<T>(ref this, read T value) where T : IFormattable`, `writeBytesAsync(ref this, read byte[] bytes)`, `writePiecesAsync(ref this, read List<read byte[]> pieces)` | What `write`, `writeLine`, `writeBytes` and `writePieces` give |
 | `flushAsync(ref this)`, `closeAsync(this)`, `seekAsync(ref this, SeekFrom to)` | What `flush`, `close` and `seek` give |
 | `syncDataAsync(ref this)`, `syncAsync(ref this)`, `setLengthAsync(ref this, long length)` | What `syncData`, `sync` and `setLength` give, on a thread that may wait for the disk |
 | `unlockAsync(ref this)` | What `unlock` gives, the block written on a thread first |

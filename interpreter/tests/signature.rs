@@ -75,6 +75,48 @@ fn places_in_call(text: &str, paren: usize) -> Vec<(usize, usize)> {
     places
 }
 
+/// The name of a parameter as a signature writes it, `int port = 80`: the last word before its
+/// default.
+fn name_of(parameter: &str) -> &str {
+    parameter.split(" = ").next().unwrap_or("").rsplit(' ').next().unwrap_or("")
+}
+
+/// The names of the parameters `shown` declares for `name`, without its `this`.
+fn names_of(shown: &str, name: &str) -> Vec<String> {
+    let text = format!("{shown} {{\n}}");
+    let (tokens, _) = lexer::lex_all(&text, Span::new(0, text.len()), None);
+    let mut open = tokens.iter().position(|token| text[token.span.start..token.span.end] == *name).expect("the name is in its declaration") + 1;
+    while tokens[open].tok != Tok::LParen {
+        open += 1;
+    }
+    let (mut depth, mut names, mut default) = (0, Vec::new(), false);
+    for (at, token) in tokens.iter().enumerate().skip(open) {
+        match token.tok {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::Lt if !default => depth += 1,
+            Tok::Gt if !default => depth -= 1,
+            _ => {}
+        }
+        // The last word before a `,`, a `=` or the `)` of the list itself.
+        if depth == 1 && !default && matches!(token.tok, Tok::Comma | Tok::Assign | Tok::RParen) && at > open + 1 {
+            let last = &text[tokens[at - 1].span.start..tokens[at - 1].span.end];
+            if last != "this" {
+                names.push(last.to_string());
+            }
+        }
+        match token.tok {
+            Tok::Assign if depth == 1 => default = true,
+            Tok::Comma if depth == 1 => default = false,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            break;
+        }
+    }
+    names
+}
+
 /// The lines `SG_SIGNATURE_AT` names, if it is set: a file with a `path:line` in each of its
 /// lines, as a run writes a miss, so that what a run of every call missed is asked again alone,
 /// in seconds. The line is the one the name of the call is written on.
@@ -126,9 +168,23 @@ fn a_call_written_shows_what_it_calls() {
                     if only.as_ref().is_some_and(|only| !only.contains(&(read.path.clone(), text[..start].matches('\n').count() + 1))) {
                         continue;
                     }
-                    // What is looked for: the line that declares it, or a row of its page.
+                    // What is looked for: the parameters of the line that declares it, or a row of its
+                    // page.
                     let expected = match &target {
-                        Target::Symbol(id) if matches!(index.symbols[*id].kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Variant) => Some(index.symbols[*id].shown.replace("std.", "")),
+                        Target::Symbol(id) if matches!(index.symbols[*id].kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Variant) => Some(names_of(&index.symbols[*id].shown, &index.symbols[*id].name)),
+                        // A type made by its name shows its `create` (choice 4405).
+                        Target::Symbol(id) if matches!(index.symbols[*id].kind, SymbolKind::Struct | SymbolKind::Alias) => {
+                            let owner = match &index.symbols[*id].ty {
+                                Some(ty) if index.symbols[*id].kind == SymbolKind::Alias => index.owner_symbol(ty),
+                                _ => Some(*id),
+                            };
+                            let create = owner.and_then(|owner| index.symbols.iter().find(|symbol| symbol.container == Some(owner) && symbol.kind == SymbolKind::Method && symbol.name == "create"));
+                            let Some(create) = create else {
+                                passed_over.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            };
+                            Some(names_of(&create.shown, "create"))
+                        }
                         // `print` and the others of the language are rows of no type (choice 2544).
                         Target::Language(full) => {
                             let (owner, member) = full.rsplit_once('.').unwrap_or(("", full));
@@ -155,8 +211,9 @@ fn a_call_written_shows_what_it_calls() {
                             let right = found.as_ref().is_some_and(|help| {
                                 help.active_parameter == commas
                                     && match &expected {
-                                        Some(label) => help.signatures.iter().any(|each| &each.label == label),
-                                        None => !help.signatures.is_empty(),
+                                        Some(names) => help.signatures.iter().any(|each| each.label.contains(name) && each.parameters.iter().map(|(from, to)| name_of(&each.label[*from..*to])).eq(names.iter().map(String::as_str))),
+                                        // A row of the page, its own name in it.
+                                        None => !help.signatures.is_empty() && help.signatures.iter().all(|each| !each.label.contains(" this") && [format!("{name}("), format!("{name}<")].iter().any(|called| each.label.contains(called))),
                                     }
                             });
                             // An arm of a `match` cut before its `=>`: a variant in a pattern, as
@@ -237,5 +294,75 @@ fn what_is_shown_in_the_shapes_once_missed() {
             assert!(right, "`{name}` after `{before}`, {}: {found:?}", if cut { "the line cut" } else { "the whole line" });
         }
     }
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// A call is shown as it is written (choice 4405): without its `this` and `public`, with the types
+/// known at the call in the place of `T`, with the defaults of its parameters, and a type made by
+/// its name with the parameters of its `create`.
+#[test]
+fn a_call_is_shown_as_it_is_written() {
+    sg::fetch::fetch_nothing();
+    let head = "struct Size {\n    int width\n    int height\n\n    // A size of these sides.\n    public Size create(int width, int height = 1 + 2) {\n        return Size { width = width, height = height }\n    }\n\n    public bool fits(read this, int width, string by = \"a, b)\", bool turned = false) {\n        return turned || width <= this.width && by.length() > 0\n    }\n}\n\nstruct Options : ICopyable {\n    int depth = 3\n    bool strict = true\n}\n\nstruct Stack<T> {\n    List<T> items\n\n    Stack<T> create(nint room) {\n        return Stack<T> { items = List<T>.withCapacity(room) }\n    }\n\n    void push(ref this, T item) {\n        this.items.add(item)\n    }\n}\n\nunion Maybe<T> {\n    Some(T value)\n    None\n}\n\ninterface ISame {\n    int key(read this)\n\n    bool same(read this, read Self other) {\n        return this.key() == other.key()\n    }\n}\n\nenum Level : int, ISame {\n    Low = 1\n\n    int key(read this) {\n        return 1\n    }\n}\n\nalias Dims = Size\nalias Ints = Stack<int>\n\nvoid open(string path, Options options = Options { depth = 2, strict = false }, int times = 3) {\n    print(path)\n}\n\nT larger<T>(T a, T b) where T : IComparable {\n    return a.compare(b) > 0 ? a : b\n}\n\nvoid main() {\n    var names = List<string> { \"a\" }\n    var counts = HashMap<string, int>()\n    var size = Size(3, 4)\n    var stack = Stack<int>(1)\n    var level = Level.Low\n    int? maybe = 1\n    var some = List<int?>()\n    var four = int[4] { 1, 2, 3, 4 }\n    var boxed = new List<double>()\n";
+    let path = std::env::temp_dir().join(format!("sg-signature-written-{}.sg", std::process::id()));
+    std::fs::write(&path, format!("{head}}}\n")).unwrap();
+    // The call with the cursor in it, what is shown, and the parameter being written.
+    let calls: &[(&str, &[&str], Option<&str>)] = &[
+        // Of the program: its `this` and `public` left out, its defaults written, a `,` in one of
+        // them that of no parameter.
+        ("size.fits(|)", &["bool fits(int width, string by = \"a, b)\", bool turned = false)"], Some("int width")),
+        ("size.fits(1, \"a\", |)", &["bool fits(int width, string by = \"a, b)\", bool turned = false)"], Some("bool turned = false")),
+        ("open(\"a\", |)", &["void open(string path, Options options = Options { depth = 2, strict = false }, int times = 3)"], Some("Options options = Options { depth = 2, strict = false }")),
+        ("open(\"a\", Options {}, |)", &["void open(string path, Options options = Options { depth = 2, strict = false }, int times = 3)"], Some("int times = 3")),
+        // A type made by its name, by an alias, with its types, and by `new`.
+        ("Size(|)", &["Size(int width, int height = 1 + 2)"], Some("int width")),
+        ("Size(1, |)", &["Size(int width, int height = 1 + 2)"], Some("int height = 1 + 2")),
+        ("new Size(|)", &["Size(int width, int height = 1 + 2)"], Some("int width")),
+        ("Dims(1, |)", &["Dims(int width, int height = 1 + 2)"], Some("int height = 1 + 2")),
+        ("Stack<int>(|)", &["Stack<int>(nint room)"], Some("nint room")),
+        ("Ints(|)", &["Ints(nint room)"], Some("nint room")),
+        ("Stack<int>.create(|)", &["Stack<int> create(nint room)"], Some("nint room")),
+        // The types known at the call.
+        ("names.add(|)", &["void add(string item)"], Some("string item")),
+        ("names.addAll(|)", &["void addAll(read string[] items)"], Some("read string[] items")),
+        ("some.add(|)", &["void add(int? item)"], Some("int? item")),
+        ("boxed.add(|)", &["void add(double item)"], Some("double item")),
+        ("counts.get(|)", &["read int? get(read string key)"], Some("read string key")),
+        // An array and a slice have what a list has.
+        ("four.contains(|)", &["bool contains(read int item)"], Some("read int item")),
+        ("names[0..1].contains(|)", &["bool contains(read string item)"], Some("read string item")),
+        ("stack.push(|)", &["void push(int item)"], Some("int item")),
+        ("level.same(|)", &["bool same(read Level other)"], Some("read Level other")),
+        ("Level.fromValue(|)", &["Level? Level.fromValue(int value)"], Some("int value")),
+        ("maybe.replace(|)", &["int? replace(int? value)"], Some("int? value")),
+        ("larger<int>(1, |)", &["int larger<int>(int a, int b)"], Some("int b")),
+        ("larger(1, |)", &["T larger<T>(T a, T b) where T : IComparable"], Some("T b")),
+        ("Maybe<int>.Some(|)", &["Maybe.Some(int value)"], Some("int value")),
+        ("List<int>.repeat(1, |)", &["List<int> List<int>.repeat(int item, nint count)"], Some("nint count")),
+        ("int.parse(|)", &["Result<int, NumberError> int.parse(read string text)"], Some("read string text")),
+        // A row of several names is read by the one called.
+        ("5.trySubtract(|)", &["int? trySubtract(int other)"], Some("int other")),
+        // One written for each type it takes.
+        ("\"abc\".startsWith(|)", &["bool startsWith(read string part)", "bool startsWith(char part)"], Some("read string part")),
+        ("print(|)", &["void print<T>(read T value) where T : IFormattable"], Some("read T value")),
+    ];
+    let mut wrong = Vec::new();
+    for (call, labels, parameter) in calls {
+        // Whole, and cut at the cursor as it is being written.
+        for line in [call.to_string(), call[..=call.find('|').unwrap()].to_string()] {
+            let text = format!("{head}    _ = {line}\n}}\n");
+            let at = text.find("= ").and_then(|_| text.rfind('|')).unwrap();
+            let texts = HashMap::from([(path.clone(), format!("{}{}", &text[..at], &text[at + 1..]))]);
+            let found = sg::signature::at_cursor(&path, false, texts, &path, &path, at, &[]);
+            let shown = found.as_ref().map(|help| {
+                let first = &help.signatures[help.active_signature];
+                (help.signatures.iter().map(|each| each.label.as_str()).collect::<Vec<_>>(), first.parameters.get(help.active_parameter).map(|(from, to)| &first.label[*from..*to]))
+            });
+            if shown != Some((labels.to_vec(), *parameter)) {
+                wrong.push(format!("{line}\n  {shown:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     std::fs::remove_file(&path).unwrap();
 }

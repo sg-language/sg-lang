@@ -87,7 +87,8 @@ modules. Only the name is written in, and what it is shows beside it.
 
 The parameters of a call show as you type its `(` and each `,`, and with Ctrl+Shift+Space
 (Cmd+Shift+Space on a Mac): the line that declares what is called, with its comment, and the
-parameter being written marked.
+parameter being written marked. A type made by its name shows its `create`, and `T` is written
+as the type it is at the call.
 
 Once a file has been checked, its names take the colours of what they mean, over those of the
 grammar: a variant as a variant, a const as a const, a field as a field, and what the language

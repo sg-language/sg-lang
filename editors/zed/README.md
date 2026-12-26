@@ -29,6 +29,14 @@ It is not in Zed's registry yet. It is installed from this folder, as a dev exte
   at in a window yet. The types shown after `var`
   and `for` are inlay hints, which Zed shows once `inlay_hints` is enabled in its settings; the
   declarations of every program open are found with `project symbols: toggle` (`cmd-t`).
+- **The parameters of a call.** The server tells them as `(` and `,` are typed. Zed shows them on
+  its own once its settings say so, for every language at once, which an extension cannot do for
+  you; until then the command `editor: show signature help` shows them where the cursor is:
+
+  ```json
+  "auto_signature_help": true
+  ```
+
 - **The colours of the server.** The grammar colours a file by how it is written: every name in
   PascalCase is a type, and the name of a struct is one only where it is declared (`type.struct`).
   The server knows what each name is, and tells Zed so (semantic tokens): a struct is a `struct`

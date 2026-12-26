@@ -376,7 +376,7 @@ it ends once every sender has ended and nothing is left.
 | `bool send(read this, T item)` on `Sender<T>` | Waits while the channel is full; `false` when no end receives any more (the item is dropped) |
 | `T? receive(read this)` | Waits while it is empty; `null` once every sender has ended and nothing is left |
 | `for item in jobs` | Receives until then |
-| `sendAsync(item)`, `receiveAsync()` | The same in an async function, awaited |
+| `sendAsync(read this, T item)`, `receiveAsync(read this)` | The same in an async function, awaited |
 
 A token may come last on all four (`tx.send(x, token)`), which then give a `Result` whose error is `Cancelled`:
 `Result<bool, Cancelled>` for `send`. An item is never a `T?`, nor a `CFunc`, which can be `null` too, since `null`
@@ -565,7 +565,7 @@ every method works through `read`.
 | `T fetchMax(read this, T n)`, `fetchMin` | On integers: keeps the larger or the smaller; the value before |
 | `void wait(read this, T old)` | On integers, `bool` and `raw T`: sleeps while the value is `old`, until a notify finds it changed. Not in an async function or a `lock` block |
 | `void notifyOne(read this)`, `notifyAll` | Wakes one thread asleep in `wait` on the value, or all of them |
-| `Atomic.fence(MemoryOrder order)`, `Atomic.compilerFence(order)`, `Atomic.spinLoop()` | A fence, one for the compiler only, a hint inside a spin loop |
+| `Atomic.fence(MemoryOrder order)`, `Atomic.compilerFence(MemoryOrder order)`, `Atomic.spinLoop()` | A fence, one for the compiler only, a hint inside a spin loop |
 
 Each operation is sequentially consistent unless an order is written last, a variant of `MemoryOrder`:
 `Relaxed`, `Acquire`, `Release`, `AcquireRelease`, `SequentiallyConsistent`. `compareExchange` takes two, for

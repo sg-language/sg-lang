@@ -229,8 +229,8 @@ countOrders: 3
 
 | Signature | What it does |
 |---|---|
-| `void print(x)` | Writes whatever a `$"..."` takes to the standard output, with a line end |
-| `void printError(x)` | The same to the standard error |
+| `void print<T>(read T value) where T : IFormattable` | Writes whatever a `$"..."` takes to the standard output, with a line end |
+| `void printError<T>(read T value) where T : IFormattable` | The same to the standard error |
 | `void assert(bool condition)` | Stops the program, or fails the test, when the condition is false, with the condition as its message |
 | `never panic(read string message)` | Stops the program with the message, for a case the code says cannot happen |
 | `never notImplemented()` | Stops the program where a function is not written yet, naming it; `sg build --release` refuses a program that has one |
