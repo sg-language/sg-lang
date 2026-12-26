@@ -328,8 +328,8 @@ for the pull request:
    ```
 
 4. **Not the renaming:** `panic_async.sg` under the thread sanitizer once lost its line `waiting` (the panic held
-   the output first). The program has none of the names, and it passed in the run before; a race in the test, to be
-   looked at on its own.
+   the output first). The program has none of the names, and it passed in the run before; it was a race in the test,
+   whose task could panic before `main` printed, and since 26 December 2026 the line is printed before the task starts.
 5. Still to do in the same pull request: the rule that a name of `I` and a capital is kept for interfaces, the
    decision rows and pages that name the interfaces in prose (the script changes their words, not their sentences),
    the site, and the grammars of the editors, which the script covers as text but which should be tried in VS Code

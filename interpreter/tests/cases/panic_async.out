@@ -1,10 +1,10 @@
 waiting
 panic: division by zero: 10 / 0
-  --> panic_async.sg:5:12
- 5 |     return 10 / x
+  --> panic_async.sg:6:12
+ 6 |     return 10 / x
    |            ^^^^^^
   in the task `divide` started here:
-  --> panic_async.sg:9:15
- 9 |     var bad = divide(0)
-   |               ^^^^^^^^^
+  --> panic_async.sg:11:15
+ 11 |     var bad = divide(0)
+    |               ^^^^^^^^^
   hint: `tryDivide` gives `null` instead
