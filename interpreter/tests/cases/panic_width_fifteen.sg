@@ -1,0 +1,6 @@
+// Sixteen items of a list that has fifteen (choice 4368).
+void main() {
+    var bytes = List<byte>.repeat(1, 15)
+    nint at = bytes.length() - 15
+    bytes[at..at + 16].copyFrom(byte[16])
+}

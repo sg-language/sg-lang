@@ -1,0 +1,7 @@
+294 names with a letter in the other case, or the same: 0 not taken for one
+beside `A`: two
+beside `Z`: two, two
+a zero of another length: two
+the sign of Kelvin: one
+not of ASCII: one, two
+entries read: true, copied: true, by turns: true, true

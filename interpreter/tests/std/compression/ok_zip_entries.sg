@@ -1,0 +1,101 @@
+// Names a reader takes for one or tells apart, of each length, and entries of growing size opened one
+// after another by one reader, whose room for their data grows with them (choice 4369). The folder is
+// the first word of the command line.
+
+// What a reader says of an archive of two entries, `first` and `second`. A writer refuses two names of
+// one file, so the second is written under another name and changed in the bytes of the archive.
+Result<string, ZipError> opened(read string path, read string first, read string second) {
+    var when = DateTime.fromUnixSeconds(0)
+    var zip = ZipWriter.create(new (File.create(path) ?? panic("cannot write the archive")))
+    var other = "~".repeat(second.asBytes().length())
+    try zip.add(first, "1".asBytes(), ZipMethod.Stored, when)
+    try zip.add(other, "2".asBytes(), ZipMethod.Stored, when)
+    try zip.close()
+    var bytes = File.readBytes(path) ?? panic("cannot read the archive")
+    nint length = other.length()
+    for at in 0..bytes.length() - length {
+        if bytes[at..at + length] == other.asBytes() {
+            bytes[at..at + length].copyFrom(second.asBytes())
+        }
+    }
+    match ZipReader.of(new MemoryReader(bytes)) {
+        Ok(_) => return Ok("two")
+        Error(DuplicateName(_)) => return Ok("one")
+        Error(cause) => return Ok($"{cause}".toString())
+    }
+}
+
+// The first `length` characters of `text`, the letter at `at` in the other case.
+string turned(read string text, nint length, nint at) {
+    var turned = string.withCapacity(length)
+    nint i = 0
+    for c in text[..length].chars() {
+        turned.write(i != at ? c : c.isAsciiUpper() ? c.toAsciiLower() : c.toAsciiUpper())
+        i += 1
+    }
+    return turned
+}
+
+// `count` bytes that do not compress.
+List<byte> noise(nint count) {
+    var random = Random.fromSeed(count)
+    var bytes = List<byte>.repeat(0, count)
+    random.fill(ref bytes)
+    return bytes
+}
+
+// Each entry of the archive read by a reader made for all of them, by `copyTo` where `copied` says so
+// of its place, and by `readBytes` otherwise.
+Result<bool, ZipError> allRead(read string path, read List<nint> sizes, int copied) {
+    var zip = try ZipReader.open(path)
+    bool good = zip.entries().length() == sizes.length()
+    for i in 0..sizes.length() {
+        var wanted = noise(sizes[i])
+        var entry = read zip.entries()[i]
+        if copied >> (int)(i % 2) & 1 == 0 {
+            good = good && (zip.readBytes(entry, 1 << 20) ?? List<byte>()) == wanted
+        } else {
+            var target = MemoryWriter.create()
+            try zip.copyTo(entry, ref target, 1 << 20)
+            good = good && target.take() == wanted
+        }
+    }
+    return Ok(good)
+}
+
+Result<void, ZipError> main(List<string> args) {
+    var path = Path.join(args[0], "names.zip")
+    var letters = "aZ-Ab/zYxmN09qrStUvWkLoP"
+    nint one = 0
+    nint wrong = 0
+    for length in 1..letters.length() + 1 {
+        if letters[..length].endsWith('/') {
+            continue
+        }
+        for at in 0..length {
+            var other = turned(letters, length, at)
+            var expected = "one"
+            if try opened(path, letters[..length], other) != expected {
+                wrong += 1
+            }
+            one += 1
+        }
+    }
+    print($"{one} names with a letter in the other case, or the same: {wrong} not taken for one")
+    // The characters beside the letters, which differ in the same bit as the two cases do.
+    print($"beside `A`: {try opened(path, "name@name@name", "name`name`name")}")
+    print($"beside `Z`: {try opened(path, "file[", "file{")}, {try opened(path, "file^file", "file~file")}")
+    print($"a zero of another length: {try opened(path, "12345678", "123456789")}")
+    // Folded, the sign of Kelvin is a `k` of ASCII, and `É` is `é`.
+    print($"the sign of Kelvin: {try opened(path, "a-long-name-of-kelvin.txt", "a-long-name-of-\u{212a}elvin.txt")}")
+    print($"not of ASCII: {try opened(path, "é-name-as-long.txt", "É-NAME-as-long.txt")}, {try opened(path, "é-name-as-long.txt", "è-name-as-long.txt")}")
+
+    var sizes = List<nint> { 10, 3000, 100, 1500, 70000, 5, 200000, 65536, 0, 131072 }
+    var zip = ZipWriter.create(new (File.create(path) ?? panic("cannot write the archive")))
+    for i in 0..sizes.length() {
+        try zip.add($"entry-{i}".toString(), noise(sizes[i]), ZipMethod.Deflated, DateTime.fromUnixSeconds(0))
+    }
+    try zip.close()
+    print($"entries read: {try allRead(path, sizes, 0)}, copied: {try allRead(path, sizes, 3)}, by turns: {try allRead(path, sizes, 1)}, {try allRead(path, sizes, 2)}")
+    return Ok()
+}

@@ -1,0 +1,7 @@
+// A part whose width the source says, of a list that has nothing (choice 4368).
+void main() {
+    var bytes = List<byte>()
+    nint at = bytes.length()
+    print(bytes[at..at + 0].length())
+    print(bytes[at..at + 1].length())
+}

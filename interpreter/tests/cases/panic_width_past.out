@@ -1,0 +1,6 @@
+16843009
+16843009
+panic: range 37..41 is out of range: the length is 40
+  --> panic_width_past.sg:5:37
+ 5 |         print(uint.fromLittleEndian(bytes[at..at + 4]))
+   |                                     ^^^^^^^^^^^^^^^^^

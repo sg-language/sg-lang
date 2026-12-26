@@ -208,18 +208,16 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   `Result` is made where the caller wants it, which took 40 to 60% off the time of one byte at a time. **Why**: what
   is left was not looked into.
 
-- **Opening DEFLATE** (`std/zip`, a document of 40 KB opened 17,000 times, 1.18 to 1.28 times Rust's `zip`
-  with `zlib-rs` on a Xeon 6975P and three EPYCs; `std/compression`, 100 MB of a log, 1.08 to 1.24 times;
-  choices 1486, 1647, 4391). On an Arm server and the Mac it takes 0.83 to 1.02 of Rust's time. Since
-  4391 no symbol asks for its bits away from the end of the input, and a match is copied 16 bytes at a time.
+- **Opening DEFLATE** (`std/compression`, 100 MB of a log, 1.01 to 1.14 times the processor time of Rust's `flate2`
+  with `zlib-rs` on two Xeons 6975P and three EPYCs; `std/zip`, a document of 40 KB opened 17,000 times, 0.93 to
+  1.06 times; choices 1486, 1647, 4391, 4368). On Arm servers and the Mac it takes 0.80 to 0.97 of Rust's time for either. Since
+  4368 a code goes with its extra bits in one step, and a piece that is copied is asked about in two comparisons.
   **Why**: for much of it a check safety needs. Each entry read from a table, each byte written and each piece
-  copied is checked against the end of its slice, where `zlib-rs` copies in `unsafe` code. Before the slices
-  were made inline the document took 1.32 and 1.39 times Rust on a Xeon and an EPYC, and 1.09 and 1.11 times
-  built without its checks, only to see. Candidate: slices of a known width whose two ends are checked once
-  for a loop.
+  copied is checked against the end of its slice, where `zlib-rs` copies in `unsafe` code. Candidate: slices of a
+  known width whose two ends are checked once for a loop.
 
-- **Compressing DEFLATE** (`std/compression` at level 6, 100 MB of a log, 1.39 to 1.47 times Go's
-  `klauspost/compress` on a Neoverse N2, an EPYC 9V74 and a Xeon 8573C, for 3 per cent fewer bytes; at level 1
+- **Compressing DEFLATE** (`std/compression` at level 6, 100 MB of a log, 1.23 to 1.35 times Go's
+  `klauspost/compress` on nine servers since 4368, for 3 per cent fewer bytes; before it, at level 1
   1.35 to 1.47 times, for 7 per cent fewer, and 1.4 to 1.8 times `zlib-rs`, which writes 37 per cent more
   there; noise 1.2 to 1.5 times, records 1.07 to 1.10, 10,001 entries of a zip archive 1.11 to 1.18; choice
   4393). At level 6 it takes about half the time of `zlib-rs`. **Why**: level 6 looks at more places than

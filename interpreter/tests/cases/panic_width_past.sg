@@ -1,0 +1,7 @@
+// A part whose width the source says, past the end by one: refused as any part is (choice 4368).
+void main() {
+    var bytes = List<byte>.repeat(1, 40)
+    for at in (nint)35..40 {
+        print(uint.fromLittleEndian(bytes[at..at + 4]))
+    }
+}
