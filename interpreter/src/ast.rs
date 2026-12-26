@@ -1579,6 +1579,11 @@ pub enum SystemCall {
     /// out by the processor's own instructions (choice 1656), or -1 where there are none to use
     /// (and always when interpreted): `std` then works it out itself.
     Crc32Hardware,
+    /// `System.adler32Hardware(sums, bytes)`: the two sums of an Adler-32, the second in the
+    /// higher half, after the bytes, taken 32 at a time in the processor's wide registers (choice
+    /// 4387), or -1 where there are none to use or fewer than 32 bytes (and always when
+    /// interpreted): `std` then works it out itself.
+    Adler32Hardware,
     /// `System.sha256Hardware(ref state, blocks)`: whole blocks of 64 bytes taken into the
     /// eight words of a SHA-256 by the processor's SHA instructions (choice 1657); `false`, with
     /// nothing done, where there are none (and always when interpreted).

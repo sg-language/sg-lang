@@ -387,11 +387,11 @@ const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
 /// elsewhere, and for what such a file does not hold, the system is asked each time.
 const ZONE_RUNTIME: &str = concat!("\n", include_str!("runtime/zone.c"));
 
-/// The processor's own instructions for CRC-32 and SHA-256 (choices 1656, 1657): ARMv8's `crc32`
-/// and SHA2, x86-64's PCLMULQDQ and SHA-NI, each used only when the processor says it has them,
-/// asked once (`sysctlbyname` on macOS, `getauxval` on Linux, `IsProcessorFeaturePresent` on
+/// The processor's own instructions for CRC-32, Adler-32 and SHA-256 (choices 1656, 1657, 4387):
+/// ARMv8's `crc32`, NEON and SHA2, x86-64's PCLMULQDQ, AVX2, VPCLMULQDQ and SHA-NI, each used only
+/// when the processor says it has them (NEON every ARM64 has), asked once (`sysctlbyname` on macOS, `getauxval` on Linux, `IsProcessorFeaturePresent` on
 /// Windows, `cpuid` on x86-64). Where it has none, or when the program runs without an operating
-/// system, `sg_crc32_hw` gives -1 and `sg_sha256_hw` false, and `std` works the sums out in SG:
+/// system, `sg_crc32_hw` and `sg_adler32_hw` give -1 and `sg_sha256_hw` false, and `std` works the sums out in SG:
 /// the same bytes either way, which the tests hold the two to.
 const HARDWARE_HASH_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_hash.c"));
 const HARDWARE_AES_RUNTIME: &str = concat!("\n", include_str!("runtime/hardware_aes.c"));
@@ -14777,6 +14777,7 @@ impl<'a> Emitter<'a> {
         let hardware = matches!(
             call,
             SystemCall::Crc32Hardware
+                | SystemCall::Adler32Hardware
                 | SystemCall::Sha256Hardware
                 | SystemCall::Sha512Hardware
                 | SystemCall::AesHardware
@@ -15388,6 +15389,7 @@ impl<'a> Emitter<'a> {
             // A program built without an operating system has no system to ask which instructions
             // the processor has (on ARM): `std` works the sums out itself there (choice 2971).
             SystemCall::Crc32Hardware if self.written_stmts.is_some() => ("sg_system_crc32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "(void)a0; (void)a1; return -1;".to_string()),
+            SystemCall::Adler32Hardware if self.written_stmts.is_some() => ("sg_system_adler32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "(void)a0; (void)a1; return -1;".to_string()),
             SystemCall::Sha256Hardware if self.written_stmts.is_some() => (
                 "sg_system_sha256_hardware",
                 vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))), read_bytes()],
@@ -15396,6 +15398,10 @@ impl<'a> Emitter<'a> {
             SystemCall::Crc32Hardware => {
                 self.made.insert("hardware hash".to_string());
                 ("sg_system_crc32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "return sg_crc32_hw(a0, a1.ptr, a1.len);".to_string())
+            }
+            SystemCall::Adler32Hardware => {
+                self.made.insert("hardware hash".to_string());
+                ("sg_system_adler32_hardware", vec![Ty::Int(IntTy::Uint), read_bytes()], "return sg_adler32_hw(a0, a1.ptr, a1.len);".to_string())
             }
             SystemCall::Sha256Hardware => {
                 self.made.insert("hardware hash".to_string());

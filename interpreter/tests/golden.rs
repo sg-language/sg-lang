@@ -2845,14 +2845,14 @@ __attribute__((constructor)) static void others_begin(void) { for (int i = 0; i 
 }
 
 /// The code that does without the instructions of the processor, compiled: AES and GHASH without
-/// tables, and the sums of SHA-256, SHA-512 and CRC-32 worked out bit by bit and word by word. A
+/// tables, and the sums of SHA-256, SHA-512, CRC-32 and Adler-32 worked out bit by bit and word by word. A
 /// machine that has the instructions runs none of it (on x86-64 the interpreter too goes through
 /// the proven assembly), so the programs are built with `-DSG_NO_HARDWARE`, which finds none, and
 /// held to the same `.out` files, alone and under the sanitizers.
 #[test]
 fn compiled_without_the_instructions() {
     let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof", "ok_aes_gcm_tasks"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))));
+    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32", "ok_checksum_hardware"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))));
     compiled_with("SG_NO_HARDWARE", &cases, "no-hardware");
 }
 

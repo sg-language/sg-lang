@@ -22,6 +22,8 @@
 #include <cpuid.h>
 #include <immintrin.h>
 #define SG_HW_CRC __attribute__((target("pclmul,sse4.1")))
+#define SG_HW_WIDE __attribute__((target("avx2")))
+#define SG_HW_CRC_WIDE __attribute__((target("avx2,vpclmulqdq,pclmul,sse4.1")))
 #define SG_HW_SHA __attribute__((target("sha,sse4.1")))
 #define SG_HW_X86 1
 #endif
@@ -29,8 +31,10 @@
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
 /* What the processor has: 2 the instructions of CRC-32 (on x86-64 PCLMULQDQ), 4 those of
    SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512, 32 on ARM those
-   of AES, 64 on x86-64 all that the proven assembly of AES-GCM asks for; 1 that it was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of
-   the code that does without the instructions run it on a processor that has them. */
+   of AES, 64 on x86-64 all that the proven assembly of AES-GCM asks for, 128 on x86-64 the
+   registers of 32 bytes (AVX2), 256 there the carry-less product over them (VPCLMULQDQ); 1 that it
+   was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of the code that does
+   without the instructions run it on a processor that has them. */
 static int sg_hw_features = 0;
 static int sg_hw_ask(void) {
     int found = 1;
@@ -67,15 +71,24 @@ static int sg_hw_ask(void) {
     if (__get_cpuid(1, &a, &b, &c, &d)) {
         bool sse41 = (c >> 19) & 1;
         if (sse41 && ((c >> 1) & 1)) found |= 2;  /* PCLMULQDQ */
-        /* AES-NI, PCLMULQDQ, SSE, MOVBE and AVX, and an OSXSAVE by which the system says that it
-           keeps the registers of AVX: what `EverCrypt_AutoConfig2_init` looks at (choice 3331). */
-        if (((c >> 25) & 1) && ((c >> 1) & 1) && ((d >> 25) & 1) && ((c >> 22) & 1) && ((c >> 28) & 1) && ((c >> 27) & 1)) {
+        /* An OSXSAVE by which the system says that it keeps the registers of AVX. */
+        bool avx = false;
+        if (((c >> 27) & 1) && ((c >> 28) & 1)) {
             unsigned kept, above;
             __asm__("xgetbv" : "=a"(kept), "=d"(above) : "c"(0));
             (void)above;
-            if ((kept & 6) == 6) found |= 64;
+            avx = (kept & 6) == 6;
         }
-        if (sse41 && __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 29) & 1)) found |= 4;  /* SHA */
+        /* AES-NI, PCLMULQDQ, SSE, MOVBE and AVX: what `EverCrypt_AutoConfig2_init` looks at
+           (choice 3331). */
+        if (avx && ((c >> 25) & 1) && ((c >> 1) & 1) && ((d >> 25) & 1) && ((c >> 22) & 1)) found |= 64;
+        if (sse41 && __get_cpuid_count(7, 0, &a, &b, &c, &d)) {
+            if ((b >> 29) & 1) found |= 4;  /* SHA */
+            if (avx && ((b >> 5) & 1)) {
+                found |= 128;  /* AVX2 */
+                if ((found & 2) && ((c >> 10) & 1)) found |= 256;  /* VPCLMULQDQ */
+            }
+        }
     }
 #endif
     __atomic_store_n(&sg_hw_features, found, __ATOMIC_RELAXED);
@@ -100,14 +113,14 @@ static const uint32_t sg_sha256_k[64] = {
 };
 
 /* CRC-32 by carry-less products (Intel, "Fast CRC Computation for Generic Polynomials Using
-   PCLMULQDQ", 2009): eight streams of 16 bytes, each folded forward over the next 128 bytes (four
-   over the next 64 when there are fewer than 128), then folded into one 16 bytes apart, then the
-   rest 16 bytes at a time. The keys, low then high,
-   are those of the reflected polynomial of zlib for those distances, as `crc32fast` and zlib-ng
-   use. On ARM what is left is 16 bytes whose CRC-32 from a zero register, carried on over the
-   last bytes, is that of the whole; on x86-64 a Barrett reduction brings it to 32 bits. */
+   PCLMULQDQ", 2009): eight streams of 16 bytes, each folded forward over the next 128 bytes, then
+   folded into one 16 bytes apart, then the rest 16 bytes at a time. The keys, low then high, are
+   those of the reflected polynomial of zlib for those distances, as `crc32fast` and zlib-ng use.
+   On ARM what is left is 16 bytes whose CRC-32 from a zero register, carried on over the last
+   bytes, is that of the whole. On x86-64 fewer than 256 bytes are folded in four streams or in one;
+   the last bytes, fewer than 16, are folded in too (choice 4387), and a Barrett reduction brings
+   what is left to 32 bits. */
 #define SG_CRC32_FOLD_1024 0x1e88ef372, 0x14a7fe880
-#define SG_CRC32_FOLD_512 0x154442bd4, 0x1c6e41596
 #define SG_CRC32_FOLD_128 0x1751997d0, 0x0ccaa009e
 
 #if defined(SG_HW_ARM)
@@ -142,24 +155,24 @@ SG_HW_PMULL static inline uint64x2_t sg_crc32_fold(uint64x2_t a, uint64x2_t b, u
     poly128_t high = vmull_high_p64(vreinterpretq_p64_u64(a), vreinterpretq_p64_u64(keys));
     return veorq_u64(b, veorq_u64(vreinterpretq_u64_p128(low), vreinterpretq_u64_p128(high)));
 }
-/* At least `16 * streams` bytes, `streams` 8 or 4. */
-SG_HW_PMULL static inline uint32_t sg_crc32_arm_fold(uint32_t c, const uint8_t* p, int64_t n, int streams) {
+/* At least 128 bytes. */
+SG_HW_PMULL static uint32_t sg_crc32_arm_fold8(uint32_t c, const uint8_t* p, int64_t n) {
     /* Not `near` and `far`, which the headers of Windows make words of nothing. */
-    static const uint64_t keys1024[2] = { SG_CRC32_FOLD_1024 }, keys512[2] = { SG_CRC32_FOLD_512 }, keys128[2] = { SG_CRC32_FOLD_128 };
+    static const uint64_t keys1024[2] = { SG_CRC32_FOLD_1024 }, keys128[2] = { SG_CRC32_FOLD_128 };
     uint64x2_t v[8];
-    for (int i = 0; i < streams; i++) v[i] = vreinterpretq_u64_u8(vld1q_u8(p + 16 * i));
+    for (int i = 0; i < 8; i++) v[i] = vreinterpretq_u64_u8(vld1q_u8(p + 16 * i));
     v[0] = veorq_u64(v[0], vsetq_lane_u64((uint64_t)c, vdupq_n_u64(0), 0));
-    p += 16 * streams;
-    n -= 16 * streams;
-    uint64x2_t keys = vld1q_u64(streams == 8 ? keys1024 : keys512);
-    while (n >= 16 * streams) {
-        for (int i = 0; i < streams; i++) v[i] = sg_crc32_fold(v[i], vreinterpretq_u64_u8(vld1q_u8(p + 16 * i)), keys);
-        p += 16 * streams;
-        n -= 16 * streams;
+    p += 128;
+    n -= 128;
+    uint64x2_t keys = vld1q_u64(keys1024);
+    while (n >= 128) {
+        for (int i = 0; i < 8; i++) v[i] = sg_crc32_fold(v[i], vreinterpretq_u64_u8(vld1q_u8(p + 16 * i)), keys);
+        p += 128;
+        n -= 128;
     }
     keys = vld1q_u64(keys128);
     uint64x2_t x = v[0];
-    for (int i = 1; i < streams; i++) x = sg_crc32_fold(x, v[i], keys);
+    for (int i = 1; i < 8; i++) x = sg_crc32_fold(x, v[i], keys);
     while (n >= 16) {
         x = sg_crc32_fold(x, vreinterpretq_u64_u8(vld1q_u8(p)), keys);
         p += 16;
@@ -169,8 +182,6 @@ SG_HW_PMULL static inline uint32_t sg_crc32_arm_fold(uint32_t c, const uint8_t* 
     c = __crc32d(c, vgetq_lane_u64(x, 1));
     return sg_crc32_arm(c, p, n);
 }
-SG_HW_PMULL static uint32_t sg_crc32_arm_fold8(uint32_t c, const uint8_t* p, int64_t n) { return sg_crc32_arm_fold(c, p, n, 8); }
-SG_HW_PMULL static uint32_t sg_crc32_arm_fold4(uint32_t c, const uint8_t* p, int64_t n) { return sg_crc32_arm_fold(c, p, n, 4); }
 /* The rounds of SHA-256 four at a time, and the words of the message made four at a time, written
    out: as a loop the four words of the message do not stay in registers. ARM keeps the state as it
    is written, a b c d and e f g h. */
@@ -294,44 +305,77 @@ SG_HW_SHA512 static void sg_sha512_arm(uint64_t* state, const uint8_t* p, int64_
 SG_HW_CRC static inline __m128i sg_crc32_fold(__m128i a, __m128i b, __m128i keys) {
     return _mm_xor_si128(_mm_xor_si128(b, _mm_clmulepi64_si128(a, keys, 0x00)), _mm_clmulepi64_si128(a, keys, 0x11));
 }
-/* At least `16 * streams` bytes, `streams` 8 or 4. The 16 bytes left are brought to 32 bits by a
-   Barrett reduction, and the last bytes, fewer than 16, taken a bit at a time. */
-SG_HW_CRC static inline uint32_t sg_crc32_x86(uint32_t c, const uint8_t* p, int64_t n, int streams) {
-    __m128i v[8];
-    for (int i = 0; i < streams; i++) v[i] = _mm_loadu_si128((const __m128i*)(p + 16 * i));
-    v[0] = _mm_xor_si128(v[0], _mm_cvtsi32_si128((int)c));
-    p += 16 * streams;
-    n -= 16 * streams;
-    __m128i keys = streams == 8 ? _mm_set_epi64x(0x14a7fe880, 0x1e88ef372) : _mm_set_epi64x(0x1c6e41596, 0x154442bd4);
-    while (n >= 16 * streams) {
-        for (int i = 0; i < streams; i++) v[i] = sg_crc32_fold(v[i], _mm_loadu_si128((const __m128i*)(p + 16 * i)), keys);
-        p += 16 * streams;
-        n -= 16 * streams;
-    }
-    keys = _mm_set_epi64x(0x0ccaa009e, 0x1751997d0);
-    __m128i x = v[0];
-    for (int i = 1; i < streams; i++) x = sg_crc32_fold(x, v[i], keys);
+#define SG_CRC32_KEYS_128 _mm_set_epi64x(0x0ccaa009e, 0x1751997d0)
+/* What is left after the streams, `x` standing for all the bytes before `p`, at least 16 of them:
+   16 bytes at a time, then the last `n`, 1 to 15, which push as many bytes out of `x`. Those are
+   folded over the 16 bytes that end with the last one. Then 128 bits to 32. */
+SG_HW_CRC static inline uint32_t sg_crc32_x86_end(__m128i x, const uint8_t* p, int64_t n) {
+    const __m128i keys = SG_CRC32_KEYS_128;
     while (n >= 16) {
         x = sg_crc32_fold(x, _mm_loadu_si128((const __m128i*)p), keys);
         p += 16;
         n -= 16;
     }
-    const __m128i low32 = _mm_set_epi32(0, 0, 0, -1);
+    if (n > 0) {
+        /* `up` brings the first `n` bytes of `x` to the top and zeros below them; `down` the others
+           to the bottom, and where it has zeros the last bytes stand. */
+        __m128i up = _mm_add_epi8(_mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), _mm_set1_epi8((char)(n - 16)));
+        __m128i down = _mm_xor_si128(up, _mm_set1_epi8(-128));
+        __m128i last = _mm_blendv_epi8(_mm_shuffle_epi8(x, down), _mm_loadu_si128((const __m128i*)(p + n - 16)), down);
+        x = sg_crc32_fold(_mm_shuffle_epi8(x, up), last, keys);
+    }
+    const __m128i low32 = _mm_set_epi32(0, 0, 0, -1), pu = _mm_set_epi64x(0x1F7011641, 0x1DB710641);
     x = _mm_xor_si128(_mm_clmulepi64_si128(x, keys, 0x10), _mm_srli_si128(x, 8));
     x = _mm_xor_si128(_mm_clmulepi64_si128(_mm_and_si128(x, low32), _mm_set_epi64x(0, 0x163cd6124), 0x00), _mm_srli_si128(x, 4));
-    const __m128i pu = _mm_set_epi64x(0x1F7011641, 0x1DB710641);
-    __m128i t1 = _mm_clmulepi64_si128(_mm_and_si128(x, low32), pu, 0x10);
-    __m128i t2 = _mm_clmulepi64_si128(_mm_and_si128(t1, low32), pu, 0x00);
-    c = (uint32_t)_mm_extract_epi32(_mm_xor_si128(x, t2), 1);
-    while (n > 0) {
-        c ^= *p++;
-        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
-        n--;
-    }
-    return c;
+    __m128i t = _mm_clmulepi64_si128(_mm_and_si128(x, low32), pu, 0x10);
+    t = _mm_clmulepi64_si128(_mm_and_si128(t, low32), pu, 0x00);
+    return (uint32_t)_mm_extract_epi32(_mm_xor_si128(x, t), 1);
 }
-SG_HW_CRC static uint32_t sg_crc32_x86_8(uint32_t c, const uint8_t* p, int64_t n) { return sg_crc32_x86(c, p, n, 8); }
-SG_HW_CRC static uint32_t sg_crc32_x86_4(uint32_t c, const uint8_t* p, int64_t n) { return sg_crc32_x86(c, p, n, 4); }
+/* At least 16 bytes: in one stream of 16 bytes, and from 128 bytes on in four. */
+SG_HW_CRC static uint32_t sg_crc32_x86(uint32_t c, const uint8_t* p, int64_t n) {
+    __m128i x = _mm_xor_si128(_mm_loadu_si128((const __m128i*)p), _mm_cvtsi32_si128((int)c));
+    if (n < 128) return sg_crc32_x86_end(x, p + 16, n - 16);
+    __m128i x1 = _mm_loadu_si128((const __m128i*)(p + 16)), x2 = _mm_loadu_si128((const __m128i*)(p + 32)), x3 = _mm_loadu_si128((const __m128i*)(p + 48));
+    __m128i keys = _mm_set_epi64x(0x1c6e41596, 0x154442bd4);
+    p += 64;
+    n -= 64;
+    while (n >= 64) {
+        x = sg_crc32_fold(x, _mm_loadu_si128((const __m128i*)p), keys);
+        x1 = sg_crc32_fold(x1, _mm_loadu_si128((const __m128i*)(p + 16)), keys);
+        x2 = sg_crc32_fold(x2, _mm_loadu_si128((const __m128i*)(p + 32)), keys);
+        x3 = sg_crc32_fold(x3, _mm_loadu_si128((const __m128i*)(p + 48)), keys);
+        p += 64;
+        n -= 64;
+    }
+    keys = SG_CRC32_KEYS_128;
+    x = sg_crc32_fold(sg_crc32_fold(sg_crc32_fold(x, x1, keys), x2, keys), x3, keys);
+    return sg_crc32_x86_end(x, p, n);
+}
+SG_HW_CRC_WIDE static inline __m256i sg_crc32_fold_wide(__m256i a, __m256i b, __m256i keys) {
+    return _mm256_xor_si256(_mm256_xor_si256(b, _mm256_clmulepi64_epi128(a, keys, 0x00)), _mm256_clmulepi64_epi128(a, keys, 0x11));
+}
+/* At least 128 bytes, the eight streams two in a register. */
+SG_HW_CRC_WIDE static uint32_t sg_crc32_x86_wide(uint32_t c, const uint8_t* p, int64_t n) {
+    __m256i v0 = _mm256_xor_si256(_mm256_loadu_si256((const __m256i*)p), _mm256_inserti128_si256(_mm256_setzero_si256(), _mm_cvtsi32_si128((int)c), 0));
+    __m256i v1 = _mm256_loadu_si256((const __m256i*)(p + 32)), v2 = _mm256_loadu_si256((const __m256i*)(p + 64)), v3 = _mm256_loadu_si256((const __m256i*)(p + 96));
+    const __m256i wide = _mm256_set_epi64x(0x14a7fe880, 0x1e88ef372, 0x14a7fe880, 0x1e88ef372);
+    p += 128;
+    n -= 128;
+    while (n >= 128) {
+        v0 = sg_crc32_fold_wide(v0, _mm256_loadu_si256((const __m256i*)p), wide);
+        v1 = sg_crc32_fold_wide(v1, _mm256_loadu_si256((const __m256i*)(p + 32)), wide);
+        v2 = sg_crc32_fold_wide(v2, _mm256_loadu_si256((const __m256i*)(p + 64)), wide);
+        v3 = sg_crc32_fold_wide(v3, _mm256_loadu_si256((const __m256i*)(p + 96)), wide);
+        p += 128;
+        n -= 128;
+    }
+    const __m128i keys = SG_CRC32_KEYS_128;
+    __m128i x = sg_crc32_fold(_mm256_castsi256_si128(v0), _mm256_extracti128_si256(v0, 1), keys);
+    x = sg_crc32_fold(sg_crc32_fold(x, _mm256_castsi256_si128(v1), keys), _mm256_extracti128_si256(v1, 1), keys);
+    x = sg_crc32_fold(sg_crc32_fold(x, _mm256_castsi256_si128(v2), keys), _mm256_extracti128_si256(v2, 1), keys);
+    x = sg_crc32_fold(sg_crc32_fold(x, _mm256_castsi256_si128(v3), keys), _mm256_extracti128_si256(v3, 1), keys);
+    return sg_crc32_x86_end(x, p, n);
+}
 /* SHA-NI keeps the state as a b e f and c d g h, and does two rounds an instruction; written out
    as on ARM. */
 #define SG_SHA_X86_ROUNDS(m, i) do { \
@@ -379,16 +423,102 @@ SG_HW_SHA static void sg_sha256_x86(uint32_t* state, const uint8_t* p, int64_t b
 #endif
 
 /* The register of a CRC-32 after `n` bytes, or -1 where `std` does it itself: no instructions,
-   or on x86-64 fewer than 64 bytes, where its tables are as fast. On ARM `crc32x` takes what is
-   too short to fold. */
+   or on x86-64 fewer than 16 bytes, where its table is as fast. On ARM `crc32x` alone takes what is
+   shorter than 256 bytes: it is done before a fold has come to its end (choice 4387). */
 static int64_t sg_crc32_hw(uint32_t c, const uint8_t* p, int64_t n) {
 #if defined(SG_HW_ARM)
-    if (n >= 64 && sg_hw_has(8) && sg_hw_has(2)) return (int64_t)(n >= 128 ? sg_crc32_arm_fold8(c, p, n) : sg_crc32_arm_fold4(c, p, n));
+    if (n >= 256 && sg_hw_has(8) && sg_hw_has(2)) return (int64_t)sg_crc32_arm_fold8(c, p, n);
     if (sg_hw_has(2)) return (int64_t)sg_crc32_arm(c, p, n);
 #elif defined(SG_HW_X86)
-    if (n >= 64 && sg_hw_has(2)) return (int64_t)(n >= 128 ? sg_crc32_x86_8(c, p, n) : sg_crc32_x86_4(c, p, n));
+    if (n >= 256 && sg_hw_has(256)) return (int64_t)sg_crc32_x86_wide(c, p, n);
+    if (n >= 16 && sg_hw_has(2)) return (int64_t)sg_crc32_x86(c, p, n);
 #endif
     (void)c; (void)p; (void)n;
+    return -1;
+}
+
+/* The two sums of an Adler-32, the second in the higher half, after `n` bytes, or -1 where `std`
+   does it itself: no instructions, or fewer than 32 bytes (choice 4387). In a run of 32 bytes the
+   first sum gains the bytes; the second gains 32 times the first as it was before the run, and
+   each byte times how many bytes of the run are left with it. The sums are taken modulo 65,521
+   before they can pass 32 bits, after 5,536 bytes at the most. The last bytes, fewer than 32, are
+   taken one by one. */
+#define SG_ADLER_MOD 65521u
+#if defined(SG_HW_ARM) || defined(SG_HW_X86)
+static inline uint32_t sg_adler32_end(uint32_t first, uint32_t second, const uint8_t* p, int64_t n) {
+    while (n-- > 0) {
+        first += *p++;
+        second += first;
+    }
+    return (second % SG_ADLER_MOD) << 16 | (first % SG_ADLER_MOD);
+}
+#endif
+#if defined(SG_HW_ARM)
+/* The bytes are added up by their place in the run, 16 bits each, and multiplied at the end. */
+static uint32_t sg_adler32_runs(uint32_t sums, const uint8_t* p, int64_t n) {
+    static const uint16_t left[32] = {32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+    uint32_t first = sums & 0xffff, second = sums >> 16;
+    while (n >= 32) {
+        int64_t runs = (n < 5552 ? n : 5552) / 32;
+        n -= runs * 32;
+        uint32x4_t sum = vdupq_n_u32(0), before = vsetq_lane_u32(first * (uint32_t)runs, vdupq_n_u32(0), 0);
+        uint16x8_t places0 = vdupq_n_u16(0), places1 = places0, places2 = places0, places3 = places0;
+        for (; runs > 0; runs--, p += 32) {
+            uint8x16_t a = vld1q_u8(p), b = vld1q_u8(p + 16);
+            before = vaddq_u32(before, sum);
+            sum = vpadalq_u16(sum, vpadalq_u8(vpaddlq_u8(a), b));
+            places0 = vaddw_u8(places0, vget_low_u8(a));
+            places1 = vaddw_high_u8(places1, a);
+            places2 = vaddw_u8(places2, vget_low_u8(b));
+            places3 = vaddw_high_u8(places3, b);
+        }
+        uint32x4_t more = vshlq_n_u32(before, 5);
+        uint16x8_t places[4] = {places0, places1, places2, places3};
+        for (int k = 0; k < 4; k++) {
+            uint16x8_t by = vld1q_u16(left + 8 * k);
+            more = vmlal_u16(more, vget_low_u16(places[k]), vget_low_u16(by));
+            more = vmlal_high_u16(more, places[k], by);
+        }
+        first = (first + vaddvq_u32(sum)) % SG_ADLER_MOD;
+        second = (second + vaddvq_u32(more)) % SG_ADLER_MOD;
+    }
+    return sg_adler32_end(first, second, p, n);
+}
+#elif defined(SG_HW_X86)
+SG_HW_WIDE static uint32_t sg_adler32_runs(uint32_t sums, const uint8_t* p, int64_t n) {
+    uint32_t first = sums & 0xffff, second = sums >> 16;
+    const __m256i zero = _mm256_setzero_si256(), ones = _mm256_set1_epi16(1);
+    const __m256i left = _mm256_setr_epi8(32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1);
+    while (n >= 32) {
+        int64_t runs = (n < 5552 ? n : 5552) / 32;
+        n -= runs * 32;
+        __m256i sum = zero, before = zero, more = zero;
+        uint32_t start = second + 32 * (first * (uint32_t)runs);
+        for (; runs > 0; runs--, p += 32) {
+            __m256i a = _mm256_loadu_si256((const __m256i*)p);
+            before = _mm256_add_epi32(before, sum);
+            sum = _mm256_add_epi32(sum, _mm256_sad_epu8(a, zero));
+            more = _mm256_add_epi32(more, _mm256_madd_epi16(_mm256_maddubs_epi16(a, left), ones));
+        }
+        more = _mm256_add_epi32(more, _mm256_slli_epi32(before, 5));
+        __m128i s = _mm_add_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+        __m128i m = _mm_add_epi32(_mm256_castsi256_si128(more), _mm256_extracti128_si256(more, 1));
+        s = _mm_add_epi32(s, _mm_shuffle_epi32(s, 0x4e));
+        m = _mm_add_epi32(m, _mm_shuffle_epi32(m, 0x4e));
+        m = _mm_add_epi32(m, _mm_shuffle_epi32(m, 0xb1));
+        first = (first + (uint32_t)_mm_cvtsi128_si32(s)) % SG_ADLER_MOD;
+        second = (start + (uint32_t)_mm_cvtsi128_si32(m)) % SG_ADLER_MOD;
+    }
+    return sg_adler32_end(first, second, p, n);
+}
+#endif
+static int64_t sg_adler32_hw(uint32_t sums, const uint8_t* p, int64_t n) {
+#if defined(SG_HW_ARM) && !defined(SG_NO_HARDWARE)
+    if (n >= 32) return (int64_t)sg_adler32_runs(sums, p, n);
+#elif defined(SG_HW_X86)
+    if (n >= 32 && sg_hw_has(128)) return (int64_t)sg_adler32_runs(sums, p, n);
+#endif
+    (void)sums; (void)p; (void)n;
     return -1;
 }
 

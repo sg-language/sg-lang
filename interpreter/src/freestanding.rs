@@ -89,12 +89,13 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 Callee::Chan(..) | Callee::ChanAsync(..) => "a channel goes between the tasks of the system".to_string(),
                 Callee::Clock(_) => "it reads the clock of the system".to_string(),
                 Callee::Entropy => "it asks the system for random bytes".to_string(),
-                // The instructions of the processor for CRC-32, SHA-256 and SHA-512 are no call of
+                // The instructions of the processor for CRC-32, Adler-32, SHA-256 and SHA-512 are no call of
                 // the system: built without one, the sums are worked out without them (choice
                 // 2971). Nor is the barrier, which is a value, nor the bit of time that does not
                 // depend on data, which does nothing there (choice 3363).
                 Callee::System(
                     SystemCall::Crc32Hardware
+                    | SystemCall::Adler32Hardware
                     | SystemCall::Sha256Hardware
                     | SystemCall::Sha512Hardware
                     | SystemCall::AesHardware
