@@ -7685,6 +7685,30 @@ fn a_small_program_takes_no_huge_page() {
     assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
 }
 
+/// Choice 4394: a program whose bytes the C compiler knows the number of is built with no word of it. GCC 13 warned, with
+/// no flag asked, of a loop of `Hex.encode` that is not entered; the versions after it do not, so it is asked for by name
+/// where it is there, as on the machines of the CI.
+#[test]
+fn a_tag_in_hex_is_built_with_no_word_of_the_c_compiler() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_tag_in_hex_is_built_with_no_word_of_the_c_compiler");
+    write(&dir, "tag.sg", "void main() {\n    var tag = HmacSha256(\"key\".asBytes()).of(\"text\".asBytes())\n    print(Hex.encode(tag))\n}\n");
+    let there = |cc: &&str| Command::new(cc).arg("--version").output().is_ok_and(|told| told.status.success());
+    for cc in [None].into_iter().chain(["gcc-13", "gcc-14"].into_iter().filter(there).map(Some)) {
+        let mut build = Command::new(env!("CARGO_BIN_EXE_sg"));
+        build.args(["build", "tag.sg", "--release", "-o", "tag"]).current_dir(&dir).stdin(Stdio::null());
+        if let Some(cc) = cc {
+            build.env("CC", cc);
+        }
+        let (code, _, err) = ran(&build.finished());
+        assert_eq!((code, err.as_str()), (0, ""), "{cc:?}");
+        let said = Command::new(dir.join("tag")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "6afa9046a9579cad143a384c1b564b9a250d27d6f6a63f9f20bf3a7594c9e2c6", "{cc:?}");
+    }
+}
+
 /// Choice 4078: where the addresses of a process are limited (`ulimit -v`), the stacks of `main` and of the tasks leave
 /// enough of them for the values of the program, whatever the limit, in a debug build and a release one. macOS
 /// keeps no such limit.

@@ -20,6 +20,12 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wtautological-compare"
 #endif
+/* GCC 13 says of a loop it proves is not entered that a round of it, some 2^63 rounds on, has
+   undefined behaviour: the last bytes of `Hex.encode` of a hash, whose length it knows, are such a
+   loop (choice 4394). Clang has no such warning, and warns of its name. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Waggressive-loop-optimizations"
+#endif
 #if !SG_FREESTANDING
 #if defined(_WIN32)
 /* The C library's warnings against `wcscpy` and its kin are for code that does not count its
