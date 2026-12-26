@@ -2854,7 +2854,7 @@ __attribute__((constructor)) static void others_begin(void) { for (int i = 0; i 
 #[test]
 fn compiled_without_the_instructions() {
     let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof", "ok_aes_gcm_tasks"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-    cases.extend(["ok_sha256", "ok_sha512", "ok_crc32", "ok_checksum_hardware"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))));
+    cases.extend(["ok_sha256", "ok_sha512", "ok_hmac", "ok_hkdf", "ok_crc32", "ok_checksum_hardware"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))));
     compiled_with("SG_NO_HARDWARE", &cases, "no-hardware");
 }
 

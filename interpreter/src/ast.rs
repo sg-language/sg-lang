@@ -1588,6 +1588,11 @@ pub enum SystemCall {
     /// eight words of a SHA-256 by the processor's SHA instructions (choice 1657); `false`, with
     /// nothing done, where there are none (and always when interpreted).
     Sha256Hardware,
+    /// `System.sha256EndHardware(start, bytes, length, ref hash)`: the 32 bytes of the SHA-256
+    /// whose words before the bytes are `start` and whose length is `length`, by the same
+    /// instructions in one call (choice 4388); `false`, with nothing done, where there are none
+    /// (and always when interpreted).
+    Sha256EndHardware,
     /// `System.sha512Hardware(ref state, blocks)`: whole blocks of 128 bytes taken into the
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
     /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).

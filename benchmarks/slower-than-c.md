@@ -231,12 +231,12 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   against 0.113 s, faster than Rust's 0.144 s; 1.20 times Zig on 100 MB, 0.049 s against 0.041 s; `sha256`
   1.17 times OpenSSL on macOS; in `hashsum` 1.14 times Zig on a file of 1 GB, 0.527 s against 0.463 s, and 1.02 times
   Rust's 0.515 s; choices 1422, 1657): since 1657 the blocks go through the SHA instructions
-  of the processor, 8.93 times OpenSSL before. The C of those instructions takes a hash of one block in
-  25 ns alone, where the whole call takes 33 in SG and 28 in Zig: the rest is the way to it, the eight
-  words lent as a slice, a call of the system for each run of blocks that asks again whether the
-  processor has the instructions, the checks of the last block's slices. The HMAC of a line reads it as
-  text, checked to be UTF-8, where Zig's `takeDelimiter` lends the bytes of its buffer. Candidates: the
-  question of the processor asked once for a program; the last block made in C beside the rounds.
+  of the processor, 8.93 times OpenSSL before. Since 4388 what is left of a hash and its 32 bytes are made in
+  one call of those instructions, not in a slice lent, a call for each run of blocks and the checks of the last
+  block's slices: ten million hashes of 32 bytes take 0.323 s where they took 0.393 on the same day, five
+  million on four servers 0.23 to 0.33 s, 1.02 to 1.23 times Rust and 0.64 to 0.79 of Go. The HMAC of a line reads
+  it as text, checked to be UTF-8, and on macOS sets and puts back the bit that keeps the time of the
+  instructions from what they work on (choice 3363), more than a quarter of the call. Candidates: 100 MB on ARM64, 1.20 times Go.
 
 - **A token from the random bytes of the system** (`std/random`, 4.7 times Zig on a million tokens of 32
   bytes, 0.242 s against 0.051, four times as fast as Rust's `SysRng`, 0.957; choice 1676): `SecureRandom`

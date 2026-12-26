@@ -18,8 +18,9 @@ that run: [SHA-2, HMAC and HKDF](https://sg-lang.org/library/hash) and
 The types are seen from every file of a program, with no `require` line and no `use` line
 (see [`std`](../README.md#naming-a-type)).
 
-The processor's instructions are reached through `System.sha256Hardware`, `System.sha512Hardware`,
-`System.crc32Hardware` and `System.adler32Hardware`. They ask nothing of an operating system, so a freestanding
+The processor's instructions are reached through `System.sha256Hardware`, `System.sha256EndHardware` (all that is
+left of a hash and its 32 bytes in one call, choice 4388), `System.sha512Hardware`, `System.crc32Hardware` and
+`System.adler32Hardware`. They ask nothing of an operating system, so a freestanding
 program may call the hashes, `Hmac`, `Hkdf`, `Crc32` and `Adler32` too; there the work is done in SG (choice 2971).
 
 ## Secrets

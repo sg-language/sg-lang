@@ -65,12 +65,8 @@ public struct HmacSha256 : IDisposable, IFormattable {
     // `Bytes.equalInConstantTime`, never `==`.
     public byte[32] of(read this, read byte[] data) {
         bool was = System.timingBegin()
-        var inner = uint[8]
-        var outer = uint[8]
-        inner.copyFrom(this.held[0..8])
-        outer.copyFrom(this.held[8..16])
         var tag = byte[32]
-        hmacSha256Under(ref inner, ref outer, data, ref tag)
+        hmacSha256Under(this.held[0..8], this.held[8..16], data, ref tag)
         System.timingEnd(was)
         return tag
     }
@@ -292,22 +288,17 @@ void hmacSha256(read byte[] key, read byte[] data, ref byte[] tag) {
     var inner = uint[8]
     var outer = uint[8]
     hmacSha256Keyed(key, ref inner, ref outer)
-    hmacSha256Under(ref inner, ref outer, data, ref tag)
-}
-
-// The same from the words `hmacSha256Keyed` made, which are wiped: the inner hash, of the key's
-// block and then the data, and the outer one, of the key's block and then the inner hash, each from
-// its first block straight into the words.
-void hmacSha256Under(ref uint[] inner, ref uint[] outer, read byte[] data, ref byte[] tag) {
-    nint whole = data.length() / 64 * 64
-    if whole > 0 {
-        sha256Blocks(ref inner, data[0..whole])
-    }
-    var hash = sha256Last(ref inner, data[whole..data.length()], (ulong)data.length() + 64)
-    var last = sha256Last(ref outer, hash, 96)
-    tag.copyFrom(last)
+    hmacSha256Under(inner, outer, data, ref tag)
     Memory.zeroSecurely(ref inner)
     Memory.zeroSecurely(ref outer)
+}
+
+// The same from the words `hmacSha256Keyed` made: the inner hash, of the key's block and then the
+// data, and the outer one, of the key's block and then the inner hash, which is wiped.
+void hmacSha256Under(read uint[] inner, read uint[] outer, read byte[] data, ref byte[] tag) {
+    var hash = sha256End(inner, data, (ulong)data.length() + 64)
+    var last = sha256End(outer, hash, 96)
+    tag.copyFrom(last)
     Memory.zeroSecurely(ref hash)
 }
 
@@ -332,9 +323,8 @@ void hkdfSha256Expand(read byte[] key, read byte[] info, ref byte[] target) {
         }
         filled = sha256Update(ref state, ref block, filled, info)
         filled = sha256Update(ref state, ref block, filled, number)
-        var hash = sha256Last(ref state, block[0..filled], length)
-        state = outer
-        made = sha256Last(ref state, hash, 96)
+        var hash = sha256End(state, block[0..filled], length)
+        made = sha256End(outer, hash, 96)
         nint n = (target.length() - done).min(32)
         target[done..done + n].copyFrom(made[0..n])
         done += n

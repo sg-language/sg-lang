@@ -14779,6 +14779,7 @@ impl<'a> Emitter<'a> {
             SystemCall::Crc32Hardware
                 | SystemCall::Adler32Hardware
                 | SystemCall::Sha256Hardware
+                | SystemCall::Sha256EndHardware
                 | SystemCall::Sha512Hardware
                 | SystemCall::AesHardware
                 | SystemCall::AesKeyHardware
@@ -15409,6 +15410,22 @@ impl<'a> Emitter<'a> {
                     "sg_system_sha256_hardware",
                     vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))), read_bytes()],
                     "return a0.len == 8 && sg_sha256_hw(a0.ptr, a1.ptr, a1.len / 64);".to_string(),
+                )
+            }
+            SystemCall::Sha256EndHardware => {
+                let hosted = self.written_stmts.is_none();
+                if hosted {
+                    self.made.insert("hardware hash".to_string());
+                }
+                (
+                    "sg_system_sha256_end_hardware",
+                    vec![
+                        Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))),
+                        read_bytes(),
+                        Ty::Int(IntTy::Ulong),
+                        Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))),
+                    ],
+                    if hosted { "return a0.len == 8 && a3.len == 32 && sg_sha256_end_hw(a0.ptr, a1.ptr, a1.len, a2, a3.ptr);" } else { "(void)a0; (void)a1; (void)a2; (void)a3; return false;" }.to_string(),
                 )
             }
             SystemCall::Sha512Hardware if self.written_stmts.is_some() => (
