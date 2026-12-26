@@ -10,11 +10,13 @@ No measurement is made, chosen or reported so that it favours SG. In particular:
   program and the library people use for the job, in their fastest ordinary build; nothing is slowed down, left
   unbuffered or written the long way. When a faster ordinary way is shown for one of them, it is taken and
   everything is measured again, also when SG loses by it.
-- **Taken from their people where they wrote it** (choice 3634): a rival's program comes from a source its own
-  people wrote, so that no result can be put down to a rival written badly. For TechEmpower's cases it is the entry
-  of TechEmpower's repository, at a fixed commit and with its licence; for a program of a framework it is built from
-  the framework's own template or examples, its source and commit written beside it, and what is added kept small
-  and marked. Load is given by known tools (wrk2 at a fixed rate, h2load for HTTP/2), not by a client of SG's own.
+- **Taken from their people where they wrote it** (choices 3634, 4401): a server or a client of HTTP that SG is held to
+  comes from a source its own people wrote, so that no result can be put down to a rival written badly. It is the entry
+  of [HttpArena](https://github.com/http-arena/HttpArena), at a fixed commit and with its licence, and where that has none
+  the example of the library itself, its source and commit written beside it, and what is added kept small
+  and marked. Load is given by known tools, not by a client of SG's own: [`oha`](https://github.com/hatoo/oha) at a fixed rate, over HTTP/1.1 and HTTP/2, which counts an answer
+  from when its request was due, and `h2load` for the most a server answers. Only what neither does, such as
+  thousands of connections that say nothing, is done by a program of ours in C, the same for every language.
 - **The same work.** The same algorithm where one is named, the same input, the same output byte for byte,
   checked before anything is timed; a case where the programs do different work (a check one skips, a
   Unicode rule one ignores) is said beside the numbers or made the same.

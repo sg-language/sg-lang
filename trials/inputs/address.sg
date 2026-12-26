@@ -7,6 +7,10 @@
 // four digits, the same in upper case, and with no 0 in front of a group and the first run of 0, of
 // one group or more, as `::`. No address is one of a v4 address in a v6 one (`::ffff:0:0/96`,
 // `64:ff9b::/96`), which languages write in other ways.
+//
+// `address COUNT SEED rough` spoils one line in four, as a list written by hand and a log cut off have them, in
+// one of five ways, each as likely (choice 4400): no port, a port of 65536, a part of 256 or a group of five
+// digits, the second half of the line gone, and a word where the address should be.
 
 struct SplitMix {
     ulong state
@@ -41,15 +45,36 @@ void writeGroup(ref string line, int group, int width, bool upper) {
     }
 }
 
+// The line made one that is no address, in the way `kind` says, from 0 to 4.
+void spoil(ref string line, ulong kind) {
+    var whole = line.clone()
+    var colon = whole.lastIndexOf(":") ?? panic("a line has a port")
+    line.clear()
+    if kind == 0 {
+        line.write(whole[..colon])
+    } else if kind == 1 {
+        line.write($"{whole[..colon]}:65536")
+    } else if kind == 2 && whole.startsWith('[') {
+        line.write($"[12345{whole[whole.indexOf(":") ?? 0..]}")
+    } else if kind == 2 {
+        line.write($"256{whole[whole.indexOf(".") ?? 0..]}")
+    } else if kind == 3 {
+        line.write(whole[..whole.length() / 2])
+    } else {
+        line.write("unknown")
+    }
+}
+
 void main(List<string> args) {
-    if args.length() != 2 {
-        printError("usage: address COUNT SEED")
+    var rough = args.length() == 3 && args[2] == "rough"
+    if args.length() != 2 && !rough {
+        printError("usage: address COUNT SEED [rough]")
         exit(2)
     }
     long count = long.parse(args[0]) ?? -1
     long seed = long.parse(args[1]) ?? -1
     if count < 0 || seed < 0 {
-        printError("usage: address COUNT SEED")
+        printError("usage: address COUNT SEED [rough]")
         exit(2)
     }
     var random = SplitMix { state = seed.wrappingToUlong() }
@@ -66,6 +91,9 @@ void main(List<string> args) {
                 line.write($"{random.next() % 256}")
             }
             line.write($":{port}")
+            if rough && random.next() % 4 == 0 {
+                spoil(ref line, random.next() % 5)
+            }
             print(line)
             continue
         }
@@ -128,6 +156,9 @@ void main(List<string> args) {
             at += 1
         }
         line.write($"]:{port}")
+        if rough && random.next() % 4 == 0 {
+            spoil(ref line, random.next() % 5)
+        }
         print(line)
     }
 }

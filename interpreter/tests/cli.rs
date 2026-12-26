@@ -4657,8 +4657,8 @@ fn the_trial_of_log() {
     }
 }
 
-/// The trial of the network (choices 1678-1682), run small, interpreted and compiled, async and
-/// blocking: what came back over the loopback is what `std::net`, `tokio` and Zig's `std.Io.net`
+/// The trial of the network (choices 1678-1682, 4400), run small, interpreted and compiled, async and
+/// blocking: what came back over the loopback is what Go's `net`, `std::net` and `tokio`
 /// count, and the addresses are written as they and Python's `ipaddress` write them.
 #[test]
 fn the_trial_of_net() {
@@ -4680,17 +4680,26 @@ fn the_trial_of_net() {
         words.extend_from_slice(args);
         ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).current_dir(&dir).stdin(Stdio::null()).finished())
     };
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 13] = [
         (&["echo", "MODE", "64", "8", "100"], "connections 8\nmessages 800\nbytes 51200\nsum 39600\n"),
         (&["echo", "MODE", "4096", "2", "300"], "connections 2\nmessages 600\nbytes 2457600\nsum 67172\n"),
-        (&["connect", "MODE", "100"], "connections 100\nbytes 100\n"),
+        (&["connect", "MODE", "100", "1", "1"], "connections 100\nbytes 100\n"),
+        (&["connect", "MODE", "33", "4", "4096"], "connections 33\nbytes 135168\n"),
         (&["stream", "MODE", "2", "4096"], "bytes 2097152\nsum 3375104\n"),
+        (&["both", "MODE", "1", "65536", "1"], "bytes 2097152\nsum 3375104\n"),
+        (&["both", "MODE", "1", "1000", "5"], "bytes 10480000\nsum 21875690\n"),
         (&["lines", "MODE", "lines.txt"], "lines 4\nbytes 14\nlongest 7\n"),
         (&["udp", "MODE", "1024", "4", "50"], "sockets 4\nmessages 200\nbytes 204800\nsum 4900\n"),
+        (&["limit", "64", "8", "21", "kept"], "connections 8\nmessages 168\nbytes 10752\nsum 1680\npassed 0\n"),
+        (&["limit", "64", "8", "21", "passed"], "connections 8\nmessages 88\nbytes 5632\nsum 880\npassed 80\n"),
+        (&["idle", "20", "100000"], "connections 20\nbytes 2000000\n"),
         (&["address", "addresses.txt"], ADDRESSES),
     ];
     for (args, expected) in cases {
         for mode in ["async", "blocking"] {
+            if mode == "blocking" && !args.contains(&"MODE") {
+                continue;
+            }
             let args: Vec<&str> = args.iter().map(|&a| if a == "MODE" { mode } else { a }).collect();
             assert_eq!(interpreted(&args), (0, expected.to_string(), String::new()), "{args:?}, interpreted");
             assert_eq!(compiled(&args), (0, expected.to_string(), String::new()), "{args:?}, compiled");
@@ -4704,6 +4713,7 @@ fn the_trial_of_net() {
     assert_eq!(compiled(&["address", "missing.txt"]).0, 1, "a missing file");
     assert_eq!(compiled(&["echo", "now", "64", "8", "100"]).0, 2, "a wrong use");
     assert_eq!(compiled(&["udp", "async", "65536", "1", "1"]).0, 2, "a datagram too large");
+    assert_eq!(compiled(&["limit", "64", "8", "21", "often"]).0, 2, "a wrong way");
 }
 
 /// The trials of `depot` run one at a time. Each starts servers and clients that hold one another

@@ -21,6 +21,7 @@
 //     cases   Turkish, French, German, Greek and Russian, a third of the words in capitals and a third in
 //             small letters
 //     short   the words of all writings in lines of about 40 bytes, as names and titles are
+//     tiny    the same in lines of about 10 bytes, as the answers of a protocol of lines are
 
 struct Shape {
     List<string> words
@@ -69,10 +70,13 @@ Shape named(read string name) {
     if name == "short" {
         return Shape { words = everyWord(), low = 20, high = 48, between = true, cases = false }
     }
+    if name == "tiny" {
+        return Shape { words = everyWord(), low = 1, high = 9, between = true, cases = false }
+    }
     if name == "all" {
         return Shape { words = everyWord(), low = 60, high = 140, between = true, cases = false }
     }
-    printError($"unicode: `{name}` is no shape: marks, cases or short")
+    printError($"unicode: `{name}` is no shape: marks, cases, short or tiny")
     exit(2)
 }
 
@@ -82,7 +86,7 @@ List<string> marks() {
 
 void main(List<string> args) {
     if args.length() != 2 && args.length() != 3 {
-        printError("usage: unicode <megabytes> <seed> [marks | cases | short]")
+        printError("usage: unicode <megabytes> <seed> [marks | cases | short | tiny]")
         exit(2)
     }
     long megabytes = long.parse(args[0]) ?? panic("the megabytes are a whole number")

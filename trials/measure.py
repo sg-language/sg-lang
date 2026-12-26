@@ -42,7 +42,7 @@ of the input (1660, 1662). What a log writes on the standard error is held to th
 time to the millisecond or finer, the level and the message, or the fields of a line of JSON, and what the lines say, in order of
 their text, must be the same everywhere (1670, 4319). Every program runs with `TZ=Europe/Istanbul`, or the time zone its case names (4308), and
 without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into `{out}` are held to what Python's
-`ipaddress` writes of each line of the input (1681). `kv` runs in a folder made anew before each run, empty or
+`ipaddress` writes of each line of the input, `invalid` where it is none (1681, 4400). `kv` runs in a folder made anew before each run, empty or
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
 build (1845); `backup` is given a folder that is not there yet, and what it writes into it is opened by Python and held to
 the input, with its manifest and its log (4320); what `std/files` writes, names, modes and bytes, is held to be the same in every build, in a
@@ -245,6 +245,11 @@ OTHER_INPUTS = {
     "small-rough-uploads": "uploads-rough-small",
     "addresses": "addresses-10000000.txt",
     "small-addresses": "addresses-1000.txt",
+    # The second inputs of `std/net`, of another seed and of shapes of their own (choice 4400).
+    "rough-addresses": "addresses-rough-10000000.txt",
+    "small-rough-addresses": "addresses-rough-1000.txt",
+    "tiny": "unicode-tiny-100.txt",
+    "small-tiny": "unicode-tiny-2.txt",
     # The hostile inputs of `jq` (1808), made here by Python.
     "jq-string": "jq-string-100.json",
     "jq-object": "jq-object-10000000.json",
@@ -1163,10 +1168,10 @@ def other_input(placeholder):
         import base64
         source = other_input(placeholder.removesuffix("-b64"))
         path.write_bytes(base64.b64encode(source.read_bytes()))
-    elif placeholder.removeprefix("small-") in ("unicode", "marks", "cases", "short"):
+    elif placeholder.removeprefix("small-") in ("unicode", "marks", "cases", "short", "tiny"):
         # Of the shape in its name, and without one where it is `unicode`. A maker of before the shapes knows none.
         shape = placeholder.removeprefix("small-")
-        maker = OUT / "unicode-shapes-input"
+        maker = OUT / ("unicode-tiny-input" if shape == "tiny" else "unicode-shapes-input")
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "unicode.sg", "--release", "-o", maker])
         megabytes = "2" if placeholder.startswith("small-") else "100"
@@ -1188,13 +1193,14 @@ def other_input(placeholder):
             megabytes = "2" if placeholder.startswith("small-") else "100"
             words = [str(SECOND_SEED), "log"] if "log" in placeholder else [str(TIME_SEED)]
             subprocess.run([maker, megabytes, *words], stdout=f, check=True)
-    elif placeholder in ("addresses", "small-addresses"):
-        maker = OUT / "address-input"
+    elif placeholder.endswith("addresses"):
+        # A maker of before the rough ones knows none.
+        maker = OUT / ("address-rough-input" if "rough" in placeholder else "address-input")
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "address.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            count = "10000000" if placeholder == "addresses" else "1000"
-            subprocess.run([maker, count, str(ADDRESS_SEED)], stdout=f, check=True)
+            words = [str(SECOND_SEED), "rough"] if "rough" in placeholder else [str(ADDRESS_SEED)]
+            subprocess.run([maker, "1000" if placeholder.startswith("small-") else "10000000", *words], stdout=f, check=True)
     elif placeholder.split("-")[-1] in ("urls", "amounts"):
         kind, seed = ("url", URL_SEED) if placeholder.endswith("urls") else ("decimal", DECIMAL_SEED)
         # A maker of before the long addresses and amounts knows none.
@@ -2635,19 +2641,37 @@ TRIALS_CASES = {
             ("echo, 64 KB, async", ["echo", "async", "65536", "2", "20"], None),
             ("echo, 64 KB, blocking", ["echo", "blocking", "65536", "2", "20"], None),
             ("100 connections at once", ["echo", "async", "64", "100", "10"], None),
-            ("100 connections one after another, async", ["connect", "async", "100"], None),
-            ("100 connections one after another, blocking", ["connect", "blocking", "100"], None),
+            ("echo, 100 KB, async", ["echo", "async", "100000", "2", "20"], None),
+            ("100 connections one after another, async", ["connect", "async", "100", "1", "1"], None),
+            ("100 connections one after another, blocking", ["connect", "blocking", "100", "1", "1"], None),
+            ("101 connections of 16 clients, 4 KB on each, async", ["connect", "async", "101", "16", "4096"], None),
+            ("101 connections of 16 clients, 4 KB on each, blocking", ["connect", "blocking", "101", "16", "4096"], None),
             ("1 MB in pieces of 4 KB, async", ["stream", "async", "1", "4096"], None),
             ("1 MB in pieces of 64 KB, blocking", ["stream", "blocking", "1", "65536"], None),
+            ("4 MB in pieces of 1,000 bytes, async", ["stream", "async", "4", "1000"], None),
+            ("4 MB each way at once, async", ["both", "async", "4", "65536", "1"], None),
+            ("4 MB each way at once, blocking", ["both", "blocking", "4", "65536", "1"], None),
+            ("1 MB each way in pieces of 1,000 bytes, 5 connections, async", ["both", "async", "1", "1000", "5"], None),
+            ("1 MB each way in pieces of 1,000 bytes, 5 connections, blocking", ["both", "blocking", "1", "1000", "5"], None),
             ("a small file in lines, async", ["lines", "async", "{small}"], None),
             ("a small file in lines, blocking", ["lines", "blocking", "{small}"], None),
+            ("2 MB in lines of 10 bytes, async", ["lines", "async", "{small-tiny}"], None),
+            ("2 MB in lines of 10 bytes, blocking", ["lines", "blocking", "{small-tiny}"], None),
             ("datagrams of 8 KB, async", ["udp", "async", "8192", "8", "100"], None),
             ("datagrams of 64 bytes, blocking", ["udp", "blocking", "64", "8", "100"], None),
+            ("datagrams of 1,400 bytes from 64 sockets, async", ["udp", "async", "1400", "64", "20"], None),
+            ("echo, each read within 30 s", ["limit", "64", "8", "101", "kept"], None),
+            ("50 connections, every other read past its limit", ["limit", "64", "50", "21", "passed"], None),
+            ("100 silent connections", ["idle", "100", "1"], None),
+            ("50 connections silent after 100,000 bytes", ["idle", "50", "100000"], None),
             ("1,000 addresses", ["address", "{small-addresses}"], None),
             ("1,000 addresses, written", ["print", "{small-addresses}", "{out}"], None, "address"),
+            ("1,000 lines, one in four no address", ["address", "{small-rough-addresses}"], None),
+            ("1,000 lines, one in four no address, written", ["print", "{small-rough-addresses}", "{out}"], None, "address"),
             ("lines that are not addresses", ["address", "{readme}"], None),
             ("a missing file", ["address", "missing.txt"], None),
             ("a wrong use", ["echo", "now", "64", "8", "100"], None),
+            ("a wrong way", ["limit", "64", "8", "100", "often"], None),
         ],
         "measure": [
             ("echo, 64 bytes, async", ["echo", "async", "64", "8", "20000"], None),
@@ -2657,12 +2681,14 @@ TRIALS_CASES = {
             ("echo, 64 KB, async", ["echo", "async", "65536", "8", "20000"], None),
             ("echo, 64 KB, blocking", ["echo", "blocking", "65536", "8", "20000"], None),
             ("1,000 connections at once, async", ["echo", "async", "64", "1000", "100"], None),
-            ("50,000 connections one after another, async", ["connect", "async", "50000"], None),
-            ("50,000 connections one after another, blocking", ["connect", "blocking", "50000"], None),
+            ("50,000 connections one after another, async", ["connect", "async", "50000", "1", "1"], None),
+            ("50,000 connections one after another, blocking", ["connect", "blocking", "50000", "1", "1"], None),
             ("1 GB in pieces of 4 KB, async", ["stream", "async", "1024", "4096"], None),
             ("1 GB in pieces of 4 KB, blocking", ["stream", "blocking", "1024", "4096"], None),
             ("1 GB in pieces of 64 KB, async", ["stream", "async", "1024", "65536"], None),
             ("1 GB in pieces of 64 KB, blocking", ["stream", "blocking", "1024", "65536"], None),
+            ("1 GB each way at once, async", ["both", "async", "1024", "65536", "1"], None),
+            ("1 GB each way at once, blocking", ["both", "blocking", "1024", "65536", "1"], None),
             ("100 MB in lines, async", ["lines", "async", "{text}"], None),
             ("100 MB in lines, blocking", ["lines", "blocking", "{text}"], None),
             ("datagrams of 64 bytes, async", ["udp", "async", "64", "8", "25000"], None),
@@ -2671,7 +2697,29 @@ TRIALS_CASES = {
             ("datagrams of 1 KB, blocking", ["udp", "blocking", "1024", "8", "25000"], None),
             ("datagrams of 8 KB, async", ["udp", "async", "8192", "8", "25000"], None),
             ("datagrams of 8 KB, blocking", ["udp", "blocking", "8192", "8", "25000"], None),
+            ("echo, 64 bytes, each read within 30 s", ["limit", "64", "8", "20000", "kept"], None),
+            ("10,000 silent connections", ["idle", "10000", "1"], None),
             ("10,000,000 addresses, read and written", ["address", "{addresses}"], None),
+        ],
+        "closing": [
+            ("echo, 1 byte, async", ["echo", "async", "1", "8", "20000"], None),
+            ("echo, 1 byte, blocking", ["echo", "blocking", "1", "8", "20000"], None),
+            ("echo, 100 KB, async", ["echo", "async", "100000", "8", "10000"], None),
+            ("echo, 100 KB, blocking", ["echo", "blocking", "100000", "8", "10000"], None),
+            ("4,000 connections at once, async", ["echo", "async", "64", "4000", "25"], None),
+            ("50,000 connections of 16 clients, 4 KB on each, async", ["connect", "async", "50000", "16", "4096"], None),
+            ("50,000 connections of 16 clients, 4 KB on each, blocking", ["connect", "blocking", "50000", "16", "4096"], None),
+            ("1 GB in pieces of 1,000 bytes, async", ["stream", "async", "1024", "1000"], None),
+            ("1 GB in pieces of 1,000 bytes, blocking", ["stream", "blocking", "1024", "1000"], None),
+            ("2 MB each way in pieces of 1,000 bytes on each of 64 connections, async", ["both", "async", "2", "1000", "64"], None),
+            ("2 MB each way in pieces of 1,000 bytes on each of 64 connections, blocking", ["both", "blocking", "2", "1000", "64"], None),
+            ("100 MB in lines of 10 bytes, async", ["lines", "async", "{tiny}"], None),
+            ("100 MB in lines of 10 bytes, blocking", ["lines", "blocking", "{tiny}"], None),
+            ("datagrams of 1,400 bytes from 64 sockets, async", ["udp", "async", "1400", "64", "3000"], None),
+            ("datagrams of 1,400 bytes from 64 sockets, blocking", ["udp", "blocking", "1400", "64", "3000"], None),
+            ("1,000 connections, every other read past its limit", ["limit", "64", "1000", "200", "passed"], None),
+            ("1,000 connections silent after 1 MB", ["idle", "1000", "1000000"], None),
+            ("10,000,000 lines, one in four no address", ["address", "{rough-addresses}"], None),
         ],
     },
     "std/command_line": {
@@ -3277,10 +3325,15 @@ def expected(kind, path):
         return source.upper()
     if kind == "address":
         def written(line):
-            host, port = line.rsplit(":", 1)
-            if host.startswith("["):
-                return f"[{ipaddress.IPv6Address(host[1:-1]).compressed}]:{port}\n"
-            return f"{ipaddress.IPv4Address(host)}:{port}\n"
+            host, _, port = line.rpartition(":")
+            if not re.fullmatch(r"\d{1,5}", port) or int(port) > 65535:
+                return "invalid\n"
+            try:
+                if host.startswith("[") and host.endswith("]"):
+                    return f"[{ipaddress.IPv6Address(host[1:-1]).compressed}]:{port}\n"
+                return f"{ipaddress.IPv4Address(host)}:{port}\n"
+            except ValueError:
+                return "invalid\n"
         return "".join(written(line) for line in source.decode().splitlines()).encode()
     if kind == "base64":
         return base64.b64encode(source)
@@ -3773,8 +3826,8 @@ def self_test():
 
 
 def allow_open_files():
-    """5,000 connections of `std/tls`, both sides in one program, are 10,000 open files, and many a shell allows 1,024. Go raises that
-    by itself as far as the system lets it, so the others get it raised too (choice 4334)."""
+    """10,000 connections of `std/net`, both sides in one program, are 20,000 open files, 5,000 of `std/tls` half of that, and many a
+    shell allows 1,024. Go raises that by itself as far as the system lets it, so the others get it raised too (choices 4334, 4400)."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     wanted = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
     if soft != resource.RLIM_INFINITY and soft < wanted:
@@ -3818,7 +3871,7 @@ def main():
     all_ok = True
     for trial in trials:
         cases = TRIALS_CASES[trial]
-        if trial == "std/tls":
+        if trial in ("std/net", "std/tls"):
             allow_open_files()
         built = build(trial, a.only == "sg", tuned=not a.check)
         notes = {}
