@@ -251,6 +251,12 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   to see a `fork` and keep its key out of a dump of memory. Candidate, if it is ever wanted: the bytes of one
   call of the system shared by several small requests, under the same rules.
 
+- **The fields of a logger in a line of JSON** (`std/log`, `context ten`, the time of the processor 1.36 to 1.83
+  times Go's `zap` on four servers and 1.62 on the Mac, though the time on the clock is 0.42 to 0.45 of the best
+  on the servers and 0.95 on the Mac; 26 December 2026, choice 4363). **Why**: our library. `zap` makes the text
+  of the fields once, when the logger is given them; SG puts each field into each line, and the thread that
+  writes makes its text each time. Candidate: a logger that keeps its fields as the bytes a line holds.
+
 - **Reading RFC 3339, and lines of a log** (`std/time` and `std/log`, 1.09 times Zig's hand-written reader on
   3,407,285 moments, 0.136 s against 0.125, and 1.09 times Zig on a million lines, 1.864 s against 1.708;
   choices 1673, 1677): each line read is copied into a text checked to be UTF-8, where Zig's `takeDelimiter`
