@@ -1,36 +1,48 @@
-// `net`: the network measured (choices 1553, 1629-1637, 1678-1682). Everything runs in one program,
+// `net`: the network measured (choices 1553, 1629-1637, 1678-1682, 4400). Everything runs in one program,
 // over the loopback: the server and its clients are tasks of it. MODE is `async` (async functions,
 // awaited, the sockets waited for on the loop of the network) or `blocking` (functions that hold
 // their thread while they wait, each task on a thread of `Task.run`):
 //
-//     net echo MODE SIZE CLIENTS ROUNDS   CLIENTS connections, each sending SIZE bytes and waiting
+//     net echo MODE SIZE CLIENTS ROUNDS    CLIENTS connections, each sending SIZE bytes and waiting
 //                                          for them to come back, ROUNDS times
-//     net connect MODE COUNT               COUNT connections one after another, each sending a byte,
-//                                          taking it back and seeing the server close
+//     net connect MODE COUNT CLIENTS SIZE  COUNT connections, opened by CLIENTS tasks one after another,
+//                                          each sending SIZE bytes, taking them back and seeing the
+//                                          server close
 //     net stream MODE MEGABYTES BUFFER     MEGABYTES megabytes sent one way, BUFFER bytes at a time,
 //                                          and received BUFFER bytes at a time
+//     net both MODE MEGABYTES BUFFER CONNECTIONS   the same both ways at once on each connection
 //     net lines MODE FILE                  FILE sent over a connection in pieces of 64 KB and read
 //                                          on the other side line by line
 //     net udp MODE SIZE CLIENTS ROUNDS     CLIENTS sockets, each sending datagrams of SIZE bytes to
 //                                          one that sends each back, ROUNDS times
+//     net limit SIZE CLIENTS ROUNDS HOW    `echo`, async, with a limit of time on each read: HOW is
+//                                          `kept`, 30 s that nobody needs, or `passed`, where a client
+//                                          says nothing every other round, until the server has waited
+//                                          for 10 ms and asks with a byte whether it is there
+//     net idle CONNECTIONS BYTES           CONNECTIONS connections, async, opened by 16 tasks, each sent
+//                                          BYTES bytes and then silent, all of them open at once
 //     net address FILE                     each line of FILE read as an address with its port and
 //                                          written back into a text kept from one to the next
 //     net print FILE OUT                   the same, each address written into OUT on a line
 //
-// The clients of `echo` connect one after another and then all talk at once. The server closes each
-// connection once it has sent back all that a client sends, and the client sees it close, so the
+// The connections of `echo` and `limit` are all open before the first of them says a word. The server
+// closes each connection once it has sent back all that a client sends, and the client sees it close, so the
 // wait of TCP after a close (TIME_WAIT) is on the server's side and the ports of the clients are
 // free again (choice 1684). What is printed is counted from what came back: the last byte of each
 // message is the number of its round, so the sums say that every message came back whole and in
 // order. A wrong use is told on the standard
 // error, with exit code 2; a failure of the network, with exit code 1.
 
-// The bytes of `stream`: byte `i` of the buffer, sent again and again.
-byte pattern(nint i) {
-    return (byte)((i * 31 + 7) & 255)
+// The bytes of `stream` and `both`: byte `i` of the buffer, sent again and again.
+List<byte> pattern(nint size) {
+    var buffer = List<byte>.repeat(0, size)
+    for i in 0..size {
+        buffer[i] = (byte)(i * 31 + 7 & 255)
+    }
+    return buffer
 }
 
-// ---- echo, async
+// ---- echo and connect, async
 
 // What a client sends, `total` bytes, sent back; then the connection is let go.
 async Result<void, IoError> echoBack(TcpStream conn, nint size, long total) {
@@ -47,14 +59,18 @@ async Result<void, IoError> echoBack(TcpStream conn, nint size, long total) {
     return Ok()
 }
 
-async Result<void, IoError> serveEcho(TcpListener listener, int clients, nint size, int rounds) {
+// Each connection has a task of its own. No more than one of each client is open, so of more tasks than
+// that one has ended: it is let go.
+async Result<void, IoError> serveEcho(TcpListener listener, long connections, int clients, nint size, long rounds) {
     var tasks = List<Task<Result<void, IoError>>>()
-    for _ in 0..clients {
-        var conn = try await listener.acceptAsync()
-        tasks.add(echoBack(conn, size, size * rounds))
+    for _ in 0..connections {
+        tasks.add(echoBack(try await listener.acceptAsync(), size, size * rounds))
+        if tasks.length() > clients * 2 + 16 {
+            try await Task.whenAny(ref tasks)
+        }
     }
-    while tasks.length() > 0 {
-        try await Task.whenAny(ref tasks)
+    for done in await Task.whenAll(tasks) {
+        try done
     }
     return Ok()
 }
@@ -83,24 +99,63 @@ async Result<long, IoError> ask(TcpStream conn, nint size, int rounds) {
     return Ok(sum)
 }
 
+// All are open before the first one says a word, so that they are open at once.
+async Result<List<TcpStream>, IoError> openAll(string address, int clients) {
+    var open = List<TcpStream>()
+    for _ in 0..clients {
+        open.add(try await TcpStream.connectAsync(address))
+    }
+    return Ok(open)
+}
+
 async Result<long, IoError> echoAsync(nint size, int clients, int rounds) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = serveEcho(listener, clients, size, rounds)
+    var server = serveEcho(listener, clients, clients, size, rounds)
     var asking = List<Task<Result<long, IoError>>>()
-    for _ in 0..clients {
-        var conn = try await TcpStream.connectAsync(address)
+    for conn in try await openAll(address, clients) {
         asking.add(ask(conn, size, rounds))
     }
     long sum = 0
-    while asking.length() > 0 {
-        sum += try await Task.whenAny(ref asking)
+    for one in await Task.whenAll(asking) {
+        sum += try one
     }
     try await server
     return Ok(sum)
 }
 
-// ---- echo, blocking
+// `count` connections one after another, each with one message; the bytes that came back.
+async Result<long, IoError> visit(string address, long count, nint size) {
+    long bytes = 0
+    for _ in 0..count {
+        _ = try await ask(try await TcpStream.connectAsync(address), size, 1)
+        bytes += size
+    }
+    return Ok(bytes)
+}
+
+// How many of `count` the client `at` of `clients` has.
+long part(long count, int clients, int at) {
+    return count / clients + (at < count % clients ? 1 : 0)
+}
+
+async Result<long, IoError> connectAsync(long count, int clients, nint size) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = serveEcho(listener, count, clients, size, 1)
+    var visiting = List<Task<Result<long, IoError>>>()
+    for i in 0..clients {
+        visiting.add(visit(address.clone(), part(count, clients, i), size))
+    }
+    long bytes = 0
+    for one in await Task.whenAll(visiting) {
+        bytes += try one
+    }
+    try await server
+    return Ok(bytes)
+}
+
+// ---- echo and connect, blocking
 
 Result<void, IoError> echoBackBlocking(TcpStream conn, nint size, long total) {
     var buffer = List<byte>.repeat(0, size)
@@ -116,14 +171,16 @@ Result<void, IoError> echoBackBlocking(TcpStream conn, nint size, long total) {
     return Ok()
 }
 
-Result<void, IoError> serveEchoBlocking(TcpListener listener, int clients, nint size, int rounds) {
+Result<void, IoError> serveEchoBlocking(TcpListener listener, long connections, int clients, nint size, long rounds) {
     var tasks = List<Task<Result<void, IoError>>>()
-    for _ in 0..clients {
-        var conn = try listener.accept()
-        tasks.add(Task.run(echoBackBlocking, conn, size, size * rounds))
+    for _ in 0..connections {
+        tasks.add(Task.run(echoBackBlocking, try listener.accept(), size, size * rounds))
+        if tasks.length() > clients * 2 + 16 {
+            try Task.whenAny(ref tasks).wait()
+        }
     }
-    while tasks.length() > 0 {
-        try Task.whenAny(ref tasks).wait()
+    for done in Task.whenAll(tasks).wait() {
+        try done
     }
     return Ok()
 }
@@ -154,159 +211,399 @@ Result<long, IoError> askBlocking(TcpStream conn, nint size, int rounds) {
 Result<long, IoError> echoBlocking(nint size, int clients, int rounds) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = Task.run(serveEchoBlocking, listener, clients, size, rounds)
-    var asking = List<Task<Result<long, IoError>>>()
+    var server = Task.run(serveEchoBlocking, listener, clients, clients, size, rounds)
+    var open = List<TcpStream>()
     for _ in 0..clients {
-        var conn = try TcpStream.connect(address)
+        open.add(try TcpStream.connect(address))
+    }
+    var asking = List<Task<Result<long, IoError>>>()
+    for conn in open {
         asking.add(Task.run(askBlocking, conn, size, rounds))
     }
     long sum = 0
-    while asking.length() > 0 {
-        sum += try Task.whenAny(ref asking).wait()
+    for one in Task.whenAll(asking).wait() {
+        sum += try one
     }
     try server.wait()
     return Ok(sum)
 }
 
-// ---- connect: the server takes a connection, sends its byte back and lets it go, so the wait of
-// TCP after a close (TIME_WAIT) is on its side and the ports of the clients are free again.
-
-async Result<void, IoError> serveConnect(TcpListener listener, long count) {
-    var buffer = byte[1](0)
-    for _ in 0..count {
-        var conn = try await listener.acceptAsync()
-        var n = try await conn.readBytesAsync(ref buffer)
-        try await conn.writeBytesAsync(buffer[0..n])
-    }
-    return Ok()
-}
-
-async Result<long, IoError> connectAsync(long count) {
-    var listener = try TcpListener.bind("127.0.0.1:0")
-    var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = serveConnect(listener, count)
-    var message = byte[1](42)
-    var buffer = byte[1](0)
+Result<long, IoError> visitBlocking(string address, long count, nint size) {
     long bytes = 0
     for _ in 0..count {
-        var conn = try await TcpStream.connectAsync(address)
-        try await conn.writeBytesAsync(message[0..1])
-        bytes += try await conn.readBytesAsync(ref buffer)
-        // The end: the server has let the connection go.
-        bytes += try await conn.readBytesAsync(ref buffer)
+        _ = try askBlocking(try TcpStream.connect(address), size, 1)
+        bytes += size
     }
-    try await server
     return Ok(bytes)
 }
 
-Result<void, IoError> serveConnectBlocking(TcpListener listener, long count) {
-    var buffer = byte[1](0)
-    for _ in 0..count {
-        var conn = try listener.accept()
-        var n = try conn.readBytes(ref buffer)
-        try conn.writeBytes(buffer[0..n])
-    }
-    return Ok()
-}
-
-Result<long, IoError> connectBlocking(long count) {
+Result<long, IoError> connectBlocking(long count, int clients, nint size) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = Task.run(serveConnectBlocking, listener, count)
-    var message = byte[1](42)
-    var buffer = byte[1](0)
+    var server = Task.run(serveEchoBlocking, listener, count, clients, size, 1)
+    var visiting = List<Task<Result<long, IoError>>>()
+    for i in 0..clients {
+        visiting.add(Task.run(visitBlocking, address.clone(), part(count, clients, i), size))
+    }
     long bytes = 0
-    for _ in 0..count {
-        var conn = try TcpStream.connect(address)
-        try conn.writeBytes(message[0..1])
-        bytes += try conn.readBytes(ref buffer)
-        bytes += try conn.readBytes(ref buffer)
+    for one in Task.whenAll(visiting).wait() {
+        bytes += try one
     }
     try server.wait()
     return Ok(bytes)
 }
 
-// ---- stream: what was received, and the sum of every 64th byte of it.
+// ---- stream and both: what was received, and the sum of every 64th byte of it.
 
 struct Streamed : ICopyable {
     long bytes
     long sum
+
+    // `got` is what came next.
+    void add(ref this, read byte[] got) {
+        var at = (nint)((64 - this.bytes % 64) % 64)
+        while at < got.length() {
+            this.sum += got[at]
+            at += 64
+        }
+        this.bytes += got.length()
+    }
 }
 
-async Result<void, IoError> sendStream(string address, long total, nint size) {
+async Result<void, IoError> sendStream(string address, long pieces, nint size) {
     var conn = try await TcpStream.connectAsync(address)
-    var buffer = List<byte>.repeat(0, size)
-    for i in 0..size {
-        buffer[i] = pattern(i)
-    }
-    long sent = 0
-    while sent < total {
-        try await conn.writeBytesAsync(buffer[0..size])
-        sent += size
+    var buffer = pattern(size)
+    for _ in 0..pieces {
+        try await conn.writeBytesAsync(buffer[..])
     }
     return Ok()
 }
 
-async Result<Streamed, IoError> streamAsync(long megabytes, nint size) {
+async Result<Streamed, IoError> streamAsync(long pieces, nint size) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var sender = sendStream(address, megabytes * 1048576, size)
+    var sender = sendStream(address, pieces, size)
     var conn = try await listener.acceptAsync()
     var buffer = List<byte>.repeat(0, size)
-    long bytes = 0
-    long sum = 0
+    var all = Streamed { bytes = 0, sum = 0 }
     while true {
-        var n = try await conn.readBytesAsync(ref buffer[0..size])
+        var n = try await conn.readBytesAsync(ref buffer[..])
         if n == 0 {
             break
         }
-        var at = (nint)((64 - bytes % 64) % 64)
-        while at < n {
-            sum += buffer[at]
-            at += 64
-        }
-        bytes += n
+        all.add(buffer[..n])
     }
     try await sender
-    return Ok(Streamed { bytes = bytes, sum = sum })
+    return Ok(all)
 }
 
-Result<void, IoError> sendStreamBlocking(string address, long total, nint size) {
+Result<void, IoError> sendStreamBlocking(string address, long pieces, nint size) {
     var conn = try TcpStream.connect(address)
-    var buffer = List<byte>.repeat(0, size)
-    for i in 0..size {
-        buffer[i] = pattern(i)
-    }
-    long sent = 0
-    while sent < total {
-        try conn.writeBytes(buffer[0..size])
-        sent += size
+    var buffer = pattern(size)
+    for _ in 0..pieces {
+        try conn.writeBytes(buffer[..])
     }
     return Ok()
 }
 
-Result<Streamed, IoError> streamBlocking(long megabytes, nint size) {
+Result<Streamed, IoError> streamBlocking(long pieces, nint size) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var sender = Task.run(sendStreamBlocking, address, megabytes * 1048576, size)
+    var sender = Task.run(sendStreamBlocking, address, pieces, size)
     var conn = try listener.accept()
     var buffer = List<byte>.repeat(0, size)
-    long bytes = 0
-    long sum = 0
+    var all = Streamed { bytes = 0, sum = 0 }
     while true {
-        var n = try conn.readBytes(ref buffer[0..size])
+        var n = try conn.readBytes(ref buffer[..])
         if n == 0 {
             break
         }
-        var at = (nint)((64 - bytes % 64) % 64)
-        while at < n {
-            sum += buffer[at]
-            at += 64
-        }
-        bytes += n
+        all.add(buffer[..n])
     }
     try sender.wait()
-    return Ok(Streamed { bytes = bytes, sum = sum })
+    return Ok(all)
+}
+
+async Result<void, IoError> sendHalf(IWriteHalf* to, long pieces, nint size) {
+    var buffer = pattern(size)
+    for _ in 0..pieces {
+        try await to.writeBytesAsync(buffer[..])
+    }
+    return await to.closeAsync()
+}
+
+// One side of a connection: a task of its own sends while this one reads what the other side sends.
+async Result<Streamed, IoError> side(TcpStream conn, long pieces, nint size) {
+    var halves = conn.split()
+    var sending = sendHalf(halves.writer, pieces, size)
+    var buffer = List<byte>.repeat(0, size)
+    var all = Streamed { bytes = 0, sum = 0 }
+    while true {
+        var n = try await halves.reader.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.add(buffer[..n])
+    }
+    try await sending
+    return Ok(all)
+}
+
+async Result<Streamed, IoError> bothAsync(long pieces, nint size, int connections) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var sides = List<Task<Result<Streamed, IoError>>>()
+    for _ in 0..connections {
+        var conn = try await TcpStream.connectAsync(address)
+        sides.add(side(try await listener.acceptAsync(), pieces, size))
+        sides.add(side(conn, pieces, size))
+    }
+    var all = Streamed { bytes = 0, sum = 0 }
+    for done in await Task.whenAll(sides) {
+        var one = try done
+        all.bytes += one.bytes
+        all.sum += one.sum
+    }
+    return Ok(all)
+}
+
+Result<void, IoError> sendHalfBlocking(IWriteHalf* to, long pieces, nint size) {
+    var buffer = pattern(size)
+    for _ in 0..pieces {
+        try to.writeBytes(buffer[..])
+    }
+    return to.close()
+}
+
+Result<Streamed, IoError> sideBlocking(TcpStream conn, long pieces, nint size) {
+    var halves = conn.split()
+    var sending = Task.run(sendHalfBlocking, halves.writer, pieces, size)
+    var buffer = List<byte>.repeat(0, size)
+    var all = Streamed { bytes = 0, sum = 0 }
+    while true {
+        var n = try halves.reader.readBytes(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.add(buffer[..n])
+    }
+    try sending.wait()
+    return Ok(all)
+}
+
+Result<Streamed, IoError> bothBlocking(long pieces, nint size, int connections) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var sides = List<Task<Result<Streamed, IoError>>>()
+    for _ in 0..connections {
+        var conn = try TcpStream.connect(address)
+        sides.add(Task.run(sideBlocking, try listener.accept(), pieces, size))
+        sides.add(Task.run(sideBlocking, conn, pieces, size))
+    }
+    var all = Streamed { bytes = 0, sum = 0 }
+    for done in Task.whenAll(sides).wait() {
+        var one = try done
+        all.bytes += one.bytes
+        all.sum += one.sum
+    }
+    return Ok(all)
+}
+
+// ---- limit: an echo with a limit of time on each read
+
+const int Kept = 30000
+const int Passed = 10
+
+async Result<void, IoError> echoWithin(TcpStream conn, nint size, int rounds, bool passing) {
+    var buffer = List<byte>.repeat(0, size)
+    var ping = byte[1](1)
+    var limit = CancellationSource()
+    for round in 0..rounds {
+        if passing && round % 2 == 1 {
+            limit.cancelAfter(Passed)
+            match await conn.readBytesAsync(ref buffer[..], limit.token()) {
+                Error(Cancelled(_)) => limit = CancellationSource()
+                Error(cause) => return Error(cause)
+                Ok(_) => return Error(IoError.InvalidData)
+            }
+            try await conn.writeBytesAsync(ping)
+            continue
+        }
+        nint left = size
+        while left > 0 {
+            limit.cancelAfter(Kept)
+            var n = try await conn.readBytesAsync(ref buffer[0..left], limit.token())
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            try await conn.writeBytesAsync(buffer[0..n])
+            left -= n
+        }
+    }
+    return Ok()
+}
+
+async Result<void, IoError> serveWithin(TcpListener listener, int clients, nint size, int rounds, bool passing) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..clients {
+        tasks.add(echoWithin(try await listener.acceptAsync(), size, rounds, passing))
+    }
+    for done in await Task.whenAll(tasks) {
+        try done
+    }
+    return Ok()
+}
+
+struct Limited : ICopyable {
+    long messages
+    long sum
+    long passed
+}
+
+async Result<Limited, IoError> askWithin(TcpStream conn, nint size, int rounds, bool passing) {
+    var message = List<byte>.repeat(7, size)
+    var back = List<byte>.repeat(0, size)
+    var limit = CancellationSource()
+    var all = Limited { messages = 0, sum = 0, passed = 0 }
+    for round in 0..rounds {
+        // Nothing is said in a round whose limit passes: the server asks, with one byte.
+        bool silent = passing && round % 2 == 1
+        nint wanted = silent ? 1 : size
+        if !silent {
+            message[size - 1] = (byte)(round & 255)
+            try await conn.writeBytesAsync(message[..])
+        }
+        nint got = 0
+        while got < wanted {
+            limit.cancelAfter(Kept)
+            var n = try await conn.readBytesAsync(ref back[got..wanted], limit.token())
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        if silent {
+            all.passed += back[0]
+        } else {
+            all.messages += 1
+            all.sum += back[size - 1]
+        }
+    }
+    if try await conn.readBytesAsync(ref back[..]) != 0 {
+        return Error(IoError.ConnectionReset)
+    }
+    return Ok(all)
+}
+
+async Result<Limited, IoError> limitAsync(nint size, int clients, int rounds, bool passing) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = serveWithin(listener, clients, size, rounds, passing)
+    var asking = List<Task<Result<Limited, IoError>>>()
+    for conn in try await openAll(address, clients) {
+        asking.add(askWithin(conn, size, rounds, passing))
+    }
+    var all = Limited { messages = 0, sum = 0, passed = 0 }
+    for done in await Task.whenAll(asking) {
+        var one = try done
+        all.messages += one.messages
+        all.sum += one.sum
+        all.passed += one.passed
+    }
+    try await server
+    return Ok(all)
+}
+
+// ---- idle: many connections that say nothing
+
+// What a client asked for, `bytes` bytes. The buffer is gone before the connection is silent.
+async Result<void, IoError> answer(ref TcpStream conn, long bytes) {
+    var buffer = List<byte>.repeat(7, 16384)
+    long left = bytes
+    while left > 0 {
+        var n = left < 16384 ? (nint)left : 16384
+        try await conn.writeBytesAsync(buffer[0..n])
+        left -= n
+    }
+    return Ok()
+}
+
+// One client: a byte of it is answered, and at the next, when all the others have come, it goes.
+async Result<void, IoError> hold(TcpStream accepted, long bytes) {
+    var conn = accepted
+    var asked = byte[1]
+    if try await conn.readBytesAsync(ref asked) == 1 {
+        try await answer(ref conn, bytes)
+        _ = try await conn.readBytesAsync(ref asked)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> holdAll(TcpListener listener, int connections, long bytes) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..connections {
+        tasks.add(hold(try await listener.acceptAsync(), bytes))
+    }
+    for done in await Task.whenAll(tasks) {
+        try done
+    }
+    return Ok()
+}
+
+struct Held {
+    List<TcpStream> open
+    long bytes
+}
+
+async Result<Held, IoError> openHeld(string address, long count, long bytes) {
+    var held = Held { open = List<TcpStream>(), bytes = 0 }
+    var hello = byte[1](1)
+    var buffer = List<byte>.repeat(0, 16384)
+    for _ in 0..count {
+        var conn = try await TcpStream.connectAsync(address)
+        try await conn.writeBytesAsync(hello)
+        long got = 0
+        while got < bytes {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        held.bytes += got
+        held.open.add(conn)
+    }
+    return Ok(held)
+}
+
+async Result<Streamed, IoError> idleAsync(int connections, long bytes) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = holdAll(listener, connections, bytes)
+    var opening = List<Task<Result<Held, IoError>>>()
+    for i in 0..16 {
+        opening.add(openHeld(address.clone(), part(connections, 16, i), bytes))
+    }
+    long received = 0
+    var open = List<TcpStream>()
+    for done in await Task.whenAll(opening) {
+        var held = try done
+        received += held.bytes
+        for conn in held.open {
+            open.add(conn)
+        }
+    }
+    // All of them are open here, and none has anything to say.
+    var counted = open.length()
+    var bye = byte[1](2)
+    for conn in open {
+        try await conn.writeBytesAsync(bye)
+        if try await conn.readBytesAsync(ref bye) != 0 {
+            return Error(IoError.ConnectionReset)
+        }
+    }
+    try await server
+    return Ok(Streamed { bytes = received, sum = counted })
 }
 
 // ---- lines: the file is read whole first, then sent in pieces of 64 KB.
@@ -514,7 +811,7 @@ Result<void, IoError> printAddresses(read string path, read string out) {
 // ---- the command line
 
 void usage() {
-    printError("usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT | stream MODE MEGABYTES BUFFER | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | address FILE | print FILE OUT")
+    printError("usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | idle CONNECTIONS BYTES | address FILE | print FILE OUT")
     printError("       MODE is async or blocking")
     exit(2)
 }
@@ -531,6 +828,16 @@ long number(read List<string> args, nint at, long most) {
 void fail(read IoError cause) {
     printError($"net: {cause}")
     exit(1)
+}
+
+T done<T>(Result<T, IoError> result) {
+    match result {
+        Ok(value) => return value
+        Error(cause) => {
+            printError($"net: {cause}")
+            exit(1)
+        }
+    }
 }
 
 void main(List<string> args) {
@@ -550,92 +857,63 @@ void main(List<string> args) {
         }
         return
     }
+    if command == "limit" && args.length() == 5 && (args[4] == "kept" || args[4] == "passed") {
+        var size = (nint)number(args, 1, 16777216)
+        var clients = (int)number(args, 2, 10000)
+        var rounds = (int)number(args, 3, 1000000000)
+        var all = done(limitAsync(size, clients, rounds, args[4] == "passed").wait())
+        print($"connections {clients}\nmessages {all.messages}\nbytes {all.messages * size}\nsum {all.sum}\npassed {all.passed}")
+        return
+    }
+    if command == "idle" && args.length() == 3 {
+        var all = done(idleAsync((int)number(args, 1, 10000), number(args, 2, 1000000000)).wait())
+        print($"connections {all.sum}\nbytes {all.bytes}")
+        return
+    }
     var mode = args[1].clone()
     if mode != "async" && mode != "blocking" {
         usage()
     }
     bool awaited = mode == "async"
     if (command == "echo" || command == "udp") && args.length() == 5 {
-        var size = (nint)number(args, 2, 65536)
-        var clients = (int)number(args, 3, 100000)
+        var size = (nint)number(args, 2, command == "udp" ? 8192 : 16777216)
+        var clients = (int)number(args, 3, 10000)
         var rounds = (int)number(args, 4, 1000000000)
-        if command == "udp" && size > 8192 {
-            usage()
-        }
-        Result<long, IoError> sum = Ok(0)
-        if command == "echo" && awaited {
-            sum = echoAsync(size, clients, rounds).wait()
-        } else if command == "echo" {
-            sum = echoBlocking(size, clients, rounds)
-        } else if awaited {
-            sum = udpAsync(size, clients, rounds).wait()
+        long sum = 0
+        if command == "echo" {
+            sum = done(awaited ? echoAsync(size, clients, rounds).wait() : echoBlocking(size, clients, rounds))
         } else {
-            sum = udpBlocking(size, clients, rounds)
+            sum = done(awaited ? udpAsync(size, clients, rounds).wait() : udpBlocking(size, clients, rounds))
         }
-        match sum {
-            Ok(s) => {
-                long messages = (long)clients * rounds
-                var name = "sockets"
-                if command == "echo" {
-                    name = "connections"
-                }
-                print($"{name} {clients}\nmessages {messages}\nbytes {messages * size}\nsum {s}")
-            }
-            Error(cause) => fail(cause)
-        }
+        long messages = (long)clients * rounds
+        print($"{(command == "echo" ? "connections" : "sockets")} {clients}\nmessages {messages}\nbytes {messages * size}\nsum {sum}")
         return
     }
-    if command == "connect" && args.length() == 3 {
+    if command == "connect" && args.length() == 5 {
         var count = number(args, 2, 1000000000)
-        Result<long, IoError> bytes = Ok(0)
-        if awaited {
-            bytes = connectAsync(count).wait()
-        } else {
-            bytes = connectBlocking(count)
-        }
-        match bytes {
-            Ok(b) => print($"connections {count}\nbytes {b}")
-            Error(cause) => fail(cause)
-        }
+        var clients = (int)number(args, 3, 1000)
+        var size = (nint)number(args, 4, 16777216)
+        var bytes = done(awaited ? connectAsync(count, clients, size).wait() : connectBlocking(count, clients, size))
+        print($"connections {count}\nbytes {bytes}")
         return
     }
-    if command == "stream" && args.length() == 4 {
-        var megabytes = number(args, 2, 1000000)
-        var size = (nint)number(args, 3, 16777216)
-        if 1048576 % size != 0 {
-            usage()
-        }
-        Result<Streamed, IoError> streamed = Ok(Streamed { bytes = 0, sum = 0 })
-        if awaited {
-            streamed = streamAsync(megabytes, size).wait()
+    if command == "stream" && args.length() == 4 || command == "both" && args.length() == 5 {
+        var size = (nint)number(args, 3, 1048576)
+        var pieces = number(args, 2, 1000000) * 1048576 / size
+        var all = Streamed { bytes = 0, sum = 0 }
+        if command == "stream" {
+            all = done(awaited ? streamAsync(pieces, size).wait() : streamBlocking(pieces, size))
         } else {
-            streamed = streamBlocking(megabytes, size)
+            var connections = (int)number(args, 4, 1000)
+            all = done(awaited ? bothAsync(pieces, size, connections).wait() : bothBlocking(pieces, size, connections))
         }
-        match streamed {
-            Ok(s) => print($"bytes {s.bytes}\nsum {s.sum}")
-            Error(cause) => fail(cause)
-        }
+        print($"bytes {all.bytes}\nsum {all.sum}")
         return
     }
     if command == "lines" && args.length() == 3 {
-        var text = List<byte>()
-        match File.readBytes(args[2]) {
-            Ok(bytes) => text = bytes
-            Error(cause) => {
-                printError($"net: {args[2]}: {cause}")
-                exit(1)
-            }
-        }
-        Result<Lines, IoError> counted = Ok(Lines { lines = 0, bytes = 0, longest = 0 })
-        if awaited {
-            counted = linesAsync(text).wait()
-        } else {
-            counted = linesBlocking(text)
-        }
-        match counted {
-            Ok(c) => print($"lines {c.lines}\nbytes {c.bytes}\nlongest {c.longest}")
-            Error(cause) => fail(cause)
-        }
+        var text = done(File.readBytes(args[2]))
+        var counted = done(awaited ? linesAsync(text).wait() : linesBlocking(text))
+        print($"lines {counted.lines}\nbytes {counted.bytes}\nlongest {counted.longest}")
         return
     }
     usage()

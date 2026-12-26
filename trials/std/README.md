@@ -7,7 +7,7 @@ The numbers are in [Text and data against Go and Rust](../../benchmarks/data.md)
 How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md), and compression, zip archives, hashes, checksums, streams, random numbers and the log on [the page of bytes](bytes.md), files, paths, the environment, the command line and other programs on [the page of the system](system.md),
-and cryptography and TLS on [a page](crypto.md) too, each of the three with two programs of its own.
+and cryptography and TLS on [a page](crypto.md) too, each of the three with two programs of its own. The network has [one](network.md) as well.
 
 ## Why these
 
