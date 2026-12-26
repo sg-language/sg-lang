@@ -1,0 +1,94 @@
+<time> INFO  "\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\u{e0041}
+<time> INFO  "\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\u{e0041}ABCDEFGHIJ
+<time> INFO  a"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\u{e0041}
+<time> INFO  a"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\u{e0041}ABCDEFGHIJ
+<time> INFO  ab"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\u{e0041}
+<time> INFO  ab"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\u{e0041}ABCDEFGHIJ
+<time> INFO  abc"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\u{e0041}
+<time> INFO  abc"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\u{e0041}ABCDEFGHIJ
+<time> INFO  abcd"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\u{e0041}
+<time> INFO  abcd"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\u{e0041}ABCDEFGHIJ
+<time> INFO  abcde"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\u{e0041}
+<time> INFO  abcde"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\u{e0041}ABCDEFGHIJ
+<time> INFO  abcdef"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\u{e0041}
+<time> INFO  abcdef"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\u{e0041}ABCDEFGHIJ
+<time> INFO  abcdefg"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\u{e0041}
+<time> INFO  abcdefg"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\u{e0041}ABCDEFGHIJ
+<time> INFO  abcdefgh"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\u{e0041}
+<time> INFO  abcdefgh"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\u{e0041}ABCDEFGHIJ
+<time> INFO  of: " field="\"" "name \""=1
+<time> INFO  of: \\ field="\\" "name \\"=1
+<time> INFO  of: \n field="\n" "name \n"=1
+<time> INFO  of: \t field="\t" "name \t"=1
+<time> INFO  of: \u0001 field="\u0001" "name \u0001"=1
+<time> INFO  of: \u001f field="\u001f" "name \u001f"=1
+<time> INFO  of:   field=" " "name  "=1
+<time> INFO  of: ~ field=~ "name ~"=1
+<time> INFO  of: \u007f field="\u007f" "name \u007f"=1
+<time> INFO  of: \u0080 field="\u0080" "name \u0080"=1
+<time> INFO  of:   field=  "name  "=1
+<time> INFO  of: ı field=ı "name ı"=1
+<time> INFO  of: \u00ad field="\u00ad" "name \u00ad"=1
+<time> INFO  of: € field=€ "name €"=1
+<time> INFO  of: \u200b field="\u200b" "name \u200b"=1
+<time> INFO  of: 語 field=語 "name 語"=1
+<time> INFO  of: \ufeff field="\ufeff" "name \ufeff"=1
+<time> INFO  of: 😀 field=😀 "name 😀"=1
+<time> INFO  of: \u{e0041} field="\u{e0041}" "name \u{e0041}"=1
+<time> INFO  short: | text=""
+<time> INFO  short: a| text=a
+<time> INFO  short: ab| text=ab
+<time> INFO  short: abc| text=abc
+<time> INFO  short: abcd| text="abc="
+<time> INFO  short: abcde| text="abc=e"
+<time> INFO  short: abcdef| text="abc=ef"
+<time> INFO  short: abcdefg| text="abc=ef\""
+<time> INFO  short: abcdefgh| text="abc=ef\"h"
+<time> WARN  names: 42     42 002A 0.5 0.500 true true  | a\tb   a\tb 0.5 a\tb count=1 part=2 other=4
+{"time":"<time>","level":"info","message":"\"\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\udb40\udc41","template":"{each}","fields":{"each":"\"\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"\"\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"\"\\\n\t\u0001\u001f ~\u007f\u0080 ı\u00ad€\u200b語\ufeff😀\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"a\"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\udb40\udc41","template":"{each}","fields":{"each":"a\"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"a\"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"a\"a\\a\na\ta\u0001a\u001fa a~a\u007fa\u0080a aıa\u00ada€a\u200ba語a\ufeffa😀a\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"ab\"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\udb40\udc41","template":"{each}","fields":{"each":"ab\"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"ab\"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"ab\"ab\\ab\nab\tab\u0001ab\u001fab ab~ab\u007fab\u0080ab abıab\u00adab€ab\u200bab語ab\ufeffab😀ab\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abc\"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\udb40\udc41","template":"{each}","fields":{"each":"abc\"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abc\"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abc\"abc\\abc\nabc\tabc\u0001abc\u001fabc abc~abc\u007fabc\u0080abc abcıabc\u00adabc€abc\u200babc語abc\ufeffabc😀abc\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcd\"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\udb40\udc41","template":"{each}","fields":{"each":"abcd\"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcd\"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abcd\"abcd\\abcd\nabcd\tabcd\u0001abcd\u001fabcd abcd~abcd\u007fabcd\u0080abcd abcdıabcd\u00adabcd€abcd\u200babcd語abcd\ufeffabcd😀abcd\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcde\"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\udb40\udc41","template":"{each}","fields":{"each":"abcde\"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcde\"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abcde\"abcde\\abcde\nabcde\tabcde\u0001abcde\u001fabcde abcde~abcde\u007fabcde\u0080abcde abcdeıabcde\u00adabcde€abcde\u200babcde語abcde\ufeffabcde😀abcde\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdef\"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\udb40\udc41","template":"{each}","fields":{"each":"abcdef\"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdef\"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abcdef\"abcdef\\abcdef\nabcdef\tabcdef\u0001abcdef\u001fabcdef abcdef~abcdef\u007fabcdef\u0080abcdef abcdefıabcdef\u00adabcdef€abcdef\u200babcdef語abcdef\ufeffabcdef😀abcdef\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdefg\"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\udb40\udc41","template":"{each}","fields":{"each":"abcdefg\"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdefg\"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abcdefg\"abcdefg\\abcdefg\nabcdefg\tabcdefg\u0001abcdefg\u001fabcdefg abcdefg~abcdefg\u007fabcdefg\u0080abcdefg abcdefgıabcdefg\u00adabcdefg€abcdefg\u200babcdefg語abcdefg\ufeffabcdefg😀abcdefg\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdefgh\"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\udb40\udc41","template":"{each}","fields":{"each":"abcdefgh\"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\udb40\udc41"}}
+{"time":"<time>","level":"info","message":"abcdefgh\"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\udb40\udc41ABCDEFGHIJ","template":"{each}ABCDEFGHIJ","fields":{"each":"abcdefgh\"abcdefgh\\abcdefgh\nabcdefgh\tabcdefgh\u0001abcdefgh\u001fabcdefgh abcdefgh~abcdefgh\u007fabcdefgh\u0080abcdefgh abcdefghıabcdefgh\u00adabcdefgh€abcdefgh\u200babcdefgh語abcdefgh\ufeffabcdefgh😀abcdefgh\udb40\udc41"}}
+{"time":"<time>","level":"info","category":"of","message":"\"","template":"{mark}","fields":{"mark":"\"","field":"\"","name \"":1}}
+{"time":"<time>","level":"info","category":"of","message":"\\","template":"{mark}","fields":{"mark":"\\","field":"\\","name \\":1}}
+{"time":"<time>","level":"info","category":"of","message":"\n","template":"{mark}","fields":{"mark":"\n","field":"\n","name \n":1}}
+{"time":"<time>","level":"info","category":"of","message":"\t","template":"{mark}","fields":{"mark":"\t","field":"\t","name \t":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u0001","template":"{mark}","fields":{"mark":"\u0001","field":"\u0001","name \u0001":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u001f","template":"{mark}","fields":{"mark":"\u001f","field":"\u001f","name \u001f":1}}
+{"time":"<time>","level":"info","category":"of","message":" ","template":"{mark}","fields":{"mark":" ","field":" ","name  ":1}}
+{"time":"<time>","level":"info","category":"of","message":"~","template":"{mark}","fields":{"mark":"~","field":"~","name ~":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u007f","template":"{mark}","fields":{"mark":"\u007f","field":"\u007f","name \u007f":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u0080","template":"{mark}","fields":{"mark":"\u0080","field":"\u0080","name \u0080":1}}
+{"time":"<time>","level":"info","category":"of","message":" ","template":"{mark}","fields":{"mark":" ","field":" ","name  ":1}}
+{"time":"<time>","level":"info","category":"of","message":"ı","template":"{mark}","fields":{"mark":"ı","field":"ı","name ı":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u00ad","template":"{mark}","fields":{"mark":"\u00ad","field":"\u00ad","name \u00ad":1}}
+{"time":"<time>","level":"info","category":"of","message":"€","template":"{mark}","fields":{"mark":"€","field":"€","name €":1}}
+{"time":"<time>","level":"info","category":"of","message":"\u200b","template":"{mark}","fields":{"mark":"\u200b","field":"\u200b","name \u200b":1}}
+{"time":"<time>","level":"info","category":"of","message":"語","template":"{mark}","fields":{"mark":"語","field":"語","name 語":1}}
+{"time":"<time>","level":"info","category":"of","message":"\ufeff","template":"{mark}","fields":{"mark":"\ufeff","field":"\ufeff","name \ufeff":1}}
+{"time":"<time>","level":"info","category":"of","message":"😀","template":"{mark}","fields":{"mark":"😀","field":"😀","name 😀":1}}
+{"time":"<time>","level":"info","category":"of","message":"\udb40\udc41","template":"{mark}","fields":{"mark":"\udb40\udc41","field":"\udb40\udc41","name \udb40\udc41":1}}
+{"time":"<time>","level":"info","category":"short","message":"|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"","text":""}}
+{"time":"<time>","level":"info","category":"short","message":"a|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"a","text":"a"}}
+{"time":"<time>","level":"info","category":"short","message":"ab|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"ab","text":"ab"}}
+{"time":"<time>","level":"info","category":"short","message":"abc|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abc","text":"abc"}}
+{"time":"<time>","level":"info","category":"short","message":"abcd|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abcd","text":"abc="}}
+{"time":"<time>","level":"info","category":"short","message":"abcde|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abcde","text":"abc=e"}}
+{"time":"<time>","level":"info","category":"short","message":"abcdef|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abcdef","text":"abc=ef"}}
+{"time":"<time>","level":"info","category":"short","message":"abcdefg|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abcdefg","text":"abc=ef\""}}
+{"time":"<time>","level":"info","category":"short","message":"abcdefgh|","template":"{\"abcdefgh\"[0..length]}|","fields":{"\"abcdefgh\"[0..length]":"abcdefgh","text":"abc=ef\"h"}}
+{"time":"<time>","level":"warn","category":"names","message":"42     42 002A 0.5 0.500 true true  | a\tb   a\tb 0.5 a\tb","template":"{count} {count,6} {count:X4} {part} {part:F3} {good} {good,-6}| {name} {name,5} {part} {name}","fields":{"count":42,"part":0.5,"good":true,"name":"a\tb","other":4}}

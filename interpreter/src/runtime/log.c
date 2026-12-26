@@ -686,75 +686,115 @@ static int sg_log_char(const uint8_t* p, uint32_t* code) {
     *code = ((uint32_t)(c & 31) << 6) | (p[1] & 63);
     return 2;
 }
-static void sg_log_hex(sg_string* out, uint32_t code, int least) {
-    char digits[20];
-    sg_put(out, digits, sg_hex_digits(digits, code, least, false));
+/* Room for `n` bytes more, asked for where it is written. */
+static inline void sg_log_need(sg_string* out, int64_t n) {
+    if (__builtin_expect(out->cap - out->len < n, 0)) sg_room(out, n);
 }
+/* A few bytes the runtime writes of its own. */
+static inline __attribute__((always_inline)) void sg_log_put(sg_string* out, const char* bytes, int64_t n) {
+    sg_log_need(out, n);
+    memcpy(out->ptr + out->len, bytes, (size_t)n);
+    out->len += n;
+}
+/* The top bit of each byte of eight that may not be written as it is: one below the space, `"`, `\`,
+   DEL, and one of a character past ASCII, which is asked about by its code. No byte carries into the
+   next, so each is told of by itself. */
+static inline uint64_t sg_log_looked(uint64_t eight) {
+    uint64_t low = eight & ~SG_BYTES_HI;
+    uint64_t plain = (low + 0x60 * SG_BYTES_LO) & ((low ^ '"' * SG_BYTES_LO) + 0x7F * SG_BYTES_LO)
+        & ((low ^ '\\' * SG_BYTES_LO) + 0x7F * SG_BYTES_LO) & ~(low + SG_BYTES_LO);
+    return (~plain | eight) & SG_BYTES_HI;
+}
+/* The `n` bytes at `p`, fewer than eight, and zeros after them, with none read past them. */
+static inline uint64_t sg_log_last(const uint8_t* p, int64_t n) {
+    if (n >= 4) {
+        uint32_t first, last;
+        memcpy(&first, p, 4);
+        memcpy(&last, p + n - 4, 4);
+        return SG_LE32(first) | (uint64_t)SG_LE32(last) << (8 * (n - 4));
+    }
+    return n ? p[0] | (uint64_t)p[n / 2] << (8 * (n / 2)) | (uint64_t)p[n - 1] << (8 * (n - 1)) : 0;
+}
+/* Whether the character at `p`, past ASCII and with the code `code`, is one `sg_hides` tells of. Most
+   letters start with a byte under which none of those lies, as `sg_sink_plain` says. */
+static inline bool sg_log_hidden(const uint8_t* p, uint32_t code) {
+    uint8_t c = p[0];
+    if ((c >= 0xC3 && c <= 0xCC) || (c >= 0xCE && c <= 0xD7) || (c >= 0xE4 && c <= 0xEC)) return false;
+    return sg_hides(code);
+}
+static uint8_t* sg_log_at_hex(uint8_t* at, uint32_t code, int least) { return at + sg_hex_digits((char*)at, code, least, false); }
 /* The text with a backslash and every character that is not seen or drives a terminal escaped
    (`sg_hides`): `\n`, `\r` and `\t` by their letter, `\\` for the backslash, the others as `\u001b`
-   (`\u{e0041}` past U+FFFF), as `std`'s `UnicodeCategory.escape` writes them. With `quote`, a `"` is
-   `\"` too. */
-static void sg_log_escaped(sg_string* out, const uint8_t* p, int64_t len, bool quote) {
-    int64_t run = 0, at = 0;
+   and, past U+FFFF, as `\u{e0041}`, which `std`'s `UnicodeCategory.escape` writes too, or with `json`
+   as a pair of `\u` and four digits. With `quote`, a `"` is `\"` too. Each eight bytes are copied as
+   they are looked at, and what is not to be escaped among them stays (choice 4363). */
+static void sg_log_escaped(sg_string* out, const uint8_t* p, int64_t len, bool quote, bool json) {
+    /* Room for what is left and for the most one character becomes (12 bytes), with a word past it. */
+    sg_log_need(out, len + 24);
+    uint8_t* to = out->ptr + out->len;
+    int64_t at = 0;
     while (at < len) {
-        uint32_t code;
-        int size = sg_log_char(p + at, &code);
-        if (code != '\\' && !(quote && code == '"') && !sg_hides(code)) {
-            at += size;
+        int64_t left = len - at;
+        uint64_t eight;
+        if (left >= 8) {
+            memcpy(&eight, p + at, 8);
+            memcpy(to, &eight, 8);
+            eight = sg_log_looked(SG_LE64(eight));
+            left = 8;
+        } else {
+            uint64_t last = sg_log_last(p + at, left);
+            eight = sg_log_looked(last) & (((uint64_t)1 << (8 * left)) - 1);
+            last = SG_LE64(last);
+            memcpy(to, &last, 8);
+        }
+        if (!eight) {
+            at += left;
+            to += left;
             continue;
         }
-        sg_put(out, p + run, at - run);
-        if (code == '\\') sg_put(out, "\\\\", 2);
-        else if (code == '"') sg_put(out, "\\\"", 2);
-        else if (code == '\n') sg_put(out, "\\n", 2);
-        else if (code == '\r') sg_put(out, "\\r", 2);
-        else if (code == '\t') sg_put(out, "\\t", 2);
-        else if (code > 0xFFFF) {
-            sg_put(out, "\\u{", 3);
-            sg_log_hex(out, code, 1);
-            sg_put(out, "}", 1);
-        } else {
-            sg_put(out, "\\u", 2);
-            sg_log_hex(out, code, 4);
-        }
-        at += size;
-        run = at;
+        int before = __builtin_ctzll(eight) >> 3;
+        at += before;
+        to += before;
+        /* What stopped it, and the characters past ASCII that follow. */
+        do {
+            uint32_t code;
+            int size = sg_log_char(p + at, &code);
+            if (code >= 0x80 ? !sg_log_hidden(p + at, code) : code == '"' && !quote) {
+                for (int i = 0; i < size; i++) *to++ = p[at++];
+                continue;
+            }
+            *to++ = '\\';
+            if (code == '\\' || code == '"') *to++ = (uint8_t)code;
+            else if (code == '\n') *to++ = 'n';
+            else if (code == '\r') *to++ = 'r';
+            else if (code == '\t') *to++ = 't';
+            else {
+                *to++ = 'u';
+                if (code <= 0xFFFF) to = sg_log_at_hex(to, code, 4);
+                else if (json) {
+                    to = sg_log_at_hex(to, 0xD800 + ((code - 0x10000) >> 10), 4);
+                    *to++ = '\\';
+                    *to++ = 'u';
+                    to = sg_log_at_hex(to, 0xDC00 + ((code - 0x10000) & 0x3FF), 4);
+                } else {
+                    *to++ = '{';
+                    to = sg_log_at_hex(to, code, 1);
+                    *to++ = '}';
+                }
+            }
+            at += size;
+            out->len = to - out->ptr;
+            sg_log_need(out, len - at + 24);
+            to = out->ptr + out->len;
+        } while (at < len && p[at] >= 0x80);
     }
-    sg_put(out, p + run, len - run);
+    out->len = to - out->ptr;
 }
-/* A text of JSON, in quotes: the quote and the backslash escaped, and every character
-   `sg_log_escaped` escapes as `\u` and four digits, a pair past U+FFFF. */
+/* A text of JSON, in quotes. */
 static void sg_log_json_text(sg_string* out, const uint8_t* p, int64_t len) {
-    sg_put(out, "\"", 1);
-    int64_t run = 0, at = 0;
-    while (at < len) {
-        uint32_t code;
-        int size = sg_log_char(p + at, &code);
-        if (code != '"' && code != '\\' && !sg_hides(code)) {
-            at += size;
-            continue;
-        }
-        sg_put(out, p + run, at - run);
-        if (code == '"') sg_put(out, "\\\"", 2);
-        else if (code == '\\') sg_put(out, "\\\\", 2);
-        else if (code == '\n') sg_put(out, "\\n", 2);
-        else if (code == '\r') sg_put(out, "\\r", 2);
-        else if (code == '\t') sg_put(out, "\\t", 2);
-        else if (code > 0xFFFF) {
-            uint32_t over = code - 0x10000;
-            sg_put(out, "\\u", 2);
-            sg_log_hex(out, 0xD800 + (over >> 10), 4);
-            sg_put(out, "\\u", 2);
-            sg_log_hex(out, 0xDC00 + (over & 0x3FF), 4);
-        } else {
-            sg_put(out, "\\u", 2);
-            sg_log_hex(out, code, 4);
-        }
-        at += size;
-        run = at;
-    }
-    sg_put(out, p + run, len - run);
-    sg_put(out, "\"", 1);
+    sg_log_put(out, "\"", 1);
+    sg_log_escaped(out, p, len, true, true);
+    sg_log_put(out, "\"", 1);
 }
 /* A name or a text value of a field in a line of text: as it is, or in quotes where it is empty or
    holds a space, a quote, an `=` or a character `sg_log_escaped` escapes (choice 3995). */
@@ -770,7 +810,7 @@ static void sg_log_pair_text(sg_string* out, const uint8_t* p, int64_t len) {
         return;
     }
     sg_put(out, "\"", 1);
-    sg_log_escaped(out, p, len, true);
+    sg_log_escaped(out, p, len, true, false);
     sg_put(out, "\"", 1);
 }
 /* What a text value cut at 16 KiB ends with: how long it was (choice 4005). */
@@ -839,10 +879,32 @@ static void sg_log_shown_text(sg_string* shown, const sg_log_value* v) {
     sg_put(shown, made.ptr, made.len);
     if (made.cap > 0) free(made.ptr);
 }
+/* A value of the template in the message, at the end of `out`, escaped as `sg_log_escaped` escapes: a
+   value with no width or letter straight there, any other through `shown`. */
+static void sg_log_message_value(sg_string* out, const sg_log_value* v, sg_string* shown, bool json) {
+    bool plain = v->place->width == 0 && v->place->code == 0;
+    if (plain && v->kind <= SG_LOG_TRUTH) {
+        sg_log_need(out, 48);
+        if (v->kind == SG_LOG_SIGNED) sg_put_int(out, (long long)(int64_t)v->bits);
+        else if (v->kind == SG_LOG_UNSIGNED) sg_put_uint(out, (unsigned long long)v->bits);
+        else if (v->kind == SG_LOG_TRUTH) sg_puts(out, v->truth ? "true" : "false");
+        else if (v->bytes) sg_put_float(out, (float)v->fraction);
+        else sg_put_double(out, v->fraction);
+        return;
+    }
+    if (v->kind == SG_LOG_SHOWN || (v->kind == SG_LOG_TEXT && v->place->width == 0)) {
+        sg_log_escaped(out, v->text.ptr, v->text.len, json, json);
+        sg_log_cut_said(out, &v->text);
+        return;
+    }
+    sg_log_shown_text(shown, v);
+    sg_log_escaped(out, shown->ptr, shown->len, json, json);
+}
 /* A field's value as it is, into `out`: a number as `$"{value}"` writes it, a text in quotes for
    JSON or as `sg_log_pair_text` writes it (choices 3974, 3975, 3995). A `ulong` past `long.MAX` is a
    text, and a fraction that is not finite is a text in JSON, which has no number for it. */
 static void sg_log_field_value(sg_string* out, const sg_log_value* v, bool json, sg_string* scratch) {
+    sg_log_need(out, 48);
     switch (v->kind) {
     case SG_LOG_SIGNED:
         sg_put_int(out, (long long)(int64_t)v->bits);
@@ -862,15 +924,22 @@ static void sg_log_field_value(sg_string* out, const sg_log_value* v, bool json,
         } else sg_put_double(out, v->fraction);
         return;
     case SG_LOG_TRUTH:
-        if (v->truth) sg_put(out, "true", 4);
-        else sg_put(out, "false", 5);
+        if (v->truth) sg_log_put(out, "true", 4);
+        else sg_log_put(out, "false", 5);
         return;
     default: {
         const sg_log_text_read* t = v->same ? &v->text : &v->plain;
-        scratch->len = 0;
-        sg_log_text_whole(scratch, t);
-        if (json) sg_log_json_text(out, scratch->ptr, scratch->len);
-        else sg_log_pair_text(out, scratch->ptr, scratch->len);
+        if (json) {
+            sg_log_put(out, "\"", 1);
+            sg_log_escaped(out, t->ptr, t->len, true, true);
+            sg_log_cut_said(out, t);
+            sg_log_put(out, "\"", 1);
+        } else if (t->full <= (uint64_t)t->len) sg_log_pair_text(out, t->ptr, t->len);
+        else {
+            scratch->len = 0;
+            sg_log_text_whole(scratch, t);
+            sg_log_pair_text(out, scratch->ptr, scratch->len);
+        }
     }
     }
 }
@@ -879,19 +948,25 @@ static sg_str sg_log_name_of(const sg_log_value* v) {
     if (v->field) return (sg_str){ v->name.ptr, v->name.len };
     return (sg_str){ v->place->written.ptr, v->place->written.len };
 }
-/* Whether a value of the template before `stop` (or any, with `stop` NULL) is named `name`. */
-static bool sg_log_named(const uint8_t* items, const uint8_t* end, const uint8_t* stop, sg_str name) {
-    sg_log_reader r = { items };
-    sg_log_value v;
-    const uint8_t* at = r.at;
-    while ((stop == NULL || at < stop) && sg_log_next(&r, end, &v)) {
-        if (v.kind != SG_LOG_PIECE && !v.field) {
-            sg_str own = sg_log_name_of(&v);
-            if (own.len == name.len && sg_log_same(own.ptr, name.ptr, name.len)) return true;
-        }
-        at = r.at;
-    }
+/* The names of the values of the template, one after another in the bytes of `names`, gathered as the
+   message is made, so that no value is read again for each of the others (choice 4363). */
+static void sg_log_name_add(sg_string* names, const sg_log_value* v) {
+    sg_str name = sg_log_name_of(v);
+    sg_log_need(names, (int64_t)sizeof name);
+    memcpy(names->ptr + names->len, &name, sizeof name);
+    names->len += (int64_t)sizeof name;
+}
+/* Whether `name` is one of the first `count` of them, or of all with `count` below 0. */
+static bool sg_log_named(const sg_string* names, int64_t count, sg_str name) {
+    const sg_str* each = (const sg_str*)(const void*)names->ptr;
+    if (count < 0) count = names->len / (int64_t)sizeof *each;
+    for (int64_t i = 0; i < count; i++)
+        if (each[i].len == name.len && sg_log_same(each[i].ptr, name.ptr, name.len)) return true;
     return false;
+}
+static inline void sg_log_two(char* at, int64_t value) {
+    at[0] = (char)('0' + value / 10);
+    at[1] = (char)('0' + value % 10);
 }
 /* The time in UTC to the millisecond: `2026-11-19T20:15:03.123Z`. */
 static void sg_log_time(sg_string* out, int64_t ns) {
@@ -909,19 +984,15 @@ static void sg_log_time(sg_string* out, int64_t ns) {
     int64_t month = mp < 10 ? mp + 3 : mp - 9;
     int64_t year = yoe + era * 400 + (month <= 2);
     sg_put_int_least(out, year, 4);
-    sg_put(out, "-", 1);
-    sg_put_int_least(out, month, 2);
-    sg_put(out, "-", 1);
-    sg_put_int_least(out, day, 2);
-    sg_put(out, "T", 1);
-    sg_put_int_least(out, time / 3600, 2);
-    sg_put(out, ":", 1);
-    sg_put_int_least(out, time / 60 % 60, 2);
-    sg_put(out, ":", 1);
-    sg_put_int_least(out, time % 60, 2);
-    sg_put(out, ".", 1);
-    sg_put_int_least(out, millis, 3);
-    sg_put(out, "Z", 1);
+    char rest[20] = "-00-00T00:00:00.000Z";
+    sg_log_two(rest + 1, month);
+    sg_log_two(rest + 4, day);
+    sg_log_two(rest + 7, time / 3600);
+    sg_log_two(rest + 10, time / 60 % 60);
+    sg_log_two(rest + 13, time % 60);
+    rest[16] = (char)('0' + millis / 100);
+    sg_log_two(rest + 17, millis % 100);
+    sg_log_put(out, rest, 20);
 }
 static const char* const sg_log_names[] = { "TRACE", "DEBUG", "INFO ", "WARN ", "ERROR" };
 static const char* const sg_log_json_names[] = { "trace", "debug", "info", "warn", "error", "off" };
@@ -938,81 +1009,83 @@ static void sg_log_format(sg_string* out, const uint8_t* line, bool json, bool c
     sg_log_value v;
     int level = h.level < 5 ? h.level : 4;
     if (json) {
-        sg_put(out, "{\"time\":\"", 9);
+        sg_log_put(out, "{\"time\":\"", 9);
         sg_log_time(out, h.time);
-        sg_put(out, "\",\"level\":\"", 11);
-        sg_put(out, sg_log_json_names[h.level < 6 ? h.level : 5], (int64_t)strlen(sg_log_json_names[h.level < 6 ? h.level : 5]));
-        sg_put(out, "\"", 1);
+        sg_log_put(out, "\",\"level\":\"", 11);
+        sg_puts(out, sg_log_json_names[h.level < 6 ? h.level : 5]);
+        sg_log_put(out, "\"", 1);
         if (h.category >= 0) {
             sg_str name = sg_log_category_name(h.category);
-            sg_put(out, ",\"category\":", 12);
+            sg_log_put(out, ",\"category\":", 12);
             sg_log_json_text(out, name.ptr, name.len);
         }
-        sg_put(out, ",\"message\":", 11);
+        /* The message, with the names of the values of the template gathered in `scratch`, and where the
+           first of them is and the last field of the logger ends (choice 4363). */
+        sg_log_put(out, ",\"message\":\"", 12);
         scratch->len = 0;
-        while (sg_log_next(&r, end, &v)) {
-            if (v.kind == SG_LOG_PIECE) sg_put(scratch, v.text.ptr, v.text.len);
-            else if (!v.field) {
-                sg_log_shown_text(&value, &v);
-                sg_put(scratch, value.ptr, value.len);
+        const uint8_t* at = items;
+        const uint8_t* first = end;
+        const uint8_t* fields_end = items;
+        for (; sg_log_next(&r, end, &v); at = r.at) {
+            if (v.kind == SG_LOG_PIECE) sg_log_escaped(out, v.text.ptr, v.text.len, true, true);
+            else if (v.field) fields_end = r.at;
+            else {
+                if (first == end) first = at;
+                sg_log_name_add(scratch, &v);
+                sg_log_message_value(out, &v, &value, true);
             }
         }
-        sg_log_json_text(out, scratch->ptr, scratch->len);
-        sg_put(out, ",\"template\":", 12);
+        sg_log_put(out, "\",\"template\":", 13);
         sg_log_json_text(out, h.of->text.ptr, h.of->text.len);
         bool any = false;
         /* The values of the template, a name written twice kept once, then the fields of the
            logger the template does not name. */
         for (int pass = 0; pass < 2; pass++) {
-            r.at = items;
-            const uint8_t* at = items;
-            while (sg_log_next(&r, end, &v)) {
-                const uint8_t* was = at;
-                at = r.at;
+            r.at = pass == 0 ? first : items;
+            const uint8_t* stop = pass == 0 ? end : fields_end;
+            for (int64_t index = 0; sg_log_next(&r, stop, &v);) {
                 if (v.kind == SG_LOG_PIECE || v.field != (pass == 1)) continue;
                 sg_str name = sg_log_name_of(&v);
-                if (pass == 0 ? sg_log_named(items, end, was, name) : sg_log_named(items, end, NULL, name)) continue;
-                sg_put(out, any ? "," : ",\"fields\":{", any ? 1 : 11);
+                if (sg_log_named(scratch, pass == 0 ? index++ : -1, name)) continue;
+                if (any) sg_log_put(out, ",", 1);
+                else sg_log_put(out, ",\"fields\":{", 11);
                 any = true;
                 sg_log_json_text(out, name.ptr, name.len);
-                sg_put(out, ":", 1);
+                sg_log_put(out, ":", 1);
                 sg_log_field_value(out, &v, true, &value);
             }
         }
-        if (any) sg_put(out, "}", 1);
-        sg_put(out, "}\n", 2);
+        if (any) sg_log_put(out, "}", 1);
+        sg_log_put(out, "}\n", 2);
     } else {
         sg_log_time(out, h.time);
-        sg_put(out, " ", 1);
+        sg_log_put(out, " ", 1);
         const char* name = sg_log_names[level];
         if (colour) {
-            sg_put(out, sg_log_colours[level], (int64_t)strlen(sg_log_colours[level]));
-            sg_put(out, name, name[4] == ' ' ? 4 : 5);
-            sg_put(out, "\x1b[0m", 4);
-            if (name[4] == ' ') sg_put(out, " ", 1);
-        } else sg_put(out, name, 5);
-        sg_put(out, " ", 1);
+            sg_puts(out, sg_log_colours[level]);
+            sg_log_put(out, name, name[4] == ' ' ? 4 : 5);
+            sg_log_put(out, "\x1b[0m", 4);
+            if (name[4] == ' ') sg_log_put(out, " ", 1);
+        } else sg_log_put(out, name, 5);
+        sg_log_put(out, " ", 1);
         if (h.category >= 0) {
             sg_str category = sg_log_category_name(h.category);
-            sg_log_escaped(out, category.ptr, category.len, false);
-            sg_put(out, ": ", 2);
+            sg_log_escaped(out, category.ptr, category.len, false, false);
+            sg_log_put(out, ": ", 2);
         }
         while (sg_log_next(&r, end, &v)) {
-            if (v.kind == SG_LOG_PIECE) sg_log_escaped(out, v.text.ptr, v.text.len, false);
-            else if (!v.field) {
-                sg_log_shown_text(&value, &v);
-                sg_log_escaped(out, value.ptr, value.len, false);
-            }
+            if (v.kind == SG_LOG_PIECE) sg_log_escaped(out, v.text.ptr, v.text.len, false, false);
+            else if (!v.field) sg_log_message_value(out, &v, &value, false);
         }
         r.at = items;
         while (sg_log_next(&r, end, &v)) {
             if (!v.field) continue;
-            sg_put(out, " ", 1);
+            sg_log_put(out, " ", 1);
             sg_log_pair_text(out, v.name.ptr, v.name.len);
-            sg_put(out, "=", 1);
+            sg_log_put(out, "=", 1);
             sg_log_field_value(out, &v, false, &value);
         }
-        sg_put(out, "\n", 1);
+        sg_log_put(out, "\n", 1);
     }
     if (value.cap > 0) free(value.ptr);
 }
