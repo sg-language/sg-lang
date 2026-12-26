@@ -905,7 +905,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `x25519_dalek::EphemeralSecret::random_from_rng(OsRng)`, `PublicKey::from(&secret)`, `secret.diffie_hellman(&their)` | `SecureRandom.fill(ref secret)`, `var mine = X25519(secret)`, `mine.publicValue()`, `try mine.agree(theirs, ref agreed)` | built | `agree` takes the secret as `diffie_hellman` takes `self`. A shared secret of zeros is `Invalid`, where the crate gives it and leaves `was_contributory()` to ask (3339) |
 | `p256::ecdh::EphemeralSecret`, `diffie_hellman`, `raw_secret_bytes()` | `try P256(secret)`, `mine.publicValue()` (65 bytes), `try mine.agree(theirs, ref agreed)` | built | The shared secret is the x of the point, 32 bytes, as `raw_secret_bytes` gives it (3339) |
 | `p384::ecdh::EphemeralSecret` and the same calls | `try P384(secret)` (48 bytes), `mine.publicValue()` (97 bytes), `try mine.agree(theirs, ref agreed)` | built | The shared secret is 48 bytes (3386) |
-| `sha2` with the processor's SHA instructions | `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` | built | Compiled, through ARMv8's SHA2 and SHA512 or x86-64's SHA-NI where the processor has them, plain SG elsewhere (1657, 3317) |
+| `sha2` with the processor's SHA instructions | `Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf` | built | Compiled, through ARMv8's SHA2 and SHA512 or x86-64's SHA-NI, and for SHA-384 and SHA-512 there AVX2, where the processor has them, plain SG elsewhere (1657, 3317, 4365) |
 
 ## The command line
 

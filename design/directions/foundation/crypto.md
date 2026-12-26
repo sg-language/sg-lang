@@ -107,8 +107,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    SHA-2 is not taken: it is SG's own, as SHA-256 is today, handed to the processor's instructions (choices
    [1409](../../decisions/2026-11-19.md#126-the-library-sha-256-and-hmac) and
    [1657](../../decisions/2026-11-21.md#151-sha-256-hmac-crc-32-and-adler-32-measured-against-rust-and-zig));
-   SHA-384 and SHA-512 by the SHA-512 instructions of ARMv8.2, and by a portable path on a processor without
-   them and on x86-64 ([choice 3317](../../decisions/2026-12-11.md#the-ground-of-cryptography), built). A hash of SHA-2 is additions, rotations and logic on words, with no branch and no table that depends on
+   SHA-384 and SHA-512 by the SHA-512 instructions of ARMv8.2
+   ([choice 3317](../../decisions/2026-12-11.md#the-ground-of-cryptography), built), on x86-64 in the registers of
+   AVX2 ([choice 4365](../../decisions/2026-12-26.md#sha-512-in-wide-registers), built), and by a portable path on
+   a processor without them. A hash of SHA-2 is additions, rotations and logic on words, with no branch and no table that depends on
    what it hashes.
 
    If P-256, RSA or Ed25519 lose to aws-lc at the last measurement, the arithmetic of s2n-bignum, assembly for
@@ -393,7 +395,7 @@ What cannot change: the bytes an algorithm gives, the formats of keys, and that 
   from turning the masks of `equalInConstantTime` and of the code of item 3 into branches. *Built with the first
   slice ([choice 3316](../../decisions/2026-12-11.md#the-ground-of-cryptography)).*
 - **The processor's AES, its polynomial multiplication and its SHA-512**, calls only `std` makes, as CRC-32's and
-  SHA-256's are (1656, 1657). *Built: `System.sha512Hardware` with the first slice (3317), and
+  SHA-256's are (1656, 1657). *Built: `System.sha512Hardware` with the first slice (3317; on x86-64 with 4365), and
   `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware` with the second (3333).*
 - **The bit of time that does not depend on data:** `System.timingBegin()` and `System.timingEnd(was)`, calls
   only `std` makes, around each operation on a secret. *Built on 12 December 2026 (3363).*

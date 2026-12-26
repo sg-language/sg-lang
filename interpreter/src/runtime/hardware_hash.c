@@ -25,15 +25,17 @@
 #define SG_HW_WIDE __attribute__((target("avx2")))
 #define SG_HW_CRC_WIDE __attribute__((target("avx2,vpclmulqdq,pclmul,sse4.1")))
 #define SG_HW_SHA __attribute__((target("sha,sse4.1")))
+#define SG_HW_SHA512 __attribute__((target("avx2,bmi2")))
 #define SG_HW_X86 1
 #endif
 
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
 /* What the processor has: 2 the instructions of CRC-32 (on x86-64 PCLMULQDQ), 4 those of
-   SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512, 32 on ARM those
-   of AES, 64 on x86-64 all that the proven assembly of AES-GCM asks for, 128 on x86-64 the
-   registers of 32 bytes (AVX2), 256 there the carry-less product over them (VPCLMULQDQ); 1 that it
-   was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of the code that does
+   SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512 and on x86-64 what
+   the code of SHA-512 asks for (AVX2, and the rotations of BMI2), 32 on ARM those of AES, 64 on
+   x86-64 all that the proven assembly of AES-GCM asks for, 128 on x86-64 the registers of 32
+   bytes (AVX2), 256 there the carry-less product over them (VPCLMULQDQ); 1 that it was asked.
+   A program built with `SG_NO_HARDWARE` finds none: the tests of the code that does
    without the instructions run it on a processor that has them. */
 static int sg_hw_features = 0;
 static int sg_hw_ask(void) {
@@ -86,6 +88,7 @@ static int sg_hw_ask(void) {
             if ((b >> 29) & 1) found |= 4;  /* SHA */
             if (avx && ((b >> 5) & 1)) {
                 found |= 128;  /* AVX2 */
+                if ((b >> 8) & 1) found |= 16;  /* BMI2 */
                 if ((found & 2) && ((c >> 10) & 1)) found |= 256;  /* VPCLMULQDQ */
             }
         }
@@ -113,6 +116,29 @@ static const uint32_t sg_sha256_k[64] = {
 };
 
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
+static const uint64_t sg_sha512_k[80] = {
+    0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
+    0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
+    0xd807aa98a3030242ULL, 0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
+    0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
+    0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL, 0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
+    0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
+    0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
+    0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL, 0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
+    0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
+    0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
+    0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL, 0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
+    0xd192e819d6ef5218ULL, 0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
+    0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
+    0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL, 0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
+    0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
+    0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
+    0xca273eceea26619cULL, 0xd186b8c721c0c207ULL, 0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
+    0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
+    0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
+    0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
+};
+
 /* What a SHA-256 of `length` bytes takes in after its last whole block: the `n` bytes left, fewer
    than 64, a one bit, zeros and the length in bits, in one block of `last` or two. */
 static inline int64_t sg_sha256_last(uint8_t* last, const uint8_t* p, int64_t n, uint64_t length) {
@@ -253,28 +279,6 @@ SG_HW_SHA static void sg_sha256_arm_end(const uint32_t* start, const uint8_t* p,
     vst1q_u8(hash + 16, vrev32q_u8(vreinterpretq_u8_u32(s.val[1])));
 }
 
-static const uint64_t sg_sha512_k[80] = {
-    0x428a2f98d728ae22ULL, 0x7137449123ef65cdULL, 0xb5c0fbcfec4d3b2fULL, 0xe9b5dba58189dbbcULL,
-    0x3956c25bf348b538ULL, 0x59f111f1b605d019ULL, 0x923f82a4af194f9bULL, 0xab1c5ed5da6d8118ULL,
-    0xd807aa98a3030242ULL, 0x12835b0145706fbeULL, 0x243185be4ee4b28cULL, 0x550c7dc3d5ffb4e2ULL,
-    0x72be5d74f27b896fULL, 0x80deb1fe3b1696b1ULL, 0x9bdc06a725c71235ULL, 0xc19bf174cf692694ULL,
-    0xe49b69c19ef14ad2ULL, 0xefbe4786384f25e3ULL, 0x0fc19dc68b8cd5b5ULL, 0x240ca1cc77ac9c65ULL,
-    0x2de92c6f592b0275ULL, 0x4a7484aa6ea6e483ULL, 0x5cb0a9dcbd41fbd4ULL, 0x76f988da831153b5ULL,
-    0x983e5152ee66dfabULL, 0xa831c66d2db43210ULL, 0xb00327c898fb213fULL, 0xbf597fc7beef0ee4ULL,
-    0xc6e00bf33da88fc2ULL, 0xd5a79147930aa725ULL, 0x06ca6351e003826fULL, 0x142929670a0e6e70ULL,
-    0x27b70a8546d22ffcULL, 0x2e1b21385c26c926ULL, 0x4d2c6dfc5ac42aedULL, 0x53380d139d95b3dfULL,
-    0x650a73548baf63deULL, 0x766a0abb3c77b2a8ULL, 0x81c2c92e47edaee6ULL, 0x92722c851482353bULL,
-    0xa2bfe8a14cf10364ULL, 0xa81a664bbc423001ULL, 0xc24b8b70d0f89791ULL, 0xc76c51a30654be30ULL,
-    0xd192e819d6ef5218ULL, 0xd69906245565a910ULL, 0xf40e35855771202aULL, 0x106aa07032bbd1b8ULL,
-    0x19a4c116b8d2d0c8ULL, 0x1e376c085141ab53ULL, 0x2748774cdf8eeb99ULL, 0x34b0bcb5e19b48a8ULL,
-    0x391c0cb3c5c95a63ULL, 0x4ed8aa4ae3418acbULL, 0x5b9cca4f7763e373ULL, 0x682e6ff3d6b2b8a3ULL,
-    0x748f82ee5defb2fcULL, 0x78a5636f43172f60ULL, 0x84c87814a1f0ab72ULL, 0x8cc702081a6439ecULL,
-    0x90befffa23631e28ULL, 0xa4506cebde82bde9ULL, 0xbef9a3f7b2c67915ULL, 0xc67178f2e372532bULL,
-    0xca273eceea26619cULL, 0xd186b8c721c0c207ULL, 0xeada7dd6cde0eb1eULL, 0xf57d4f7fee6ed178ULL,
-    0x06f067aa72176fbaULL, 0x0a637dc5a2c898a6ULL, 0x113f9804bef90daeULL, 0x1b710b35131c471bULL,
-    0x28db77f523047d84ULL, 0x32caab7b40c72493ULL, 0x3c9ebe0a15c9bebcULL, 0x431d67c49c100d4cULL,
-    0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
-};
 /* Two rounds of SHA-512 from two words of the message. The state is four pairs, a b, c d, e f and
    g h; after the two rounds the pairs stand two places on, so the next two rounds name them turned
    by one pair, and the fourth call leaves them as the first found them. */
@@ -469,6 +473,85 @@ SG_HW_SHA static void sg_sha256_x86_end(const uint32_t* start, const uint8_t* p,
     _mm_storeu_si128((__m128i*)hash, _mm_shuffle_epi8(s[0], SG_SHA_X86_ORDER));
     _mm_storeu_si128((__m128i*)(hash + 16), _mm_shuffle_epi8(s[1], SG_SHA_X86_ORDER));
 }
+
+/* SHA-512 on x86-64, whose servers have no instructions for it: the words of the message are worked
+   out two at a time in the registers of 32 bytes (AVX2), those of one block in the low half and
+   those of the next in the high one, beside the rounds of the first block, which leave those
+   registers idle; the rounds of the second read what was kept for them. Worked out before the
+   rounds and not beside them, the same words cost about as much as they saved (choice 4365). A
+   block that no other follows stands in both halves. */
+#define SG_SHA512_ROR(x, n) ((x) >> (n) | (x) << (64 - (n)))
+/* Added to `to` here and now: a C compiler would add the terms of a round in an order of its own,
+   by which the next round, which waits for `e`, waits longer. */
+#define SG_SHA512_ADD(to, term) do { to += (term); __asm__("" : "+r"(to)); } while (0)
+/* A round. `kept` is `b ^ c`, which is the `a ^ b` of the round before. */
+#define SG_SHA512_X86_ROUND(a, b, c, d, e, f, g, h, word) do { \
+        uint64_t differ = a ^ b; \
+        SG_SHA512_ADD(h, word); \
+        SG_SHA512_ADD(h, ((f ^ g) & e) ^ g); \
+        SG_SHA512_ADD(h, SG_SHA512_ROR(e, 14) ^ SG_SHA512_ROR(e, 18) ^ SG_SHA512_ROR(e, 41)); \
+        SG_SHA512_ADD(d, h); \
+        SG_SHA512_ADD(h, (differ & kept) ^ b); \
+        SG_SHA512_ADD(h, SG_SHA512_ROR(a, 28) ^ SG_SHA512_ROR(a, 34) ^ SG_SHA512_ROR(a, 39)); \
+        kept = differ; \
+    } while (0)
+/* Sixteen rounds, after which the eight words stand where they stood. `NEXT(j)` comes before each
+   two, and `words` has two words of one block, then two of the other. */
+#define SG_SHA512_X86_SIXTEEN(words, NEXT) do { \
+        NEXT(0); SG_SHA512_X86_ROUND(a, b, c, d, e, f, g, h, (words)[0]); SG_SHA512_X86_ROUND(h, a, b, c, d, e, f, g, (words)[1]); \
+        NEXT(1); SG_SHA512_X86_ROUND(g, h, a, b, c, d, e, f, (words)[4]); SG_SHA512_X86_ROUND(f, g, h, a, b, c, d, e, (words)[5]); \
+        NEXT(2); SG_SHA512_X86_ROUND(e, f, g, h, a, b, c, d, (words)[8]); SG_SHA512_X86_ROUND(d, e, f, g, h, a, b, c, (words)[9]); \
+        NEXT(3); SG_SHA512_X86_ROUND(c, d, e, f, g, h, a, b, (words)[12]); SG_SHA512_X86_ROUND(b, c, d, e, f, g, h, a, (words)[13]); \
+        NEXT(4); SG_SHA512_X86_ROUND(a, b, c, d, e, f, g, h, (words)[16]); SG_SHA512_X86_ROUND(h, a, b, c, d, e, f, g, (words)[17]); \
+        NEXT(5); SG_SHA512_X86_ROUND(g, h, a, b, c, d, e, f, (words)[20]); SG_SHA512_X86_ROUND(f, g, h, a, b, c, d, e, (words)[21]); \
+        NEXT(6); SG_SHA512_X86_ROUND(e, f, g, h, a, b, c, d, (words)[24]); SG_SHA512_X86_ROUND(d, e, f, g, h, a, b, c, (words)[25]); \
+        NEXT(7); SG_SHA512_X86_ROUND(c, d, e, f, g, h, a, b, (words)[28]); SG_SHA512_X86_ROUND(b, c, d, e, f, g, h, a, (words)[29]); \
+    } while (0)
+#define SG_SHA512_X86_NO_NEXT(j) (void)0
+#define SG_SHA512_X86_ROR(x, n) _mm256_xor_si256(_mm256_srli_epi64(x, n), _mm256_slli_epi64(x, 64 - (n)))
+/* The two words of each block sixteen places after those in `m[j]`, put there and, with what their
+   rounds add to them, into `words` for the sixteen rounds after these. */
+#define SG_SHA512_X86_NEXT(j) do { \
+        __m256i x = _mm256_alignr_epi8(m[((j) + 1) & 7], m[j], 8), y = m[((j) + 7) & 7]; \
+        __m256i seventh = _mm256_alignr_epi8(m[((j) + 5) & 7], m[((j) + 4) & 7], 8); \
+        x = _mm256_xor_si256(_mm256_xor_si256(SG_SHA512_X86_ROR(x, 1), _mm256_shuffle_epi8(x, by_eight)), _mm256_srli_epi64(x, 7)); \
+        y = _mm256_xor_si256(_mm256_xor_si256(SG_SHA512_X86_ROR(y, 19), SG_SHA512_X86_ROR(y, 61)), _mm256_srli_epi64(y, 6)); \
+        m[j] = _mm256_add_epi64(_mm256_add_epi64(m[j], seventh), _mm256_add_epi64(x, y)); \
+        SG_SHA512_X86_KEEP(words + 32 + 4 * (j), m[j], k + 16 + 2 * (j)); \
+    } while (0)
+#define SG_SHA512_X86_KEEP(to, two, from) \
+    _mm256_store_si256((__m256i*)(to), _mm256_add_epi64(two, _mm256_broadcastsi128_si256(_mm_loadu_si128((const __m128i*)(from)))))
+#define SG_SHA512_X86_BEGIN() \
+    uint64_t a = state[0], b = state[1], c = state[2], d = state[3], e = state[4], f = state[5], g = state[6], h = state[7], kept = b ^ c
+#define SG_SHA512_X86_END() do { \
+        state[0] += a; state[1] += b; state[2] += c; state[3] += d; state[4] += e; state[5] += f; state[6] += g; state[7] += h; \
+    } while (0)
+SG_HW_SHA512 static void sg_sha512_x86(uint64_t* state, const uint8_t* p, int64_t blocks) {
+    const __m256i order = _mm256_broadcastsi128_si256(_mm_set_epi64x(0x08090a0b0c0d0e0fLL, 0x0001020304050607LL));
+    const __m256i by_eight = _mm256_broadcastsi128_si256(_mm_set_epi64x(0x080f0e0d0c0b0a09LL, 0x0007060504030201LL));
+    __attribute__((aligned(32))) uint64_t all[160];
+    for (; blocks > 0; blocks -= 2, p += 256) {
+        const uint8_t* second = blocks > 1 ? p + 128 : p;
+        __m256i m[8];
+        for (int i = 0; i < 8; i++) {
+            __m256i two = _mm256_castsi128_si256(_mm_loadu_si128((const __m128i*)(p + 16 * i)));
+            two = _mm256_inserti128_si256(two, _mm_loadu_si128((const __m128i*)(second + 16 * i)), 1);
+            m[i] = _mm256_shuffle_epi8(two, order);
+            SG_SHA512_X86_KEEP(all + 4 * i, m[i], sg_sha512_k + 2 * i);
+        }
+        {
+            SG_SHA512_X86_BEGIN();
+            uint64_t* words = all;
+            for (const uint64_t* k = sg_sha512_k; k < sg_sha512_k + 64; k += 16, words += 32) SG_SHA512_X86_SIXTEEN(words, SG_SHA512_X86_NEXT);
+            SG_SHA512_X86_SIXTEEN(words, SG_SHA512_X86_NO_NEXT);
+            SG_SHA512_X86_END();
+        }
+        if (blocks == 1) break;
+        SG_SHA512_X86_BEGIN();
+        for (const uint64_t* words = all + 2; words < all + 160; words += 32) SG_SHA512_X86_SIXTEEN(words, SG_SHA512_X86_NO_NEXT);
+        SG_SHA512_X86_END();
+    }
+}
 #endif
 
 /* The register of a CRC-32 after `n` bytes, or -1 where `std` does it itself: no instructions,
@@ -595,10 +678,13 @@ static bool sg_sha256_end_hw(const uint32_t* start, const uint8_t* p, int64_t n,
 }
 
 /* `blocks` blocks of 128 bytes taken into the state of a SHA-512 or a SHA-384, or false where `std`
-   does it itself: a processor without the instructions of ARMv8.2, and x86-64. */
+   does it itself: an ARM processor without the instructions of ARMv8.2, and one of x86-64 without
+   AVX2 or BMI2. */
 static bool sg_sha512_hw(uint64_t* state, const uint8_t* p, int64_t blocks) {
 #if defined(SG_HW_ARM)
     if (sg_hw_has(16)) { sg_sha512_arm(state, p, blocks); return true; }
+#elif defined(SG_HW_X86)
+    if (sg_hw_has(16)) { sg_sha512_x86(state, p, blocks); return true; }
 #endif
     (void)state; (void)p; (void)blocks;
     return false;

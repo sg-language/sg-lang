@@ -218,5 +218,6 @@ key of the first step) before they return, and `HmacSha256`, `HmacSha384` and `H
 
 ## The processor's own instructions
 
-A compiled program uses the processor's SHA instructions where it has them (for SHA-384 and SHA-512, those of
-ARM64); the hash is the same either way.
+A compiled program uses the processor's SHA instructions where it has them. For SHA-384 and SHA-512 those are
+the ones of ARM64; on x86-64 it uses the processor's wide registers (AVX2) in their place. The hash is the same
+either way.

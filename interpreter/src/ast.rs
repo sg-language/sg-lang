@@ -1595,7 +1595,8 @@ pub enum SystemCall {
     Sha256EndHardware,
     /// `System.sha512Hardware(ref state, blocks)`: whole blocks of 128 bytes taken into the
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
-    /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).
+    /// choice 3317) or, on x86-64, in its wide registers (AVX2 and BMI2; choice 4365); `false`, with
+    /// nothing done, where there are none (and always when interpreted).
     Sha512Hardware,
     /// `System.aesHardware()`: whether AES-GCM runs by the processor's own instructions here,
     /// those of ARM64 (3333) or the ones the proven assembly of x86-64 asks for (3331), so that
