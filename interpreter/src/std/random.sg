@@ -95,11 +95,15 @@ public struct Random {
         return this.nextUlong() >> 63 == 1
     }
 
-    // Every byte of `target`, eight from each draw, the lowest first: eight copied at once, the
-    // few at the end from one more draw.
+    // Every byte of `target`, eight from each draw, the lowest first: eight copied at once, four
+    // draws a round while there is room for them (choice 4366), the few at the end from one more draw.
     public void fill(ref this, ref byte[] target) {
         nint at = 0
         var count = target.length()
+        while at + 32 <= count {
+            this.fillFour(ref target[at..at + 32])
+            at += 32
+        }
         while at + 8 <= count {
             target[at..at + 8].copyFrom(this.nextUlong().toLittleEndian())
             at += 8
@@ -110,16 +114,37 @@ public struct Random {
         }
     }
 
+    // The 32 bytes of `target`, eight from each of four draws. Given to it as a slice of its own, each
+    // eight is known to lie inside it, and nothing is asked of them one by one.
+    void fillFour(ref this, ref byte[] target) {
+        target[0..8].copyFrom(this.nextUlong().toLittleEndian())
+        target[8..16].copyFrom(this.nextUlong().toLittleEndian())
+        target[16..24].copyFrom(this.nextUlong().toLittleEndian())
+        target[24..32].copyFrom(this.nextUlong().toLittleEndian())
+    }
+
     // The items put in an order drawn at random, each order as likely as the others (Fisher-Yates):
     // from the last item down, each changes places with one of those up to it, itself too. The
     // same seed gives the same order, so how a place is drawn is not changed.
     public void shuffle<T>(ref this, ref T[] items) {
         var left = items.length()
         while left > 1 {
-            nint at = left <= int.MaxValue ? this.nextInt(0, (int)left) : (nint)this.nextLong(0, left)
+            nint at = left <= int.MaxValue ? this.nextPlace((ulong)left) : (nint)this.nextLong(0, left)
             left -= 1
             swap(ref items[left], ref items[at])
         }
+    }
+
+    // `nextInt(0, range)`, the same number from the same draws, for a range that is not empty. Short
+    // enough for the C compiler to put it into the loop of `shuffle`, since the second draw that
+    // hardly ever comes is a function of its own (choice 4366). In a loop that keeps the generator in
+    // registers that function would send it to memory for each number, so `nextInt` holds its own.
+    nint nextPlace(ref this, ulong range) {
+        var m = (this.nextUlong() >> 32) * range
+        if (m & 0xffff_ffff) < range {
+            m = drawAgain(ref this, m, range)
+        }
+        return (nint)(m >> 32)
     }
 }
 
@@ -211,6 +236,16 @@ public struct SecureRandom {
         }
         return text
     }
+}
+
+// The draw `m` of `Random.nextPlace`, or the first after it that favours no number.
+ulong drawAgain(ref Random random, ulong first, ulong range) {
+    var m = first
+    var floor = (0x1_0000_0000 - range) % range
+    while (m & 0xffff_ffff) < floor {
+        m = (random.nextUlong() >> 32) * range
+    }
+    return m
 }
 
 // The next number of SplitMix64, which spreads a seed over the state of the generator.

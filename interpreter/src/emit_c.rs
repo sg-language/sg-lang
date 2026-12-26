@@ -3374,11 +3374,11 @@ const PROBE_FROM: u64 = 4096;
 /// The most statements of a function written `inline` for the C compiler (choice 2297).
 const INLINE_STATEMENTS: usize = 4;
 
-/// The functions of `std` that hold the long way of an operator whose short way stands before the call:
-/// each is kept out of what calls it (choice 4383). The C compiler puts a function called from one
+/// The functions of `std` that hold the long way of an operator or of a draw, whose short way stands before the
+/// call: each is kept out of what calls it (choices 4383 and 4366). The C compiler puts a function called from one
 /// place there, however long it is, and what has the short way is then too long to be put into the
 /// loop that asks for it, and saves the registers of the long way each time.
-const APART: [&str; 1] = ["std.anySum"];
+const APART: [&str; 2] = ["std.anySum", "std.drawAgain"];
 
 /// Whether a function is small enough to be offered to the C compiler to inline (choice 2297):
 /// no loop and no `lock` (whose work is in the loop, or waits), and few statements, counted
