@@ -1918,7 +1918,7 @@ const int InflateDone = 6
 
 // The kinds of a table entry (bits 8 to 15): a literal, a base with its extra bits (16 and their
 // number), the end of the block, a code no symbol has, a link to a table below (128 and its
-// bits). Bits 0 to 7 are the bits the entry takes, 16 to 31 its value.
+// bits). Bits 0 to 7 are the bits the entry takes, a base's extra bits among them (4368), 16 to 31 its value.
 const uint EntryBase = 16
 const uint EntryEnd = 32
 const uint EntryInvalid = 64
@@ -2085,12 +2085,12 @@ uint inflateEntry(int kind, int sym, uint bits) {
             return EntryInvalid << 8 | bits
         }
         nint at = sym - 257
-        return InflateLengthBase[at] << 16 | (EntryBase + InflateLengthExtra[at]) << 8 | bits
+        return InflateLengthBase[at] << 16 | (EntryBase + InflateLengthExtra[at]) << 8 | (bits + InflateLengthExtra[at])
     }
     if sym > 29 {
         return EntryInvalid << 8 | bits
     }
-    return InflateDistBase[sym] << 16 | (EntryBase + InflateDistExtra[sym]) << 8 | bits
+    return InflateDistBase[sym] << 16 | (EntryBase + InflateDistExtra[sym]) << 8 | (bits + InflateDistExtra[sym])
 }
 
 // A stream being opened: the input not yet read, the bits taken from it, what is opened so far.
@@ -2118,9 +2118,9 @@ struct Inflater {
     int mode
     bool last
     nint storedLeft
-    List<uint> lenTable
+    // The table of the lengths, and from `InflateLengthTable` on that of the distances.
+    List<uint> tables
     int lenBits
-    List<uint> distTable
     int distBits
     bool fixedTables
     int[320] lens
@@ -2426,11 +2426,11 @@ struct Inflater {
         } else if kind == 1 {
             if !this.fixedTables {
                 this.lens[0..288].copyFrom(DeflateStaticLength)
-                this.lenBits = inflateTable(TableLengths, this.lens[0..288], ref this.lenTable, ref this.work, 10)
+                this.lenBits = inflateTable(TableLengths, this.lens[0..288], ref this.tables[..InflateLengthTable], ref this.work, 10)
                 for n in 0..32 {
                     this.lens[n] = 5
                 }
-                this.distBits = inflateTable(TableDistances, this.lens[0..32], ref this.distTable, ref this.work, 9)
+                this.distBits = inflateTable(TableDistances, this.lens[0..32], ref this.tables[InflateLengthTable..], ref this.work, 9)
                 this.fixedTables = true
             }
             this.mode = InflateCodes
@@ -2459,7 +2459,7 @@ struct Inflater {
         for i in 0..ncode {
             this.lens[DeflateBlOrder[i]] = (int)try this.take(3)
         }
-        int rootBits = inflateTable(TableCodes, this.lens[0..19], ref this.lenTable, ref this.work, 7)
+        int rootBits = inflateTable(TableCodes, this.lens[0..19], ref this.tables[..InflateLengthTable], ref this.work, 7)
         if rootBits < 0 {
             return Error(CompressError.Corrupt(at))
         }
@@ -2497,11 +2497,11 @@ struct Inflater {
         if this.lens[256] == 0 {
             return Error(CompressError.Corrupt(at))
         }
-        this.lenBits = inflateTable(TableLengths, this.lens[0..nlen], ref this.lenTable, ref this.work, 10)
+        this.lenBits = inflateTable(TableLengths, this.lens[0..nlen], ref this.tables[..InflateLengthTable], ref this.work, 10)
         if this.lenBits < 0 {
             return Error(CompressError.Corrupt(at))
         }
-        this.distBits = inflateTable(TableDistances, this.lens[nlen..nlen + ndist], ref this.distTable, ref this.work, 9)
+        this.distBits = inflateTable(TableDistances, this.lens[nlen..nlen + ndist], ref this.tables[InflateLengthTable..], ref this.work, 9)
         if this.distBits < 0 {
             return Error(CompressError.Corrupt(at))
         }
@@ -2513,9 +2513,9 @@ struct Inflater {
         this.fill()
         uint entry = 0
         if distance {
-            entry = this.distTable[this.hold & (((ulong)1 << this.distBits) - 1)]
+            entry = this.tables[InflateLengthTable + (nint)(this.hold & (((ulong)1 << this.distBits) - 1))]
         } else {
-            entry = this.lenTable[this.hold & (((ulong)1 << this.lenBits) - 1)]
+            entry = this.tables[this.hold & (((ulong)1 << this.lenBits) - 1)]
         }
         uint op = entry >> 8 & 255
         if op >= EntryLink {
@@ -2527,9 +2527,9 @@ struct Inflater {
             this.bits -= root
             nint at = (nint)(entry >> 16) + (nint)(this.hold & (((ulong)1 << (op - EntryLink)) - 1))
             if distance {
-                entry = this.distTable[at]
+                entry = this.tables[InflateLengthTable + at]
             } else {
-                entry = this.lenTable[at]
+                entry = this.tables[at]
             }
         }
         int count = (int)(entry & 255)
@@ -2593,45 +2593,51 @@ struct Inflater {
             nint limit = (this.out.length() - 288).min(stop)
             var o = ref this.out[..]
             var input = this.input[..]
-            var lengths = this.lenTable[..]
-            var distances = this.distTable[..]
+            var tables = this.tables[..]
             // While 15 bytes of input are there, a symbol is never short of bits, so none is asked for:
             // a filling leaves 56 or more, two literals of the first table take 20 at most and a length
             // with its extra bits 20 more, and it is filled again when a distance finds fewer than 28.
-            while size + 2 < limit && pos + 15 <= end {
+            // The bits of a code and the extra ones after it go in one step, so that the next code need
+            // not wait for two, and the extra ones are read from what was there before (4368).
+            // Where a match may begin at the earliest; no distance is above 32,768.
+            nint first = -(nint)before.min(32768)
+            nint lastSize = limit - 3
+            nint lastPos = end - 15
+            while size <= lastSize && pos <= lastPos {
                 hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
                 pos += (nint)((63 - bits) >> 3)
                 bits = bits | 56
-                uint entry = lengths[hold & lenMask]
+                uint entry = tables[hold & lenMask]
                 if entry & 0xFF00 == 0 {
                     o[size] = (byte)(entry >> 16)
                     size += 1
                     hold = hold >> (int)(entry & 255)
                     bits -= (int)(entry & 255)
-                    entry = lengths[hold & lenMask]
+                    entry = tables[hold & lenMask]
                     if entry & 0xFF00 == 0 {
                         o[size] = (byte)(entry >> 16)
                         size += 1
                         hold = hold >> (int)(entry & 255)
                         bits -= (int)(entry & 255)
-                        entry = lengths[hold & lenMask]
+                        entry = tables[hold & lenMask]
                     }
                 }
                 uint op = entry >> 8 & 255
                 if op >= EntryLink {
                     hold = hold >> (int)(entry & 255)
                     bits -= (int)(entry & 255)
-                    entry = lengths[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                    entry = tables[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
                     op = entry >> 8 & 255
                 }
+                ulong was = hold
                 hold = hold >> (int)(entry & 255)
                 bits -= (int)(entry & 255)
-                if op == 0 {
-                    o[size] = (byte)(entry >> 16)
-                    size += 1
-                    continue
-                }
-                if op >= EntryEnd {
+                if op & EntryBase == 0 {
+                    if op == 0 {
+                        o[size] = (byte)(entry >> 16)
+                        size += 1
+                        continue
+                    }
                     if op == EntryEnd {
                         ended = true
                     } else {
@@ -2639,36 +2645,33 @@ struct Inflater {
                     }
                     break
                 }
-                nint length = (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op & 15)) - 1))
-                hold = hold >> (int)(op & 15)
-                bits -= (int)(op & 15)
+                nint length = (nint)(entry >> 16) + (nint)(was >> (int)((entry & 255) - (op & 15)) & (((ulong)1 << (op & 15)) - 1))
                 if bits < 28 {
                     hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
                     pos += (nint)((63 - bits) >> 3)
                     bits = bits | 56
                 }
-                entry = distances[hold & distMask]
+                entry = tables[InflateLengthTable + (nint)(hold & distMask)]
                 op = entry >> 8 & 255
                 if op >= EntryLink {
                     hold = hold >> (int)(entry & 255)
                     bits -= (int)(entry & 255)
-                    entry = distances[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                    entry = tables[InflateLengthTable + (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
                     op = entry >> 8 & 255
                 }
+                was = hold
                 hold = hold >> (int)(entry & 255)
                 bits -= (int)(entry & 255)
-                if op < EntryBase || op >= EntryEnd {
+                if op & EntryBase == 0 {
                     failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                     break
                 }
-                nint dist = (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op & 15)) - 1))
-                hold = hold >> (int)(op & 15)
-                bits -= (int)(op & 15)
-                if dist > before + size {
-                    failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
-                    break
-                }
+                nint dist = (nint)(entry >> 16) + (nint)(was >> (int)((entry & 255) - (op & 15)) & (((ulong)1 << (op & 15)) - 1))
                 nint from = size - dist
+                if from < first {
+                    failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
+                    break
+                }
                 if dist >= 16 {
                     // Those read lie before those written, so each piece copies bytes already opened,
                     // and the last may write past the match, into room the next symbols write over
@@ -2712,7 +2715,7 @@ struct Inflater {
                         bits += 8
                     }
                 }
-                uint entry = lengths[hold & lenMask]
+                uint entry = tables[hold & lenMask]
                 uint op = entry >> 8 & 255
                 if op >= EntryLink {
                     int root = (int)(entry & 255)
@@ -2722,7 +2725,7 @@ struct Inflater {
                     }
                     hold = hold >> root
                     bits -= root
-                    entry = lengths[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                    entry = tables[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
                     op = entry >> 8 & 255
                 }
                 int count = (int)(entry & 255)
@@ -2730,6 +2733,7 @@ struct Inflater {
                     short = true
                     break
                 }
+                ulong was = hold
                 hold = hold >> count
                 bits -= count
                 if op == 0 {
@@ -2738,23 +2742,14 @@ struct Inflater {
                     continue
                 }
                 if op >= EntryBase && op < EntryEnd {
-                    nint length = (nint)(entry >> 16)
                     int extra = (int)(op & 15)
-                    if extra != 0 {
-                        if extra > bits {
-                            short = true
-                            break
-                        }
-                        length += (nint)(hold & (((ulong)1 << extra) - 1))
-                        hold = hold >> extra
-                        bits -= extra
-                    }
+                    nint length = (nint)(entry >> 16) + (nint)(was >> (count - extra) & (((ulong)1 << extra) - 1))
                     while bits < 28 && pos < end {
                         hold = hold | ((ulong)input[pos] << bits)
                         pos += 1
                         bits += 8
                     }
-                    entry = distances[hold & distMask]
+                    entry = tables[InflateLengthTable + (nint)(hold & distMask)]
                     op = entry >> 8 & 255
                     if op >= EntryLink {
                         int root = (int)(entry & 255)
@@ -2764,7 +2759,7 @@ struct Inflater {
                         }
                         hold = hold >> root
                         bits -= root
-                        entry = distances[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                        entry = tables[InflateLengthTable + (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
                         op = entry >> 8 & 255
                     }
                     count = (int)(entry & 255)
@@ -2772,23 +2767,15 @@ struct Inflater {
                         short = true
                         break
                     }
+                    was = hold
                     hold = hold >> count
                     bits -= count
                     if op < EntryBase || op >= EntryEnd {
                         failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                         break
                     }
-                    nint dist = (nint)(entry >> 16)
                     extra = (int)(op & 15)
-                    if extra != 0 {
-                        if extra > bits {
-                            short = true
-                            break
-                        }
-                        dist += (nint)(hold & (((ulong)1 << extra) - 1))
-                        hold = hold >> extra
-                        bits -= extra
-                    }
+                    nint dist = (nint)(entry >> 16) + (nint)(was >> (count - extra) & (((ulong)1 << extra) - 1))
                     if dist > before + size {
                         failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                         break
@@ -2892,9 +2879,8 @@ Inflater inflaterNew(int format, long limit) {
         mode = InflateHeader,
         last = false,
         storedLeft = 0,
-        lenTable = List<uint>.repeat(0, InflateLengthTable),
+        tables = List<uint>.repeat(0, InflateLengthTable + InflateDistTable),
         lenBits = 0,
-        distTable = List<uint>.repeat(0, InflateDistTable),
         distBits = 0,
         fixedTables = false,
         lens = int[320],

@@ -1,0 +1,5 @@
+0
+panic: range 0..1 is out of range: the length is 0
+  --> panic_width_none.sg:6:11
+ 6 |     print(bytes[at..at + 1].length())
+   |           ^^^^^^^^^^^^^^^^^

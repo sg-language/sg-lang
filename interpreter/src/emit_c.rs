@@ -5183,8 +5183,18 @@ impl<'a> Emitter<'a> {
                 // A part whose width the source says, `xs[a..a + 16]`, is made inline by order: GCC
                 // calls a helper many places use, and then does not know the width (choice 4391).
                 // The others are left to it: by order too, DEFLATE opened no faster, and other code
-                // took from 0.92 to 1.10 of its time.
+                // took from 0.92 to 1.10 of its time. With the width known, one comparison tells of the
+                // end and of the order of the two, and a part that has items is no part of an empty
+                // list (choice 4368). Where the two ends only look alike it is a part as any other.
+                let sized = |sums: &str, fail: &str, other: &str| {
+                    format!(
+                        "({window} v, int64_t from, int64_t to, int64_t width, {sums}const char* loc) {{ if (width <= 0 || (uint64_t)to - (uint64_t)from != (uint64_t)width) return {other}; \
+                         if (__builtin_expect(from < 0 || from > v.len - width, 0)) {fail}; return ({window}){{ v.ptr + from, width }}; }}"
+                    )
+                };
+                let plain = sized("", "sg_span_fail(from, to, v.len, loc)", &format!("sg_cut_{name}(v, from, to, loc)"));
                 let _ = writeln!(self.glue, "SG_INLINE {window} sg_sized_{name}{plain}");
+                let summed = sized("const sg_sum* sf, const sg_sum* st, ", "sg_span_sum_fail(from, to, v.len, sf, st, loc)", &format!("sg_cuts_{name}(v, from, to, sf, st, loc)"));
                 let _ = writeln!(self.glue, "SG_INLINE {window} sg_sizeds_{name}{summed}");
             }
             // The same shape as an enum with the variants `Ok(T value)` and `Error(E cause)`,
@@ -19065,9 +19075,11 @@ impl<'a> Emitter<'a> {
                     parts.push(self.part(end, &end.ty, value, before));
                     sums.push(sum);
                 }
-                let (values, names) = self.in_order(parts)?;
+                let (mut values, names) = self.in_order(parts)?;
+                let width = self.written_width(expr).filter(|_| from.is_some() && to.is_some());
+                values.extend(width.map(|count| format!("((int64_t){count}LL)")));
                 let helper = match (from, to) {
-                    (Some(_), Some(_)) if self.written_width(expr).is_some() => "sized",
+                    (Some(_), Some(_)) if width.is_some() => "sized",
                     (Some(_), Some(_)) => "cut",
                     (Some(_), None) => "after",
                     _ => "before",

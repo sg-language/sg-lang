@@ -1,0 +1,52 @@
+// Parts whose width the source says (choice 4368), where they fit and where they just do not: lists of
+// 15, 16 and 17 items and of none, an index of each type of integer, a width that is counted, and ends that
+// only look alike.
+struct Counter {
+    nint calls
+
+    nint next(ref this) {
+        this.calls += 1
+        return this.calls
+    }
+}
+
+// The starts from 0 on at which 16 items of `items` are there.
+nint sixteens(read byte[] items) {
+    nint many = 0
+    for a in 0..items.length() {
+        if a <= items.length() - 16 {
+            many += items[a..a + 16].length() == 16 && items[a..a + 16][15] == items[a + 15] ? 1 : 100
+        }
+    }
+    return many
+}
+
+void main() {
+    for length in (List<nint> { 0, 15, 16, 17, 40 }) {
+        var items = List<byte>()
+        for i in 0..length {
+            items.add((byte)i)
+        }
+        print($"{length}: {sixteens(items)}, at the end {items[length..length + 0].length()}")
+    }
+    var items = List<byte> { 10, 11, 12, 13, 14, 15, 16, 17 }
+    sbyte a = 4
+    byte b = 4
+    short c = 4
+    ushort d = 4
+    int e = 4
+    uint f = 4
+    long g = 4
+    ulong h = 4
+    print($"{items[a..a + 4][0]} {items[b..b + 4][1]} {items[c..c + 4][2]} {items[d..d + 4][3]}")
+    print($"{items[e..e + 4][0]} {items[f..f + 4][1]} {items[g..g + 4][2]} {items[h..h + 4][3]}")
+    for width in 0..5 {
+        print($"{items[e..e + width].length()} from {items[e - 1..e - 1 + width].length()}")
+    }
+    // The second call gives another start than the first: a part from 1 to 6, and one from 3 to 8.
+    var count = Counter { calls = 0 }
+    print($"{items[count.next()..count.next() + 4].length()}")
+    print($"{items[count.next()..count.next() + 4].length()}")
+    items[2..2 + 4].copyFrom(items[1..1 + 4])
+    print($"{items[2]} {items[5]} {items[6]}")
+}

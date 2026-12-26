@@ -1,0 +1,6 @@
+// A part whose width the source says, from a start no signed number holds (choice 4368).
+void main() {
+    var bytes = List<byte>.repeat(1, 40)
+    ulong at = ulong.MaxValue - 16
+    print(bytes[at..at + 16].length())
+}

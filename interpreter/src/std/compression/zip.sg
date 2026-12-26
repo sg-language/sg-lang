@@ -186,7 +186,7 @@ struct ZipArchive {
             }
         } else {
             var inflater = ref this.inflater
-            restart(ref inflater, entry.size)
+            restart(ref inflater, entry)
             // A large entry is opened into a list of its size, which becomes the result; a small
             // one into the reader's buffer, from which it is copied (1520).
             if entry.size >= ZipHandOver {
@@ -247,7 +247,7 @@ struct ZipArchive {
             given = entry.size
         } else {
             var inflater = ref this.inflater
-            restart(ref inflater, entry.size)
+            restart(ref inflater, entry)
             long left = entry.compressedSize
             nint from = 0
             while inflater.mode != InflateDone {
@@ -577,25 +577,37 @@ Result<bool, ZipError> directoryHolds(ref ZipArchive source, ref DirectoryWindow
     return Ok(true)
 }
 
-// The hash of a name's key (FNV-1a over the key's bytes, 64 bits): two names of one key have one
-// hash. A name of ASCII alone is hashed as its key, its letters in lower case, without the key
-// being made.
+// The hash of a name's key: two names of one key have one hash. A name of ASCII alone is hashed as
+// its key, its letters in lower case, without the key being made.
 ulong keyHash(read string name) {
-    var path = withoutSlash(name)
-    ulong hash = 0xCBF2_9CE4_8422_2325
-    for b in path.asBytes() {
-        if b >= 128 {
-            hash = 0xCBF2_9CE4_8422_2325
-            for c in nameKey(name).asBytes() {
-                hash = (hash ^ c).wrappingMultiply(0x0000_0100_0000_01B3)
+    return hashFolded(withoutSlash(name).asBytes(), true) ?? hashFolded(nameKey(name).asBytes(), false) ?? 0
+}
+
+// The hash of a key, eight bytes at a time (4369). With `ascii` the letters of `bytes` are put in lower
+// case first, and there is none when a byte is not of ASCII.
+ulong? hashFolded(read byte[] bytes, bool ascii) {
+    ulong hash = (ulong)bytes.length()
+    nint at = 0
+    while at < bytes.length() {
+        ulong word = 0
+        if at + 8 <= bytes.length() {
+            word = ulong.fromLittleEndian(bytes[at..at + 8])
+        } else {
+            for b in bytes[at..] {
+                word = word << 8 | b
             }
-            return hash
         }
-        byte c = b
-        if c >= 65 && c <= 90 {
-            c += 32
+        if ascii {
+            if word & 0x8080_8080_8080_8080 != 0 {
+                return null
+            }
+            // `A` to `Z` are those that reach the top bit of their byte with 0x3F and not with 0x25.
+            ulong letters = (word + 0x3F3F_3F3F_3F3F_3F3F) & ~(word + 0x2525_2525_2525_2525) & 0x8080_8080_8080_8080
+            word = word | letters >> 2
         }
-        hash = (hash ^ c).wrappingMultiply(0x0000_0100_0000_01B3)
+        hash = (hash ^ word).wrappingMultiply(0x9E37_79B9_7F4A_7C15)
+        hash = hash ^ hash >> 32
+        at += 8
     }
     return hash
 }
@@ -775,16 +787,20 @@ Result<void, ZipError> feed(ref ISeekableReader source, ref Inflater inflater, r
 // From this size on, `readBytes` gives the list an entry was opened into; below it, a copy.
 const nint ZipHandOver = 1 << 20
 
-// The inflater of a reader, with room for 64 KB of compressed data at a time.
+// The inflater of a reader. The room for its input is made by `restart`.
 Inflater inflaterOf() {
-    var inflater = inflaterNew(DeflateRaw, 0)
-    inflater.input = List<byte>.repeat(0, 65536 + InflateAhead)
-    return inflater
+    return inflaterNew(DeflateRaw, 0)
 }
 
-// The inflater made ready for the next entry, which opens into at most `limit` bytes: all is as
-// new but its buffers and the tables of the fixed codes, which every entry may use.
-void restart(ref Inflater inflater, long limit) {
+// The inflater made ready for `entry`: all is as new but its buffers and the tables of the fixed codes,
+// which every entry may use. The compressed data is read 64 KB at a time, and its room is no larger
+// than the data of the largest entry asked for (4369); it doubles, so that it is seldom made again.
+void restart(ref Inflater inflater, read ZipEntry entry) {
+    nint wanted = (nint)entry.compressedSize.min(65536) + InflateAhead
+    if inflater.input.length() < wanted {
+        wanted = wanted.max((2 * inflater.input.length()).min(65536 + InflateAhead))
+        inflater.input = List<byte>.repeat(0, wanted)
+    }
     inflater.format = DeflateRaw
     inflater.inPos = 0
     inflater.inEnd = 0
@@ -796,7 +812,7 @@ void restart(ref Inflater inflater, long limit) {
     inflater.outBase = 0
     inflater.counted = 0
     inflater.memberStart = 0
-    inflater.limit = limit
+    inflater.limit = entry.size
     inflater.mode = InflateHeader
     inflater.last = false
     inflater.storedLeft = 0
