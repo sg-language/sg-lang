@@ -27680,6 +27680,11 @@ impl<'a> Checker<'a> {
                 vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))), bytes()],
                 Ty::Bool,
             ),
+            "sha256EndHardware" => (
+                SystemCall::Sha256EndHardware,
+                vec![Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Uint))))), bytes(), Ty::Int(IntTy::Ulong), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))],
+                Ty::Bool,
+            ),
             "sha512Hardware" => (
                 SystemCall::Sha512Hardware,
                 vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong))))), bytes()],

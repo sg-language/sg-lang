@@ -11885,7 +11885,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         if matches!(call, SystemCall::Crc32Hardware | SystemCall::Adler32Hardware) {
             return Ok(Value::Int(IntTy::Long, -1));
         }
-        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
+        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha256EndHardware | SystemCall::Sha512Hardware) {
             return Ok(Value::Bool(false));
         }
         if call == SystemCall::AesHardware {
@@ -12340,6 +12340,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::Crc32Hardware
             | SystemCall::Adler32Hardware
             | SystemCall::Sha256Hardware
+            | SystemCall::Sha256EndHardware
             | SystemCall::Sha512Hardware
             | SystemCall::AesHardware
             | SystemCall::AesKeyHardware

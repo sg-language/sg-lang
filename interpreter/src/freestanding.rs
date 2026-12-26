@@ -97,6 +97,7 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                     SystemCall::Crc32Hardware
                     | SystemCall::Adler32Hardware
                     | SystemCall::Sha256Hardware
+                    | SystemCall::Sha256EndHardware
                     | SystemCall::Sha512Hardware
                     | SystemCall::AesHardware
                     | SystemCall::AesKeyHardware

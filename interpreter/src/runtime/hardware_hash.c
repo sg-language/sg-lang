@@ -112,6 +112,21 @@ static const uint32_t sg_sha256_k[64] = {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 };
 
+#if defined(SG_HW_ARM) || defined(SG_HW_X86)
+/* What a SHA-256 of `length` bytes takes in after its last whole block: the `n` bytes left, fewer
+   than 64, a one bit, zeros and the length in bits, in one block of `last` or two. */
+static inline int64_t sg_sha256_last(uint8_t* last, const uint8_t* p, int64_t n, uint64_t length) {
+    int64_t blocks = n < 56 ? 1 : 2;
+    uint64_t bits = __builtin_bswap64(length * 8);
+    memset(last, 0, 64);
+    if (blocks == 2) memset(last + 64, 0, 64);
+    if (n > 0) memcpy(last, p, (size_t)n);
+    last[n] = 0x80;
+    memcpy(last + 64 * blocks - 8, &bits, 8);
+    return blocks;
+}
+#endif
+
 /* CRC-32 by carry-less products (Intel, "Fast CRC Computation for Generic Polynomials Using
    PCLMULQDQ", 2009): eight streams of 16 bytes, each folded forward over the next 128 bytes (four
    over the next 64 when there are fewer), then folded into one 16 bytes apart, then the rest 16
@@ -194,8 +209,8 @@ SG_HW_PMULL static uint32_t sg_crc32_arm_fold4(uint32_t c, const uint8_t* p, int
         efgh = vsha256h2q_u32(efgh, before, wk); \
     } while (0)
 #define SG_SHA_ARM_NEXT(m0, m1, m2, m3) m0 = vsha256su1q_u32(vsha256su0q_u32(m0, m1), m2, m3)
-SG_HW_SHA static void sg_sha256_arm(uint32_t* state, const uint8_t* p, int64_t blocks) {
-    uint32x4_t abcd = vld1q_u32(state), efgh = vld1q_u32(state + 4);
+SG_HW_SHA static inline uint32x4x2_t sg_sha256_arm_blocks(uint32x4x2_t state, const uint8_t* p, int64_t blocks) {
+    uint32x4_t abcd = state.val[0], efgh = state.val[1];
     while (blocks-- > 0) {
         uint32x4_t m0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p)));
         uint32x4_t m1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + 16)));
@@ -220,8 +235,22 @@ SG_HW_SHA static void sg_sha256_arm(uint32_t* state, const uint8_t* p, int64_t b
         efgh = vaddq_u32(efgh, efgh0);
         p += 64;
     }
-    vst1q_u32(state, abcd);
-    vst1q_u32(state + 4, efgh);
+    return (uint32x4x2_t){ { abcd, efgh } };
+}
+SG_HW_SHA static void sg_sha256_arm(uint32_t* state, const uint8_t* p, int64_t blocks) {
+    uint32x4x2_t s = sg_sha256_arm_blocks((uint32x4x2_t){ { vld1q_u32(state), vld1q_u32(state + 4) } }, p, blocks);
+    vst1q_u32(state, s.val[0]);
+    vst1q_u32(state + 4, s.val[1]);
+}
+/* The hash of `n` bytes from the words `start`, `length` bytes in all with those before them. */
+SG_HW_SHA static void sg_sha256_arm_end(const uint32_t* start, const uint8_t* p, int64_t n, uint64_t length, uint8_t* hash) {
+    uint32x4x2_t s = { { vld1q_u32(start), vld1q_u32(start + 4) } };
+    if (n >= 64) s = sg_sha256_arm_blocks(s, p, n / 64);
+    uint8_t last[128];
+    int64_t blocks = sg_sha256_last(last, p + n / 64 * 64, n % 64, length);
+    s = sg_sha256_arm_blocks(s, last, blocks);
+    vst1q_u8(hash, vrev32q_u8(vreinterpretq_u8_u32(s.val[0])));
+    vst1q_u8(hash + 16, vrev32q_u8(vreinterpretq_u8_u32(s.val[1])));
 }
 
 static const uint64_t sg_sha512_k[80] = {
@@ -388,10 +417,11 @@ SG_HW_CRC_WIDE static uint32_t sg_crc32_x86_wide(uint32_t c, const uint8_t* p, i
     } while (0)
 #define SG_SHA_X86_NEXT(m0, m1, m2, m3) \
     m0 = _mm_sha256msg2_epu32(_mm_add_epi32(_mm_sha256msg1_epu32(m0, m1), _mm_alignr_epi8(m3, m2, 4)), m3)
-SG_HW_SHA static void sg_sha256_x86(uint32_t* state, const uint8_t* p, int64_t blocks) {
-    const __m128i order = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
-    __m128i t = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)state), 0xB1);
-    __m128i cdgh = _mm_shuffle_epi32(_mm_loadu_si128((const __m128i*)(state + 4)), 0x1B);
+#define SG_SHA_X86_ORDER _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL)
+SG_HW_SHA static inline void sg_sha256_x86_blocks(__m128i* state, const uint8_t* p, int64_t blocks) {
+    const __m128i order = SG_SHA_X86_ORDER;
+    __m128i t = _mm_shuffle_epi32(state[0], 0xB1);
+    __m128i cdgh = _mm_shuffle_epi32(state[1], 0x1B);
     __m128i abef = _mm_alignr_epi8(t, cdgh, 8);
     cdgh = _mm_blend_epi16(cdgh, t, 0xF0);
     while (blocks-- > 0) {
@@ -420,8 +450,24 @@ SG_HW_SHA static void sg_sha256_x86(uint32_t* state, const uint8_t* p, int64_t b
     }
     t = _mm_shuffle_epi32(abef, 0x1B);
     cdgh = _mm_shuffle_epi32(cdgh, 0xB1);
-    _mm_storeu_si128((__m128i*)state, _mm_blend_epi16(t, cdgh, 0xF0));
-    _mm_storeu_si128((__m128i*)(state + 4), _mm_alignr_epi8(cdgh, t, 8));
+    state[0] = _mm_blend_epi16(t, cdgh, 0xF0);
+    state[1] = _mm_alignr_epi8(cdgh, t, 8);
+}
+SG_HW_SHA static void sg_sha256_x86(uint32_t* state, const uint8_t* p, int64_t blocks) {
+    __m128i s[2] = { _mm_loadu_si128((const __m128i*)state), _mm_loadu_si128((const __m128i*)(state + 4)) };
+    sg_sha256_x86_blocks(s, p, blocks);
+    _mm_storeu_si128((__m128i*)state, s[0]);
+    _mm_storeu_si128((__m128i*)(state + 4), s[1]);
+}
+/* As `sg_sha256_arm_end`. */
+SG_HW_SHA static void sg_sha256_x86_end(const uint32_t* start, const uint8_t* p, int64_t n, uint64_t length, uint8_t* hash) {
+    __m128i s[2] = { _mm_loadu_si128((const __m128i*)start), _mm_loadu_si128((const __m128i*)(start + 4)) };
+    if (n >= 64) sg_sha256_x86_blocks(s, p, n / 64);
+    uint8_t last[128];
+    int64_t blocks = sg_sha256_last(last, p + n / 64 * 64, n % 64, length);
+    sg_sha256_x86_blocks(s, last, blocks);
+    _mm_storeu_si128((__m128i*)hash, _mm_shuffle_epi8(s[0], SG_SHA_X86_ORDER));
+    _mm_storeu_si128((__m128i*)(hash + 16), _mm_shuffle_epi8(s[1], SG_SHA_X86_ORDER));
 }
 #endif
 
@@ -533,6 +579,18 @@ static bool sg_sha256_hw(uint32_t* state, const uint8_t* p, int64_t blocks) {
     if (sg_hw_has(4)) { sg_sha256_x86(state, p, blocks); return true; }
 #endif
     (void)state; (void)p; (void)blocks; (void)sg_sha256_k;
+    return false;
+}
+
+/* The hash of 32 bytes of the `n` bytes after those the words `start` stand for, `length` in all,
+   or false where `std` does it itself. */
+static bool sg_sha256_end_hw(const uint32_t* start, const uint8_t* p, int64_t n, uint64_t length, uint8_t* hash) {
+#if defined(SG_HW_ARM)
+    if (sg_hw_has(4)) { sg_sha256_arm_end(start, p, n, length, hash); return true; }
+#elif defined(SG_HW_X86)
+    if (sg_hw_has(4)) { sg_sha256_x86_end(start, p, n, length, hash); return true; }
+#endif
+    (void)start; (void)p; (void)n; (void)length; (void)hash;
     return false;
 }
 

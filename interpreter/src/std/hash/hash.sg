@@ -38,12 +38,7 @@ public struct Sha256 {
     // The SHA-256 of `data`: `Hex.encode(Sha256.of("abc".asBytes()))` is
     // `"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"`.
     public byte[32] of(read byte[] data) {
-        var state = Sha256Start
-        nint whole = data.length() / 64 * 64
-        if whole > 0 {
-            sha256Blocks(ref state, data[0..whole])
-        }
-        return sha256Last(ref state, data[whole..data.length()], (ulong)data.length())
+        return sha256End(Sha256Start, data, (ulong)data.length())
     }
 
     // Takes in more bytes.
@@ -55,8 +50,7 @@ public struct Sha256 {
     // The hash of the bytes taken in so far. The hash itself does not change: more bytes may be
     // taken in after it, and `finish` then gives the hash of all of them.
     public byte[32] finish(read this) {
-        var state = this.state
-        return sha256Last(ref state, this.block[0..this.filled], this.length)
+        return sha256End(this.state, this.block[0..this.filled], this.length)
     }
 }
 
@@ -82,13 +76,24 @@ nint sha256Update(ref uint[] state, ref byte[] block, nint filled, read byte[] d
     return n - i
 }
 
-// The hash, from the words after the whole blocks, the bytes after them (fewer than 64) and how
-// many bytes there were in all: the last bytes, a one bit, zeros and the length in bits, in one
-// block or two.
-byte[32] sha256Last(ref uint[] state, read byte[] rest, ulong length) {
+// The hash, from the words after some whole blocks, all the bytes after those and how many bytes
+// there were in all: by the processor's SHA instructions in one call where it has them (choice
+// 4388), else the whole blocks among the bytes, and then the last bytes, a one bit, zeros and the
+// length in bits, in one block or two. The words made on the way are wiped, for `Hmac`.
+byte[32] sha256End(read uint[] start, read byte[] data, ulong length) {
+    var hash = byte[32]
+    if System.sha256EndHardware(start, data, length, ref hash) {
+        return hash
+    }
+    var state = uint[8]
+    state.copyFrom(start)
+    nint whole = data.length() / 64 * 64
+    if whole > 0 {
+        sha256Blocks(ref state, data[0..whole])
+    }
     var block = byte[64]
-    nint filled = rest.length()
-    block[0..filled].copyFrom(rest)
+    nint filled = data.length() - whole
+    block[0..filled].copyFrom(data[whole..data.length()])
     block[filled] = 0x80
     if filled >= 56 {
         sha256Blocks(ref state, block)
@@ -97,11 +102,11 @@ byte[32] sha256Last(ref uint[] state, read byte[] rest, ulong length) {
     var bits = length.wrappingMultiply(8).toBigEndian()
     block[56..64].copyFrom(bits)
     sha256Blocks(ref state, block)
-    var hash = byte[32]
     for k in 0..8 {
         var word = state[k].toBigEndian()
         hash[k * 4..k * 4 + 4].copyFrom(word)
     }
+    Memory.zeroSecurely(ref state)
     return hash
 }
 
