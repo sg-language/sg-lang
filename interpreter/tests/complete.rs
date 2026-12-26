@@ -47,11 +47,11 @@ fn kind_of(index: &Index, target: &Target, after_dot: bool) -> String {
 }
 
 /// Whether a name of this kind, standing alone, is offered: a variant is written alone in a
-/// pattern, a field in the braces of a value, and what is the language's own is looked for after
-/// its type, not by its name.
+/// pattern, and what is the language's own is looked for after its type, not by its name. A field
+/// is, in the braces of a value (choice 4403).
 fn offered_alone(index: &Index, target: &Target) -> bool {
     match target {
-        Target::Symbol(id) => !matches!(index.symbols[*id].kind, SymbolKind::Variant | SymbolKind::Field | SymbolKind::Method),
+        Target::Symbol(id) => !matches!(index.symbols[*id].kind, SymbolKind::Variant | SymbolKind::Method),
         Target::Module(_) => true,
         // `print` and the other functions of the language are offered alone (choice 2544); a
         // member, or a variant of `Result` in a pattern, after a dot or in its place.
@@ -111,7 +111,10 @@ fn a_name_written_is_offered_where_it_is_written() {
                         continue;
                     }
                     let after_dot = text[..start].trim_end_matches([' ', '\t']).ends_with('.');
-                    if !after_dot && !offered_alone(&index, &target) {
+                    // A field named in a text, `check.length("name", this.name, 10, 1)`: nothing is
+                    // offered in a text.
+                    let in_text = matches!(&target, Target::Symbol(id) if index.symbols[*id].kind == SymbolKind::Field) && text[..start].ends_with('"');
+                    if in_text || !after_dot && !offered_alone(&index, &target) {
                         passed_over.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
@@ -216,6 +219,129 @@ fn what_is_offered_in_a_const_and_a_default_value() {
     assert!(offered("Circle(int radius)\n    ", "Empty", true).is_empty(), "a variant being named");
     std::fs::remove_file(&path).unwrap();
 }
+
+/// The fields offered in the braces of a value (choice 4403): those not written there yet, in the
+/// order the struct declares them, and nothing beside them, also while the line, or what is
+/// around it, does not read yet.
+#[test]
+fn the_fields_of_a_value_are_offered_in_its_braces() {
+    sg::fetch::fetch_nothing();
+    let head = "struct Point : ICopyable {\n    int x\n    int y = 7\n}\n\nstruct Line {\n    Point from\n    Point to\n}\n\nstruct Pair<A, B> {\n    A first\n    B second\n}\n\nunion Word {\n    int whole\n    float real\n}\n\nalias Place = Point\n\nvoid show(Point p, int times) {\n    print(p.x + times)\n}\n\nPoint made(read Func<int, Point> make) {\n    return make(1)\n}\n\n";
+    let path = std::env::temp_dir().join(format!("sg-complete-fields-{}.sg", std::process::id()));
+    std::fs::write(&path, format!("{head}void main() {{\n    print(1)\n}}\n")).unwrap();
+    let offered = |text: &str, ask: Offered| -> Option<Vec<String>> {
+        let at = text.find('|').unwrap_or_else(|| panic!("the cursor is in `{text}`"));
+        let texts = HashMap::from([(path.clone(), text.replacen('|', "", 1))]);
+        ask(&path, false, texts, &path, &path, at, &[]).map(|(_, items)| items.into_iter().map(|item| item.label).collect())
+    };
+    let main = |body: &str| format!("{head}void main() {{\n    {body}\n}}\n");
+    let both: &[&str] = &["x", "y"];
+    // The body of `main`, and what is offered in it.
+    let bodies: &[(&str, &[&str])] = &[
+        ("var p = Point { | }", both),
+        ("var p = Point {|}", both),
+        ("var p = Point { |", both),
+        ("var p = Point {|", both),
+        ("var p = Point { x| }", both),
+        ("var p = Point { x = 1, | }", &["y"]),
+        ("var p = Point { x = 1, y|", &["y"]),
+        // In front of a field written already, and in place of its name.
+        ("var p = Point { | y = 2 }", &["x"]),
+        ("var p = Point { |, y = 2 }", &["x"]),
+        ("var p = Point { x| = 1, y = 2 }", &["x"]),
+        // On lines of its own, the comma of the line above still to come or not.
+        ("var p = Point {\n        |\n    }", both),
+        ("var p = Point {\n        x = 1,\n        |\n    }", &["y"]),
+        ("var p = Point {\n        x = 1\n        |\n    }", &["y"]),
+        ("var p = Point {\n        |\n    print(1)", both),
+        // In what is around it.
+        ("var p = new Point { | }", both),
+        ("var p = new shared Point { | }", both),
+        ("show(Point { |", both),
+        ("show(Point { | })", both),
+        ("var l = List<Point> { Point { x = 1 }, Point { | } }", both),
+        ("var l = Line { from = Point { | }, to = Point { x = 1 } }", both),
+        ("var l = Line { from = Point { x = 1 }, | }", &["to"]),
+        ("print(made(n => Point { |", both),
+        ("print($\"{Point { | }.x}\")", both),
+        ("print($\"{Point { |", both),
+        ("print($\"at {head} and {made(n => Point { x = n, |", &["y"]),
+        // A generic struct, its types written or not; an alias; a union of C, built with one.
+        ("var p = Pair<int, string> { | }", &["first", "second"]),
+        ("var p = Pair<int, string> { first = 1, |", &["second"]),
+        ("var p = Pair<int, string> { | first = 1 }", &["second"]),
+        ("var p = Pair { | }", &["first", "second"]),
+        ("var p = Place { | }", both),
+        ("var w = Word { | }", &["whole", "real"]),
+        ("var w = Word { whole = 1, | }", &[]),
+        // The copy of a value.
+        ("var p = Point { x = 1 }\n    var q = p with { | }", both),
+        ("var p = Point { x = 1 }\n    if true {\n        print(p with { x = 1, |\n    }", &["y"]),
+        // Where the check does not come: what is around it is wrong.
+        ("if nothing {\n        var p = Point { | }\n    }", both),
+        ("for each in nothing {\n        var p = Point { x = 1, |\n    }", &["y"]),
+        ("var p = Point { x = , | }", &["y"]),
+        ("nothing(Point { | })", both),
+        ("var a = (1 +\n    var p = Point { |", both),
+        // No struct of that name: nothing may be written there.
+        ("var p = Pont { | }", &[]),
+    ];
+    let mut wrong = Vec::new();
+    for (body, fields) in bodies {
+        let found = offered(&main(body), sg::complete::offered);
+        if found.as_deref() != Some(&fields.iter().map(|name| name.to_string()).collect::<Vec<_>>()[..]) {
+            wrong.push(format!("{body}\n  wanted {fields:?}, offered {:?}", found.map(|names| names.into_iter().take(8).collect::<Vec<_>>())));
+        }
+    }
+    // Outside a body: a const, a static, a default, and a function whose head is wrong.
+    for outside in ["const Point Origin = Point { |", "static Point origin = Point { | }", "struct Box {\n    Point at = Point { |\n}", "void put(Point at = Point { | }) {\n    print(at.x)\n}", "Pont start() {\n    return Point { | }\n}"] {
+        let text = format!("{head}{outside}\n\nvoid main() {{\n    print(1)\n}}\n");
+        for ask in [sg::complete::offered as Offered, sg::complete::offered_as_typed] {
+            let found = offered(&text, ask);
+            if found.as_deref() != Some(&["x".to_string(), "y".to_string()]) {
+                wrong.push(format!("{outside}\n  offered {:?}", found.map(|names| names.into_iter().take(8).collect::<Vec<_>>())));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // In the value of a field, in the items of a collection and in a block, names as before.
+    for body in ["var p = Point { x = | }", "var l = List<int> { | }", "int[2] a = { | }", "if true { | }", "var l = Line { from = Point { x = 1 }, to = | }", "var p = Point { x = HashMap<string, |"] {
+        let found = offered(&main(body), sg::complete::offered).unwrap_or_default();
+        assert!(found.iter().any(|name| name == "Point") && !found.iter().any(|name| name == "x"), "{body}: {found:?}");
+        // And a `{` or a space that is typed there opens no list (choice 4404).
+        assert_eq!(offered(&main(body), sg::complete::offered_as_typed), None, "{body}");
+    }
+    for body in ["var p = Point {|", "var p = Point { |", "var p = Point { x = 1, |"] {
+        assert!(offered(&main(body), sg::complete::offered_as_typed).is_some(), "{body}");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// The methods an interface of the program writes with a body (choice 3847) are offered on a value
+/// of a type that names it, as its own are; and after `std.` its names, also in front of a `{`.
+#[test]
+fn the_bodies_of_an_interface_are_offered_on_its_types() {
+    sg::fetch::fetch_nothing();
+    let text = "interface ICounted {\n    int count(read this)\n\n    int twice(read this) {\n        return this.count() * 2\n    }\n}\n\nstruct Tally : ICounted {\n    int total\n\n    int count(read this) {\n        return this.total\n    }\n}\n\nenum Level : ICounted {\n    Low\n\n    int count(read this) {\n        return 1\n    }\n}\n\nvoid main() {\n    var tally = Tally { total = 1 }\n    var level = Level.Low\n    print(tally.count() + level.count())\n    LINE\n}\n";
+    let path = std::env::temp_dir().join(format!("sg-complete-bodies-{}.sg", std::process::id()));
+    std::fs::write(&path, text.replace("    LINE\n", "")).unwrap();
+    let offered = |line: &str| -> Vec<String> {
+        let written = text.replace("LINE", line);
+        let at = written.find('|').expect("the cursor");
+        let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), written.replacen('|', "", 1))]), &path, &path, at, &[]);
+        found.map(|(_, items)| items.into_iter().map(|item| item.label).collect()).unwrap_or_default()
+    };
+    assert_eq!(offered("tally.|"), ["total", "count", "twice", "replace"]);
+    assert_eq!(offered("tally.|()"), ["total", "count", "twice", "replace"]);
+    assert!(offered("level.|").starts_with(&["count".to_string(), "twice".to_string()]));
+    for line in ["var options = std.|", "var options = std.| { indent = 2 }", "var options = std.J|"] {
+        assert!(offered(line).iter().any(|name| name == "JsonOptions"), "{line}");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// `complete::offered`, or what a `{` or a space that is typed asks.
+type Offered = fn(&Path, bool, HashMap<PathBuf, String>, &Path, &Path, usize, &[PathBuf]) -> Option<(usize, Vec<sg::complete::Item>)>;
 
 /// What is offered after `test` (choice 2807): the declarations of the file an example may be
 /// of, and after a type and a dot its methods; after `test "`, nothing, as in a text.

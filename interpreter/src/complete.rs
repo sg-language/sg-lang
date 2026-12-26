@@ -5,8 +5,9 @@
 //! way is what is offered. After a dot, the members of what stands in front of it, by its type
 //! (2528): the fields and methods of a value, the variants and the functions of a type named there,
 //! the public names of a module. Where a name stands alone, the variables seen there, the innermost
-//! first, then the names of the program the file sees, then the language's own (2529). After `use`,
-//! the modules (2531). In a comment, a text or a number, nothing.
+//! first, then the names of the program the file sees, then the language's own (2529). In the braces
+//! of a value of a struct, its fields that are not written there yet, and nothing else (4403). After
+//! `use`, the modules (2531). In a comment, a text or a number, nothing.
 //!
 //! Only the name is written in (2530); what it is and what its comment says go with it (2533).
 
@@ -263,6 +264,13 @@ impl Offer<'_> {
                     self.symbol(id, "0");
                 }
             }
+            // The methods an interface of the program writes with a body, which the type has as its
+            // own (choice 3847); those it writes itself are here already.
+            for &interface in index.own_interfaces.get(&owner).into_iter().flatten() {
+                for (id, _) in index.symbols.iter().enumerate().filter(|(_, symbol)| symbol.kind == SymbolKind::Method && symbol.container == Some(interface) && !symbol.is_static) {
+                    self.symbol(id, "0");
+                }
+            }
             self.made(owner, false);
             // A box of an `ICopyable` type is cloned into a box of its own.
             let symbol = &index.symbols[owner];
@@ -477,7 +485,148 @@ pub fn offered(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path: 
         modules.sort_unstable();
         modules.dedup();
     }
-    Some((start, items(&index, file, &context, &visible, &modules, &checked)))
+    Some((start, items(&index, file, &context, &visible, &modules, &checked, &sources)))
+}
+
+/// What is offered when a `{` or a space was typed at `at` (choice 4404): the fields of the struct
+/// whose value is being written, right after its `{` or after a `,` between its fields. `None`
+/// anywhere else, told without a check from the words around the place.
+pub fn offered_as_typed(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path: &Path, read: &Path, at: usize, cache: &[PathBuf]) -> Option<(usize, Vec<Item>)> {
+    let text = texts.get(path)?;
+    let at = at.min(text.len());
+    if !text[..at].trim_end().ends_with(['{', ',']) || in_words(text, at) {
+        return None;
+    }
+    braces_of_value(text, at)?;
+    offered(root, every, texts, path, read, at, cache).filter(|(_, items)| items.iter().all(|item| item.kind == FIELD))
+}
+
+/// The braces of a value of a struct, `Point { x = 1, y = 2 }`.
+struct Braces {
+    /// The name of the struct; none after `p with`.
+    name: Option<Span>,
+    /// The fields written between them.
+    written: Vec<String>,
+}
+
+/// The braces of a value of a struct the word at `at` is in, where the name of a field is written:
+/// after the `{` or after a `,`. Told from the words alone, so also where the check does not
+/// come: in a function whose head is wrong, in the block of a condition that is.
+fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
+    let (mut tokens, _) = lexer::lex_all(text, Span::new(0, text.len()), None);
+    // In the code of a `{...}` of a text, the words are those of that code.
+    let code = |tokens: &[lexer::Token]| {
+        let token = tokens[..tokens.partition_point(|token| token.span.start < at)].last()?;
+        let Tok::Interp(parts) = &token.tok else { return None };
+        parts.iter().find_map(|part| match part {
+            Part::Code(span, _) if span.start <= at && at <= span.end => Some(*span),
+            _ => None,
+        })
+    };
+    while let Some(inside) = code(&tokens) {
+        tokens = lexer::lex_all(text, inside, None).0;
+    }
+    let next = tokens.partition_point(|token| token.span.start < at);
+    if !tokens[..next].iter().rev().find(|token| token.tok != Tok::Newline).is_some_and(|token| matches!(token.tok, Tok::LBrace | Tok::Comma)) {
+        return None;
+    }
+    let mut written = Vec::new();
+    let mut field = |at: usize| {
+        if let (Tok::Assign, Some(Tok::Ident(name))) = (&tokens[at].tok, at.checked_sub(1).map(|before| &tokens[before].tok)) {
+            written.push(name.clone());
+        }
+    };
+    let mut depth = 0;
+    let mut types = 0;
+    let mut open = None;
+    for (place, token) in tokens[..next].iter().enumerate().rev() {
+        match token.tok {
+            // `named = HashMap<string, |`: a `,` between the types of a type.
+            Tok::Gt if depth == 0 => types += 1,
+            Tok::Lt if depth == 0 && types > 0 => types -= 1,
+            Tok::Lt if depth == 0 && matches!(place.checked_sub(1).map(|before| &tokens[before].tok), Some(Tok::Ident(name)) if name.starts_with(char::is_uppercase)) => return None,
+            Tok::RBrace | Tok::RParen | Tok::RBracket => depth += 1,
+            Tok::LBrace | Tok::LParen | Tok::LBracket if depth > 0 => depth -= 1,
+            Tok::LBrace => {
+                open = Some(place);
+                break;
+            }
+            Tok::LParen | Tok::LBracket => return None,
+            _ if depth == 0 => field(place),
+            _ => {}
+        }
+    }
+    for (place, token) in tokens.iter().enumerate().skip(next) {
+        match token.tok {
+            Tok::LBrace | Tok::LParen | Tok::LBracket => depth += 1,
+            Tok::RBrace | Tok::RParen | Tok::RBracket if depth > 0 => depth -= 1,
+            Tok::RBrace | Tok::RParen | Tok::RBracket => break,
+            _ if depth == 0 => field(place),
+            _ => {}
+        }
+    }
+    // The name in front of the `{`, or of the types written after it, `Pair<int, string> {`.
+    let mut named = open?.checked_sub(1)?;
+    if tokens[named].tok == Tok::Gt {
+        let mut depth = 0;
+        while depth > 0 || tokens[named].tok == Tok::Gt {
+            match tokens[named].tok {
+                Tok::Gt => depth += 1,
+                Tok::Lt => depth -= 1,
+                _ => {}
+            }
+            named = named.checked_sub(1)?;
+        }
+    }
+    let Tok::Ident(name) = &tokens[named].tok else { return None };
+    if name == "with" {
+        return Some(Braces { name: None, written });
+    }
+    // The body of a type, `struct Point {`, and of an example, `test Point {`, are no value.
+    let line_start = text[..tokens[named].span.start].rfind('\n').map_or(0, |end| end + 1);
+    let line = tokens.partition_point(|token| token.span.start < line_start);
+    let of_declaration = (line..named).any(|at| match &tokens[at].tok {
+        Tok::Struct | Tok::Enum => true,
+        Tok::Ident(word) => ["union", "interface", "test"].contains(&word.as_str()) && matches!(tokens[at + 1].tok, Tok::Ident(_)),
+        _ => false,
+    });
+    (name.starts_with(char::is_uppercase) && !of_declaration).then(|| Braces { name: Some(tokens[named].span), written })
+}
+
+/// The fields not written yet of the value the hole is in the braces of, by the name of its struct:
+/// where the check did not come to it, and noted neither fields nor a name read there. After
+/// `with` the type is not known then, and there are none.
+fn fields_by_name(index: &Index, visible: &[usize], text: &str) -> Option<Vec<usize>> {
+    if index.hole_scope.is_some() {
+        return None;
+    }
+    let braces = braces_of_value(text, text.find(HOLE)?)?;
+    let Some(name) = braces.name else { return Some(Vec::new()) };
+    if text[..name.start].ends_with('.') {
+        return None;
+    }
+    let named = visible.iter().find(|id| index.symbols[**id].name == text[name.start..name.end])?;
+    let owner = match (&index.symbols[*named].kind, &index.symbols[*named].ty) {
+        (SymbolKind::Struct, _) => *named,
+        (SymbolKind::Alias, Some(ty)) => index.owner_symbol(ty)?,
+        _ => return None,
+    };
+    let left = |symbol: &Symbol| symbol.kind == SymbolKind::Field && symbol.container == Some(owner) && !braces.written.contains(&symbol.name);
+    Some(index.symbols.iter().enumerate().filter(|(_, symbol)| left(symbol)).map(|(id, _)| id).collect())
+}
+
+/// The default of a field as it is written after its name, from the `=`: `= 80`; nothing without
+/// one. Of one that takes more than a line, its first.
+fn default_written(symbol: &Symbol, sources: &crate::source::Sources) -> String {
+    let start = sources.files[symbol.file].start;
+    let whole = Span::new(start + symbol.name_span.end, start + symbol.range.end.max(symbol.name_span.end));
+    let (tokens, _) = lexer::lex_all(&sources.text, whole, None);
+    let Some(from) = tokens.iter().find(|token| token.tok == Tok::Assign) else { return String::new() };
+    let written = &sources.text[from.span.start..whole.end];
+    match written.split_once('\n') {
+        Some((first, _)) => format!("{} ...", first.trim_end()),
+        None => written.to_string(),
+    }
 }
 
 /// What the check of the text with `HOLE` in place of a word found.
@@ -646,8 +795,8 @@ fn line_state_in(line: &str, mut open: Vec<Open>) -> (Vec<Open>, bool) {
             (_, '(') => open.push(Open::Paren),
             (_, '[') => open.push(Open::Bracket),
             // A `{` the line goes on after holds a value, or a block of one line; one that ends
-            // the line opens a block of the lines below.
-            (_, '{') if line[at + 1..].trim().is_empty() => open.push(Open::Block),
+            // the line opens a block of the lines below, but not inside a text, `$"{Point {`.
+            (_, '{') if line[at + 1..].trim().is_empty() && !open.iter().any(|each| matches!(each, Open::Interpolated | Open::RawInterpolated(_))) => open.push(Open::Block),
             (_, '{') => open.push(Open::Code),
             // `a ? b : c`: a `?` with a space on each side; `string?` and `?.` are not.
             (_, '?') if line[..at].ends_with(' ') && next.is_some_and(char::is_whitespace) => open.push(Open::Cond),
@@ -1130,7 +1279,7 @@ fn closing_below(text: &str, line_end: usize, indent: usize) -> Option<(Vec<char
 /// `List<int> {`, `byte[1] {`, or where a value goes, `= {`, `({`, `, {`.
 fn value_brace(tokens: &[&lexer::Token], at: usize) -> bool {
     match at.checked_sub(1).map(|before| &tokens[before].tok) {
-        Some(Tok::Ident(name)) => name.starts_with(char::is_uppercase),
+        Some(Tok::Ident(name)) => name.starts_with(char::is_uppercase) || name == "with",
         Some(Tok::Gt | Tok::RBracket | Tok::Assign | Tok::LParen | Tok::Comma | Tok::LBrace) => true,
         _ => false,
     }
@@ -1284,8 +1433,8 @@ fn own_type_params(head: &str) -> Vec<&str> {
 
 /// What is offered at the cursor, from the index of the text checked with `HOLE` in place of the
 /// word there. `file`: the file the cursor is in; `visible`: the symbols the file sees by a name
-/// alone; `modules`: the modules of the program; `text`: the file as checked.
-pub fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modules: &[String], text: &str) -> Vec<Item> {
+/// alone; `modules`: the modules of the program; `text`: the file as checked; `sources`: the files.
+fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modules: &[String], text: &str, sources: &crate::source::Sources) -> Vec<Item> {
     let module = index.files.get(file).map_or("", |file| file.module.as_str());
     let mut offer = Offer { index, module, items: Vec::new(), taken: HashSet::new() };
     match context {
@@ -1322,6 +1471,18 @@ pub fn items(index: &Index, file: usize, context: &Context, visible: &[usize], m
             // it is the type a method gives, its name still to come.
             if index.symbols.iter().any(|symbol| symbol.name == HOLE && !(symbol.kind == SymbolKind::Variant && symbol.file == file && body_below(text, symbol.name_span.start))) {
                 return Vec::new();
+            }
+            // The name of a field in the braces of a value: the fields not written there yet, in
+            // the order the struct declares them, and nothing else (choice 4403).
+            if let Some(fields) = index.hole_fields.clone().or_else(|| fields_by_name(index, visible, text)) {
+                for (at, id) in fields.iter().enumerate() {
+                    let symbol = &index.symbols[*id];
+                    if offer.sees(symbol) {
+                        let detail = format!("{} {}", symbol.shown, default_written(symbol, sources)).trim_end().to_string();
+                        offer.push(Item { label: symbol.name.clone(), kind: FIELD, detail, doc: index.told(*id), sort: format!("0{at:05}") });
+                    }
+                }
+                return offer.items;
             }
             let hole = text.find(HOLE).unwrap_or(text.len());
             // After `where T :` an interface is written, and nothing else (choices 2816, 2834).
@@ -1485,6 +1646,10 @@ fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
             Tok::Interp(_) => return offer.of_value(&Ty::Fmt),
             _ => {}
         }
+    }
+    // `std.HOLE { indent = 2 }`: no type of that name, so nothing says what `std` is.
+    if word == crate::source::STD_MODULE {
+        return offer.of_module(word);
     }
     match word {
         "Stdin" => return offer.of_value(&Ty::Reader(false)),
@@ -1695,5 +1860,20 @@ mod tests {
         assert_eq!(context_at("var a = $\"p.|{q}\""), None);
         assert_eq!(context_at(".|"), None);
         assert_eq!(context_at("print(none?.it|)"), Some(Context::Member(10)));
+    }
+
+    /// Where a `{` or a space that was typed asks for the fields of a value (choice 4404).
+    #[test]
+    fn a_brace_and_a_space_ask_in_the_braces_of_a_value() {
+        let asks = |text: &str| {
+            let at = text.find('|').expect("the cursor");
+            braces_of_value(&text.replacen('|', "", 1), at).is_some()
+        };
+        for text in ["var p = Point {|", "var p = Point { |", "var p = Point {| }", "show(1, geo.Point { x = f(1, 2), |", "var q = p with { |", "Pair<int, string> { |", "Notes { named = HashMap<string, List<int>>(), |", "Point { x = a < b, |", "var p = Point {\n    x = 1,\n    |\n}", "Line { from = Point { x = 1 }, |", "var test = Point { |", "struct Line {\n    Point from = Point { |", "print($\"at {here}: {f(Point { | })}\")"] {
+            assert!(asks(text), "{text}");
+        }
+        for text in ["if ready {|", "if ready { |", "show(a, |", "Point { x = f(1, |", "int[2] xs = { 1, |", "var a = |", "Point { x = |", "Point { x |", "Notes { named = HashMap<string, |", "|", "Point { x = 1 } |", "else { |", "struct Point {|", "public struct Point : IEquatable { |", "union Word { |", "test Point { |"] {
+            assert!(!asks(text), "{text}");
+        }
     }
 }

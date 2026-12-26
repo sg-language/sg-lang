@@ -3163,6 +3163,22 @@ fn offers_what_may_be_written_there() {
     }
     // After `use`, the modules.
     assert_eq!(client.offered_names(&uri, &KINDS.replacen("use tools", "use t|", 1)), ["tools"]);
+    // In the braces of a value, the fields not written there yet (choice 4403).
+    assert_eq!(client.offered(&uri, &in_main("var i = Point { |")), vec![("x".to_string(), "int x".to_string()), ("y".to_string(), "int y".to_string())]);
+    assert_eq!(client.offered_names(&uri, &in_main("var j = Point { x = 1, | }")), ["y"]);
+    // They are asked for by a `{` and by a space, which open no list anywhere else (choice 4404).
+    for (line, fields) in [("var k = Point {|", 2), ("var k = Point { |", 2), ("var k = Point { x = 1, |", 1), ("var k = |", 0), ("if total > 1 {|", 0), ("print(point, |", 0)] {
+        let text = in_main(line);
+        let at = text.find('|').unwrap();
+        client.change(&uri, &text.replacen('|', "", 1));
+        let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let place = Json::obj(vec![("line", Json::num(text[..at].matches('\n').count() as u32)), ("character", Json::num((at - start) as u32))]);
+        for typed in ["{", " "] {
+            let context = Json::obj(vec![("triggerKind", Json::num(2)), ("triggerCharacter", Json::str(typed))]);
+            let (reply, _) = client.request_seeing("textDocument/completion", Json::obj(vec![("textDocument", Json::obj(vec![("uri", Json::str(uri.as_str()))])), ("position", place.clone()), ("context", context)]));
+            assert_eq!(reply.get("result").get("items").as_array().len(), fields, "`{typed}` typed: {line}");
+        }
+    }
     assert_eq!(client.finish(), 0);
 }
 

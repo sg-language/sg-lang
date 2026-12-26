@@ -174,33 +174,37 @@ DESCRIPTION
      answered where it touches what has changed. The places of a name are
      answered so too; a rename is not.
 
-     The editor can ask what may be written at the cursor, as a name is typed
-     and after a dot. The server checks the text the editor holds again, with
-     a name no program writes in the place of the word the cursor is in, and
-     offers what the check sees there; the line is closed first as an editor
-     that closes what is opened would have closed it, so print(point. reads.
-     After a dot it offers the fields and the methods of the value in front,
-     of another module only those that are public; the variants and the
-     functions of a type named there; the public names of a module; and the
-     members of a type of the language, from the rows of its page. Where a
-     name stands alone, the variables and the parameters seen there come
-     first, the innermost first; then the names the file sees, those of its
-     own module before the others; then the functions, the types and the words
-     of the language. After use, the modules: those of the program, its
-     packages, and the folders beside it that hold code. Nothing is offered in
-     a comment, a text or a number, right after the . of a number (1., a
-     fraction being written), nor where a name is being declared. Each item is
-     only the name, written over the part of the word before the cursor, with
-     what it is (int row, Seat seat) and the comment above its declaration or
-     its line of the library. What the language makes for a struct, a union or
-     an enum of the program is offered by what it says it is (clone of an
-     IClonable one, fromValue of an enum with numbers), with the line of the
-     library of every struct, union or enum; and take of a T?, replace, and
-     makeUnique of a shared T. After where T :, and after the : in the head of
-     a type or of an interface, it offers interfaces, those of the language
-     and those of the program the file sees, and nothing else; the head of an
-     enum, which may write the type of its numbers there, is offered the rest
-     too. A name in the value of a const is not offered.
+     The editor can ask what may be written at the cursor, as a name is typed,
+     after a dot, and in the braces of a value of a struct. The server checks
+     the text the editor holds again, with a name no program writes in the
+     place of the word the cursor is in, and offers what the check sees there;
+     the line is closed first as an editor that closes what is opened would
+     have closed it, so print(point. reads. After a dot it offers the fields
+     and the methods of the value in front, of another module only those that
+     are public; the variants and the functions of a type named there; the
+     public names of a module; and the members of a type of the language, from
+     the rows of its page. Where a name stands alone, the variables and the
+     parameters seen there come first, the innermost first; then the names the
+     file sees, those of its own module before the others; then the functions,
+     the types and the words of the language. In the braces of a value of a
+     struct, Seat { row = 3, }, and of with, it offers the fields that are not
+     written there yet and nothing else, in the order the struct declares
+     them, each with its type and its default (int port = 80); the list opens
+     as the { is typed, and with a space after it or after a ,. After use, the
+     modules: those of the program, its packages, and the folders beside it
+     that hold code. Nothing is offered in a comment, a text or a number,
+     right after the . of a number (1., a fraction being written), nor where a
+     name is being declared. Each item is only the name, written over the part
+     of the word before the cursor, with what it is (int row, Seat seat) and
+     the comment above its declaration or its line of the library. What the
+     language makes for a struct, a union or an enum of the program is offered
+     by what it says it is (clone of an IClonable one, fromValue of an enum
+     with numbers), with the line of the library of every struct, union or
+     enum; and take of a T?, replace, and makeUnique of a shared T. After
+     where T :, and after the : in the head of a type or of an interface, it
+     offers interfaces, those of the language and those of the program the
+     file sees, and nothing else; the head of an enum, which may write the
+     type of its numbers there, is offered the rest too.
 
      The editor can ask for the parameters of the call the cursor is in, as (
      and , are typed. The server finds the ( the cursor is in from what is
@@ -457,7 +461,7 @@ EXAMPLES
          $ sh frame.sh session.txt | sg lsp > replies.txt; echo $?
          0
          $ grep -o '"capabilities":.*},"serverInfo"' replies.txt | sed 's/,"serverInfo"$//'
-         "capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":["."],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
+         "capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","{"," "],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
          $ tr -d '\r' < replies.txt | sed 's/Content-Length: [0-9]*$//' | grep . | grep -v '"id":1,'
          {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///home/ada/seats/main.sg","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}]}}
          {"jsonrpc":"2.0","id":2,"result":[{"title":"sg: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build","kind":"quickfix","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}],"isPreferred":true,"edit":{"changes":{"file:///home/ada/seats/main.sg":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"newText":"(int)seats"}]}}}]}
@@ -573,8 +577,9 @@ EXAMPLES
      name, written over the n already typed (columns 15 to 16), and the editor
      shows the ones that start with it. The comment above number goes with it,
      as markdown, so its . is escaped. sortText keeps the members of the value
-     before the language's own, and the variables of a name alone before the
-     names of the program.
+     before the language's own, the variables of a name alone before the names
+     of the program, and the fields in the braces of a value in the order the
+     struct declares them.
 
    The parameters of a call
      The file talk/call.txt:
