@@ -134,7 +134,7 @@ nearly every program of Rust that compresses has it. It takes many bytes at a ti
 **Whom it favours, and what to know.**
 
 - **For CRC-32 all three have the processor's instructions**: a carry-less product, and on ARM the instruction for CRC-32 itself.
-- **For Adler-32 no processor has one.** Go's library and `adler2` have no code for one processor or another; SG's adds up in eight lanes, written in SG, and the C compiler makes of it what it can.
+- **For Adler-32 no processor has one.** Go's library and `adler2` have no code for one processor or another. SG and `simd-adler32` add up many bytes at a time in the wide registers (AVX2, NEON), SG since 26 December 2026 (choice 4387), and in eight lanes before.
 - **`lines` reads the file as text in SG**, which checks that each line is UTF-8. Go and Rust read bytes. The same is so in `hmac` above. It is part of what SG's
   `readLine` promises, and costs it a little time in both.
 
