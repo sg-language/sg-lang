@@ -203,7 +203,7 @@ Result<void, IoError> main() {
 It prints:
 
 ```text
-1983 bytes
+1951 bytes
 the first: event 0
 1000 lines
 ```
@@ -317,7 +317,7 @@ Result<void, IoError> main() {
 It prints:
 
 ```text
-1983 bytes sent
+1951 bytes sent
 9890 bytes written to the file
 the first line: event 0
 ```
@@ -435,7 +435,7 @@ It prints:
 
 ```text
 25 bytes came: message 0
-10 bytes came: message 1
+9 bytes came: message 1
 9 bytes came: message 2
 done: true
 ```

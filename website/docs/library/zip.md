@@ -115,7 +115,7 @@ It prints:
 
 ```text
 notes/: 0 bytes, 0 in the archive, 2026-11-20T12:00:00Z
-notes/todo.txt: 400 bytes, 27 in the archive, 2026-11-20T12:00:00Z
+notes/todo.txt: 400 bytes, 26 in the archive, 2026-11-20T12:00:00Z
   the first line: write the reference
 notes/çay.txt: 11 bytes, 11 in the archive, 2026-11-20T12:00:00Z
   the first line: two sugars
