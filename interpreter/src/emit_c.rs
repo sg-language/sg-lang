@@ -3893,7 +3893,7 @@ impl<'a> Emitter<'a> {
                 if alike { usize::try_from(b - a).ok() } else { None }
             }
             _ => match window.ty.strip_borrow() {
-                Ty::Array(_, count) => usize::try_from(*count).ok(),
+                Ty::Array(_, count) => Some(*count),
                 _ => None,
             },
         }

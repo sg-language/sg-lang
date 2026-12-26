@@ -4,7 +4,7 @@ The module `std.hash`, inside the language's own module (see [`std`](../README.m
 SHA-512 (FIPS 180-4), HMAC (RFC 2104) and HKDF (RFC 5869) over the three, and a comparison of bytes whose time
 does not tell where they differ; CRC-32 as zlib, gzip, PNG and ZIP compute it, and Adler-32. A compiled program
 hands the blocks to the processor's own instructions where it has them (ARMv8 SHA2, SHA512, CRC32 and NEON, x86-64
-SHA-NI, PCLMUL and AVX2), and works them out in SG where it has not. The ciphers are in [`crypto`](../crypto/README.md); the
+SHA-NI, PCLMUL and AVX2, in whose registers SHA-384 and SHA-512 are worked out there), and works them out in SG where it has not. The ciphers are in [`crypto`](../crypto/README.md); the
 signatures and the key exchange are the next slices of
 [the part of cryptography](../../../../design/directions/foundation/crypto.md).
 
