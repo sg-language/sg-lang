@@ -186,6 +186,8 @@ pub struct Index {
     /// Where `check::HOLE` is read as the name of a field in the braces of a value (choice 4403):
     /// the fields of the struct that are not written there yet, in the order it declares them.
     pub hole_fields: Option<Vec<usize>>,
+    /// The type the place of `check::HOLE` asks a value for, where it is known (choice 4407).
+    pub hole_asked: Option<Ty>,
     /// The example of a declaration (`test half { ... }`, choice 2806), by the number of its
     /// symbol: the lines of the body of the test, as written there, without the indent they
     /// share.
@@ -668,6 +670,7 @@ impl<'a> Builder<'a> {
     fn noted(&mut self, prog: &Program) {
         let recorded = self.decls.recorded();
         self.index.hole_scope = recorded.scope;
+        self.index.hole_asked = recorded.asked;
         self.index.idle_casts = recorded.casts.into_values().filter(|cast| cast.changes_nothing()).collect();
         self.index.idle_casts.sort_by_key(|cast| cast.written.start);
         let (scope_globals, fields) = (recorded.scope_globals, recorded.fields);

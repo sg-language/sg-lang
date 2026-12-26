@@ -3150,10 +3150,19 @@ fn offers_what_may_be_written_there() {
     // then the language's.
     let names = client.offered_names(&uri, &in_main("var e = |"));
     assert_eq!(names[..3], ["shape", "total", "point"], "{names:?}");
-    for name in ["area", "main", "Point", "Shape", "Limit", "Base", "Count", "twice", "print", "while", "string", "List", "true"] {
+    for name in ["area", "main", "Point", "Shape", "Limit", "Base", "Count", "twice", "match", "string", "List", "true"] {
         assert!(names.iter().any(|each| each == name), "`{name}` is not offered: {names:?}");
     }
+    // Not what starts a statement or a declaration, which is offered where one starts (choice 4406).
+    let starting = client.offered_names(&uri, &in_main("|"));
+    for name in ["print", "while", "return"] {
+        assert!(!names.iter().any(|each| each == name) && starting.iter().any(|each| each == name), "`{name}`: {names:?}, {starting:?}");
+    }
     assert!(!names.iter().any(|each| each == "radius" || each == "x" || each == "sgCompletionHere_7f3a"), "{names:?}");
+    // What has the type the place asks for comes first (choice 4407), and in a pattern the
+    // variants of what is matched are all there is.
+    assert_eq!(client.offered_names(&uri, &in_main("Point other = |"))[..2], ["point", "Point"]);
+    assert_eq!(client.offered_names(&uri, &in_main("match shape {\n        |\n    }")), ["Circle", "Empty", "var"]);
     // A line before it that is wrong does not hide what is seen.
     let names = client.offered_names(&uri, &in_main("int wrong = \"no\"\n    var f = |"));
     assert_eq!(names[..4], ["wrong", "shape", "total", "point"], "{names:?}");

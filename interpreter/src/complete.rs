@@ -4,10 +4,11 @@
 //! cursor is in: the line being written reads as far as it can, and what the checker finds on the
 //! way is what is offered. After a dot, the members of what stands in front of it, by its type
 //! (2528): the fields and methods of a value, the variants and the functions of a type named there,
-//! the public names of a module. Where a name stands alone, the variables seen there, the innermost
-//! first, then the names of the program the file sees, then the language's own (2529). In the braces
-//! of a value of a struct, its fields that are not written there yet, and nothing else (4403). After
-//! `use`, the modules (2531). In a comment, a text or a number, nothing.
+//! the public names of a module. Where a name stands alone, what may stand in that place and nothing
+//! else (4406, `src/place.rs`): what has the type the place asks for first (4407), then the variables
+//! seen there, the innermost first, then the names of the program the file sees, then the language's
+//! own (2529). In the braces of a value of a struct, its fields that are not written there yet, and
+//! nothing else (4403). After `use`, the modules (2531). In a comment, a text or a number, nothing.
 //!
 //! Only the name is written in (2530); what it is and what its comment says go with it (2533).
 
@@ -19,6 +20,7 @@ use crate::check::{language_type, BUILTINS, HOLE};
 use crate::help;
 use crate::index::{Index, Symbol, SymbolKind, Target};
 use crate::lexer::{self, Part, Tok};
+use crate::place;
 use crate::types::Ty;
 use crate::diag::Span;
 
@@ -158,6 +160,127 @@ fn symbol_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Const => CONSTANT,
         SymbolKind::Static | SymbolKind::CVariable | SymbolKind::Parameter | SymbolKind::Local => VARIABLE,
         SymbolKind::TypeParameter => TYPE_PARAMETER,
+    }
+}
+
+/// Where a name of a program may be written (choice 4406).
+fn where_written(symbol: &Symbol) -> u32 {
+    match symbol.kind {
+        _ if symbol.origin == crate::index::Origin::Std => where_type_written(&symbol.name),
+        SymbolKind::Interface => place::OF_INTERFACES,
+        SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Alias | SymbolKind::TypeParameter => place::OF_TYPES,
+        SymbolKind::Const => place::OF_VALUES | place::PATTERN,
+        _ => place::OF_VALUES,
+    }
+}
+
+/// Where a type of the language's own may be written: an interface is named `IReader`, and one no
+/// value starts with is written where a type is, or a value with one in front, `new`.
+fn where_type_written(name: &str) -> u32 {
+    let mut first = name.chars();
+    match (first.next(), first.next()) {
+        (Some('I'), Some(second)) if second.is_uppercase() => place::OF_INTERFACES,
+        _ if given_only().contains(name) => place::OF_INTERFACES,
+        _ => place::OF_TYPES,
+    }
+}
+
+/// The types of the language's own no value starts with: a struct with a field that is not
+/// public, which braces do not build, and with no function of its own that gives one. A function
+/// of another type does, `Gzip.compressor()`.
+pub fn given_only() -> &'static HashSet<&'static str> {
+    static FOUND: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        let mut found = HashSet::new();
+        for (_, text) in crate::source::std_files() {
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                let Some(name) = line.strip_prefix("public struct ").and_then(|rest| rest.split(|c: char| !is_word(c)).next()) else { continue };
+                let (mut kept, mut made) = (false, false);
+                // The members, each written four in, up to the `}` at the margin.
+                for member in lines.by_ref().take_while(|line| *line != "}") {
+                    let Some(member) = member.strip_prefix("    ").filter(|member| member.starts_with(|c: char| c.is_alphabetic())) else { continue };
+                    let head = member.split_once('=').map_or(member, |(head, _)| head);
+                    match (head.split_once('('), member.starts_with("public ")) {
+                        // A field, `align(16) float[4] lanes` among them.
+                        (None, public) => kept |= !public,
+                        (Some((_, params)), true) => made |= !["this", "read this", "ref this"].iter().any(|this| params.strip_prefix(this).is_some_and(|rest| rest.starts_with([',', ')']))),
+                        _ => {}
+                    }
+                }
+                if kept && !made {
+                    found.insert(name);
+                }
+            }
+        }
+        found
+    })
+}
+
+/// A word of the language as it is offered: first, where nothing else says its place.
+fn word_offered(name: &str) -> Item {
+    let summary = help::words().find(|(word, ..)| *word == name).map_or(String::new(), |(_, _, summary, _)| crate::lsp::markdown_text(summary));
+    Item { label: name.to_string(), kind: KEYWORD, detail: "keyword".to_string(), doc: summary, sort: "0".to_string() }
+}
+
+/// What the place of a value asks for (choice 4407).
+struct Asked<'a> {
+    index: &'a Index,
+    /// The type, without a `read` or a `ref`, and without its `?`.
+    ty: Ty,
+    /// Whether `null` is a value of it.
+    nullable: bool,
+    /// The type as it is written, for the functions that give one.
+    written: String,
+    /// The name of its type, without what it holds: `List`.
+    name: Option<String>,
+}
+
+impl<'a> Asked<'a> {
+    fn new(index: &'a Index, ty: &Ty) -> Self {
+        let bare = ty.strip_borrow();
+        let (ty, nullable) = match bare {
+            Ty::Nullable(inner) => ((**inner).clone(), true),
+            _ => (bare.clone(), false),
+        };
+        let name = language_type(&ty).map(|name| short_name(&name).to_string());
+        Asked { index, written: crate::source::plain(&ty.to_string()), nullable, name, ty }
+    }
+
+    /// Whether a value of this type goes there as it is.
+    fn takes(&self, ty: &Ty) -> bool {
+        match ty.strip_borrow() {
+            Ty::Nullable(inner) => self.nullable && **inner == self.ty,
+            ty => match (ty, &self.ty) {
+                (Ty::Int(from), Ty::Int(to)) => from == to || from.widens_to(*to),
+                (ty, asked) => ty == asked,
+            },
+        }
+    }
+
+    /// Whether this is the type that is asked for, a value of it, or a function that gives one.
+    fn takes_symbol(&self, id: usize) -> bool {
+        let symbol = &self.index.symbols[id];
+        match symbol.kind {
+            SymbolKind::Struct | SymbolKind::Enum => self.index.owner_symbol(&self.ty) == Some(id),
+            SymbolKind::Function => symbol.shown.strip_prefix(self.written.as_str()).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|rest| rest.starts_with(symbol.name.as_str())),
+            _ => symbol.ty.as_ref().is_some_and(|ty| self.takes(ty)),
+        }
+    }
+
+    /// Whether a type of the language's own of this name is the one asked for.
+    fn named(&self, name: &str) -> bool {
+        self.name.as_deref() == Some(name)
+    }
+
+    /// Whether this word of the language is a value of it.
+    fn word(&self, word: &str) -> bool {
+        match word {
+            "true" | "false" => self.ty == Ty::Bool,
+            "null" => self.nullable,
+            "Ok" | "Error" => matches!(self.ty, Ty::Result(..)),
+            _ => false,
+        }
     }
 }
 
@@ -334,6 +457,63 @@ impl Offer<'_> {
             self.language("T?", false);
         }
         self.language("T", false);
+    }
+
+    /// The variants of an enum or a union, in the order it declares them, with `front` before
+    /// the name of each.
+    fn variants(&mut self, ty: &Ty, front: &str) {
+        let index = self.index;
+        let Some(owner) = index.owner_symbol(ty).filter(|_| matches!(ty, Ty::Enum(_))) else { return };
+        for (at, (id, symbol)) in index.symbols.iter().enumerate().filter(|(_, symbol)| symbol.container == Some(owner) && symbol.kind == SymbolKind::Variant).enumerate() {
+            self.push(Item { label: format!("{front}{}", symbol.name), kind: VARIANT, detail: symbol.shown.clone(), doc: index.told(id), sort: format!("0{at:05}") });
+        }
+    }
+
+    /// The values of the enum or the union a place asks for that have a name: `Color.Red`.
+    fn named_values(&mut self, asked: &Asked) {
+        let index = self.index;
+        if let Some(owner) = index.owner_symbol(&asked.ty).filter(|_| matches!(asked.ty, Ty::Enum(_))) {
+            let first = self.items.len();
+            self.variants(&asked.ty, &format!("{}.", index.symbols[owner].name));
+            // After the variables of its type.
+            for item in &mut self.items[first..] {
+                item.sort = format!("00{:05}", 60_000 + item.sort.parse::<usize>().unwrap_or(0));
+            }
+        }
+    }
+
+    /// What a pattern matched against a value of this type may be: a variant, `null`, `true`, a
+    /// const; and `not`, right after `is`. `alone`: outside every parentheses of the pattern,
+    /// with whether `is` is in front of it and the names the file sees; inside, a name that is
+    /// written takes the value, and only what is no such name is offered beside it.
+    fn patterns(&mut self, ty: &Ty, alone: Option<(bool, &[usize])>) {
+        let index = self.index;
+        let ty = ty.strip_borrow();
+        let (inner, nullable) = match ty {
+            Ty::Nullable(inner) => (&**inner, true),
+            _ => (ty, false),
+        };
+        let behind = peeled(inner);
+        self.variants(behind, "");
+        let mut words: Vec<&str> = match behind {
+            Ty::Result(..) => vec!["Ok", "Error"],
+            Ty::Bool => vec!["true", "false"],
+            _ => Vec::new(),
+        };
+        words.extend(nullable.then_some("null"));
+        if let Some((after_is, _)) = alone {
+            words.push("var");
+            words.extend(after_is.then_some("not"));
+        }
+        for (at, name) in words.into_iter().enumerate() {
+            self.push(Item { sort: format!("1{at:05}"), ..word_offered(name) });
+        }
+        let Some((_, visible)) = alone else { return };
+        if matches!(behind, Ty::Int(_) | Ty::Char | Ty::Str) {
+            for id in visible.iter().copied().chain(index.hole_globals.iter().copied()).filter(|id| index.symbols[*id].kind == SymbolKind::Const) {
+                self.symbol(id, "2");
+            }
+        }
     }
 
     /// What is written after a dot behind the name of a type.
@@ -1322,9 +1502,19 @@ fn head_of_function(line: &str) -> bool {
     words.len() >= 2 && !before.contains('=') && !["return", "yield", "var", "if", "while", "for", "match", "else", "lock", "await", "try", "_"].contains(&first) && words.last().is_some_and(|name| name.chars().all(is_word))
 }
 
+/// Whether an interface is named already right before the cursor, `: IShape `: a `,`, a `where` or
+/// the `{` comes next, and no other name.
+fn names_one_already(before: &str) -> bool {
+    let named = before.trim_end();
+    named.len() < before.len() && named.ends_with(is_word) && named.rsplit(|c: char| !is_word(c)).next() != Some("unsafe")
+}
+
 /// Whether what a line holds before the cursor asks for an interface next: `where T :`, with
 /// the interfaces already written after it.
 fn asks_an_interface(before: &str) -> bool {
+    if names_one_already(before) {
+        return false;
+    }
     let Some(at) = before.rfind("where ") else { return false };
     if before[..at].ends_with(is_word) {
         return false;
@@ -1338,6 +1528,9 @@ fn asks_an_interface(before: &str) -> bool {
 /// head of a struct, a union, an enum or an interface, with the names already written after it.
 /// Gives the word the head starts with.
 fn head_names_an_interface(before: &str) -> Option<&'static str> {
+    if names_one_already(before) {
+        return None;
+    }
     let (head, said) = before.split_once(':')?;
     // After `where` a type parameter is named, `struct Stack<T> : IHolder where T`.
     if !said.chars().all(|c| is_word(c) || c == ',' || c == ' ' || c == '.') || said.split_whitespace().any(|word| word == "where") {
@@ -1469,8 +1662,27 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
             // A name being declared is the program's to choose. A word alone on its line in a
             // union or an enum is read as a variant, but with a body written further in below
             // it is the type a method gives, its name still to come.
-            if index.symbols.iter().any(|symbol| symbol.name == HOLE && !(symbol.kind == SymbolKind::Variant && symbol.file == file && body_below(text, symbol.name_span.start))) {
-                return Vec::new();
+            let hole = text.find(HOLE).unwrap_or(text.len());
+            let place::Place { mut may, matched, in_type } = place::at(text, hole);
+            if let Some(declared) = index.symbols.iter().find(|symbol| symbol.name == HOLE && !(symbol.kind == SymbolKind::Variant && symbol.file == file && body_below(text, symbol.name_span.start))) {
+                // In the parentheses of a pattern a name takes the value, and a variant is
+                // written there too, `Error(NotFound)`; the first parameter of a method may be
+                // `this`.
+                match &declared.ty {
+                    Some(ty) if may != place::ANYWHERE && may & place::PATTERN != 0 => {
+                        // `(Ok(n), _)`: the first item of a tuple, which is read as the whole of it
+                        // while it is written alone.
+                        let of_tuple = text[..hole].trim_end().strip_suffix('(').is_some_and(|front| !front.ends_with(is_word));
+                        match ty.strip_borrow() {
+                            Ty::Tuple(items, _) if of_tuple => offer.patterns(&items[0], None),
+                            _ => offer.patterns(ty, None),
+                        }
+                    }
+                    _ if may == place::THIS => offer.push(word_offered("this")),
+                    _ if may == place::SOURCE => offer.push(word_offered("from")),
+                    _ => {}
+                }
+                return offer.items;
             }
             // The name of a field in the braces of a value: the fields not written there yet, in
             // the order the struct declares them, and nothing else (choice 4403).
@@ -1484,7 +1696,6 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
                 }
                 return offer.items;
             }
-            let hole = text.find(HOLE).unwrap_or(text.len());
             // After `where T :` an interface is written, and nothing else (choices 2816, 2834).
             if asks_an_interface(&text[text[..hole].rfind('\n').map_or(0, |at| at + 1)..hole]) {
                 for (at, name) in crate::types::Bounds::NAMES.iter().enumerate() {
@@ -1504,6 +1715,10 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
             let head = head_names_an_interface(&text[text[..hole].rfind('\n').map_or(0, |at| at + 1)..hole]);
             if let Some(word) = head {
                 if word != "interface" {
+                    // `unsafe ISendable`: what the type says of itself unchecked.
+                    if !text[..hole].trim_end().ends_with("unsafe") {
+                        offer.push(Item { sort: "4unsafe".to_string(), ..word_offered("unsafe") });
+                    }
                     for (at, name) in crate::check::INTERFACES.iter().enumerate() {
                         let summary = help::words().find(|(word, ..)| word == name).map_or(String::new(), |(_, _, summary, _)| summary.to_string());
                         offer.push(Item { label: name.to_string(), kind: INTERFACE, detail: format!("interface {name}"), doc: summary, sort: format!("0{at:05}") });
@@ -1517,52 +1732,77 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
                     return offer.items;
                 }
             }
+            // Only what may stand in a place of this kind (choice 4406). The checker that read a
+            // value there knows better than the words around it.
+            if index.hole_scope.is_some() && may & place::OF_VALUES == 0 {
+                may |= place::OF_VALUES;
+            }
+            let fits = |where_written: u32| may & where_written != 0;
+            // In a pattern, what the value it is matched against may be: its variants, alone as
+            // they are written there.
+            let known = index.files.get(file);
+            if let Some(ty) = matched.and_then(|end| known.and_then(|known| type_before(index, known, end))) {
+                offer.patterns(&ty, Some((may & place::NOT != 0, visible)));
+                return offer.items;
+            }
+            // What the place asks for comes first, and nothing is left out for its type: a value
+            // of another may have a member that fits (choice 4407).
+            let asked = index.hole_asked.as_ref().filter(|_| fits(place::VALUE)).map(|ty| Asked::new(index, ty));
+            if let Some(asked) = &asked {
+                offer.named_values(asked);
+            }
+            let rank = |suits: &dyn Fn(&Asked) -> bool, sort: String| match &asked {
+                None => sort,
+                Some(asked) => format!("{}{sort}", if suits(asked) { '0' } else { '1' }),
+            };
+            if may != place::ANYWHERE && fits(place::THIS) {
+                offer.push(word_offered("this"));
+            }
             // The type parameters of the generic function the cursor is in.
-            for (at, name) in type_params_around(text, hole).into_iter().enumerate() {
-                offer.push(Item { label: name.to_string(), kind: TYPE_PARAMETER, detail: format!("type parameter {name}"), doc: String::new(), sort: format!("0{:05}", 40_000 + at) });
+            for (at, name) in type_params_around(text, hole).into_iter().enumerate().filter(|_| fits(place::OF_TYPES)) {
+                offer.push(Item { label: name.to_string(), kind: TYPE_PARAMETER, detail: format!("type parameter {name}"), doc: String::new(), sort: rank(&|_| false, format!("0{:05}", 40_000 + at)) });
             }
-            for (at, (name, ty)) in index.hole_scope.iter().flatten().enumerate() {
+            for (at, (name, ty)) in index.hole_scope.iter().flatten().enumerate().filter(|_| fits(place::OF_VALUES)) {
                 let shown = crate::source::plain(&format!("{ty} {name}"));
-                offer.push(Item { label: name.clone(), kind: VARIABLE, detail: shown, doc: String::new(), sort: format!("0{at:05}") });
+                offer.push(Item { label: name.clone(), kind: VARIABLE, detail: shown, doc: String::new(), sort: rank(&|asked| asked.takes(ty), format!("0{at:05}")) });
             }
-            for (at, id) in index.hole_globals.iter().enumerate() {
-                let symbol = &index.symbols[*id];
-                offer.push(Item { label: symbol.name.clone(), kind: symbol_kind(symbol.kind), detail: symbol.shown.clone(), doc: index.told(*id), sort: format!("0{:05}", 50_000 + at) });
+            let of_symbol = |id: usize, sort: String| {
+                let symbol = &index.symbols[id];
+                Item { label: symbol.name.clone(), kind: symbol_kind(symbol.kind), detail: symbol.shown.clone(), doc: index.told(id), sort: rank(&|asked| asked.takes_symbol(id), sort) }
+            };
+            for (at, id) in index.hole_globals.iter().enumerate().filter(|(_, id)| fits(where_written(&index.symbols[**id]))) {
+                offer.push(of_symbol(*id, format!("0{:05}", 50_000 + at)));
             }
-            // An interface is named after a `:` and after `where`, and where a type may start
-            // (choice 2915): at the start of a line (`IShape* shape = ...`, a field), after
-            // `read` and `ref`, between `<` and `>` (`List<IShape*>`), and after `(` and `,`,
-            // where the parameters of a function are written; not where only a value is, after
-            // `=`, `return` or an operator.
-            let before = text[text[..hole].rfind('\n').map_or(0, |at| at + 1)..hole].trim_end();
-            let typed = before.trim_start().is_empty() || before.ends_with(['<', '(', ',']) || ["read", "ref"].iter().any(|word| before.strip_suffix(word).is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_')));
-            for id in visible.iter().filter(|id| typed || index.symbols[**id].kind != SymbolKind::Interface) {
+            for id in visible.iter().filter(|id| fits(where_written(&index.symbols[**id]))) {
                 let symbol = &index.symbols[*id];
                 let sort = match () {
                     _ if offer.module_of(symbol) == module => "1",
                     _ if symbol.origin == crate::index::Origin::Std => "3",
                     _ => "2",
                 };
-                offer.symbol(*id, sort);
+                offer.push(of_symbol(*id, format!("{sort}{}", symbol.name)));
             }
             // The types of the language's own module, seen from every module, also those of
             // its files the program does not read yet.
             // So are the types of the modules inside `std` (choice 2965).
-            for name in crate::source::std_types().chain(crate::source::std_module_types()) {
-                offer.push(Item { label: name.to_string(), kind: CLASS, detail: format!("type {name}"), doc: String::new(), sort: format!("3{name}") });
+            for name in crate::source::std_types().chain(crate::source::std_module_types()).filter(|name| fits(where_type_written(name))) {
+                offer.push(Item { label: name.to_string(), kind: CLASS, detail: format!("type {name}"), doc: String::new(), sort: rank(&|asked| asked.named(name), format!("3{name}")) });
             }
             // A module, written in front of one of its names.
             let mut firsts: Vec<&str> = modules.iter().map(|name| name.split('.').next().unwrap_or(name)).chain([crate::source::STD_MODULE]).collect();
             firsts.sort_unstable();
             firsts.dedup();
-            for name in firsts {
-                offer.push(Item { label: name.to_string(), kind: MODULE, detail: format!("module {name}"), doc: String::new(), sort: format!("2{name}") });
+            for name in firsts.into_iter().filter(|_| fits(place::OF_TYPES)) {
+                offer.push(Item { label: name.to_string(), kind: MODULE, detail: format!("module {name}"), doc: String::new(), sort: rank(&|_| false, format!("2{name}")) });
             }
-            for name in BUILTINS {
-                offer.push(Item { label: name.to_string(), kind: FUNCTION, detail: format!("{name}(...)"), doc: String::new(), sort: format!("3{name}") });
+            for name in BUILTINS.iter().filter(|name| fits(place::of_word(name))) {
+                offer.push(Item { label: name.to_string(), kind: FUNCTION, detail: format!("{name}(...)"), doc: String::new(), sort: rank(&|asked| asked.word(name), format!("3{name}")) });
             }
             for (name, kind, summary, address) in help::words() {
                 if !name.chars().all(is_word) || name == "this" || (kind == "library type" && !crate::check::is_language_type(name)) {
+                    continue;
+                }
+                if !fits(if kind == "library type" { where_type_written(name) } else { place::of_word(name) }) || name == "Self" && !in_type {
                     continue;
                 }
                 let (shown_kind, sort) = match kind {
@@ -1575,7 +1815,7 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
                     true => crate::lsp::markdown_text(summary),
                     false => format!("{}\n\n[{} in the library]({address})", crate::lsp::markdown_text(summary), crate::lsp::markdown_text(&format!("`{name}`"))),
                 };
-                offer.push(Item { label: name.to_string(), kind: shown_kind, detail: kind.to_string(), doc, sort: format!("{sort}{name}") });
+                offer.push(Item { label: name.to_string(), kind: shown_kind, detail: kind.to_string(), doc, sort: rank(&|asked| asked.word(name) || kind == "library type" && asked.named(name), format!("{sort}{name}")) });
             }
         }
     }

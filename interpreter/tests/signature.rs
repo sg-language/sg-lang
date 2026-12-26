@@ -134,6 +134,11 @@ fn a_call_written_shows_what_it_calls() {
     sg::fetch::fetch_nothing();
     let programs = programs();
     let only = places_named();
+    // `SG_SIGNATURE_ALL` asks about more calls, as a slower look for holes that tells each miss as it
+    // is found (with `--nocapture`): so many of each program, `SG_SIGNATURE_ALL=20`, or every one,
+    // which takes long, since one thread asks about all of a large program.
+    let more = std::env::var("SG_SIGNATURE_ALL").ok();
+    let per_program = more.as_ref().map_or(PER_PROGRAM, |count| count.parse().ok().filter(|count| *count > 1).unwrap_or(usize::MAX));
     let next = AtomicUsize::new(0);
     let (asked, passed_over, arms) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
     let missed: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -158,9 +163,8 @@ fn a_call_written_shows_what_it_calls() {
                         calls.push((file, each.span.start, each.span.end, each.target.clone()));
                     }
                 }
-                // `SG_SIGNATURE_ALL` asks about every call, as a slower look for holes; so does
-                // `SG_SIGNATURE_AT`, on the lines it names alone.
-                let step = if std::env::var_os("SG_SIGNATURE_ALL").is_some() || only.is_some() { 1 } else { calls.len().div_ceil(PER_PROGRAM).max(1) };
+                // Every call on the lines `SG_SIGNATURE_AT` names.
+                let step = if only.is_some() { 1 } else { calls.len().div_ceil(per_program).max(1) };
                 for (file, start, end, target) in calls.into_iter().step_by(step) {
                     let read = &sources.files[file];
                     let text = &sources.text[read.start..read.end];
@@ -224,7 +228,11 @@ fn a_call_written_shows_what_it_calls() {
                                 let line = text[..at].matches('\n').count() + 1;
                                 let shown: String = text[text[..start].rfind('\n').map_or(0, |found| found + 1)..line_end].trim().chars().take(90).collect();
                                 let got = found.map_or("nothing".to_string(), |help| format!("{:?} at {}", help.signatures.iter().map(|each| each.label.as_str()).collect::<Vec<_>>(), help.active_parameter));
-                                missed.lock().unwrap().push(format!("{way}\t{}:{line}\t`{name}` comma {commas}\t{got}\t{shown}", read.path));
+                                let miss = format!("{way}\t{}:{line}\t`{name}` comma {commas}\t{got}\t{shown}", read.path);
+                                if more.is_some() {
+                                    eprintln!("  {miss}");
+                                }
+                                missed.lock().unwrap().push(miss);
                             }
                         }
                     }

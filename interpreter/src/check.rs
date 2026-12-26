@@ -626,6 +626,9 @@ pub struct Recorder {
     /// Where `HOLE` is read as the name of a field in the braces of a value, `Point { HOLE }`:
     /// the struct, and its fields that are not written there yet (choice 4403).
     pub fields: Option<(String, Vec<String>)>,
+    /// The type the place of `HOLE` asks for, where it stands alone as a value: of the parameter,
+    /// the field or the variable it goes to (choice 4407).
+    pub asked: Option<Ty>,
     /// The parts holding `HOLE` read ahead of what they are in, by where they are written.
     pub pre_read: HashSet<(usize, usize)>,
     /// Each cast of an integer to an integer type, by where it starts (choice 3287).
@@ -11822,7 +11825,12 @@ impl<'a> Checker<'a> {
             return Err(Diag::error(span, format!("`{text}` is a `static locked` value, reached only inside a `lock` block, where no other task reaches it"))
                 .hint(format!("`lock {text} as name {{ ... }}`")));
         }
-        Ok(match &self.names.static_types[full] {
+        // A static of a block whose type is wrong is left out of what an editor is shown
+        // (choice 2523), and the lines that use it are not.
+        let Some(ty) = self.names.static_types.get(full) else {
+            return Err(Diag::error(span, format!("the type of `{}` is not known", &self.src[span.start..span.end])));
+        };
+        Ok(match ty {
             ty @ (Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Func(..) | Ty::CFunc(..)) => ty.clone(),
             ty => Ty::Read(Box::new(ty.clone())),
         })
@@ -12319,6 +12327,15 @@ impl<'a> Checker<'a> {
         record.scope_globals = globals;
     }
 
+    /// Notes the type asked for when `value` is `HOLE` alone (choice 4407).
+    fn asked_at_hole(&self, value: &Expr, asked: Option<&Ty>) {
+        if let (Some(record), Some(asked), ExprKind::Var(name)) = (self.names.record.as_ref(), asked, &value.kind) {
+            if name == HOLE {
+                record.borrow_mut().asked = Some(asked.clone());
+            }
+        }
+    }
+
     /// Notes the fields of the struct `name` still to be written when `HOLE` is one of those
     /// written in the braces of a value (choice 4403); none of a name that is no struct.
     fn hole_in_fields(&self, name: &str, fields: &[FieldInit]) {
@@ -12376,6 +12393,7 @@ impl<'a> Checker<'a> {
     fn hole_as(&mut self, args: &[Expr], params: &[Ty]) {
         let Some(hole) = self.names.hole() else { return };
         let Some(place) = args.iter().position(|arg| arg.span.start <= hole && hole <= arg.span.end) else { return };
+        self.asked_at_hole(&args[place], params.get(place));
         if let (Some(Ty::Func(takes, _, waits)), ExprKind::Lambda(lambda)) = (params.get(place).map(Ty::strip_borrow), &args[place].kind) {
             if takes.len() == lambda.params.len() {
                 let _ = self.lambda_result(&args[place], takes.to_vec(), *waits);
@@ -19693,6 +19711,7 @@ impl<'a> Checker<'a> {
         // Asked what may be written at `HOLE` (choice 2527) in a part of a value being written,
         // which may be refused before its parts are read: too few items, a field left out.
         if self.names.hole().is_some_and(|hole| expr.span.start <= hole && hole <= expr.span.end) {
+            self.asked_at_hole(expr, expected);
             let parts: Vec<Expr> = match &expr.kind {
                 ExprKind::StructLit { fields, .. } | ExprKind::With { fields, .. } => fields.iter().map(|field| field.value.clone()).collect(),
                 ExprKind::Variant { args, .. } | ExprKind::Tuple(args) => args.clone(),
