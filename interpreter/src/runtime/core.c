@@ -2072,6 +2072,15 @@ static void* sg_thread_guarded(void* given) {
 #endif
     return out;
 }
+#if defined(__APPLE__)
+/* The priority a thread asks for to be `step` above the others: as much more as the program was started with `nice`, which
+   zsh does, by 5, with all that has `&` after it. macOS takes that off a thread whose priority it is told, and off no other:
+   one that asked for a single step ran behind all of them, and stayed there (choice 4364). */
+static int sg_place_above(int step) {
+    int back = getpriority(PRIO_PROCESS, 0);
+    return step + (back > 0 ? back : 0);
+}
+#endif
 /* 0, or the error the system gave. */
 static int sg_thread_start_as(sg_thread* thread, sg_thread_body body, void* arg, bool detached, bool keen) {
     sg_thread_begin* begin = (malloc)(sizeof(sg_thread_begin));
@@ -2087,7 +2096,7 @@ static int sg_thread_start_as(sg_thread* thread, sg_thread_body body, void* arg,
 #if defined(__APPLE__)
         struct sched_param place;
         if (code == 0 && keen && pthread_attr_getschedparam(&attr, &place) == 0) {
-            place.sched_priority++;
+            place.sched_priority += sg_place_above(1);
             (void)pthread_attr_setschedpolicy(&attr, SCHED_RR);
             (void)pthread_attr_setschedparam(&attr, &place);
         }

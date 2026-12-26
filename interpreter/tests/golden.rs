@@ -2694,7 +2694,7 @@ fn compiled_tables_go_over() {
 /// while the others stay in line (choice 4101), but not before others that somebody waits for too (choice 4133), tasks that
 /// compute are not taken for those before them, which waited (choice 4361), calls of C that sleep for less than the time
 /// between two looks are seen to wait while a task beside them computes (choice 4362), and the count of the cores is even
-/// after each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// after each. On macOS one that somebody waits for is a step ahead of the others, in a program started with `nice` too (choice 4364). With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
 /// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
@@ -2734,9 +2734,21 @@ fn compiled_spare_threads() {
         let mut cc = c_command();
         let built = cc.args(["-std=c11", "-g"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
         assert!(built.status.success(), "the C compiler rejected spare.c ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
-        let run = output_within(&mut std::process::Command::new(&binary), &format!("spare-{label}"));
-        let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
-        (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the spare threads of the runtime ({label}), {}\n{actual}", exit_line(run.status.code())))
+        let mut runs = vec![(format!("spare-{label}"), std::process::Command::new(&binary))];
+        if cfg!(target_os = "macos") && *label == "no-look" {
+            let mut niced = std::process::Command::new("nice");
+            niced.args(["-n", "5"]).arg(&binary);
+            runs.push((format!("spare-{label}-niced"), niced));
+        }
+        let told: Vec<String> = runs
+            .iter_mut()
+            .filter_map(|(name, command)| {
+                let run = output_within(command, name);
+                let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+                (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the spare threads of the runtime ({name}), {}\n{actual}", exit_line(run.status.code())))
+            })
+            .collect();
+        (!told.is_empty()).then(|| told.join("\n"))
     })
     .into_iter()
     .flatten()

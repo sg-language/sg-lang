@@ -620,7 +620,7 @@ static int sg_keen_off = 0;
 static void sg_keen_set(sg_used_of of, bool keen) {
     /* With a priority that does not sink as the thread uses its core: one that has computed for long
        would still be behind the others. */
-    int shares = !keen, step = keen;
+    int shares = !keen, step = sg_place_above(keen);
     (void)sg_thread_policy(of, 1 /* THREAD_EXTENDED_POLICY */, &shares, 1);
     (void)sg_thread_policy(of, 3 /* THREAD_PRECEDENCE_POLICY */, &step, 1);
 }
