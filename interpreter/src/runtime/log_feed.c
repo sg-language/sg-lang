@@ -195,7 +195,7 @@ static void sg_log_read_field(const sg_log_value* v, sg_str name, sg_string* tex
     sg_log_number(numbers, first);
     sg_log_number(numbers, second);
 }
-static void sg_log_read_line(const sg_log_feed* f, const uint8_t* line, sg_string* texts, sg_log_numbers* numbers, sg_string* scratch) {
+static void sg_log_read_line(const sg_log_feed* f, const uint8_t* line, sg_string* texts, sg_log_numbers* numbers, sg_string* scratch, sg_string* names) {
     sg_log_head h;
     memcpy(&h, line, sizeof h);
     const uint8_t* items = line + sizeof h;
@@ -209,11 +209,13 @@ static void sg_log_read_line(const sg_log_feed* f, const uint8_t* line, sg_strin
         sg_put(texts, name.ptr, name.len);
     } else sg_log_number(numbers, -1);
     int64_t message = texts->len;
+    names->len = 0;
     sg_log_reader r = { items };
     sg_log_value v;
     while (sg_log_next(&r, end, &v)) {
         if (v.kind == SG_LOG_PIECE) sg_put(texts, v.text.ptr, v.text.len);
         else if (!v.field) {
+            sg_log_name_add(names, &v);
             sg_log_shown_text(scratch, &v);
             sg_put(texts, scratch->ptr, scratch->len);
         }
@@ -227,13 +229,10 @@ static void sg_log_read_line(const sg_log_feed* f, const uint8_t* line, sg_strin
     /* The fields as a line of JSON has them (`sg_log_format`). */
     for (int pass = 0; pass < 2; pass++) {
         r.at = items;
-        const uint8_t* at = items;
-        while (sg_log_next(&r, end, &v)) {
-            const uint8_t* was = at;
-            at = r.at;
+        for (int64_t index = 0; sg_log_next(&r, end, &v);) {
             if (v.kind == SG_LOG_PIECE || v.field != (pass == 1)) continue;
             sg_str name = sg_log_name_of(&v);
-            if (pass == 0 ? sg_log_named(items, end, was, name) : sg_log_named(items, end, NULL, name)) continue;
+            if (sg_log_named(names, pass == 0 ? index++ : -1, name)) continue;
             sg_log_read_field(&v, name, texts, numbers);
             count++;
         }
@@ -263,15 +262,16 @@ static int32_t sg_log_feed_take(int64_t id, int32_t most, sg_string* texts, int6
     sg_mtx_unlock(&sg_log_feeds_lock);
     /* The batch is the task's alone until it takes the next one. */
     sg_log_numbers numbers = { ptr, len, cap };
-    sg_string scratch = { NULL, 0, 0 };
+    sg_string scratch = { NULL, 0, 0 }, names = { NULL, 0, 0 };
     for (int64_t i = 0; i < lines; i++) sg_log_number(&numbers, 0);
     const uint8_t* at = f->given.bytes;
     for (int64_t i = 0; i < lines; i++) {
         (*ptr)[i] = *len;
-        sg_log_read_line(f, at, texts, &numbers, &scratch);
+        sg_log_read_line(f, at, texts, &numbers, &scratch, &names);
         at += sg_log_size_at(at);
     }
     if (scratch.cap > 0) free(scratch.ptr);
+    if (names.cap > 0) free(names.ptr);
     return (int32_t)lines;
 }
 /* `System.logFeedWrite(id, index, json, ref out)`: that line of the batch as the console writes it,

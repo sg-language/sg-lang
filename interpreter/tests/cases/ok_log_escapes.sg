@@ -1,0 +1,34 @@
+// What a line of `Log` escapes, at every place of a text (choice 4363): the runtime looks at eight bytes
+// at once, so each character that is escaped, and each that only looks like one, comes at each place of
+// the eight, with a short and a long text after it; as text, as JSON, and as the value of a field.
+
+void main() {
+    var marks = List<string> { "\"", "\\", "\n", "\t", "\u{1}", "\u{1f}", " ", "~", "\u{7f}", "\u{80}", "\u{a0}", "ı", "\u{ad}", "€", "\u{200b}", "語", "\u{feff}", "😀", "\u{e0041}" }
+    for format in (List<LogFormat> { LogFormat.Text, LogFormat.Json }) {
+        Log.setFormat(format)
+        for before in 0..9 {
+            var start = "abcdefgh"[0..before].clone()
+            var each = ""
+            for mark in read marks {
+                each.write(start)
+                each.write(mark)
+            }
+            Log.info($"{each}")
+            Log.info($"{each}ABCDEFGHIJ")
+        }
+        for mark in read marks {
+            Log.of("of").with("field", $"{mark}".toString()).with($"name {mark}".toString(), 1).info($"{mark}")
+        }
+        // Texts shorter than eight bytes, none and all of them.
+        for length in 0..9 {
+            Log.of("short").with("text", "abc=ef\"h"[0..length].clone()).info($"{"abcdefgh"[0..length]}|")
+        }
+        // Values with a width or a letter, a name written twice, and names a field of the logger has too.
+        int count = 42
+        double part = 0.5
+        bool good = true
+        string name = "a\tb"
+        Log.of("names").with("count", 1).with("part", 2).with("other", 3).with("other", 4)
+            .warn($"{count} {count,6} {count:X4} {part} {part:F3} {good} {good,-6}| {name} {name,5} {part} {name}")
+    }
+}
