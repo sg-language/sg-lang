@@ -3,8 +3,8 @@
 The module `std.hash`, inside the language's own module (see [`std`](../README.md)). SHA-256, SHA-384 and
 SHA-512 (FIPS 180-4), HMAC (RFC 2104) and HKDF (RFC 5869) over the three, and a comparison of bytes whose time
 does not tell where they differ; CRC-32 as zlib, gzip, PNG and ZIP compute it, and Adler-32. A compiled program
-hands the blocks to the processor's own instructions where it has them (ARMv8 SHA2, SHA512 and CRC32, x86-64
-SHA-NI and PCLMUL), and works them out in SG where it has not. The ciphers are in [`crypto`](../crypto/README.md); the
+hands the blocks to the processor's own instructions where it has them (ARMv8 SHA2, SHA512, CRC32 and NEON, x86-64
+SHA-NI, PCLMUL and AVX2), and works them out in SG where it has not. The ciphers are in [`crypto`](../crypto/README.md); the
 signatures and the key exchange are the next slices of
 [the part of cryptography](../../../../design/directions/foundation/crypto.md).
 
@@ -18,9 +18,9 @@ that run: [SHA-2, HMAC and HKDF](https://sg-lang.org/library/hash) and
 The types are seen from every file of a program, with no `require` line and no `use` line
 (see [`std`](../README.md#naming-a-type)).
 
-The processor's instructions are reached through `System.sha256Hardware`, `System.sha512Hardware` and
-`System.crc32Hardware`. They ask nothing of an operating system, so a freestanding program may call the hashes,
-`Hmac`, `Hkdf` and `Crc32` too; there the work is done in SG (choice 2971).
+The processor's instructions are reached through `System.sha256Hardware`, `System.sha512Hardware`,
+`System.crc32Hardware` and `System.adler32Hardware`. They ask nothing of an operating system, so a freestanding
+program may call the hashes, `Hmac`, `Hkdf`, `Crc32` and `Adler32` too; there the work is done in SG (choice 2971).
 
 ## Secrets
 
