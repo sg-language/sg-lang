@@ -100,6 +100,27 @@ void main() {
     seeded.fill(ref part[1..3])
     print(part)
 
+    // Every length up to a hundred: the bytes of the draws one after another, the last draw cut, and
+    // the draw after them the next one (choice 4366: 32 bytes a round, then eight, then the rest).
+    nint alike = 0
+    for length in 0..101 {
+        var filler = Random.fromSeed(length)
+        var filled = List<byte>.repeat(0, length)
+        filler.fill(ref filled[..])
+        var drawer = Random.fromSeed(length)
+        var drawn = List<byte>()
+        while drawn.length() < length {
+            var eight = drawer.nextUlong().toLittleEndian()
+            for i in 0..(length - drawn.length()).min(8) {
+                drawn.add(eight[i])
+            }
+        }
+        if filled == drawn && filler.nextUlong() == drawer.nextUlong() {
+            alike += 1
+        }
+    }
+    print($"{alike} of 101 lengths")
+
     var names = List<string>()
     names.add("ada")
     names.add("bea")

@@ -3306,6 +3306,20 @@ static inline uint64_t sg_rbit64(uint64_t x) {
 #endif
 }
 
+/* The bits that are set. Where x86-64 is not known to have an instruction for it (it is not in the
+   processors every program is built for), GCC calls a function of its library for each number, which
+   looks the bytes up in a table; Clang adds the bits up in place, and so does this (choice 4366). */
+static inline int32_t sg_ones(uint64_t bits) {
+#if defined(__x86_64__) && !defined(__clang__) && !defined(__POPCNT__)
+    bits -= (bits >> 1) & 0x5555555555555555ull;
+    bits = (bits & 0x3333333333333333ull) + ((bits >> 2) & 0x3333333333333333ull);
+    bits = (bits + (bits >> 4)) & 0x0F0F0F0F0F0F0F0Full;
+    return (int32_t)((bits * 0x0101010101010101ull) >> 56);
+#else
+    return __builtin_popcountll(bits);
+#endif
+}
+
 /* One set of checked operations for each integer type. Overflow is caught by the compiler's
    own overflow builtins: one branch that is never taken in a correct program. `sg_steps`:
    how many rounds of a loop a sum can take when one round adds between `lo` and `hi`, before
@@ -3370,8 +3384,8 @@ static inline __int128 sg_steps_##N(T sum, int64_t lo, int64_t hi) { \
 static inline T sg_upto_##N(T at, __int128 rounds) { return (__int128)at + rounds > (__int128)SG_MAX(T) ? SG_MAX(T) : (T)(at + rounds); } \
 /* The bits of the number, as C23's <stdbit.h> has them, read without its sign. */ \
 static inline uint64_t sg_bits_##N(T a) { return sizeof(T) == 8 ? (uint64_t)a : (uint64_t)a & ((1ull << (sizeof(T) * 8 % 64)) - 1); } \
-static inline int32_t sg_ones_##N(T a) { return __builtin_popcountll(sg_bits_##N(a)); } \
-static inline int32_t sg_zeros_##N(T a) { return (int32_t)(sizeof(T) * 8) - __builtin_popcountll(sg_bits_##N(a)); } \
+static inline int32_t sg_ones_##N(T a) { return sg_ones(sg_bits_##N(a)); } \
+static inline int32_t sg_zeros_##N(T a) { return (int32_t)(sizeof(T) * 8) - sg_ones(sg_bits_##N(a)); } \
 static inline int32_t sg_lz_##N(T a) { uint64_t u = sg_bits_##N(a); return u == 0 ? (int32_t)(sizeof(T) * 8) : __builtin_clzll(u) - (int32_t)(64 - sizeof(T) * 8); } \
 static inline int32_t sg_tz_##N(T a) { uint64_t u = sg_bits_##N(a); return u == 0 ? (int32_t)(sizeof(T) * 8) : __builtin_ctzll(u); } \
 static inline int32_t sg_lo_##N(T a) { return sg_lz_##N((T)~a); } \

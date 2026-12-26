@@ -228,9 +228,12 @@ SG_HW_PMULL static uint32_t sg_crc32_arm_fold8(uint32_t c, const uint8_t* p, int
 SG_HW_PMULL static uint32_t sg_crc32_arm_fold4(uint32_t c, const uint8_t* p, int64_t n) { return sg_crc32_arm_fold(c, p, n, 4); }
 /* The rounds of SHA-256 four at a time, and the words of the message made four at a time, written
    out: as a loop the four words of the message do not stay in registers. ARM keeps the state as it
-   is written, a b c d and e f g h. */
+   is written, a b c d and e f g h. `sha256h` writes over the a b c d it reads, so one of the two has
+   to be a copy: the empty `asm` makes it `before`, which only `sha256h2` reads. GCC and Clang alike
+   copy the other one, and every four rounds then wait for a copy too (choice 4367). */
 #define SG_SHA_ARM_ROUNDS(m, i) do { \
         uint32x4_t wk = vaddq_u32(m, vld1q_u32(sg_sha256_k + 4 * (i))), before = abcd; \
+        __asm__("" : "+w"(before)); \
         abcd = vsha256hq_u32(abcd, efgh, wk); \
         efgh = vsha256h2q_u32(efgh, before, wk); \
     } while (0)
