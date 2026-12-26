@@ -734,7 +734,7 @@ static inline bool sg_in_after_fill(sg_reader* r) {
    task has begun ends first; an async read looks again each time it goes on (`sg_io_go_`), so
    one that waited while the input was claimed stops before it moves the bytes of the block. */
 static int sg_in_held = 0;
-static inline void sg_in_hold(bool claim, const char* loc) {
+__attribute__((noinline, unused)) static void sg_in_hold(bool claim, const char* loc) {
     sg_task* me = sg_task_now;
     int held = __atomic_load_n(&sg_in_held, __ATOMIC_ACQUIRE);
     if (held == 0) {
@@ -752,11 +752,14 @@ static inline void sg_in_hold(bool claim, const char* loc) {
     sg_panicf(loc, "another task holds `Stdin`: the first that called `fill`, `buffered` or `consume` on it\n  the input is read by that task alone once it looks at its block");
 }
 #define SG_IN_HOLD(r, claim, loc) do { if ((r) == &sg_stdin) sg_in_hold((claim), (loc)); } while (0)
+/* A reader whose block other tasks may read too, so that it is touched under `sg_in_lock` alone. */
+#define SG_IN_SHARED(r) ((r) == &sg_stdin)
 #else
 #define SG_IN_TAKE(r) ((void)0)
 #define SG_IN_GIVE(r) ((void)0)
 /* Without tasks nobody else reads the input; the place a panic would name is still used. */
 #define SG_IN_HOLD(r, claim, loc) ((void)(r), (void)(claim), (void)(loc))
+#define SG_IN_SHARED(r) false
 #define sg_in_after_fill(r) false
 #endif
 #if SG_NET
@@ -1004,18 +1007,30 @@ static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* g
     *got = n;
     return code;
 }
-/* Bytes into `to` (see `sg_read_bytes_more`): what the block of a file holds all of is one copy,
-   and no call when it is small. No bytes asked for take the long way, which touches no pointer. */
+/* What the block of a file holds all of: one copy, and no call when it is small; false, with
+   nothing done, for all else. No bytes asked for are not looked for, so no pointer is touched.
+   Inlined by order: Clang makes a call of it otherwise, which costs more than the copy. */
+__attribute__((always_inline)) static inline bool sg_read_held(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+    if (len <= 0 || len > r->len - r->at || r->sock) return false;
+    r->checked = r->done;
+    sg_move(to, r->block + r->at, (size_t)len);
+    r->at += len;
+    r->done += len;
+    *got = len;
+    return true;
+}
+__attribute__((noinline, unused)) static int sg_read_bytes_far(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+    SG_IN_TAKE(r);
+    int code = sg_read_held(r, to, len, got) ? 0 : sg_read_bytes_more(r, to, len, got);
+    SG_IN_GIVE(r);
+    return code;
+}
+/* Bytes into `to` (see `sg_read_bytes_more`). All but the copy out of the block, the lock of the
+   input too, is in a function apart, so that a few bytes at a time save no registers for it
+   (choice 4389). */
 static inline int sg_read_bytes(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
-    if (len > 0 && len <= r->len - r->at && !r->sock) {
-        r->checked = r->done;
-        sg_move(to, r->block + r->at, (size_t)len);
-        r->at += len;
-        r->done += len;
-        *got = len;
-        return 0;
-    }
-    return sg_read_bytes_more(r, to, len, got);
+    if (!SG_IN_SHARED(r) && sg_read_held(r, to, len, got)) return 0;
+    return sg_read_bytes_far(r, to, len, got);
 }
 /* `readSome`: what the block holds, or, when it is empty, what one read of the system gives; at
    most `len` bytes, `*got` says how many (0 at the end). */
@@ -1059,19 +1074,17 @@ static int sg_read_some_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* go
     *got = n;
     return 0;
 }
-/* The same, as `sg_read_bytes` does it: what the block of a file holds all of is one copy, and no
-   call when it is small, so a reader read a few bytes at a time through `IReader`, which gives
-   what is there (choice 3003), costs what `readBytes` costs. */
+__attribute__((noinline, unused)) static int sg_read_some_far(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
+    SG_IN_TAKE(r);
+    int code = sg_read_held(r, to, len, got) ? 0 : sg_read_some_more(r, to, len, got);
+    SG_IN_GIVE(r);
+    return code;
+}
+/* The same, as `sg_read_bytes` does it, so a reader read a few bytes at a time through `IReader`,
+   which gives what is there (choice 3003), costs what `readBytes` costs. */
 static inline int sg_read_some(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
-    if (len > 0 && len <= r->len - r->at && !r->sock) {
-        r->checked = r->done;
-        sg_move(to, r->block + r->at, (size_t)len);
-        r->at += len;
-        r->done += len;
-        *got = len;
-        return 0;
-    }
-    return sg_read_some_more(r, to, len, got);
+    if (!SG_IN_SHARED(r) && sg_read_held(r, to, len, got)) return 0;
+    return sg_read_some_far(r, to, len, got);
 }
 /* The most `fill` lets the block hold: the longest line of the reader of a connection, 64 KB for
    a file, the input and the pipe of another program (1736). */
@@ -1577,7 +1590,7 @@ static inline sg_writer sg_move_writer(sg_writer* w) {
 }
 /* The bytes as they are: a standard stream writes them at once, a file puts them into its block,
    or, when they are 64 KB or more, writes the block and then them straight. */
-static int sg_writer_bytes_more(sg_writer* w, const uint8_t* bytes, int64_t len) {
+__attribute__((noinline)) static int sg_writer_bytes_more(sg_writer* w, const uint8_t* bytes, int64_t len) {
     if (sg_failed(w)) return sg_failed(w);
     if (len == 0) return 0;
     if (w->std) {
