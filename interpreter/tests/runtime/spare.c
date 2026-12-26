@@ -138,15 +138,6 @@ static int place(void) {
 static int usual_place;
 static void has_place(sg_task* t) { ((work*)t)->gives = place(); }
 #endif
-/* Tasks that sleep for 5 ms in a call of C, and count how many of them do at once. */
-static int asleep, most_asleep;
-static void naps(sg_task* t) {
-    int now = __atomic_add_fetch(&asleep, 1, __ATOMIC_SEQ_CST), most = __atomic_load_n(&most_asleep, __ATOMIC_SEQ_CST);
-    while (now > most && !__atomic_compare_exchange_n(&most_asleep, &most, now, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
-    rest(5000000);
-    __atomic_sub_fetch(&asleep, 1, __ATOMIC_SEQ_CST);
-    ((work*)t)->gives = ((work*)t)->from + 1;
-}
 /* Tasks that turn round and round until `said`, which the last one started sets. */
 static int said;
 static void turns_round(sg_task* t) {
@@ -393,6 +384,53 @@ static void not_begun(void) {
     free(behind);
     balanced("the count is off after a thread that had not begun");
 }
+/* Tasks that each wait in C for less than the time between two looks give their cores on, though no look finds one of them
+   twice, and are counted among those that wait while a task beside them computes and has its core (choice 4362). What
+   else the machine does may hide it from a look, so a round that does not show it is followed by another. */
+static int naps_over;
+static void naps(sg_task* t) {
+    if (!__atomic_load_n(&naps_over, __ATOMIC_RELAXED)) rest(10000000);
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void computes_on(sg_task* t) {
+    __atomic_add_fetch(&held, 1, __ATOMIC_SEQ_CST);
+    while (!__atomic_load_n(&said, __ATOMIC_RELAXED)) sg_pause();
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void short_waits(void) {
+    int cores = sg_cores(), many = 8 * cores;
+    if (cores < 2) return;
+    work* short_ones = calloc((size_t)many, sizeof *short_ones);
+    if (!short_ones) hurt("no memory");
+    bool found = false;
+    for (int round = 0; !found; round++) {
+        if (round == 60) hurt("calls of C that wait for a short time were not seen to wait beside a task that computes");
+        held = said = naps_over = 0;
+        /* (Nothing waits for a core: the quick looks begin anew.) */
+        (void)sg_tasks_look();
+        __atomic_sub_fetch(&sg_awake, __atomic_exchange_n(&sg_me.counts, 1, __ATOMIC_SEQ_CST) - 1, __ATOMIC_SEQ_CST);
+        work on;
+        starts(&on, computes_on, 0);
+        while (!__atomic_load_n(&held, __ATOMIC_SEQ_CST)) rest(100000);
+        for (int i = 0; i < many; i++) starts(&short_ones[i], naps, i);
+        for (int look = 0; look < 5 && !found; look++) {
+            (void)sg_tasks_look();
+            sg_core_mtx_lock(&sg_spares_lock);
+            sg_spare* s = on.head.on;
+            found = sg_tasks_seen > 0 && s && __atomic_load_n(&s->me->counts, __ATOMIC_ACQUIRE) == SG_A_CORE + 1;
+            sg_core_mtx_unlock(&sg_spares_lock);
+            if (!found) rest(12000000);
+        }
+        __atomic_store_n(&naps_over, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&said, 1, __ATOMIC_RELAXED);
+        for (int i = 0; i < many; i++) {
+            if (ends(&short_ones[i]) != i + 1) hurt("a task that waits for a short time gave something else");
+        }
+        if (ends(&on) != 1) hurt("a task that computes beside others gave something else");
+        balanced("the count is off after tasks that wait for a short time");
+    }
+    free(short_ones);
+}
 /* The first task of a line that was empty is counted anew: what was seen of those before it, which may only have waited, had as
    many of these start at once (choice 4361). The clock's thread does not look here, so nothing else clears the count. */
 static void line_begins(void) {
@@ -461,6 +499,10 @@ int main(void) {
         in_turn();
         not_begun();
         line_begins();
+#if !defined(_WIN32)
+        /* (Windows does not tell which thread is ready to run.) */
+        short_waits();
+#endif
     }
 #else
     int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
@@ -481,32 +523,6 @@ int main(void) {
     int too_many = 9 * sg_cores();
 #else
     int too_many = 10 * sg_cores();
-#endif
-#if defined(__linux__) || defined(__APPLE__)
-    /* Tasks shorter than the time from one look to the next, that sleep in C while one computes (choice 4362): on four cores
-       six of them were asleep at once, and more than a hundred of a thousand are. (Windows does not tell which sleep.) */
-    if (sg_cores() > 1) {
-        int naps_there = 50 * sg_cores();
-        work* short_ones = calloc((size_t)naps_there, sizeof *short_ones);
-        if (!short_ones) hurt("no memory");
-        for (int round = 0; round < 10 && most_asleep < 3 * sg_cores(); round++) {
-            __atomic_store_n(&said, 0, __ATOMIC_RELAXED);
-            work turner;
-            starts(&turner, turns_round, 0);
-            for (int i = 0; i < naps_there; i++) starts(&short_ones[i], naps, i);
-            for (int i = 0; i < naps_there; i++) {
-                if (ends(&short_ones[i]) != i + 1) hurt("a task that sleeps gave something else");
-            }
-            __atomic_store_n(&said, 1, __ATOMIC_RELAXED);
-            if (ends(&turner) != 1) hurt("a task that turns round gave something else");
-        }
-        free(short_ones);
-        if (most_asleep < 3 * sg_cores()) {
-            fprintf(stderr, "%d on %d cores: ", most_asleep, sg_cores());
-            hurt("too few tasks slept at once");
-        }
-        balanced("the count is off after tasks that sleep");
-    }
 #endif
     int crowd = 30 * sg_cores();
     work* many = calloc((size_t)crowd, sizeof *many);

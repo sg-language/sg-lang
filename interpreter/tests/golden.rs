@@ -2688,8 +2688,8 @@ fn compiled_tables_go_over() {
 /// goes on where those before it wait, seen by the runtime or not, or never end, one that somebody waits for starts at once
 /// while the others stay in line (choice 4101), but not before others that somebody waits for too (choice 4133), tasks that
 /// compute are not taken for those before them, which waited (choice 4361), calls of C that sleep for less than the time
-/// between two looks run beside each other while one task computes (choice 4362), and the count of the cores is even after
-/// each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// between two looks are seen to wait while a task beside them computes (choice 4362), and the count of the cores is even
+/// after each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
 /// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
