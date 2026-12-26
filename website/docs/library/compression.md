@@ -1,6 +1,6 @@
 ---
 title: Compression
-description: Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; zlib's bytes at every level, and a limit on what is opened.
+description: Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; ten levels, streams every tool opens, and a limit on what is opened.
 sidebar_position: 18
 ---
 
@@ -12,9 +12,11 @@ zip archives and PNG images hold; zlib (RFC 1950) puts two bytes before it and a
 it, as `.gz` files and HTTP's `gzip` do. They are written in SG
 in `std.compression`, inside the module `std`: a program names their types with no `use` line.
 
-The compressor is zlib's, written again in SG step for step: at every level from 0 (stored as it is) to 9
-(smallest) it gives the same bytes as zlib 1.3.1, so a file made by SG is the file `gzip` and every program that
-calls zlib would make, and a test can compare bytes. The decompressor opens what any of them made.
+The levels go from 0 (stored as it is) to 9 (smallest): each is slower than the one below it and writes less. What
+SG writes is opened by `gzip`, by zlib and by every program that reads these formats, and it opens what they write.
+The bytes are SG's own, not those another compressor gives: the same data gives the same bytes at a level on every
+system, but a test that has to hold in years to come opens what was compressed and compares that, since another
+version of SG may compress it into other bytes.
 
 Opening always takes a limit: the most bytes the data may open into. A few kilobytes can open into gigabytes
 (a "zip bomb"), so a program that opens what it was sent says how much it is ready to hold, and data that would
@@ -32,7 +34,7 @@ open into more is the error `TooLarge`, not memory run out.
 | `Decompression Gzip.decompression(long limit)` | What opens bytes the program gives it |
 
 `Zlib` and `Deflate` have the same eight. A level outside 0 to 9 is a panic, one written in the program
-as well. 6 is zlib's default, 1 the fastest that compresses, and 0 stores
+as well. 6 is the usual one, 1 the fastest that compresses, and 0 stores
 the bytes as they are, in blocks of the format. A limit below 0 is a panic.
 
 ```sg
@@ -53,9 +55,9 @@ Result<void, CompressError> main() {
 It prints:
 
 ```text
-2600 bytes compress to 90
+2600 bytes compress to 89
 true
-zlib at 9: 78, DEFLATE stored: 2605
+zlib at 9: 77, DEFLATE stored: 2605
 ```
 
 A gzip header written by SG holds no name and no time, and 255 for the system that made it, so the same data
@@ -131,10 +133,10 @@ any writer goes:
 | `Result<void, IoError> flush(ref this)` | Writes all that was given so far, at a whole byte, and flushes the target |
 | `Result<void, IoError> close(this)` | Ends the stream, writes what is left and closes the target |
 
-Like a `StreamWriter`, a local one is closed before it ends (`IClosable`). At levels 1 to 9 the bytes are the same
-however the data is cut into pieces; at level 0 the stored blocks follow the pieces, as zlib's do.
+Like a `StreamWriter`, a local one is closed before it ends (`IClosable`). The bytes are the same however the data is
+cut into pieces.
 
-`flush` is zlib's `Z_SYNC_FLUSH`, and gives zlib's bytes: what was given is compressed, the block is ended, and an
+`flush` is zlib's `Z_SYNC_FLUSH`: what was given is compressed, the block is ended, and an
 empty stored block (`00 00 FF FF`) brings the stream to a whole byte, so that the reader at the other end opens
 every byte given so far before any more come. A protocol of questions and answers flushes after each question.
 It costs a few bytes and a little of the ratio each time; a flush with nothing given since the last one adds none.
@@ -201,7 +203,7 @@ Result<void, IoError> main() {
 It prints:
 
 ```text
-1983 bytes
+1951 bytes
 the first: event 0
 1000 lines
 ```
@@ -315,7 +317,7 @@ Result<void, IoError> main() {
 It prints:
 
 ```text
-1983 bytes sent
+1951 bytes sent
 9890 bytes written to the file
 the first line: event 0
 ```
@@ -433,7 +435,7 @@ It prints:
 
 ```text
 25 bytes came: message 0
-10 bytes came: message 1
+9 bytes came: message 1
 9 bytes came: message 2
 done: true
 ```

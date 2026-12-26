@@ -1,0 +1,104 @@
+// The compressor at a level of each search, and stored (choice 4393), on data of many shapes: runs,
+// repeats from near and from the furthest a distance reaches, few letters, noise that is stored, and
+// lengths around the edges of the window and of a block. Each stream opens into what was given, is the
+// same however the data was cut into pieces and by a compressor kept with `reset`, and is never much
+// larger than the data.
+
+struct Dice {
+    ulong seed
+
+    nint next(ref this, nint below) {
+        this.seed = this.seed.wrappingMultiply(0x5851_F42D_4C95_7F2D).wrappingAdd(0x1405_7B7E_F767_814F)
+        return (nint)(this.seed >> 33) % below
+    }
+}
+
+// Stretches of data, each of a shape of its own, up to `size` bytes.
+List<byte> shapes(ref Dice dice, nint size) {
+    var data = List<byte>()
+    while data.length() < size {
+        nint count = (dice.next(8) == 0 ? dice.next(20000) : dice.next(600)) + 1
+        nint shape = dice.next(6)
+        if shape < 2 && data.length() > 0 {
+            nint back = dice.next(shape == 0 ? 33000 : 20).min(data.length() - 1) + 1
+            for _ in 0..count {
+                data.add(data[data.length() - back])
+            }
+        } else {
+            nint letters = shape == 2 ? 1 : shape == 3 ? 3 : shape == 4 ? 40 : 256
+            nint first = dice.next(256)
+            for _ in 0..count {
+                data.add((byte)((first + dice.next(letters)) % 256))
+            }
+        }
+    }
+    while data.length() > size {
+        _ = data.removeLast()
+    }
+    return data
+}
+
+// `data` given to `packing` in pieces of up to `most` bytes, then ended.
+List<byte> cut(ref Compression packing, read List<byte> data, ref Dice dice, nint most) {
+    nint at = 0
+    while at < data.length() {
+        nint count = (dice.next(most) + 1).min(data.length() - at)
+        packing.write(data[at..at + count])
+        at += count
+    }
+    packing.finish()
+    return packing.take()
+}
+
+void main() {
+    var dice = Dice { seed = 4393 }
+    var texts = List<List<byte>>()
+    for size in (List<nint> { 0, 1, 8, 9, 271, 4096, 32769, 65537 }) {
+        texts.add(shapes(ref dice, size))
+    }
+    // A word met again after noise, at the furthest distance and past it, and one byte again and again.
+    for gap in (List<nint> { 32497, 32498 }) {
+        var far = "a word that comes again".asBytes()
+        var data = List<byte>()
+        data.addAll(far)
+        for _ in far.length()..gap {
+            data.add((byte)dice.next(256))
+        }
+        data.addAll(far)
+        texts.add(data)
+    }
+    texts.add(List<byte>.repeat(7, 40000))
+    for level in (List<int> { 0, 1, 6, 9 }) {
+        var kept = Zlib.compression(level)
+        long given = 0
+        long made = 0
+        nint wrong = 0
+        for data in texts[..] {
+            var whole = Zlib.compress(data, level)
+            if cut(ref kept, data, ref dice, 9000) != whole {
+                print($"level {level}, {data.length()} bytes: another stream when cut")
+                wrong += 1
+            }
+            kept.reset()
+            match Zlib.decompress(whole, data.length()) {
+                Ok(opened) => {
+                    if opened != data {
+                        print($"level {level}, {data.length()} bytes: other data")
+                        wrong += 1
+                    }
+                }
+                Error(cause) => {
+                    print($"level {level}, {data.length()} bytes: {cause}")
+                    wrong += 1
+                }
+            }
+            if whole.length() > data.length() + data.length() / 4000 + 16 {
+                print($"level {level}, {data.length()} bytes: grew to {whole.length()}")
+                wrong += 1
+            }
+            given += (long)data.length()
+            made += (long)whole.length()
+        }
+        print($"level {level}: {texts.length()} texts of {given} bytes, {made} compressed, {wrong} wrong")
+    }
+}

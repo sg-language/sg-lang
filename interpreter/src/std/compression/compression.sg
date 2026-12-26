@@ -2,13 +2,11 @@
 // zlib (RFC 1950) and gzip (RFC 1952), both ways, written in SG: the
 // module `std.compression` (choices 2266 and 2964), with the zip archives of `zip.sg`.
 //
-// The compressor is zlib's, step for step (deflate.c and trees.c of zlib 1.3.1, by Jean-loup Gailly
-// and Mark Adler, under the zlib licence below): the same hash of three bytes and its chains, the
-// same table of levels, the lazy search of levels 4 to 9, the same blocks and the same choice of
-// stored, fixed or dynamic codes for each. So the bytes it gives are the bytes zlib gives for the
-// same input, level by level (1485). The decompressor is written here, after zlib's inflate: codes
-// are decoded by tables, 9 bits at a time for a literal or a length and 6 for a distance, with
-// tables below them for the longer codes (1486).
+// The compressor is SG's own (choice 4393): the levels of zlib, 0 (stored) to 9 (smallest), and streams that
+// every tool opens, but not the bytes zlib gives. The same input gives the same bytes at a level, on every
+// system and however it is cut into pieces; another version of SG may give others. The decompressor is
+// written here, after zlib's inflate: codes are decoded by tables, with tables below them for the longer
+// codes (1486).
 //
 // Decompressing always takes a limit, the most bytes it may give, so that a small input that would
 // open into gigabytes (a bomb) is refused with `TooLarge` (1466).
@@ -31,9 +29,8 @@
 //      being the original software.
 //   3. This notice may not be removed or altered from any source distribution.
 //
-// This file is such an altered version: zlib's C written again in SG, with only the parts these
-// formats need (no preset dictionary, no strategies, and of the flushes in the middle of a stream
-// only Z_SYNC_FLUSH, choice 2995).
+// The decompressor below is such an altered version: zlib's inflate written again in SG, with only the
+// parts these formats need (no preset dictionary).
 
 // Why compressed data could not be opened.
 public open union CompressError : IEquatable, IFormattable {
@@ -204,10 +201,10 @@ public struct Gzip {
 // Compresses what it is given into bytes it keeps, a piece at a time, for a program that sends
 // them itself (choice 3494): a message of a protocol, or an answer it writes in parts. It is
 // zlib's `deflate`, Rust's `Compress`, Java's `Deflater`. The bytes are the same as those of
-// compressing all of it at once, at levels 1 to 9; `take` gives what is compressed so far.
+// compressing all of it at once; `take` gives what is compressed so far.
 public struct Compression {
     DeflateState state
-    // Nothing was given since the last flush, which zlib then does not repeat.
+    // Nothing was given since the last flush, which is then not repeated.
     bool flushed
     // `finish` ended the stream.
     bool finished
@@ -216,7 +213,7 @@ public struct Compression {
     // fills or a flush. A panic after `finish`.
     public void write(ref this, read byte[] data) {
         this.unfinished()
-        // zlib counts a call with no bytes too: a flush after it is made again.
+        // A call with no bytes counts too, as for zlib: a flush after it is made again.
         this.flushed = false
         nint at = 0
         while at < data.length() {
@@ -481,16 +478,15 @@ const int OpenRead = 2
 
 // Compresses what it is given into a writer, a piece at a time, and is a writer itself (choice
 // 2995): it goes where an `IWriter` is asked for. The bytes are the same as those of compressing
-// all of it at once, at levels 1 to 9; at level 0 the stored blocks follow the pieces, as zlib's
-// do. `flush` is zlib's `Z_SYNC_FLUSH`, with its bytes. A local one is closed: `close` writes the
-// end of the stream.
+// all of it at once. `flush` is zlib's `Z_SYNC_FLUSH`. A local one is closed: `close` writes the end
+// of the stream.
 public struct Compressor : IWriter {
     Compression packing
     IWriter* target
 
     // Compresses `data`; what is compressed is written to the target as it fills a block.
     public Result<void, IoError> writeBytes(ref this, read byte[] data) {
-        // zlib counts a call with no bytes too: a flush after it is made again.
+        // A call with no bytes counts too, as for zlib: a flush after it is made again.
         this.packing.flushed = false
         nint at = 0
         while at < data.length() {
@@ -775,7 +771,7 @@ AsyncDecompressor asyncDecompressorOf(int format, IAsyncReader* source, long lim
 }
 
 Compression compressionOf(int format, int level) {
-    return Compression { state = deflateNew(format, level, nint.MaxValue), flushed = false, finished = false }
+    return Compression { state = deflateNew(format, level), flushed = false, finished = false }
 }
 
 Compressor compressorOf(int format, IWriter* target, int level) {
@@ -787,7 +783,7 @@ AsyncCompressor asyncCompressorOf(int format, IAsyncWriter* target, int level) {
 }
 
 List<byte> deflateAll(int format, read byte[] data, int level) {
-    var state = deflateNew(format, level, data.length())
+    var state = deflateNew(format, level)
     deflateRun(ref state, data, DeflateFinish)
     return state.out.replace(List<byte>())
 }
@@ -846,114 +842,92 @@ const int DeflateSyncFlush = 2
 const int DeflateFinish = 4
 
 // ---------------------------------------------------------------------------------------------
-// The compressor: zlib's deflate.c and trees.c, with zlib's defaults (a window of 15 bits, a
-// memLevel of 8: a hash of 15 bits and 16 K symbols to a block).
+// The compressor, SG's own (choice 4393). The bytes go through a window of two halves of 32 KB. A search
+// writes what it finds as literals, kept apart, and matches of 32 bits, and a block of them is written in
+// the smallest of DEFLATE's three forms once it is full. Level 1 looks at the last two places of a hash and
+// takes a match as it finds it; levels 2 to 9 look at the last place of the same four bytes and down a chain
+// of places whose six or seven bytes hash the same, and take a match only when the next byte has no better
+// one: what differs between them is how far the chain is followed.
+//
+// What a stream gives depends on its bytes, its level and where it is flushed, never on how it was cut into
+// pieces (1498) nor on the stream before it (4359).
 
+// The furthest a distance reaches, and what a distance or a place in the window is counted within.
 const nint DeflateWSize = 32768
 const nint DeflateWMask = 32767
 const nint DeflateWindowSize = 65536
-const nint DeflateHashMask = 32767
-const nint DeflateMinLookahead = 262
-const nint DeflateMaxDist = 32506
-const nint DeflateSymEnd = 16383
-const nint DeflateTooFar = 4096
+// The furthest back a match is looked for, so that the window may slide while a search reads ahead.
+const nint DeflateFar = 32497
+// The bytes that lie ahead of a search while more may come: the longest match, and a word read past it.
+const nint DeflateAhead = 270
+// The literals and the matches that fill a block.
+const nint DeflateBlockLits = 30000
+const nint DeflateBlockSeqs = 10000
+// What a block is written through, before it goes to the list of what is compressed.
+const nint DeflatePiece = 4096
 const nint DeflateMaxStored = 65535
-// Up to this many bytes in a stream, `deflateRestart` empties only the places of the hash they
-// filled; after more, all of it (1524).
-const long DeflateRestartScan = 1024
-// What a block-making function says: more input is needed, the block was written at a flush, or
-// the stream is finished.
-const int DeflateNeedMore = 0
-const int DeflateBlockDone = 1
-const int DeflateFinishDone = 2
 
-// zlib's table of levels: when a match is good enough to search less, how long a match stops the
-// lazy search, how long one stops the search, and how many links of a chain are followed.
-const nint[] DeflateGood = { 0, 4, 4, 4, 4, 8, 8, 8, 32, 32 }
-const nint[] DeflateLazy = { 0, 4, 5, 6, 4, 16, 16, 32, 128, 258 }
-const nint[] DeflateNice = { 0, 8, 16, 32, 16, 32, 128, 128, 258, 258 }
-const nint[] DeflateChain = { 0, 4, 8, 32, 16, 32, 128, 256, 1024, 4096 }
+// The levels, 0 to 9 (0 stores, and 1 has a search of its own). How many places of a chain are looked at.
+const nint[] DeflateDepth = { 0, 0, 1, 2, 3, 5, 8, 24, 48, 256 }
+// How long a match ends the search along the chain.
+const nint[] DeflateNice = { 0, 0, 64, 128, 128, 128, 128, 128, 258, 258 }
+// How long a match is taken with no look at the next byte.
+const nint[] DeflateLazy = { 0, 0, 8, 16, 16, 16, 32, 64, 64, 258 }
+// How long a match that waits has the next byte look at a quarter of the places.
+const nint[] DeflateGood = { 0, 0, 8, 16, 16, 16, 16, 32, 32, 64 }
+// After how many bytes with no match (a power of two) the search steps one byte further each time.
+const int[] DeflateSkip = { 0, 6, 6, 6, 6, 6, 6, 7, 8, 10 }
+// What leaves of eight bytes those the longer hash is made of: five, seven, or six.
+const int[] DeflateShift = { 0, 24, 8, 8, 8, 8, 8, 16, 16, 16 }
 
-const int[] DeflateExtraLength = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
-const int[] DeflateExtraDist = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }
-const int[] DeflateExtraBl = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7 }
 const nint[] DeflateBlOrder = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 }
-const int[] DeflateBaseLength = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 0 }
-const int[] DeflateBaseDist = { 0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576 }
 const byte[4096] DeflateZeroBytes = byte[4096]
 
-// The trees of a block lie one after the other in the arrays of `DeflateState`: the literals and
-// lengths (286 codes and the nodes above them), the distances (30), the lengths of the code lengths
-// (19).
-const nint TreeL = 0
-const nint TreeD = 573
-const nint TreeBl = 634
-const nint HeapSize = 573
-
-// The `length` low bits of `code` in the other order.
-int bitReverse(int code, int length) {
-    int result = 0
-    int rest = code
-    for _ in 0..length {
-        result = (result << 1) | (rest & 1)
-        rest = rest >> 1
-    }
-    return result
-}
-
-// The distance code of a distance less 1.
-nint distCode(nint dist) {
-    if dist < 256 {
-        return DeflateDistCode[dist]
-    }
-    return DeflateDistCode[256 + (dist >> 7)]
-}
-
-// What zlib's `deflate_state` holds, for these formats.
+// A compressor of one stream after another.
 struct DeflateState {
     int level
     int format
-    // Twice the window: the bytes being compressed, and the 32 KB before them that a match may reach.
+    // The two halves, and room past them for words read over the end. At level 0 the bytes of the block being
+    // filled, `end` of them.
     List<byte> window
-    // The chains of the hash: `head` the last place of each hash, `prev` the place before each.
-    List<ushort> prev
-    List<ushort> head
-    nint strstart
-    // Where the block being made starts in the window; below 0 once the window has moved past it.
+    // Levels 2 to 9: the last place of each hash of four bytes, the last place of each hash of six or seven,
+    // and for each place of a half the one before it in its chain; 0 is none.
+    List<ushort> places
+    // Level 1: the last two places of each hash, the last in the low half.
+    List<uint> pairs
+    // The place the search has come to, and where the bytes in the window end.
+    nint at
+    nint end
+    // Where the stream begins: what lies before is another stream's.
+    nint base
+    // Up to where the places are in the tables.
+    nint indexed
     nint blockStart
-    nint lookahead
-    nint insert
-    nint matchStart
-    nint matchLength
-    nint prevLength
-    nint prevMatch
-    bool matchAvailable
-    nint insH
-    nint goodMatch
-    nint maxLazy
-    nint niceMatch
-    nint maxChain
-    // The symbols of the block: a distance (0 for a literal) and a literal or a length less 3.
-    List<ushort> symDist
-    List<byte> symLc
-    nint symNext
-    // The trees (TreeL, TreeD, TreeBl): how often each symbol comes, its code, its length, its
-    // parent in the tree being built.
-    int[673] freq
-    int[673] code
-    int[673] len
-    int[673] dad
-    nint[3] maxCode
-    int[573] heap
-    int[573] depth
-    nint heapLen
-    nint heapMax
-    int[16] blCount
-    long optLen
-    long staticLen
+    // Up to where the literals are in `lits`.
+    nint litStart
+    // Where the last match ended, from which the search takes longer steps.
+    nint since
+    // A match found at the byte before `at` that waits for a better one: its length (0 for none), and its
+    // distance less 1.
+    nint best
+    nint bestLess
+    // The block: its literals; its matches, each `literals before it << 23 | length less 3 << 15 | distance
+    // less 1`, where 511 literals and no match is `511 << 23` (so a match of 3 at a distance of 1 is not
+    // taken); and the literals since the last of them.
+    List<byte> lits
+    nint litCount
+    List<uint> seqs
+    nint seqCount
+    nint run
+    // How often each symbol comes in the block, and its code: the code's bits as they are written << 5 | their
+    // number.
+    uint[288] freqL
+    uint[32] freqD
+    uint[288] codesL
+    uint[32] codesD
     // The bits not yet written, from the lowest.
-    ulong bitBuf
-    int bitValid
+    ulong hold
+    int bits
     // What is compressed.
     List<byte> out
     Adler32 adler
@@ -961,62 +935,44 @@ struct DeflateState {
     long totalIn
 }
 
-// The state of a compressor. `size` is how many bytes it will be given, when that is known
-// (`nint.MaxValue` when not): the window, the chains and the symbols of a block then take only the
-// room those bytes can reach, with the 258 bytes past them that a match is compared over, as
-// zlib's window is zero there. Every size the algorithm counts with stays zlib's, so the bytes it
-// gives do not change (1649). The heads of the chains are all kept: a hash may fall anywhere.
-DeflateState deflateNew(int format, int level, nint size) {
+DeflateState deflateNew(int format, int level) {
     if level < 0 || level > 9 {
         panic($"compression level {level}: a level is 0 (stored as it is) to 9 (smallest)")
-    }
-    nint reach = DeflateWindowSize
-    if size < DeflateWindowSize - 512 {
-        reach = size + 512
     }
     var s = DeflateState {
         level = level,
         format = format,
-        window = List<byte>.repeat(0, reach),
-        prev = List<ushort>.repeat(0, reach.min(DeflateWSize)),
-        head = List<ushort>.repeat(0, DeflateHashMask + 1),
-        strstart = 0,
-        blockStart = 0,
-        lookahead = 0,
-        insert = 0,
-        matchStart = 0,
-        matchLength = 2,
-        prevLength = 2,
-        prevMatch = 0,
-        matchAvailable = false,
-        insH = 0,
-        goodMatch = DeflateGood[level],
-        maxLazy = DeflateLazy[level],
-        niceMatch = DeflateNice[level],
-        maxChain = DeflateChain[level],
-        symDist = List<ushort>.repeat(0, reach.min(16384)),
-        symLc = List<byte>.repeat(0, reach.min(16384)),
-        symNext = 0,
-        freq = int[673],
-        code = int[673],
-        len = int[673],
-        dad = int[673],
-        maxCode = nint[3],
-        heap = int[573],
-        depth = int[573],
-        heapLen = 0,
-        heapMax = 0,
-        blCount = int[16],
-        optLen = 0,
-        staticLen = 0,
-        bitBuf = 0,
-        bitValid = 0,
+        window = List<byte>.repeat(0, 66560),
+        places = List<ushort>.repeat(0, level > 1 ? 98304 : 0),
+        pairs = List<uint>.repeat(0, level == 1 ? 16384 : 0),
+        at = 1,
+        end = 1,
+        base = 1,
+        indexed = 1,
+        blockStart = 1,
+        litStart = 1,
+        since = 1,
+        best = 0,
+        bestLess = 0,
+        lits = List<byte>.repeat(0, level > 0 ? 30512 : 0),
+        litCount = 0,
+        seqs = List<uint>.repeat(0, level > 0 ? 10256 : 0),
+        seqCount = 0,
+        run = 0,
+        freqL = uint[288],
+        freqD = uint[32],
+        codesL = uint[288],
+        codesD = uint[32],
+        hold = 0,
+        bits = 0,
         out = List<byte>(),
         adler = Adler32(),
         crc = Crc32(),
         totalIn = 0
     }
-    initBlock(ref s)
+    if level == 0 {
+        s.end = 0
+    }
     deflateHead(ref s)
     return s
 }
@@ -1047,992 +1003,900 @@ void deflateHead(ref DeflateState s) {
     }
 }
 
-// zlib's deflateReset, without the bytes in front of zlib's and gzip's streams (`deflateHead`):
-// the state made ready for a new stream at its level, its buffers kept (a zip archive compresses
-// each entry so). The hash is emptied; what the window and
-// the chains still hold of the stream before is never reached from the hash, so the bytes are
-// those of a new state.
-//
-// After a short stream only the places of the hash it filled are emptied (choice 1524): the window
-// has not moved, so its bytes are still where they were put, and the hash of a place is that of its
-// three bytes, `(w[p] << 10 ^ w[p + 1] << 5 ^ w[p + 2]) & 32767`, which is what the rolling hash
-// gives too. Emptying the hash of every place up to where the stream reached empties every place
-// it filled; the others are 0 already.
+// The state made ready for a new stream at its level, without the bytes in front of zlib's and gzip's
+// (`deflateHead`). Nothing is emptied: the new stream begins where the last one ended, and a place before
+// that is no place of its own.
 void deflateRestart(ref DeflateState s) {
-    if s.totalIn <= DeflateRestartScan {
-        var w = s.window[..]
-        for p in 0..(nint)s.totalIn {
-            s.head[((nint)w[p] << 10 ^ (nint)w[p + 1] << 5 ^ w[p + 2]) & DeflateHashMask] = 0
-        }
-    } else {
-        for i in 0..s.head.length() {
-            s.head[i] = 0
-        }
+    if s.level == 0 {
+        s.end = 0
     }
-    s.strstart = 0
-    s.blockStart = 0
-    s.lookahead = 0
-    s.insert = 0
-    s.matchStart = 0
-    s.matchLength = 2
-    s.prevLength = 2
-    s.prevMatch = 0
-    s.matchAvailable = false
-    s.insH = 0
-    s.symNext = 0
-    s.heapLen = 0
-    s.heapMax = 0
-    s.bitBuf = 0
-    s.bitValid = 0
+    s.at = s.end
+    s.base = s.end
+    s.indexed = s.end
+    s.blockStart = s.end
+    s.litStart = s.end
+    s.since = s.end
+    s.best = 0
+    s.litCount = 0
+    s.seqCount = 0
+    s.run = 0
+    s.hold = 0
+    s.bits = 0
     s.out.clear()
     s.adler = Adler32()
     s.crc = Crc32()
     s.totalIn = 0
-    initBlock(ref s)
 }
 
-// zlib's `deflate` with Z_NO_FLUSH, Z_SYNC_FLUSH or Z_FINISH, given all the room it wants for
-// its output: the input is taken in; with Z_SYNC_FLUSH what it holds is written and an empty
-// stored block ends it at a whole byte, and with Z_FINISH the stream is ended. A Z_SYNC_FLUSH
-// with nothing given since the last one is not asked for (`Compressor.flush`), as zlib does not
-// repeat one.
+// Takes `input` in, and does at its end what `flush` says: with `DeflateSyncFlush` all it holds is written
+// and an empty stored block ends it at a whole byte, and with `DeflateFinish` the stream is ended.
 void deflateRun(ref DeflateState s, read byte[] input, int flush) {
-    nint at = 0
-    if input.length() != 0 || s.lookahead != 0 || flush != DeflateNoFlush {
-        int state = DeflateNeedMore
-        if s.level == 0 {
-            state = deflateStored(ref s, input, ref at, flush)
-        } else if s.level <= 3 {
-            state = deflateFast(ref s, input, ref at, flush)
-        } else {
-            state = deflateSlow(ref s, input, ref at, flush)
+    if s.format == DeflateZlib {
+        s.adler.update(input)
+    } else if s.format == DeflateGzip {
+        s.crc.update(input)
+    }
+    s.totalIn += input.length()
+    bool last = flush == DeflateFinish
+    if s.level == 0 {
+        deflateStore(ref s, input)
+        if last || flush == DeflateSyncFlush && s.end > 0 {
+            storedBlock(ref s, 0, s.end, last)
+            s.end = 0
         }
-        if state == DeflateBlockDone && flush == DeflateSyncFlush {
-            // zlib's `_tr_stored_block(s, 0, 0, 0)`: the mark a reader finds at a whole byte.
-            storedHeader(ref s, 0, false)
+    } else {
+        deflateTake(ref s, input, flush != DeflateNoFlush)
+        if last || flush == DeflateSyncFlush && s.at > s.blockStart {
+            deflateBlock(ref s, last)
         }
     }
-    if flush != DeflateFinish {
+    if flush == DeflateSyncFlush {
+        // The mark a reader finds at a whole byte: zlib's Z_SYNC_FLUSH.
+        storedBlock(ref s, 0, 0, false)
+    }
+    if !last {
         return
     }
+    deflateAlign(ref s)
     if s.format == DeflateZlib {
-        uint check = s.adler.value()
-        s.out.add((byte)(check >> 24))
-        s.out.add((byte)(check >> 16 & 255))
-        s.out.add((byte)(check >> 8 & 255))
-        s.out.add((byte)(check & 255))
+        s.out.addAll(s.adler.value().reverseBytes().toLittleEndian())
     } else if s.format == DeflateGzip {
-        uint check = s.crc.value()
-        uint size = (uint)(s.totalIn & 0xFFFF_FFFF)
-        for shift in 0..4 {
-            s.out.add((byte)(check >> (8 * shift) & 255))
-        }
-        for shift in 0..4 {
-            s.out.add((byte)(size >> (8 * shift) & 255))
-        }
+        s.out.addAll(s.crc.value().toLittleEndian())
+        s.out.addAll((s.totalIn & 0xFFFF_FFFF).wrappingToUint().toLittleEndian())
     }
 }
 
-// zlib's `read_buf`: `count` bytes of the input into the window at `to`, counted in the checksum.
-void deflateRead(ref DeflateState s, read byte[] input, ref nint at, nint to, nint count) {
-    s.window[to..to + count].copyFrom(input[at..at + count])
-    if s.format == DeflateZlib {
-        s.adler.update(input[at..at + count])
-    } else if s.format == DeflateGzip {
-        s.crc.update(input[at..at + count])
+// Level 0: a block of 65,535 bytes is written when a byte after it comes.
+void deflateStore(ref DeflateState s, read byte[] input) {
+    nint from = 0
+    while input.length() - from > DeflateMaxStored - s.end {
+        nint more = DeflateMaxStored - s.end
+        s.window[s.end..DeflateMaxStored].copyFrom(input[from..from + more])
+        storedBlock(ref s, 0, DeflateMaxStored, false)
+        s.end = 0
+        from += more
     }
-    s.totalIn += count
-    at += count
+    nint left = input.length() - from
+    s.window[s.end..s.end + left].copyFrom(input[from..])
+    s.end += left
 }
 
-// The window's upper half moved down to its lower one.
-void slideWindow(ref DeflateState s, nint count) {
-    s.window[0..count].copyFrom(s.window[DeflateWSize..DeflateWSize + count])
-}
-
-// zlib's `slide_hash`: every place of the chains moved down with the window.
-void slideHash(ref DeflateState s) {
-    for n in 0..DeflateHashMask + 1 {
-        ushort m = s.head[n]
-        if m >= 32768 {
-            s.head[n] = m - 32768
-        } else {
-            s.head[n] = 0
-        }
-    }
-    for n in 0..DeflateWSize {
-        ushort m = s.prev[n]
-        if m >= 32768 {
-            s.prev[n] = m - 32768
-        } else {
-            s.prev[n] = 0
-        }
-    }
-}
-
-// zlib's `fill_window`: more of the input into the window, moving it down when it is almost full.
-void deflateFill(ref DeflateState s, read byte[] input, ref nint at) {
+// Levels 1 to 9: `input` into the window and searched, up to the bytes a search needs ahead of it, or to the
+// end when the stream is `ending` or flushed.
+void deflateTake(ref DeflateState s, read byte[] input, bool ending) {
+    nint from = 0
     while true {
-        nint more = DeflateWindowSize - s.lookahead - s.strstart
-        if s.strstart >= DeflateWSize + DeflateMaxDist {
-            slideWindow(ref s, DeflateWSize - more)
-            s.matchStart -= DeflateWSize
-            s.strstart -= DeflateWSize
-            s.blockStart -= DeflateWSize
-            if s.insert > s.strstart {
-                s.insert = s.strstart
-            }
-            slideHash(ref s)
-            more += DeflateWSize
+        if s.at > DeflateWSize + DeflateFar {
+            literalsOut(ref s)
+            deflateSlide(ref s)
         }
-        nint available = input.length() - at
-        if available == 0 {
-            break
+        nint more = (input.length() - from).min(DeflateWindowSize - s.end)
+        s.window[s.end..s.end + more].copyFrom(input[from..from + more])
+        s.end += more
+        from += more
+        nint stop = s.end - DeflateAhead
+        if ending && from == input.length() {
+            // Zeros after the end, not what was there before, which would have a say in the match that is taken.
+            s.window[s.end..s.end + 288].copyFrom(DeflateZeroBytes[..288])
+            stop = s.end - 8
         }
-        nint count = available.min(more)
-        deflateRead(ref s, input, ref at, s.strstart + s.lookahead, count)
-        s.lookahead += count
-        if s.lookahead + s.insert >= 3 {
-            nint str = s.strstart - s.insert
-            s.insH = s.window[str]
-            s.insH = ((s.insH << 5) ^ s.window[str + 1]) & DeflateHashMask
-            while s.insert > 0 {
-                s.insH = ((s.insH << 5) ^ s.window[str + 2]) & DeflateHashMask
-                s.prev[str & DeflateWMask] = s.head[s.insH]
-                s.head[s.insH] = (ushort)str
-                str += 1
-                s.insert -= 1
-                if s.lookahead + s.insert < 3 {
-                    break
-                }
-            }
-        }
-        if s.lookahead >= DeflateMinLookahead || at == input.length() {
-            break
-        }
-    }
-}
-
-// zlib's INSERT_STRING: the three bytes at `str` into their chain; the place before them on it.
-nint insertString(ref DeflateState s, nint str) {
-    s.insH = ((s.insH << 5) ^ s.window[str + 2]) & DeflateHashMask
-    ushort head = s.head[s.insH]
-    s.prev[str & DeflateWMask] = head
-    s.head[s.insH] = (ushort)str
-    return head
-}
-
-// zlib's `longest_match`: the longest match of the bytes at `strstart` along the chain from
-// `curMatch`, longer than `prevLength`; its place goes to `matchStart`.
-nint longestMatch(ref DeflateState s, nint curMatch) {
-    nint chain = s.maxChain
-    nint scan = s.strstart
-    nint bestLen = s.prevLength
-    nint nice = s.niceMatch
-    nint limit = 0
-    if s.strstart > DeflateMaxDist {
-        limit = s.strstart - DeflateMaxDist
-    }
-    byte scanEnd1 = s.window[scan + bestLen - 1]
-    byte scanEnd = s.window[scan + bestLen]
-    byte first = s.window[scan]
-    byte second = s.window[scan + 1]
-    if s.prevLength >= s.goodMatch {
-        chain = chain >> 2
-    }
-    if nice > s.lookahead {
-        nice = s.lookahead
-    }
-    nint current = curMatch
-    while true {
-        nint candidate = current
-        if s.window[candidate + bestLen] == scanEnd && s.window[candidate + bestLen - 1] == scanEnd1 &&
-            s.window[candidate] == first && s.window[candidate + 1] == second {
-            // The third bytes are equal, as the hash of three bytes says. Eight bytes are compared
-            // at once while eight fit below 258; the first that differs is the lowest set bit of
-            // the two words told apart. The length is the one zlib finds byte by byte.
-            nint length = 3
-            bool differs = false
-            while length + 8 <= 258 {
-                ulong apart = ulong.fromLittleEndian(s.window[scan + length..scan + length + 8]) ^
-                    ulong.fromLittleEndian(s.window[candidate + length..candidate + length + 8])
-                if apart != 0 {
-                    length += apart.trailingZeros() >> 3
-                    differs = true
-                    break
-                }
-                length += 8
-            }
-            if !differs {
-                while length < 258 && s.window[scan + length] == s.window[candidate + length] {
-                    length += 1
-                }
-            }
-            if length > bestLen {
-                s.matchStart = current
-                bestLen = length
-                if length >= nice {
-                    break
-                }
-                scanEnd1 = s.window[scan + bestLen - 1]
-                scanEnd = s.window[scan + bestLen]
-            }
-        }
-        current = s.prev[current & DeflateWMask]
-        if current <= limit {
-            break
-        }
-        chain -= 1
-        if chain == 0 {
-            break
-        }
-    }
-    if bestLen <= s.lookahead {
-        return bestLen
-    }
-    return s.lookahead
-}
-
-// A literal in the block; whether the block is full.
-bool tallyLiteral(ref DeflateState s, byte c) {
-    s.symDist[s.symNext] = 0
-    s.symLc[s.symNext] = c
-    s.symNext += 1
-    s.freq[TreeL + c] += 1
-    return s.symNext == DeflateSymEnd
-}
-
-// A match in the block, `length` less 3 bytes at `dist` back; whether the block is full.
-bool tallyMatch(ref DeflateState s, nint dist, nint length) {
-    s.symDist[s.symNext] = (ushort)dist
-    s.symLc[s.symNext] = (byte)length
-    s.symNext += 1
-    s.freq[TreeL + DeflateLengthCode[length] + 257] += 1
-    s.freq[TreeD + distCode(dist - 1)] += 1
-    return s.symNext == DeflateSymEnd
-}
-
-// zlib's FLUSH_BLOCK: the block from `blockStart` up to `strstart` is written.
-void flushBlock(ref DeflateState s, bool last) {
-    flushTrees(ref s, s.blockStart, s.strstart - s.blockStart, last)
-    s.blockStart = s.strstart
-}
-
-// zlib's `deflate_fast`, of levels 1 to 3: a match is taken as soon as it is found.
-int deflateFast(ref DeflateState s, read byte[] input, ref nint at, int flush) {
-    while true {
-        if s.lookahead < DeflateMinLookahead {
-            deflateFill(ref s, input, ref at)
-            if s.lookahead < DeflateMinLookahead && flush == DeflateNoFlush {
-                return DeflateNeedMore
-            }
-            if s.lookahead == 0 {
-                break
-            }
-        }
-        nint hashHead = 0
-        if s.lookahead >= 3 {
-            hashHead = insertString(ref s, s.strstart)
-        }
-        if hashHead != 0 && s.strstart - hashHead <= DeflateMaxDist {
-            s.matchLength = longestMatch(ref s, hashHead)
-        }
-        bool full = false
-        if s.matchLength >= 3 {
-            full = tallyMatch(ref s, s.strstart - s.matchStart, s.matchLength - 3)
-            s.lookahead -= s.matchLength
-            if s.matchLength <= s.maxLazy && s.lookahead >= 3 {
-                s.matchLength -= 1
-                while true {
-                    s.strstart += 1
-                    _ = insertString(ref s, s.strstart)
-                    s.matchLength -= 1
-                    if s.matchLength == 0 {
-                        break
-                    }
-                }
-                s.strstart += 1
+        if s.at < stop {
+            indexPlaces(ref s)
+            if s.level == 1 {
+                searchPairs(ref s, stop)
             } else {
-                s.strstart += s.matchLength
-                s.matchLength = 0
-                s.insH = s.window[s.strstart]
-                s.insH = ((s.insH << 5) ^ s.window[s.strstart + 1]) & DeflateHashMask
+                searchChains(ref s, stop)
             }
-        } else {
-            full = tallyLiteral(ref s, s.window[s.strstart])
-            s.lookahead -= 1
-            s.strstart += 1
-        }
-        if full {
-            flushBlock(ref s, false)
-        }
-    }
-    s.insert = s.strstart.min(2)
-    if flush == DeflateFinish {
-        flushBlock(ref s, true)
-        return DeflateFinishDone
-    }
-    if s.symNext != 0 {
-        flushBlock(ref s, false)
-    }
-    return DeflateBlockDone
-}
-
-// zlib's `deflate_slow`, of levels 4 to 9: a match is taken only if the next place has no longer
-// one (the lazy search).
-int deflateSlow(ref DeflateState s, read byte[] input, ref nint at, int flush) {
-    while true {
-        if s.lookahead < DeflateMinLookahead {
-            deflateFill(ref s, input, ref at)
-            if s.lookahead < DeflateMinLookahead && flush == DeflateNoFlush {
-                return DeflateNeedMore
+            if s.litCount + (s.at - s.litStart) >= DeflateBlockLits || s.seqCount >= DeflateBlockSeqs {
+                deflateBlock(ref s, false)
             }
-            if s.lookahead == 0 {
-                break
-            }
-        }
-        nint hashHead = 0
-        if s.lookahead >= 3 {
-            hashHead = insertString(ref s, s.strstart)
-        }
-        s.prevLength = s.matchLength
-        s.prevMatch = s.matchStart
-        s.matchLength = 2
-        if hashHead != 0 && s.prevLength < s.maxLazy && s.strstart - hashHead <= DeflateMaxDist {
-            s.matchLength = longestMatch(ref s, hashHead)
-            if s.matchLength <= 5 && s.matchLength == 3 && s.strstart - s.matchStart > DeflateTooFar {
-                s.matchLength = 2
-            }
-        }
-        if s.prevLength >= 3 && s.matchLength <= s.prevLength {
-            nint maxInsert = s.strstart + s.lookahead - 3
-            bool full = tallyMatch(ref s, s.strstart - 1 - s.prevMatch, s.prevLength - 3)
-            s.lookahead -= s.prevLength - 1
-            s.prevLength -= 2
-            while true {
-                s.strstart += 1
-                if s.strstart <= maxInsert {
-                    _ = insertString(ref s, s.strstart)
-                }
-                s.prevLength -= 1
-                if s.prevLength == 0 {
-                    break
-                }
-            }
-            s.matchAvailable = false
-            s.matchLength = 2
-            s.strstart += 1
-            if full {
-                flushBlock(ref s, false)
-            }
-        } else if s.matchAvailable {
-            bool full = tallyLiteral(ref s, s.window[s.strstart - 1])
-            if full {
-                flushBlock(ref s, false)
-            }
-            s.strstart += 1
-            s.lookahead -= 1
-        } else {
-            s.matchAvailable = true
-            s.strstart += 1
-            s.lookahead -= 1
-        }
-    }
-    if s.matchAvailable {
-        _ = tallyLiteral(ref s, s.window[s.strstart - 1])
-        s.matchAvailable = false
-    }
-    s.insert = s.strstart.min(2)
-    if flush == DeflateFinish {
-        flushBlock(ref s, true)
-        return DeflateFinishDone
-    }
-    if s.symNext != 0 {
-        flushBlock(ref s, false)
-    }
-    return DeflateBlockDone
-}
-
-// A stored block's header: its kind, then the bytes aligned, its length and the length's
-// complement.
-void storedHeader(ref DeflateState s, nint length, bool last) {
-    sendBits(ref s, bitOf(last), 3)
-    bitsWindup(ref s)
-    s.out.add((byte)(length & 255))
-    s.out.add((byte)(length >> 8 & 255))
-    s.out.add((byte)(~length & 255))
-    s.out.add((byte)(~length >> 8 & 255))
-}
-
-// zlib's `deflate_stored`, of level 0, given all the room it wants for its output: blocks of up to
-// 65,535 bytes, written from the input when they are worth it (32 KB), at a flush or when the
-// stream ends, and kept in the window until then.
-int deflateStored(ref DeflateState s, read byte[] input, ref nint at, int flush) {
-    nint minBlock = DeflateWSize
-    bool last = false
-    nint used = input.length() - at
-    while true {
-        nint length = DeflateMaxStored
-        nint left = s.strstart - s.blockStart
-        nint available = input.length() - at
-        if length > left + available {
-            length = left + available
-        }
-        // A block shorter than is worth it waits, but at a flush that takes all there is; the
-        // empty block of a flush is written by `deflateRun`.
-        if length < minBlock && ((length == 0 && flush != DeflateFinish) || flush == DeflateNoFlush || length != left + available) {
-            break
-        }
-        last = flush == DeflateFinish && length == left + available
-        storedHeader(ref s, length, last)
-        if left > 0 {
-            if left > length {
-                left = length
-            }
-            appendBytes(ref s.out, s.window[s.blockStart..s.blockStart + left])
-            s.blockStart += left
-            length -= left
-        }
-        if length > 0 {
-            s.out.addAll(input[at..at + length])
-            if s.format == DeflateZlib {
-                s.adler.update(input[at..at + length])
-            } else if s.format == DeflateGzip {
-                s.crc.update(input[at..at + length])
-            }
-            s.totalIn += length
-            at += length
-        }
-        if last {
+        } else if from == input.length() {
             break
         }
     }
-    used -= input.length() - at
-    if used > 0 {
-        if used >= DeflateWSize {
-            s.window[0..DeflateWSize].copyFrom(input[at - DeflateWSize..at])
-            s.strstart = DeflateWSize
-            s.insert = s.strstart
+    if !ending {
+        return
+    }
+    if s.best != 0 {
+        literalsOut(ref s)
+        s.seqs[s.seqCount] = (uint)s.run << 23 | (uint)(s.best - 3) << 15 | (uint)s.bestLess
+        s.seqCount += 1
+        s.run = 0
+        s.litStart += s.best
+        s.best = 0
+    }
+    s.at = s.end
+    s.indexed = s.indexed.min(s.end)
+}
+
+// The places move down with the bytes; one that falls out of the window becomes 0, which is none.
+void slidePlaces(ref ushort[] all) {
+    // Through a slice whose length is written, so the C compiler takes many at a time.
+    var places = ref all[..98304]
+    for i in 0..98304 {
+        ushort place = places[i]
+        places[i] = place >= 32768 ? place - 32768 : 0
+    }
+}
+
+void slidePairs(ref uint[] all) {
+    var pairs = ref all[..16384]
+    for i in 0..16384 {
+        uint two = pairs[i]
+        pairs[i] = two & ((two >> 15 & 0x0001_0001) * 0x7FFF)
+    }
+}
+
+// The second half of the window becomes the first.
+void deflateSlide(ref DeflateState s) {
+    s.window[0..DeflateWSize].copyFrom(s.window[DeflateWSize..DeflateWSize + DeflateWSize])
+    if s.level == 1 {
+        slidePairs(ref s.pairs[..])
+    } else {
+        slidePlaces(ref s.places[..])
+    }
+    s.at -= DeflateWSize
+    s.end -= DeflateWSize
+    s.base = (s.base - DeflateWSize).max(1)
+    s.indexed -= DeflateWSize
+    s.blockStart -= DeflateWSize
+    s.litStart -= DeflateWSize
+    s.since -= DeflateWSize
+}
+
+// The literals up to the place looked at, or up to the match that waits, copied out of the window.
+void literalsOut(ref DeflateState s) {
+    nint until = s.best != 0 ? s.at - 1 : s.at.min(s.end)
+    nint count = until - s.litStart
+    if count > 0 {
+        s.lits[s.litCount..s.litCount + count].copyFrom(s.window[s.litStart..until])
+        s.litCount += count
+        s.run += count
+        while s.run >= 511 {
+            s.seqs[s.seqCount] = (uint)511 << 23
+            s.seqCount += 1
+            s.run -= 511
+        }
+    }
+    s.litStart = until
+}
+
+// The hash, of 15 bits, of what `shift` leaves of eight bytes, the first of them lowest.
+nint hashLong(ulong v, int shift) {
+    return (nint)((v << shift).wrappingMultiply(0x9E37_79B1_85EB_CA87) >> 49)
+}
+
+// The hash of the first four of them.
+nint hashNear(ulong v) {
+    return (nint)(v.wrappingToUint().wrappingMultiply(0x9E37_79B1) >> 17)
+}
+
+// The places that no search has passed since a flush, into the tables.
+void indexPlaces(ref DeflateState s) {
+    int shift = DeflateShift[s.level]
+    while s.indexed < s.at {
+        ulong v = ulong.fromLittleEndian(s.window[s.indexed..s.indexed + 8])
+        nint here = s.indexed
+        if s.level == 1 {
+            nint h = hashLong(v, shift) >> 1
+            s.pairs[h] = s.pairs[h] << 16 | (uint)here
         } else {
-            if DeflateWindowSize - s.strstart <= used {
-                s.strstart -= DeflateWSize
-                slideWindow(ref s, s.strstart)
-                if s.insert > s.strstart {
-                    s.insert = s.strstart
-                }
-            }
-            s.window[s.strstart..s.strstart + used].copyFrom(input[at - used..at])
-            s.strstart += used
-            s.insert += used.min(DeflateWSize - s.insert)
+            nint b = hashLong(v, shift)
+            s.places[hashNear(v)] = (ushort)here
+            s.places[65536 + (here & DeflateWMask)] = s.places[32768 + b]
+            s.places[32768 + b] = (ushort)here
         }
-        s.blockStart = s.strstart
+        s.indexed += 1
     }
-    if last {
-        return DeflateFinishDone
-    }
-    // At a flush, done when all the input was taken and the window holds nothing more.
-    if flush == DeflateSyncFlush && at == input.length() && s.strstart == s.blockStart {
-        return DeflateBlockDone
-    }
-    nint have = DeflateWindowSize - s.strstart
-    nint available = input.length() - at
-    if available > have && s.blockStart >= DeflateWSize {
-        s.blockStart -= DeflateWSize
-        s.strstart -= DeflateWSize
-        slideWindow(ref s, s.strstart)
-        have += DeflateWSize
-        if s.insert > s.strstart {
-            s.insert = s.strstart
+}
+
+// How many bytes at `a` and at `b` are the same, from the `from` that are known to be.
+nint alikeFrom(read byte[] w, nint a, nint b, nint from) {
+    nint length = from
+    while length < 258 {
+        ulong apart = ulong.fromLittleEndian(w[a + length..a + length + 8]) ^ ulong.fromLittleEndian(w[b + length..b + length + 8])
+        if apart != 0 {
+            return length + (apart.trailingZeros() >> 3)
         }
+        length += 8
     }
-    if have > available {
-        have = available
-    }
-    if have > 0 {
-        deflateRead(ref s, input, ref at, s.strstart, have)
-        s.strstart += have
-        s.insert += have.min(DeflateWSize - s.insert)
-    }
-    available = input.length() - at
-    have = (65536 - ((nint)(s.bitValid & 7) + 42 >> 3)).min(DeflateMaxStored)
-    minBlock = have.min(DeflateWSize)
-    nint left = s.strstart - s.blockStart
-    if left >= minBlock || ((left != 0 || flush == DeflateFinish) && flush != DeflateNoFlush && available == 0 && left <= have) {
-        nint length = left.min(have)
-        last = flush == DeflateFinish && available == 0 && length == left
-        storedHeader(ref s, length, last)
-        appendBytes(ref s.out, s.window[s.blockStart..s.blockStart + length])
-        s.blockStart += length
-    }
-    if last {
-        return DeflateFinishDone
-    }
-    return DeflateNeedMore
+    return length
 }
 
-// ---------------------------------------------------------------------------------------------
-// zlib's trees.c: the Huffman trees of a block and the bits that are written.
-
-void initBlock(ref DeflateState s) {
-    for n in 0..286 {
-        s.freq[TreeL + n] = 0
-    }
-    for n in 0..30 {
-        s.freq[TreeD + n] = 0
-    }
-    for n in 0..19 {
-        s.freq[TreeBl + n] = 0
-    }
-    s.freq[TreeL + 256] = 1
-    s.optLen = 0
-    s.staticLen = 0
-    s.symNext = 0
-}
-
-// `length` bits of `value`, the lowest first.
-void sendBits(ref DeflateState s, int value, int length) {
-    s.bitBuf = s.bitBuf | ((ulong)value << s.bitValid)
-    s.bitValid += length
-    if s.bitValid >= 32 {
-        ulong bits = s.bitBuf
-        s.out.add((byte)(bits & 255))
-        s.out.add((byte)(bits >> 8 & 255))
-        s.out.add((byte)(bits >> 16 & 255))
-        s.out.add((byte)(bits >> 24 & 255))
-        s.bitBuf = bits >> 32
-        s.bitValid -= 32
-    }
-}
-
-// The bits not yet written, to the end of their byte.
-void bitsWindup(ref DeflateState s) {
-    while s.bitValid > 0 {
-        s.out.add((byte)(s.bitBuf & 255))
-        s.bitBuf = s.bitBuf >> 8
-        s.bitValid -= 8
-    }
-    s.bitBuf = 0
-    s.bitValid = 0
-}
-
-// The code of symbol `n` of the tree at `tree`.
-void sendCode(ref DeflateState s, nint tree, nint n) {
-    sendBits(ref s, s.code[tree + n], s.len[tree + n])
-}
-
-nint treeElements(nint tree) {
-    if tree == TreeL {
-        return 286
-    } else if tree == TreeD {
-        return 30
-    }
-    return 19
-}
-
-nint treeIndex(nint tree) {
-    if tree == TreeL {
-        return 0
-    } else if tree == TreeD {
-        return 1
-    }
-    return 2
-}
-
-// The length of symbol `n` in the fixed code of the tree at `tree`.
-int staticLength(nint tree, nint n) {
-    if tree == TreeL {
-        return DeflateStaticLength[n]
-    }
-    return 5
-}
-
-// zlib's `smaller`: node `n` before node `m` in the heap.
-bool smaller(read DeflateState s, nint tree, nint n, nint m) {
-    int fn = s.freq[tree + n]
-    int fm = s.freq[tree + m]
-    return fn < fm || (fn == fm && s.depth[n] <= s.depth[m])
-}
-
-// zlib's `pqdownheap`: the node at `k` moved down to its place in the heap.
-void downHeap(ref DeflateState s, nint tree, nint start) {
-    nint k = start
-    int v = s.heap[k]
-    nint j = k << 1
-    while j <= s.heapLen {
-        if j < s.heapLen && smaller(s, tree, s.heap[j + 1], s.heap[j]) {
-            j += 1
-        }
-        if smaller(s, tree, v, s.heap[j]) {
-            break
-        }
-        s.heap[k] = s.heap[j]
-        k = j
-        j = j << 1
-    }
-    s.heap[k] = v
-}
-
-// zlib's `gen_bitlen`: the length of each code, none longer than the most the tree allows.
-void genBitLengths(ref DeflateState s, nint tree) {
-    nint maxCode = s.maxCode[treeIndex(tree)]
-    nint extraBase = 0
-    if tree == TreeL {
-        extraBase = 257
-    }
-    int maxLength = 15
-    if tree == TreeBl {
-        maxLength = 7
-    }
-    for bits in 0..16 {
-        s.blCount[bits] = 0
-    }
-    s.len[tree + s.heap[s.heapMax]] = 0
-    int overflow = 0
-    nint h = s.heapMax + 1
-    while h < HeapSize {
-        nint n = s.heap[h]
-        h += 1
-        int bits = s.len[tree + s.dad[tree + n]] + 1
-        if bits > maxLength {
-            bits = maxLength
-            overflow += 1
-        }
-        s.len[tree + n] = bits
-        if n > maxCode {
+// Level 1: the last two places of a hash are looked at, and a match is taken as it is found.
+void searchPairs(ref DeflateState s, nint stop) {
+    var w = s.window[..66560]
+    var pairs = ref s.pairs[..16384]
+    var lits = ref s.lits[..30512]
+    var seqs = ref s.seqs[..10256]
+    nint p = s.at
+    nint end = s.end
+    nint litStart = s.litStart
+    nint since = s.since
+    nint litCount = s.litCount
+    nint seqCount = s.seqCount
+    nint run = s.run
+    nint base = s.base
+    int skip = DeflateSkip[s.level]
+    int shift = DeflateShift[s.level]
+    nint until = stop.min(litStart + (DeflateBlockLits - litCount))
+    while p < until && seqCount < DeflateBlockSeqs {
+        ulong v = ulong.fromLittleEndian(w[p..p + 8])
+        nint h = hashLong(v, shift) >> 1
+        uint pair = pairs[h]
+        pairs[h] = pair << 16 | (uint)p
+        // The distances less 1, and as many as there may be.
+        nint low = (p - DeflateFar).max(base)
+        nint c = (nint)(pair & 0xFFFF)
+        nint d = (nint)(pair >> 16)
+        nint less = p - 1 - c
+        nint less2 = p - 1 - d
+        nint length = (ulong.fromLittleEndian(w[c..c + 8]) ^ v).trailingZeros() >> 3
+        nint other = (ulong.fromLittleEndian(w[d..d + 8]) ^ v).trailingZeros() >> 3
+        length = c >= low ? length : 0
+        other = d >= low ? other : 0
+        if length < 4 && other < 4 {
+            p += 1 + ((p - since) >> skip).min(256)
             continue
         }
-        s.blCount[bits] += 1
-        int extra = 0
-        if n >= extraBase {
-            if tree == TreeL {
-                extra = DeflateExtraLength[n - extraBase]
-            } else if tree == TreeD {
-                extra = DeflateExtraDist[n]
-            } else {
-                extra = DeflateExtraBl[n]
+        if length == 8 {
+            length = alikeFrom(w, p, c, 8)
+        }
+        if other == 8 && length >= 8 {
+            nint tail = length - 3 & 511
+            if uint.fromLittleEndian(w[d + tail..d + tail + 4]) != uint.fromLittleEndian(w[p + tail..p + tail + 4]) {
+                other = 0
             }
         }
-        long f = s.freq[tree + n]
-        s.optLen += f * (bits + extra)
-        if tree != TreeBl {
-            s.staticLen += f * (staticLength(tree, n) + extra)
+        if other == 8 {
+            other = alikeFrom(w, p, d, 8)
         }
-    }
-    if overflow == 0 {
-        return
-    }
-    while overflow > 0 {
-        int bits = maxLength - 1
-        while s.blCount[bits] == 0 {
-            bits -= 1
+        if other > length {
+            length = other
+            less = less2
         }
-        s.blCount[bits] -= 1
-        s.blCount[bits + 1] += 2
-        s.blCount[maxLength] -= 1
-        overflow -= 2
+        length = length.min(end - p).min(258)
+        // The literals before it, then the match.
+        nint count = p - litStart
+        lits[litCount..litCount + 16].copyFrom(w[litStart..litStart + 16])
+        nint k = 16
+        while k < count {
+            lits[litCount + k..litCount + k + 16].copyFrom(w[litStart + k..litStart + k + 16])
+            k += 16
+        }
+        litCount += count
+        run += count
+        while run >= 511 {
+            seqs[seqCount] = (uint)511 << 23
+            seqCount += 1
+            run -= 511
+        }
+        seqs[seqCount] = (uint)run << 23 | (uint)(length - 3) << 15 | (uint)less
+        seqCount += 1
+        run = 0
+        nint next = p + length
+        if next + 8 <= end {
+            // Four places of the match, whatever its length.
+            h = hashLong(ulong.fromLittleEndian(w[p + 1..p + 1 + 8]), shift) >> 1
+            pairs[h] = pairs[h] << 16 | (uint)(p + 1)
+            h = hashLong(ulong.fromLittleEndian(w[p + 2..p + 2 + 8]), shift) >> 1
+            pairs[h] = pairs[h] << 16 | (uint)(p + 2)
+            h = hashLong(ulong.fromLittleEndian(w[next - 2..next - 2 + 8]), shift) >> 1
+            pairs[h] = pairs[h] << 16 | (uint)(next - 2)
+            h = hashLong(ulong.fromLittleEndian(w[next - 1..next - 1 + 8]), shift) >> 1
+            pairs[h] = pairs[h] << 16 | (uint)(next - 1)
+        }
+        p = next
+        litStart = next
+        since = next
+        until = stop.min(litStart + (DeflateBlockLits - litCount))
     }
-    h = HeapSize
-    int bits = maxLength
-    while bits != 0 {
-        int n = s.blCount[bits]
-        while n != 0 {
-            h -= 1
-            nint m = s.heap[h]
-            if m > maxCode {
+    s.at = p
+    s.litStart = litStart
+    s.since = since
+    s.litCount = litCount
+    s.seqCount = seqCount
+    s.run = run
+    s.indexed = p
+}
+
+// The search of `depth` places behind one another, and a match taken when the next place has no better one.
+void searchChains(ref DeflateState s, nint stop) {
+    var w = s.window[..66560]
+    // The last place of each hash of four bytes, that of each longer hash, and the one before each place.
+    var places = ref s.places[..98304]
+    var lits = ref s.lits[..30512]
+    var seqs = ref s.seqs[..10256]
+    nint p = s.at
+    nint end = s.end
+    nint litStart = s.litStart
+    nint since = s.since
+    nint litCount = s.litCount
+    nint seqCount = s.seqCount
+    nint run = s.run
+    nint best = s.best
+    nint bestLess = s.bestLess
+    nint base = s.base
+    nint lazy = DeflateLazy[s.level]
+    nint good = DeflateGood[s.level]
+    nint nice = DeflateNice[s.level]
+    int skip = DeflateSkip[s.level]
+    int shift = DeflateShift[s.level]
+    nint most = DeflateDepth[s.level]
+    nint until = stop.min(litStart + (DeflateBlockLits - litCount))
+    while p < until && seqCount < DeflateBlockSeqs {
+        ulong v = ulong.fromLittleEndian(w[p..p + 8])
+        nint a = hashNear(v)
+        nint b = hashLong(v, shift)
+        nint close = places[a]
+        nint far = places[32768 + b]
+        places[a] = (ushort)p
+        places[32768 + b] = (ushort)p
+        places[65536 + (p & DeflateWMask)] = (ushort)far
+        nint low = (p - DeflateFar).max(base)
+        nint length = best.max(3)
+        // The distance less 1 of what was found, below 0 for nothing.
+        nint found = -1
+        nint tail = length - 3 & 511
+        uint ends = uint.fromLittleEndian(w[p + tail..p + tail + 4])
+        nint c = close
+        if c >= low {
+            if uint.fromLittleEndian(w[c + tail..c + tail + 4]) == ends && uint.fromLittleEndian(w[c..c + 4]) == v.wrappingToUint() {
+                nint same = alikeFrom(w, p, c, 4)
+                if same > length {
+                    length = same
+                    found = p - 1 - c
+                    tail = length - 3 & 511
+                    ends = uint.fromLittleEndian(w[p + tail..p + tail + 4])
+                }
+            }
+        }
+        nint depth = best >= good ? most >> 2 : most
+        c = far
+        // A place further than the last, and within reach: one that is not was written over since.
+        while c >= low && depth > 0 && length < nice {
+            if uint.fromLittleEndian(w[c + tail..c + tail + 4]) == ends {
+                nint same = alikeFrom(w, p, c, 0)
+                if same > length {
+                    length = same
+                    found = p - 1 - c
+                    tail = length - 3 & 511
+                    ends = uint.fromLittleEndian(w[p + tail..p + tail + 4])
+                }
+            }
+            c = places[65536 + (c & DeflateWMask)]
+            depth -= 1
+        }
+        length = length.min(end - p).min(258)
+        // Better than the match that waits, as libdeflate tells it: four for a byte more, one for a distance twice
+        // as near.
+        if best != 0 && found >= 0 && 4 * (length - best) + ((ulong)found + 1).leadingZeros() - ((ulong)bestLess + 1).leadingZeros() <= 2 {
+            found = -1
+        }
+        nint place = p
+        if found < 0 {
+            if best == 0 {
+                p += 1 + ((p - since) >> skip).min(256)
                 continue
             }
-            if s.len[tree + m] != bits {
-                s.optLen += (long)(bits - s.len[tree + m]) * s.freq[tree + m]
-                s.len[tree + m] = bits
+            place = p - 1
+        } else {
+            // A match waits at p - 1 and this one is better, or none waits.
+            best = length
+            bestLess = found
+            if length < lazy {
+                p += 1
+                continue
             }
-            n -= 1
         }
-        bits -= 1
+        // The literals before it, then the match.
+        nint count = place - litStart
+        nint k = 0
+        while k < count {
+            lits[litCount + k..litCount + k + 16].copyFrom(w[litStart + k..litStart + k + 16])
+            k += 16
+        }
+        litCount += count
+        run += count
+        while run >= 511 {
+            seqs[seqCount] = (uint)511 << 23
+            seqCount += 1
+            run -= 511
+        }
+        seqs[seqCount] = (uint)run << 23 | (uint)(best - 3) << 15 | (uint)bestLess
+        seqCount += 1
+        run = 0
+        nint next = place + best
+        nint q = p + 1
+        nint edge = next.min(end - 8)
+        while q + 1 < edge {
+            v = ulong.fromLittleEndian(w[q..q + 8])
+            b = hashLong(v, shift)
+            places[hashNear(v)] = (ushort)q
+            places[65536 + (q & DeflateWMask)] = places[32768 + b]
+            places[32768 + b] = (ushort)q
+            b = hashLong(v >> 8, shift)
+            places[hashNear(v >> 8)] = (ushort)(q + 1)
+            places[65536 + (q + 1 & DeflateWMask)] = places[32768 + b]
+            places[32768 + b] = (ushort)(q + 1)
+            q += 2
+        }
+        if next <= end - 8 {
+            places[hashNear(ulong.fromLittleEndian(w[next - 1..next - 1 + 8]))] = (ushort)(next - 1)
+        }
+        p = next
+        litStart = next
+        since = next
+        best = 0
+        until = stop.min(litStart + (DeflateBlockLits - litCount))
     }
+    s.at = p
+    s.litStart = litStart
+    s.since = since
+    s.litCount = litCount
+    s.seqCount = seqCount
+    s.run = run
+    s.best = best
+    s.bestLess = bestLess
+    s.indexed = p
 }
 
-// zlib's `gen_codes`: the code of each symbol from the lengths, its bits reversed.
-void genCodes(ref DeflateState s, nint tree, nint maxCode) {
-    var next = int[16]
-    int code = 0
-    for bits in 1..16 {
-        code = (code + s.blCount[bits - 1]) << 1
-        next[bits] = code
-    }
+// The code of a distance less 1, and the number of its extra bits above it.
+uint distInfo(uint less) {
+    uint top = (uint)(31 - (less | 1).leadingZeros())
+    uint more = top == 0 ? 0 : top - 1
+    uint code = 2 * top + (less >> (int)more & 1)
+    return less < 2 ? less : code | more << 8
+}
+
+// The codes of the symbols by how often each comes, none longer than `longest`: code << 5 | length, the code's
+// bits turned as DEFLATE writes them. At least two symbols have one.
+void huffmanCodes(ref uint[] freq, ref uint[] codes, int longest) {
+    var sorted = uint[288]
     nint n = 0
-    while n <= maxCode {
-        int length = s.len[tree + n]
+    uint most = 0
+    for i in 0..freq.length() {
+        codes[i] = 0
+        if freq[i] != 0 {
+            sorted[n] = freq[i] << 9 | (uint)i
+            most = most | freq[i]
+            n += 1
+        }
+    }
+    nint missing = 0
+    while n < 2 {
+        if freq[missing] == 0 {
+            freq[missing] = 1
+            sorted[n] = 1 << 9 | (uint)missing
+            n += 1
+        }
+        missing += 1
+    }
+    sortCounts(ref sorted, n, most)
+    // The tree in place (Moffat and Katajainen): first the parents, then the depths, from the root.
+    var a = uint[288]
+    for i in 0..n {
+        a[i] = sorted[i] >> 9
+    }
+    a[0] += a[1]
+    nint root = 0
+    nint leaf = 2
+    for next in 1..n - 1 {
+        uint sum = 0
+        if leaf >= n || a[root] < a[leaf] {
+            sum = a[root]
+            a[root] = (uint)next
+            root += 1
+        } else {
+            sum = a[leaf]
+            leaf += 1
+        }
+        if leaf >= n || root < next && a[root] < a[leaf] {
+            sum += a[root]
+            a[root] = (uint)next
+            root += 1
+        } else {
+            sum += a[leaf]
+            leaf += 1
+        }
+        a[next] = sum
+    }
+    var counts = int[64]
+    a[n - 2] = 0
+    nint node = n - 3
+    while node >= 0 {
+        a[node] = a[a[node]] + 1
+        node -= 1
+    }
+    nint open = 1
+    nint used = 0
+    nint depth = 0
+    root = n - 2
+    while open > 0 {
+        while root >= 0 && a[root] == (uint)depth {
+            used += 1
+            root -= 1
+        }
+        counts[depth.min(longest)] += (int)(open - used)
+        open = 2 * used
+        depth += 1
+        used = 0
+    }
+    // Too long codes were cut to the longest: shorter ones are made longer till the lengths make a code.
+    long whole = 0
+    for length in 1..longest + 1 {
+        whole += (long)counts[length] << (longest - length)
+    }
+    while whole > (long)1 << longest {
+        counts[longest] -= 1
+        int length = longest - 1
+        while counts[length] == 0 {
+            length -= 1
+        }
+        counts[length] -= 1
+        counts[length + 1] += 2
+        whole -= 1
+    }
+    nint i = 0
+    int length = longest
+    while length > 0 {
+        for _ in 0..counts[length] {
+            codes[sorted[i] & 511] = (uint)length
+            i += 1
+        }
+        length -= 1
+    }
+    numberCodes(ref codes, counts)
+}
+
+// The codes in the order of their lengths, then of the symbols.
+void numberCodes(ref uint[] codes, int[64] counts) {
+    var next = uint[16]
+    uint code = 0
+    for length in 1..16 {
+        code = (code + (uint)counts[length - 1]) << 1
+        next[length] = code
+    }
+    for i in 0..codes.length() {
+        uint length = codes[i]
         if length != 0 {
-            s.code[tree + n] = bitReverse(next[length], length)
-            next[length] += 1
+            codes[i] = next[length & 15].reverseBits() >> (int)(27 - length) & 0xFFFF_FFE0 | length
+            next[length & 15] += 1
         }
-        n += 1
     }
 }
 
-// zlib's `build_tree`: the Huffman tree of the symbols of the tree at `tree`, by how often each
-// came.
-void buildTree(ref DeflateState s, nint tree) {
-    nint elements = treeElements(tree)
-    nint maxCode = -1
-    s.heapLen = 0
-    s.heapMax = HeapSize
-    for n in 0..elements {
-        if s.freq[tree + n] != 0 {
-            s.heapLen += 1
-            s.heap[s.heapLen] = (int)n
-            maxCode = n
-            s.depth[n] = 0
-        } else {
-            s.len[tree + n] = 0
-        }
-    }
-    while s.heapLen < 2 {
-        nint node = 0
-        if maxCode < 2 {
-            maxCode += 1
-            node = maxCode
-        }
-        s.heapLen += 1
-        s.heap[s.heapLen] = (int)node
-        s.freq[tree + node] = 1
-        s.depth[node] = 0
-        s.optLen -= 1
-        if tree != TreeBl {
-            s.staticLen -= staticLength(tree, node)
-        }
-    }
-    s.maxCode[treeIndex(tree)] = maxCode
-    nint k = s.heapLen / 2
-    while k >= 1 {
-        downHeap(ref s, tree, k)
-        k -= 1
-    }
-    nint node = elements
-    while true {
-        nint n = s.heap[1]
-        s.heap[1] = s.heap[s.heapLen]
-        s.heapLen -= 1
-        downHeap(ref s, tree, 1)
-        nint m = s.heap[1]
-        s.heapMax -= 1
-        s.heap[s.heapMax] = (int)n
-        s.heapMax -= 1
-        s.heap[s.heapMax] = (int)m
-        s.freq[tree + node] = s.freq[tree + n] + s.freq[tree + m]
-        s.depth[node] = s.depth[n].max(s.depth[m]) + 1
-        s.dad[tree + n] = (int)node
-        s.dad[tree + m] = (int)node
-        s.heap[1] = (int)node
-        node += 1
-        downHeap(ref s, tree, 1)
-        if s.heapLen < 2 {
-            break
-        }
-    }
-    s.heapMax -= 1
-    s.heap[s.heapMax] = s.heap[1]
-    genBitLengths(ref s, tree)
-    genCodes(ref s, tree, maxCode)
-}
-
-// zlib's `scan_tree`: how often each length of the tree at `tree` is sent, runs counted as runs.
-void scanTree(ref DeflateState s, nint tree, nint maxCode) {
-    int prevLen = -1
-    int nextLen = s.len[tree]
-    int count = 0
-    int maxCount = 7
-    int minCount = 4
-    if nextLen == 0 {
-        maxCount = 138
-        minCount = 3
-    }
-    s.len[tree + maxCode + 1] = 0xFFFF
-    nint n = 0
-    while n <= maxCode {
-        int curLen = nextLen
-        nextLen = s.len[tree + n + 1]
-        n += 1
-        count += 1
-        if count < maxCount && curLen == nextLen {
-            continue
-        } else if count < minCount {
-            s.freq[TreeBl + curLen] += count
-        } else if curLen != 0 {
-            if curLen != prevLen {
-                s.freq[TreeBl + curLen] += 1
+void sortCounts(ref uint[288] items, nint n, uint most) {
+    if n <= 24 {
+        for i in 1..n {
+            uint item = items[i]
+            nint j = i
+            while j > 0 && items[j - 1] > item {
+                items[j] = items[j - 1]
+                j -= 1
             }
-            s.freq[TreeBl + 16] += 1
-        } else if count <= 10 {
-            s.freq[TreeBl + 17] += 1
-        } else {
-            s.freq[TreeBl + 18] += 1
+            items[j] = item
         }
-        count = 0
-        prevLen = curLen
-        if nextLen == 0 {
-            maxCount = 138
-            minCount = 3
-        } else if curLen == nextLen {
-            maxCount = 6
-            minCount = 3
-        } else {
-            maxCount = 7
-            minCount = 4
+        return
+    }
+    var other = uint[288]
+    int shift = 9
+    uint rest = most
+    while rest != 0 {
+        var places = ushort[256]
+        for i in 0..n {
+            places[items[i] >> shift & 255] += 1
         }
+        ushort sum = 0
+        for i in 0..256 {
+            ushort here = places[i]
+            places[i] = sum
+            sum += here
+        }
+        for i in 0..n {
+            uint item = items[i]
+            uint key = item >> shift & 255
+            other[places[key]] = item
+            places[key] += 1
+        }
+        for i in 0..n {
+            items[i] = other[i]
+        }
+        shift += 8
+        rest = rest >> 8
     }
 }
 
-// zlib's `send_tree`: the lengths of the tree at `tree`, in the code of lengths.
-void sendTree(ref DeflateState s, nint tree, nint maxCode) {
-    int prevLen = -1
-    int nextLen = s.len[tree]
-    int count = 0
-    int maxCount = 7
-    int minCount = 4
-    if nextLen == 0 {
-        maxCount = 138
-        minCount = 3
-    }
-    nint n = 0
-    while n <= maxCode {
-        int curLen = nextLen
-        nextLen = s.len[tree + n + 1]
-        n += 1
-        count += 1
-        if count < maxCount && curLen == nextLen {
-            continue
-        } else if count < minCount {
-            while count > 0 {
-                sendCode(ref s, TreeBl, curLen)
-                count -= 1
-            }
-        } else if curLen != 0 {
-            if curLen != prevLen {
-                sendCode(ref s, TreeBl, curLen)
-                count -= 1
-            }
-            sendCode(ref s, TreeBl, 16)
-            sendBits(ref s, count - 3, 2)
-        } else if count <= 10 {
-            sendCode(ref s, TreeBl, 17)
-            sendBits(ref s, count - 3, 3)
-        } else {
-            sendCode(ref s, TreeBl, 18)
-            sendBits(ref s, count - 11, 7)
-        }
-        count = 0
-        prevLen = curLen
-        if nextLen == 0 {
-            maxCount = 138
-            minCount = 3
-        } else if curLen == nextLen {
-            maxCount = 6
-            minCount = 3
-        } else {
-            maxCount = 7
-            minCount = 4
-        }
+// The `count` low bits of `value`, 31 at most, after those written before.
+void sendBits(ref DeflateState s, uint value, int count) {
+    s.hold = s.hold | (ulong)value << s.bits
+    s.bits += count
+    if s.bits >= 32 {
+        s.out.addAll(s.hold.wrappingToUint().toLittleEndian())
+        s.hold = s.hold >> 32
+        s.bits -= 32
     }
 }
 
-// zlib's `build_bl_tree`: the tree of the code lengths; the last of them sent, in their order.
-nint buildLengthsTree(ref DeflateState s) {
-    scanTree(ref s, TreeL, s.maxCode[0])
-    scanTree(ref s, TreeD, s.maxCode[1])
-    buildTree(ref s, TreeBl)
-    nint maxIndex = 18
-    while maxIndex >= 3 {
-        if s.len[TreeBl + DeflateBlOrder[maxIndex]] != 0 {
-            break
-        }
-        maxIndex -= 1
+// The bits that wait, up to a whole byte.
+void deflateAlign(ref DeflateState s) {
+    while s.bits > 0 {
+        s.out.add(s.hold.wrappingToByte())
+        s.hold = s.hold >> 8
+        s.bits -= 8
     }
-    s.optLen += 3 * (long)(maxIndex + 1) + 5 + 5 + 4
-    return maxIndex
+    s.hold = 0
+    s.bits = 0
 }
 
-// zlib's `send_all_trees`: the header of a block of dynamic codes.
-void sendAllTrees(ref DeflateState s, nint lcodes, nint dcodes, nint blcodes) {
-    sendBits(ref s, (int)(lcodes - 257), 5)
-    sendBits(ref s, (int)(dcodes - 1), 5)
-    sendBits(ref s, (int)(blcodes - 4), 4)
-    for rank in 0..blcodes {
-        sendBits(ref s, s.len[TreeBl + DeflateBlOrder[rank]], 3)
-    }
-    sendTree(ref s, TreeL, lcodes - 1)
-    sendTree(ref s, TreeD, dcodes - 1)
+// A block of bytes of the window as they are.
+void storedBlock(ref DeflateState s, nint from, nint length, bool last) {
+    sendBits(ref s, last ? 1 : 0, 3)
+    deflateAlign(ref s)
+    s.out.addAll(((uint)length | (uint)(~length & 65535) << 16).toLittleEndian())
+    s.out.addAll(s.window[from..from + length])
 }
 
-// zlib's `compress_block`: the symbols of the block in the fixed codes or in its own.
-void compressBlock(ref DeflateState s, bool fixed) {
-    for sx in 0..s.symNext {
-        nint dist = s.symDist[sx]
-        nint lc = s.symLc[sx]
-        if dist == 0 {
-            if fixed {
-                sendBits(ref s, DeflateStaticCode[lc], DeflateStaticLength[lc])
-            } else {
-                sendCode(ref s, TreeL, lc)
-            }
-            continue
+// Whether the bytes are as good as random: of an eighth of them, how often two are the same tells that a code of
+// theirs would take 7.9 bits or more to a byte.
+bool looksRandom(read byte[] bytes) {
+    var counts = uint[256]
+    nint at = 0
+    nint seen = 0
+    while at + 16 <= bytes.length() {
+        for k in 0..16 {
+            counts[bytes[at + k]] += 1
         }
-        nint code = DeflateLengthCode[lc]
-        if fixed {
-            sendBits(ref s, DeflateStaticCode[code + 257], DeflateStaticLength[code + 257])
-        } else {
-            sendCode(ref s, TreeL, code + 257)
-        }
-        int extra = DeflateExtraLength[code]
-        if extra != 0 {
-            sendBits(ref s, (int)lc - DeflateBaseLength[code], extra)
-        }
-        dist -= 1
-        code = distCode(dist)
-        if fixed {
-            sendBits(ref s, bitReverse((int)code, 5), 5)
-        } else {
-            sendCode(ref s, TreeD, code)
-        }
-        extra = DeflateExtraDist[code]
-        if extra != 0 {
-            sendBits(ref s, (int)dist - DeflateBaseDist[code], extra)
-        }
+        seen += 16
+        at += 128
     }
-    if fixed {
-        sendBits(ref s, DeflateStaticCode[256], DeflateStaticLength[256])
+    long pairs = 0
+    for count in counts {
+        pairs += (long)count * count
+    }
+    return (pairs - seen) * 256 < seen * seen * 107 / 100
+}
+
+// The block of what was found so far, in the smallest of its forms: with codes of its own, with DEFLATE's fixed
+// codes, or as it is.
+void deflateBlock(ref DeflateState s, bool last) {
+    literalsOut(ref s)
+    if s.run > 0 {
+        s.seqs[s.seqCount] = (uint)s.run << 23
+        s.seqCount += 1
+        s.run = 0
+    }
+    nint length = s.litStart - s.blockStart
+    // Bytes further back than this may have left the window.
+    bool kept = length <= DeflateFar
+    if kept && length >= 4096 && length - s.litCount <= length >> 5 && looksRandom(s.lits[..s.litCount]) {
+        storedBlock(ref s, s.blockStart, length, last)
     } else {
-        sendCode(ref s, TreeL, 256)
+        codedBlock(ref s, kept ? 8 * (long)length + 40 : long.MaxValue, last)
     }
+    s.litCount = 0
+    s.seqCount = 0
+    s.blockStart = s.litStart
 }
 
-// zlib's `_tr_flush_block`: the block written in the smallest of its three forms (stored, fixed
-// codes, its own codes). `start` is where its bytes begin in the window, below 0 when they are no
-// longer all there, which leaves the stored form out.
-void flushTrees(ref DeflateState s, nint start, nint storedLen, bool last) {
-    buildTree(ref s, TreeL)
-    buildTree(ref s, TreeD)
-    nint maxIndex = buildLengthsTree(ref s)
-    long optBytes = (s.optLen + 3 + 7) >> 3
-    long staticBytes = (s.staticLen + 3 + 7) >> 3
-    if staticBytes <= optBytes {
-        optBytes = staticBytes
+// The same, once the bytes do not look random; `stored` is how many bits they take as they are.
+void codedBlock(ref DeflateState s, long stored, bool last) {
+    long extra = countSymbols(ref s)
+    huffmanCodes(ref s.freqL[..286], ref s.codesL[..286], 14)
+    huffmanCodes(ref s.freqD[..30], ref s.codesD[..30], 15)
+    nint lcodes = 286
+    while lcodes > 257 && s.codesL[lcodes - 1] == 0 {
+        lcodes -= 1
     }
-    if (long)storedLen + 4 <= optBytes && start >= 0 {
-        storedHeader(ref s, storedLen, last)
-        appendBytes(ref s.out, s.window[start..start + storedLen])
-    } else if staticBytes == optBytes {
-        sendBits(ref s, 2 + bitOf(last), 3)
-        compressBlock(ref s, true)
+    nint dcodes = 30
+    while dcodes > 1 && s.codesD[dcodes - 1] == 0 {
+        dcodes -= 1
+    }
+    // The lengths of the codes go before the block, their runs as runs, in a code of their own.
+    var items = ushort[320]
+    var freq = uint[19]
+    nint count = lengthItems(s, lcodes, dcodes, ref items, ref freq)
+    var codes = uint[19]
+    huffmanCodes(ref freq[..], ref codes[..], 7)
+    nint bcodes = 19
+    while bcodes > 4 && codes[DeflateBlOrder[bcodes - 1]] == 0 {
+        bcodes -= 1
+    }
+    long own = extra + 17 + 3 * bcodes + 2 * (long)freq[16] + 3 * (long)freq[17] + 7 * (long)freq[18]
+    own += codedBits(freq[..], codes[..]) + codedBits(s.freqL[..286], s.codesL[..286]) + codedBits(s.freqD[..30], s.codesD[..30])
+    long fixed = extra + 3 + codedBits(s.freqL[..286], DeflateFixedCodes[..286]) + codedBits(s.freqD[..30], DeflateFixedDists[..30])
+    if stored <= own && stored <= fixed {
+        storedBlock(ref s, s.blockStart, s.litStart - s.blockStart, last)
+        return
+    }
+    if fixed <= own {
+        sendBits(ref s, last ? 3 : 2, 3)
+        s.codesL[..].copyFrom(DeflateFixedCodes)
+        s.codesD[..].copyFrom(DeflateFixedDists)
     } else {
-        sendBits(ref s, 4 + bitOf(last), 3)
-        sendAllTrees(ref s, s.maxCode[0] + 1, s.maxCode[1] + 1, maxIndex + 1)
-        compressBlock(ref s, false)
+        sendBits(ref s, last ? 5 : 4, 3)
+        sendBits(ref s, (uint)(lcodes - 257) | (uint)(dcodes - 1) << 5 | (uint)(bcodes - 4) << 10, 14)
+        for i in 0..bcodes {
+            sendBits(ref s, codes[DeflateBlOrder[i]] & 31, 3)
+        }
+        for item in items[..count] {
+            uint code = codes[item & 31]
+            sendBits(ref s, code >> 5, (int)(code & 31))
+            if (item & 31) >= 16 {
+                sendBits(ref s, item >> 5, (item & 31) == 16 ? 2 : (item & 31) == 17 ? 3 : 7)
+            }
+        }
     }
-    initBlock(ref s)
-    if last {
-        bitsWindup(ref s)
+    writeSymbols(ref s)
+}
+
+// How often each symbol of the block comes, into `freqL` and `freqD`; gives the extra bits they take.
+long countSymbols(ref DeflateState s) {
+    s.freqL[..].copyFrom(uint[288][..])
+    s.freqD[..].copyFrom(uint[32][..])
+    for lit in s.lits[..s.litCount] {
+        s.freqL[lit] += 1
     }
+    long extra = 0
+    for seq in s.seqs[..s.seqCount] {
+        if seq & 0x7F_FFFF != 0 {
+            uint info = DeflateLengths[seq >> 15 & 255]
+            uint far = distInfo(seq & 32767)
+            s.freqL[257 + (info & 31)] += 1
+            s.freqD[far & 31] += 1
+            extra += (long)(info >> 16) + (far >> 8)
+        }
+    }
+    s.freqL[256] = 1
+    return extra
+}
+
+// The bits that symbols that come so often take in their codes.
+long codedBits(read uint[] freq, read uint[] codes) {
+    long bits = 0
+    for i in 0..freq.length() {
+        bits += freq[i] * (codes[i] & 31)
+    }
+    return bits
+}
+
+// The lengths of the codes of literals and distances, one after the other, as DEFLATE writes them: a length, or
+// 16 to 18 for a run, with what tells how long it is above 5 bits. Gives how many there are; `freq` counts them.
+nint lengthItems(read DeflateState s, nint lcodes, nint dcodes, ref ushort[320] items, ref uint[19] freq) {
+    var lens = byte[320]
+    for i in 0..lcodes {
+        lens[i] = (byte)(s.codesL[i] & 31)
+    }
+    for i in 0..dcodes {
+        lens[lcodes + i] = (byte)(s.codesD[i] & 31)
+    }
+    nint all = lcodes + dcodes
+    nint count = 0
+    nint i = 0
+    while i < all {
+        byte length = lens[i]
+        nint same = 1
+        while i + same < all && lens[i + same] == length {
+            same += 1
+        }
+        i += same
+        bool first = length != 0
+        while same > 0 {
+            uint item = length
+            nint taken = 1
+            if length == 0 && same >= 11 {
+                taken = same.min(138)
+                item = 18 | (uint)(taken - 11) << 5
+            } else if length == 0 && same >= 3 {
+                taken = same
+                item = 17 | (uint)(taken - 3) << 5
+            } else if !first && length != 0 && same >= 3 {
+                taken = same.min(6)
+                item = 16 | (uint)(taken - 3) << 5
+            }
+            first = false
+            items[count] = (ushort)item
+            freq[item & 31] += 1
+            count += 1
+            same -= taken
+        }
+    }
+    return count
+}
+
+void writeSymbols(ref DeflateState s) {
+    var buffer = byte[4128]
+    var lits = s.lits[..]
+    nint lit = 0
+    nint size = 0
+    ulong hold = s.hold
+    int bits = s.bits
+    // No more than 7 bits wait when a symbol begins.
+    buffer[0..8].copyFrom(hold.toLittleEndian())
+    size = bits >> 3
+    hold = hold >> (bits & 56)
+    bits = bits & 7
+    for i in 0..s.seqCount {
+        uint seq = s.seqs[i]
+        nint run = (nint)(seq >> 23)
+        while run > 0 {
+            if size >= DeflatePiece {
+                s.out.addAll(buffer[..size])
+                size = 0
+            }
+            // Four codes of 14 bits and the 7 bits left take 63; those past the run count as none.
+            uint code = s.codesL[lits[lit]]
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            code = run > 1 ? s.codesL[lits[lit + 1]] : 0
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            code = run > 2 ? s.codesL[lits[lit + 2]] : 0
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            code = run > 3 ? s.codesL[lits[lit + 3]] : 0
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            nint now = run.min(4)
+            buffer[size..size + 8].copyFrom(hold.toLittleEndian())
+            size += bits >> 3
+            hold = hold >> (bits & 56)
+            bits = bits & 7
+            lit += now
+            run -= now
+        }
+        if seq & 0x7F_FFFF != 0 {
+            if size >= DeflatePiece {
+                s.out.addAll(buffer[..size])
+                size = 0
+            }
+            uint info = DeflateLengths[seq >> 15 & 255]
+            uint code = s.codesL[257 + (info & 31)]
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            hold = hold | (ulong)(info >> 8 & 255) << bits
+            bits += (int)(info >> 16)
+            uint less = seq & 32767
+            uint far = distInfo(less)
+            code = s.codesD[far & 31]
+            hold = hold | (ulong)(code >> 5) << bits
+            bits += (int)(code & 31)
+            hold = hold | (ulong)(less & (((uint)1 << (int)(far >> 8)) - 1)) << bits
+            bits += (int)(far >> 8)
+            buffer[size..size + 8].copyFrom(hold.toLittleEndian())
+            size += bits >> 3
+            hold = hold >> (bits & 56)
+            bits = bits & 7
+        }
+    }
+    uint done = s.codesL[256]
+    hold = hold | (ulong)(done >> 5) << bits
+    bits += (int)(done & 31)
+    buffer[size..size + 8].copyFrom(hold.toLittleEndian())
+    size += bits >> 3
+    s.out.addAll(buffer[..size])
+    s.hold = hold >> (bits & 56)
+    s.bits = bits & 7
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3045,51 +2909,30 @@ Inflater inflaterNew(int format, long limit) {
     }
 }
 
-// 1 for `true`, 0 for `false`.
-int bitOf(bool value) {
-    if value {
-        return 1
-    }
-    return 0
-}
-
 // The bytes added at the end of `out`.
 void appendBytes(ref List<byte> out, read byte[] bytes) {
     out.addAll(bytes)
 }
 
 // The tables below are made by tools/std_tables.py: run it again rather than editing them.
-// The length code of a length less 3.
-const byte[256] DeflateLengthCode = {
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15,
-    16, 16, 16, 16, 16, 16, 16, 16, 17, 17, 17, 17, 17, 17, 17, 17, 18, 18, 18, 18, 18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19,
-    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
-    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
-    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
-    25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
-    26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
-    27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 28
-}
-
-// The distance code of a distance less 1: below 256 the distance itself, above it 256 and the distance
-// divided by 128.
-const byte[512] DeflateDistCode = {
-    0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 9, 9,
-    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11,
-    12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12,
-    13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
-    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
-    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
-    0, 0, 16, 17, 18, 18, 19, 19, 20, 20, 20, 20, 21, 21, 21, 21, 22, 22, 22, 22, 22, 22, 22, 22, 23, 23, 23, 23, 23, 23, 23, 23,
-    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25,
-    26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
-    27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
-    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29
+// The code less 257 of each length less 3, its extra bits above 8 bits and their number above 16.
+const uint[256] DeflateLengths = {
+    0, 1, 2, 3, 4, 5, 6, 7, 65544, 65800, 65545, 65801, 65546, 65802, 65547, 65803,
+    131084, 131340, 131596, 131852, 131085, 131341, 131597, 131853, 131086, 131342, 131598, 131854, 131087, 131343, 131599, 131855,
+    196624, 196880, 197136, 197392, 197648, 197904, 198160, 198416, 196625, 196881, 197137, 197393, 197649, 197905, 198161, 198417,
+    196626, 196882, 197138, 197394, 197650, 197906, 198162, 198418, 196627, 196883, 197139, 197395, 197651, 197907, 198163, 198419,
+    262164, 262420, 262676, 262932, 263188, 263444, 263700, 263956, 264212, 264468, 264724, 264980, 265236, 265492, 265748, 266004,
+    262165, 262421, 262677, 262933, 263189, 263445, 263701, 263957, 264213, 264469, 264725, 264981, 265237, 265493, 265749, 266005,
+    262166, 262422, 262678, 262934, 263190, 263446, 263702, 263958, 264214, 264470, 264726, 264982, 265238, 265494, 265750, 266006,
+    262167, 262423, 262679, 262935, 263191, 263447, 263703, 263959, 264215, 264471, 264727, 264983, 265239, 265495, 265751, 266007,
+    327704, 327960, 328216, 328472, 328728, 328984, 329240, 329496, 329752, 330008, 330264, 330520, 330776, 331032, 331288, 331544,
+    331800, 332056, 332312, 332568, 332824, 333080, 333336, 333592, 333848, 334104, 334360, 334616, 334872, 335128, 335384, 335640,
+    327705, 327961, 328217, 328473, 328729, 328985, 329241, 329497, 329753, 330009, 330265, 330521, 330777, 331033, 331289, 331545,
+    331801, 332057, 332313, 332569, 332825, 333081, 333337, 333593, 333849, 334105, 334361, 334617, 334873, 335129, 335385, 335641,
+    327706, 327962, 328218, 328474, 328730, 328986, 329242, 329498, 329754, 330010, 330266, 330522, 330778, 331034, 331290, 331546,
+    331802, 332058, 332314, 332570, 332826, 333082, 333338, 333594, 333850, 334106, 334362, 334618, 334874, 335130, 335386, 335642,
+    327707, 327963, 328219, 328475, 328731, 328987, 329243, 329499, 329755, 330011, 330267, 330523, 330779, 331035, 331291, 331547,
+    331803, 332059, 332315, 332571, 332827, 333083, 333339, 333595, 333851, 334107, 334363, 334619, 334875, 335131, 335387, 28
 }
 
 // The lengths of the fixed code of literals and lengths (RFC 1951, 3.2.6).
@@ -3105,25 +2948,31 @@ const int[288] DeflateStaticLength = {
     7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8
 }
 
-// The codes of the fixed code of literals and lengths, their bits reversed as they are sent.
-const int[288] DeflateStaticCode = {
-    12, 140, 76, 204, 44, 172, 108, 236, 28, 156, 92, 220, 60, 188, 124, 252,
-    2, 130, 66, 194, 34, 162, 98, 226, 18, 146, 82, 210, 50, 178, 114, 242,
-    10, 138, 74, 202, 42, 170, 106, 234, 26, 154, 90, 218, 58, 186, 122, 250,
-    6, 134, 70, 198, 38, 166, 102, 230, 22, 150, 86, 214, 54, 182, 118, 246,
-    14, 142, 78, 206, 46, 174, 110, 238, 30, 158, 94, 222, 62, 190, 126, 254,
-    1, 129, 65, 193, 33, 161, 97, 225, 17, 145, 81, 209, 49, 177, 113, 241,
-    9, 137, 73, 201, 41, 169, 105, 233, 25, 153, 89, 217, 57, 185, 121, 249,
-    5, 133, 69, 197, 37, 165, 101, 229, 21, 149, 85, 213, 53, 181, 117, 245,
-    13, 141, 77, 205, 45, 173, 109, 237, 29, 157, 93, 221, 61, 189, 125, 253,
-    19, 275, 147, 403, 83, 339, 211, 467, 51, 307, 179, 435, 115, 371, 243, 499,
-    11, 267, 139, 395, 75, 331, 203, 459, 43, 299, 171, 427, 107, 363, 235, 491,
-    27, 283, 155, 411, 91, 347, 219, 475, 59, 315, 187, 443, 123, 379, 251, 507,
-    7, 263, 135, 391, 71, 327, 199, 455, 39, 295, 167, 423, 103, 359, 231, 487,
-    23, 279, 151, 407, 87, 343, 215, 471, 55, 311, 183, 439, 119, 375, 247, 503,
-    15, 271, 143, 399, 79, 335, 207, 463, 47, 303, 175, 431, 111, 367, 239, 495,
-    31, 287, 159, 415, 95, 351, 223, 479, 63, 319, 191, 447, 127, 383, 255, 511,
-    0, 64, 32, 96, 16, 80, 48, 112, 8, 72, 40, 104, 24, 88, 56, 120,
-    4, 68, 36, 100, 20, 84, 52, 116, 3, 131, 67, 195, 35, 163, 99, 227
+// The fixed codes of literals and lengths: their bits as they are sent << 5 | their number.
+const uint[288] DeflateFixedCodes = {
+    392, 4488, 2440, 6536, 1416, 5512, 3464, 7560, 904, 5000, 2952, 7048, 1928, 6024, 3976, 8072,
+    72, 4168, 2120, 6216, 1096, 5192, 3144, 7240, 584, 4680, 2632, 6728, 1608, 5704, 3656, 7752,
+    328, 4424, 2376, 6472, 1352, 5448, 3400, 7496, 840, 4936, 2888, 6984, 1864, 5960, 3912, 8008,
+    200, 4296, 2248, 6344, 1224, 5320, 3272, 7368, 712, 4808, 2760, 6856, 1736, 5832, 3784, 7880,
+    456, 4552, 2504, 6600, 1480, 5576, 3528, 7624, 968, 5064, 3016, 7112, 1992, 6088, 4040, 8136,
+    40, 4136, 2088, 6184, 1064, 5160, 3112, 7208, 552, 4648, 2600, 6696, 1576, 5672, 3624, 7720,
+    296, 4392, 2344, 6440, 1320, 5416, 3368, 7464, 808, 4904, 2856, 6952, 1832, 5928, 3880, 7976,
+    168, 4264, 2216, 6312, 1192, 5288, 3240, 7336, 680, 4776, 2728, 6824, 1704, 5800, 3752, 7848,
+    424, 4520, 2472, 6568, 1448, 5544, 3496, 7592, 936, 5032, 2984, 7080, 1960, 6056, 4008, 8104,
+    617, 8809, 4713, 12905, 2665, 10857, 6761, 14953, 1641, 9833, 5737, 13929, 3689, 11881, 7785, 15977,
+    361, 8553, 4457, 12649, 2409, 10601, 6505, 14697, 1385, 9577, 5481, 13673, 3433, 11625, 7529, 15721,
+    873, 9065, 4969, 13161, 2921, 11113, 7017, 15209, 1897, 10089, 5993, 14185, 3945, 12137, 8041, 16233,
+    233, 8425, 4329, 12521, 2281, 10473, 6377, 14569, 1257, 9449, 5353, 13545, 3305, 11497, 7401, 15593,
+    745, 8937, 4841, 13033, 2793, 10985, 6889, 15081, 1769, 9961, 5865, 14057, 3817, 12009, 7913, 16105,
+    489, 8681, 4585, 12777, 2537, 10729, 6633, 14825, 1513, 9705, 5609, 13801, 3561, 11753, 7657, 15849,
+    1001, 9193, 5097, 13289, 3049, 11241, 7145, 15337, 2025, 10217, 6121, 14313, 4073, 12265, 8169, 16361,
+    7, 2055, 1031, 3079, 519, 2567, 1543, 3591, 263, 2311, 1287, 3335, 775, 2823, 1799, 3847,
+    135, 2183, 1159, 3207, 647, 2695, 1671, 3719, 104, 4200, 2152, 6248, 1128, 5224, 3176, 7272
+}
+
+// The fixed codes of distances, in the same form.
+const uint[32] DeflateFixedDists = {
+    5, 517, 261, 773, 133, 645, 389, 901, 69, 581, 325, 837, 197, 709, 453, 965,
+    37, 549, 293, 805, 165, 677, 421, 933, 101, 613, 357, 869, 229, 741, 485, 997
 }
 // End of the tables made by tools/std_tables.py.

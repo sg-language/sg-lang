@@ -12,12 +12,12 @@ asked and opened:
   1 connection so far: each was given back
 given as they came:
   GET /br: 200, asked gzip, deflate, content-encoding br, content-length 10, 10 bytes, the text: true
-  GET /twice: 200, asked gzip, deflate, content-encoding gzip, gzip, content-length 924, 924 bytes, the text: true
+  GET /twice: 200, asked gzip, deflate, content-encoding gzip, gzip, content-length 1003, 1003 bytes, the text: true
   GET /none: 204, asked gzip, deflate, content-encoding gzip, content-length -, 0 bytes, the text: true
-  GET /gzip: 200, asked gzip, content-encoding gzip, content-length 1170, 1170 bytes, the text: true
+  GET /gzip: 200, asked gzip, content-encoding gzip, content-length 1156, 1156 bytes, the text: true
   GET /plain: 200, asked -, content-encoding -, content-length 6, 6 bytes, the text: true
   HEAD /plain: asked -, content-encoding -, content-length 6
-  GET /gzip: 200, asked -, content-encoding gzip, content-length 1170, 1170 bytes, the text: true
+  GET /gzip: 200, asked -, content-encoding gzip, content-length 1156, 1156 bytes, the text: true
 what does not open:
   GET /bomb: 200, asked gzip, deflate, content-encoding -, content-length -, the body: the answer is larger than the limit
   GET /bomb 64 at a time: asked gzip, deflate, content-encoding -, content-length -, 1000000 bytes, the text: true

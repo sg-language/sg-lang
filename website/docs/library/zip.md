@@ -77,7 +77,7 @@ hello.txt: hello from memory
 | `Result<void, ZipError> addDirectory(ref this, read string name, DateTime modified)` | A folder; the `/` is added when it is not there |
 | `Result<void, ZipError> close(this)` | Writes the central directory and closes `target` |
 
-`ZipMethod.Deflated` compresses at level 6, zlib's default; `ZipMethod.Stored` keeps the bytes as they are.
+`ZipMethod.Deflated` compresses at level 6; `ZipMethod.Stored` keeps the bytes as they are.
 Each entry takes the time it was last changed: a program that archives files gives `FileInfo.modified`, a build
 that wants the same bytes every time gives a fixed time. The time is written for DOS in UTC and again in the
 field of Unix time, so the same entries give the same bytes on every machine. A writer refuses the names a
@@ -115,7 +115,7 @@ It prints:
 
 ```text
 notes/: 0 bytes, 0 in the archive, 2026-11-20T12:00:00Z
-notes/todo.txt: 400 bytes, 27 in the archive, 2026-11-20T12:00:00Z
+notes/todo.txt: 400 bytes, 26 in the archive, 2026-11-20T12:00:00Z
   the first line: write the reference
 notes/çay.txt: 11 bytes, 11 in the archive, 2026-11-20T12:00:00Z
   the first line: two sugars

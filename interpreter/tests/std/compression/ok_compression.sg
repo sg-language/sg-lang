@@ -1,7 +1,7 @@
 // Compression that comes with the language (choices 1465, 1466, 1482-1489): DEFLATE, zlib and gzip
-// both ways, the bytes zlib 1.3.1 gives (written below as zlib printed them), every level, the
-// errors of data that is not what it says, the limit, and a gzip file written and read as a
-// stream. The folder is the first word of the command line.
+// both ways, what zlib 1.3.1 made opened (written below as zlib printed it), every level (choice 4393),
+// the errors of data that is not what it says, the limit, and a gzip file written and read as a stream.
+// The folder is the first word of the command line.
 
 string sample() {
     var text = string.withCapacity(4000)
@@ -25,11 +25,11 @@ void opened(read string what, Result<List<byte>, CompressError> result) {
 }
 
 Result<void, IoError> main(List<string> args) {
-    // The bytes zlib gives at level 6.
+    // What zlib made of it at level 6, in the three formats.
     var hello = "hello, hello, hello".asBytes()
-    print(Hex.encode(Deflate.compress(hello, 6)) == "cb48cdc9c9d751c840a200")
-    print(Hex.encode(Zlib.compress(hello, 6)) == "789ccb48cdc9c9d751c840a200442806d5")
-    print(Hex.encode(Gzip.compress(hello, 6)) == "1f8b08000000000000ffcb48cdc9c9d751c840a2009fa1ca0913000000")
+    opened("deflate of zlib", Deflate.decompress(read (Hex.decode("cb48cdc9c9d751c840a200") ?? List<byte>()), 100))
+    opened("zlib of zlib", Zlib.decompress(read (Hex.decode("789ccb48cdc9c9d751c840a200442806d5") ?? List<byte>()), 100))
+    opened("gzip of zlib", Gzip.decompress(read (Hex.decode("1f8b08000000000000ffcb48cdc9c9d751c840a2009fa1ca0913000000") ?? List<byte>()), 100))
     print($"{Adler32.of("Wikipedia".asBytes()):x8} {Adler32.of(List<byte>())}")
     var sum = Adler32()
     sum.update("Wiki".asBytes())

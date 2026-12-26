@@ -1,6 +1,6 @@
 // Sixteen megabytes of text made up of words, compressed at level 6 by the language's own gzip:
-// `Gzip.compress` of `std`, written in SG, next to zlib's `deflate` called from C. The bytes are
-// the same (choice 1485), so both print the same length and CRC-32.
+// `Gzip.compress` of `std`, written in SG, next to zlib's `deflate` called from C. Each has a search of
+// its own (choice 4393), so the lengths and the CRC-32 differ.
 
 List<string> wordList() {
     return List<string> { "the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog", "compression", "of", "text", "is", "a", "matter", "repeated", "words", "and", "their", "places", "window" }

@@ -1,20 +1,20 @@
-true
-true
-true
+deflate of zlib: 19 bytes, hello, hello, hello
+zlib of zlib: 19 bytes, hello, hello, hello
+gzip of zlib: 19 bytes, hello, hello, hello
 11e60398 1
 11e60398
 level 0: 6033 true
-level 1: 523 true
-level 2: 523 true
+level 1: 522 true
+level 2: 521 true
 level 3: 522 true
-level 4: 523 true
-level 5: 517 true
-level 6: 517 true
-level 7: 425 true
-level 8: 421 true
+level 4: 524 true
+level 5: 523 true
+level 6: 515 true
+level 7: 424 true
+level 8: 419 true
 level 9: 421 true
-deflate 499 true
-zlib 505 true
+deflate 497 true
+zlib 503 true
 2
 empty: 0 bytes, 
 not gzip: corrupt compressed data at byte 0
