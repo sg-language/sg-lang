@@ -1,0 +1,89 @@
+// `copyFrom` where the source says how many items there are: in compiled code a load and a store
+// (choice 4391). The items are those of a copy made one by one, at every width where the code
+// changes, apart and over each other; and where two ends only look alike, what they are decides.
+struct Point : ICopyable {
+    int x
+    int y
+}
+
+int next(ref int at) {
+    at += 3
+    return at
+}
+
+List<byte> numbered() {
+    var bytes = List<byte>()
+    for i in 0..256 { bytes.add((byte)(i * 7 % 251)) }
+    return bytes
+}
+
+// What is there after `count` bytes at `from` are copied to `to`.
+bool copied(read List<byte> bytes, int to, int from, int count) {
+    for i in 0..256 {
+        var expected = i >= to && i < to + count ? from + i - to : i
+        if bytes[i] != (byte)(expected * 7 % 251) { return false }
+    }
+    return true
+}
+
+// A copy of each width, all in one list: `width` says which is made, and `known` whether both
+// ends say it or only those copied from.
+void copy(ref List<byte> xs, int a, int b, int width, bool known) {
+    match width {
+        0 => if known { xs[a..a + 0].copyFrom(xs[b..b + 0]) } else { xs[a..a + width].copyFrom(xs[b..b + 0]) }
+        1 => if known { xs[a..a + 1].copyFrom(xs[b..b + 1]) } else { xs[a..a + width].copyFrom(xs[b..b + 1]) }
+        2 => if known { xs[a..a + 2].copyFrom(xs[b..b + 2]) } else { xs[a..a + width].copyFrom(xs[b..b + 2]) }
+        3 => if known { xs[a..a + 3].copyFrom(xs[b..b + 3]) } else { xs[a..a + width].copyFrom(xs[b..b + 3]) }
+        4 => if known { xs[a..a + 4].copyFrom(xs[b..b + 4]) } else { xs[a..a + width].copyFrom(xs[b..b + 4]) }
+        5 => if known { xs[a..a + 5].copyFrom(xs[b..b + 5]) } else { xs[a..a + width].copyFrom(xs[b..b + 5]) }
+        7 => if known { xs[a..a + 7].copyFrom(xs[b..b + 7]) } else { xs[a..a + width].copyFrom(xs[b..b + 7]) }
+        8 => if known { xs[a..a + 8].copyFrom(xs[b..b + 8]) } else { xs[a..a + width].copyFrom(xs[b..b + 8]) }
+        9 => if known { xs[a..a + 9].copyFrom(xs[b..b + 9]) } else { xs[a..a + width].copyFrom(xs[b..b + 9]) }
+        15 => if known { xs[a..a + 15].copyFrom(xs[b..b + 15]) } else { xs[a..a + width].copyFrom(xs[b..b + 15]) }
+        16 => if known { xs[a..a + 16].copyFrom(xs[b..b + 16]) } else { xs[a..a + width].copyFrom(xs[b..b + 16]) }
+        17 => if known { xs[a..a + 17].copyFrom(xs[b..b + 17]) } else { xs[a..a + width].copyFrom(xs[b..b + 17]) }
+        31 => if known { xs[a..a + 31].copyFrom(xs[b..b + 31]) } else { xs[a..a + width].copyFrom(xs[b..b + 31]) }
+        32 => if known { xs[a..a + 32].copyFrom(xs[b..b + 32]) } else { xs[a..a + width].copyFrom(xs[b..b + 32]) }
+        33 => if known { xs[a..a + 33].copyFrom(xs[b..b + 33]) } else { xs[a..a + width].copyFrom(xs[b..b + 33]) }
+        63 => if known { xs[a..a + 63].copyFrom(xs[b..b + 63]) } else { xs[a..a + width].copyFrom(xs[b..b + 63]) }
+        64 => if known { xs[a..a + 64].copyFrom(xs[b..b + 64]) } else { xs[a..a + width].copyFrom(xs[b..b + 64]) }
+        65 => if known { xs[a..a + 65].copyFrom(xs[b..b + 65]) } else { xs[a..a + width].copyFrom(xs[b..b + 65]) }
+        _ => panic("no such width")
+    }
+}
+
+void main() {
+    var wrong = 0
+    var places = int[6] { 130, 21, 19, 28, 60, 20 }
+    var widths = int[18] { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65 }
+    for from in places {
+        for width in widths {
+            var both = numbered()
+            copy(ref both, 20, from, width, true)
+            var one = numbered()
+            copy(ref one, 20, from, width, false)
+            if !copied(both, 20, from, width) || !copied(one, 20, from, width) { wrong += 1 }
+        }
+    }
+    print($"wrong: {wrong}")
+
+    // Constants, an array and ends that begin with a sum; items wider than a byte.
+    var ints = int[24]
+    for i in 0..24 { ints[i] = i }
+    var three = int[3] { -1, -2, -3 }
+    ints[..3].copyFrom(three)
+    ints[4..8].copyFrom(ints[16..20])
+    var at = 8
+    ints[at + 1..at + 4].copyFrom(three)
+    print(ints)
+    var points = List<Point>()
+    for i in 0..20 { points.add(Point { x = i, y = -i }) }
+    points[0..9].copyFrom(points[10..19])
+    print($"{points[0].x} {points[8].y} {points[9].x}")
+
+    // The ends look alike, and each calls the function: 3 to 6 + 1.
+    var moving = 0
+    var few = List<int> { 70, 71, 72, 73 }
+    ints[next(ref moving)..next(ref moving) + 1].copyFrom(few)
+    print($"{moving} {ints[2..8]}")
+}

@@ -2065,6 +2065,11 @@ const int TableCodes = 0
 const int TableLengths = 1
 const int TableDistances = 2
 
+// The most entries the two tables take, with 10 bits for the first level of the lengths and 9 for that
+// of the distances: zlib's `enough 286 10 15` and `enough 30 9 15`.
+const nint InflateLengthTable = 1332
+const nint InflateDistTable = 592
+
 const uint[] InflateLengthBase = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }
 const uint[] InflateLengthExtra = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
 const uint[] InflateDistBase = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 }
@@ -2557,11 +2562,11 @@ struct Inflater {
         } else if kind == 1 {
             if !this.fixedTables {
                 this.lens[0..288].copyFrom(DeflateStaticLength)
-                this.lenBits = inflateTable(TableLengths, this.lens[0..288], ref this.lenTable, ref this.work, 9)
+                this.lenBits = inflateTable(TableLengths, this.lens[0..288], ref this.lenTable, ref this.work, 10)
                 for n in 0..32 {
                     this.lens[n] = 5
                 }
-                this.distBits = inflateTable(TableDistances, this.lens[0..32], ref this.distTable, ref this.work, 6)
+                this.distBits = inflateTable(TableDistances, this.lens[0..32], ref this.distTable, ref this.work, 9)
                 this.fixedTables = true
             }
             this.mode = InflateCodes
@@ -2628,11 +2633,11 @@ struct Inflater {
         if this.lens[256] == 0 {
             return Error(CompressError.Corrupt(at))
         }
-        this.lenBits = inflateTable(TableLengths, this.lens[0..nlen], ref this.lenTable, ref this.work, 9)
+        this.lenBits = inflateTable(TableLengths, this.lens[0..nlen], ref this.lenTable, ref this.work, 10)
         if this.lenBits < 0 {
             return Error(CompressError.Corrupt(at))
         }
-        this.distBits = inflateTable(TableDistances, this.lens[nlen..nlen + ndist], ref this.distTable, ref this.work, 6)
+        this.distBits = inflateTable(TableDistances, this.lens[nlen..nlen + ndist], ref this.distTable, ref this.work, 9)
         if this.distBits < 0 {
             return Error(CompressError.Corrupt(at))
         }
@@ -2672,21 +2677,21 @@ struct Inflater {
         return Ok(entry)
     }
 
-    // Room for `count` more bytes of output after `outLen`: the list grows to twice its size, but
-    // not far past `stop`, where the opening stops.
+    // Room for `count` more bytes of output after `outLen`: a list of twice the size, but not far past
+    // `stop`, where the opening stops. It is made at its size at once, as one that grows is copied
+    // each time it doubles.
     void room(ref this, nint count, nint stop) {
         nint needed = this.outLen + count
         if this.out.length() >= needed {
             return
         }
-        nint target = (2 * this.out.length()).max(65536)
+        nint target = 2 * this.out.length()
         if stop < nint.MaxValue / 2 {
             target = target.min(stop + 65536)
         }
-        target = target.max(needed)
-        while this.out.length() < target {
-            this.out.addAll(DeflateZeroBytes)
-        }
+        var larger = List<byte>.repeat(0, target.max(needed))
+        larger[..this.outLen].copyFrom(this.out[..this.outLen])
+        this.out = larger
     }
 
     // The symbols of a block of codes: `true` at its end, `false` when the output reached `stop` or
@@ -2715,28 +2720,125 @@ struct Inflater {
         int bitsAt = 0
         nint posAt = 0
         while !ended && !starved && failed is null && this.outLen < stop {
-            // Each symbol gives at most 258 bytes, and a match copied eight bytes at a time writes
-            // up to 7 past its end.
+            // Each symbol gives at most 258 bytes, and a match copied 16 bytes at a time writes up to
+            // 15 past its end.
             if this.out.length() - this.outLen < 1024 {
-                this.room(65536, stop)
+                this.room((stop - this.outLen).min(64512) + 1024, stop)
             }
             nint size = this.outLen
-            nint limit = (this.out.length() - 266).min(stop)
+            nint limit = (this.out.length() - 288).min(stop)
             var o = ref this.out[..]
             var input = this.input[..]
             var lengths = this.lenTable[..]
             var distances = this.distTable[..]
-            while size < limit {
-                // A whole symbol is held before it is begun when 8 bytes are there: a length with
-                // its distance takes 48 bits at most. With fewer, near the end of what has come, it
-                // is begun with the bits there are; when they run short, it is begun again when
-                // more comes (choice 3001), and at the end of the input it is `Truncated`.
-                if bits >= 48 {
-                } else if pos + 8 <= end {
+            // While 15 bytes of input are there, a symbol is never short of bits, so none is asked for:
+            // a filling leaves 56 or more, two literals of the first table take 20 at most and a length
+            // with its extra bits 20 more, and it is filled again when a distance finds fewer than 28.
+            while size + 2 < limit && pos + 15 <= end {
+                hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
+                pos += (nint)((63 - bits) >> 3)
+                bits = bits | 56
+                uint entry = lengths[hold & lenMask]
+                if entry & 0xFF00 == 0 {
+                    o[size] = (byte)(entry >> 16)
+                    size += 1
+                    hold = hold >> (int)(entry & 255)
+                    bits -= (int)(entry & 255)
+                    entry = lengths[hold & lenMask]
+                    if entry & 0xFF00 == 0 {
+                        o[size] = (byte)(entry >> 16)
+                        size += 1
+                        hold = hold >> (int)(entry & 255)
+                        bits -= (int)(entry & 255)
+                        entry = lengths[hold & lenMask]
+                    }
+                }
+                uint op = entry >> 8 & 255
+                if op >= EntryLink {
+                    hold = hold >> (int)(entry & 255)
+                    bits -= (int)(entry & 255)
+                    entry = lengths[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                    op = entry >> 8 & 255
+                }
+                hold = hold >> (int)(entry & 255)
+                bits -= (int)(entry & 255)
+                if op == 0 {
+                    o[size] = (byte)(entry >> 16)
+                    size += 1
+                    continue
+                }
+                if op >= EntryEnd {
+                    if op == EntryEnd {
+                        ended = true
+                    } else {
+                        failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
+                    }
+                    break
+                }
+                nint length = (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op & 15)) - 1))
+                hold = hold >> (int)(op & 15)
+                bits -= (int)(op & 15)
+                if bits < 28 {
                     hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
                     pos += (nint)((63 - bits) >> 3)
                     bits = bits | 56
+                }
+                entry = distances[hold & distMask]
+                op = entry >> 8 & 255
+                if op >= EntryLink {
+                    hold = hold >> (int)(entry & 255)
+                    bits -= (int)(entry & 255)
+                    entry = distances[(nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op - EntryLink)) - 1))]
+                    op = entry >> 8 & 255
+                }
+                hold = hold >> (int)(entry & 255)
+                bits -= (int)(entry & 255)
+                if op < EntryBase || op >= EntryEnd {
+                    failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
+                    break
+                }
+                nint dist = (nint)(entry >> 16) + (nint)(hold & (((ulong)1 << (op & 15)) - 1))
+                hold = hold >> (int)(op & 15)
+                bits -= (int)(op & 15)
+                if dist > before + size {
+                    failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
+                    break
+                }
+                nint from = size - dist
+                if dist >= 16 {
+                    // Those read lie before those written, so each piece copies bytes already opened,
+                    // and the last may write past the match, into room the next symbols write over
+                    // (1647). Most matches are no longer than one piece.
+                    o[size..size + 16].copyFrom(o[from..from + 16])
+                    nint k = 16
+                    while k < length {
+                        o[size + k..size + k + 16].copyFrom(o[from + k..from + k + 16])
+                        k += 16
+                    }
                 } else {
+                    // The bytes repeat after `dist`, so after a multiple of it too: once they are
+                    // written that far, eight at a time come from there.
+                    nint apart = dist
+                    while apart < 8 {
+                        apart += dist
+                    }
+                    nint k = 0
+                    while k < length && k < apart - dist {
+                        o[size + k] = o[from + k]
+                        k += 1
+                    }
+                    while k < length {
+                        o[size + k..size + k + 8].copyFrom(o[size + k - apart..size + k - apart + 8])
+                        k += 8
+                    }
+                }
+                size += length
+            }
+            while size < limit && !ended && failed is null {
+                // Near the end of what has come a symbol is begun with the bits there are: a length
+                // with its distance takes 48 at most. When they run short, it is begun again when
+                // more comes (choice 3001), and at the end of the input it is `Truncated`.
+                if bits < 48 {
                     holdAt = hold
                     bitsAt = bits
                     posAt = pos
@@ -2783,18 +2885,10 @@ struct Inflater {
                         hold = hold >> extra
                         bits -= extra
                     }
-                    if bits < 28 {
-                        if pos + 8 <= end {
-                            hold = hold | (ulong.fromLittleEndian(input[pos..pos + 8]) << bits)
-                            pos += (nint)((63 - bits) >> 3)
-                            bits = bits | 56
-                        } else {
-                            while bits <= 56 && pos < end {
-                                hold = hold | ((ulong)input[pos] << bits)
-                                pos += 1
-                                bits += 8
-                            }
-                        }
+                    while bits < 28 && pos < end {
+                        hold = hold | ((ulong)input[pos] << bits)
+                        pos += 1
+                        bits += 8
                     }
                     entry = distances[hold & distMask]
                     op = entry >> 8 & 255
@@ -2835,20 +2929,8 @@ struct Inflater {
                         failed = CompressError.Corrupt(this.inBase + pos - (bits >> 3) - 1)
                         break
                     }
-                    nint from = size - dist
-                    if dist >= 8 {
-                        // Eight bytes at a time: those read lie before those written, so each
-                        // piece copies bytes already opened; the last may write past the match,
-                        // into room the next symbols write over (1647).
-                        nint k = 0
-                        while k < length {
-                            o[size + k..size + k + 8].copyFrom(o[from + k..from + k + 8])
-                            k += 8
-                        }
-                    } else {
-                        for k in 0..length {
-                            o[size + k] = o[from + k]
-                        }
+                    for k in 0..length {
+                        o[size + k] = o[size - dist + k]
                     }
                     size += length
                     continue
@@ -2946,9 +3028,9 @@ Inflater inflaterNew(int format, long limit) {
         mode = InflateHeader,
         last = false,
         storedLeft = 0,
-        lenTable = List<uint>.repeat(0, 1024),
+        lenTable = List<uint>.repeat(0, InflateLengthTable),
         lenBits = 0,
-        distTable = List<uint>.repeat(0, 1024),
+        distTable = List<uint>.repeat(0, InflateDistTable),
         distBits = 0,
         fixedTables = false,
         lens = int[320],

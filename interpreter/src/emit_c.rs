@@ -3868,6 +3868,37 @@ impl<'a> Emitter<'a> {
         (ty.signed() && c >= 0).then_some(IndexSum { sum, widened, other, c, first, ty: *ty })
     }
 
+    /// How many items the source says a window has: `xs[a..a + 16]`, `xs[16..32]`, `xs[..16]` or an
+    /// array. The two ends are compared as they are written, and what is written for the answer
+    /// holds for any number of items, so it need not be right.
+    fn written_width(&self, window: &Expr) -> Option<usize> {
+        let end = |mut end: &'_ Expr| -> (Option<Span>, i128) {
+            if let ExprKind::Widen(_, inner) = &end.kind {
+                end = inner;
+            }
+            match &end.kind {
+                ExprKind::Int(c, _) => (None, *c),
+                ExprKind::Binary(BinOp::Add, left, right) => match &right.kind {
+                    ExprKind::Int(c, _) => (Some(left.span), *c),
+                    _ => (Some(end.span), 0),
+                },
+                _ => (Some(end.span), 0),
+            }
+        };
+        match &window.kind {
+            ExprKind::Borrow { expr, .. } => self.written_width(expr),
+            ExprKind::Slice { from, to: Some(to), .. } => {
+                let ((first, a), (last, b)) = (from.as_deref().map_or((None, 0), end), end(to));
+                let alike = first.map(|span| self.text(span)) == last.map(|span| self.text(span));
+                if alike { usize::try_from(b - a).ok() } else { None }
+            }
+            _ => match window.ty.strip_borrow() {
+                Ty::Array(_, count) => usize::try_from(*count).ok(),
+                _ => None,
+            },
+        }
+    }
+
     /// An index as `index_sum` gives it where it can, and as it is otherwise.
     fn index_or_sum(&mut self, end: &'a Expr) -> Res<(String, Option<String>)> {
         Ok(match self.index_sum(end)? {
@@ -5131,10 +5162,13 @@ impl<'a> Emitter<'a> {
                 );
                 // A part of the window. An empty list has no block, and nothing is added to
                 // a pointer that points nowhere.
-                let _ = writeln!(
-                    self.glue,
-                    "static inline {window} sg_cut_{name}({window} v, int64_t from, int64_t to, const char* loc) {{ if (__builtin_expect(from < 0 || to > v.len || from > to, 0)) sg_span_fail(from, to, v.len, loc); return ({window}){{ from ? v.ptr + from : v.ptr, to - from }}; }}"
-                );
+                let part = |sums: &str, fail: &str| {
+                    format!(
+                        "({window} v, int64_t from, int64_t to, {sums}const char* loc) {{ if (__builtin_expect(from < 0 || to > v.len || from > to, 0)) {fail}; return ({window}){{ from ? v.ptr + from : v.ptr, to - from }}; }}"
+                    )
+                };
+                let plain = part("", "sg_span_fail(from, to, v.len, loc)");
+                let _ = writeln!(self.glue, "static inline {window} sg_cut_{name}{plain}");
                 let _ = writeln!(self.glue, "static inline {window} sg_after_{name}({window} v, int64_t from, const char* loc) {{ return sg_cut_{name}(v, from, v.len, loc); }}");
                 let _ = writeln!(self.glue, "static inline {window} sg_before_{name}({window} v, int64_t to, const char* loc) {{ return sg_cut_{name}(v, 0, to, loc); }}");
                 // The same where an index or an end is `a + c` (see `sg_sum`).
@@ -5142,12 +5176,16 @@ impl<'a> Emitter<'a> {
                     self.glue,
                     "static inline {held}* sg_ats_{name}({window} v, int64_t at, const sg_sum* sum, const char* loc) {{ if (__builtin_expect((uint64_t)at >= (uint64_t)v.len, 0)) sg_item_sum_fail(at, v.len, sum, loc); return &v.ptr[at]; }}"
                 );
-                let _ = writeln!(
-                    self.glue,
-                    "static inline {window} sg_cuts_{name}({window} v, int64_t from, int64_t to, const sg_sum* sf, const sg_sum* st, const char* loc) {{ if (__builtin_expect(from < 0 || to > v.len || from > to, 0)) sg_span_sum_fail(from, to, v.len, sf, st, loc); return ({window}){{ from ? v.ptr + from : v.ptr, to - from }}; }}"
-                );
+                let summed = part("const sg_sum* sf, const sg_sum* st, ", "sg_span_sum_fail(from, to, v.len, sf, st, loc)");
+                let _ = writeln!(self.glue, "static inline {window} sg_cuts_{name}{summed}");
                 let _ = writeln!(self.glue, "static inline {window} sg_afters_{name}({window} v, int64_t from, const sg_sum* sf, const char* loc) {{ return sg_cuts_{name}(v, from, v.len, sf, NULL, loc); }}");
                 let _ = writeln!(self.glue, "static inline {window} sg_befores_{name}({window} v, int64_t to, const sg_sum* st, const char* loc) {{ return sg_cuts_{name}(v, 0, to, NULL, st, loc); }}");
+                // A part whose width the source says, `xs[a..a + 16]`, is made inline by order: GCC
+                // calls a helper many places use, and then does not know the width (choice 4391).
+                // The others are left to it: by order too, DEFLATE opened no faster, and other code
+                // took from 0.92 to 1.10 of its time.
+                let _ = writeln!(self.glue, "SG_INLINE {window} sg_sized_{name}{plain}");
+                let _ = writeln!(self.glue, "SG_INLINE {window} sg_sizeds_{name}{summed}");
             }
             // The same shape as an enum with the variants `Ok(T value)` and `Error(E cause)`,
             // so `match` and `is` read both in one way.
@@ -7474,8 +7512,24 @@ impl<'a> Emitter<'a> {
             "copyFrom" => {
                 let _ = writeln!(
                     self.glue,
-                    "static inline void {helper}(const char* loc, {window} v, {window} from) {{ if (v.len != from.len) sg_panicf(loc, \"`copyFrom` is given %lld item(s) to copy over %lld\\n  the two have the same length: copy over a window of as many, `xs[a..a + n].copyFrom(ys)`\", (long long)from.len, (long long)v.len); \
+                    "static inline void {helper}(const char* loc, {window} v, {window} from) {{ if (__builtin_expect(v.len != from.len, 0)) sg_copy_fail(from.len, v.len, loc); \
                      if (v.len) sg_move(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
+                );
+                self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice.clone()))]);
+            }
+            // The same where the source says how many items there are (`written_width`), made inline
+            // by order: a load and a store, or a few. That there are as many is asked all the same,
+            // and the C compiler knows the answer where the source was right. It is not asked
+            // whether it knows (`__builtin_constant_p`): GCC 15 may answer that twice, yes as it
+            // looks at the calls and no in the function, and leaves the way it then goes without
+            // code (choice 4391).
+            _ if what.starts_with("copyFrom") => {
+                let count = &what["copyFrom".len()..];
+                let _ = writeln!(
+                    self.glue,
+                    "SG_INLINE void {helper}(const char* loc, {window} v, {window} from) {{ if (__builtin_expect(v.len != from.len, 0)) sg_copy_fail(from.len, v.len, loc); \
+                     if (from.len == {count} && {count} * sizeof({held}) <= 64) sg_move_known(v.ptr, from.ptr, {count} * sizeof({held})); \
+                     else if (v.len) sg_move(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
                 );
                 self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice.clone()))]);
             }
@@ -19013,6 +19067,7 @@ impl<'a> Emitter<'a> {
                 }
                 let (values, names) = self.in_order(parts)?;
                 let helper = match (from, to) {
+                    (Some(_), Some(_)) if self.written_width(expr).is_some() => "sized",
                     (Some(_), Some(_)) => "cut",
                     (Some(_), None) => "after",
                     _ => "before",
@@ -19624,7 +19679,10 @@ impl<'a> Emitter<'a> {
                     };
                     let slice = Ty::Slice(item);
                     self.ctype(&slice, expr.span)?;
-                    let helper = self.window_helper(&slice, "copyFrom", expr.span)?;
+                    // A width of more than 64 items is copied as one that is not known.
+                    let width = self.written_width(recv).or_else(|| args.first().and_then(|from| self.written_width(from)));
+                    let what = width.filter(|&count| count <= 64).map_or_else(|| "copyFrom".to_string(), |count| format!("copyFrom{count}"));
+                    let helper = self.window_helper(&slice, &what, expr.span)?;
                     let loc = self.loc(expr.span);
                     let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None, post: 0 };
                     let before = self.mark();

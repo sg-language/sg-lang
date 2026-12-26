@@ -208,14 +208,15 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   `Result` is made where the caller wants it, which took 40 to 60% off the time of one byte at a time. **Why**: what
   is left was not looked into.
 
-- **Opening DEFLATE** (`gunzip`, 1.31 times zlib on macOS, 1.74 before the CRC-32 of 1656 and 2.60 before choice 1647; choice 1486): the
-  decoder reads its codes from tables as zlib's does, with the bits, the place in the input and the length of
-  the output in locals and the lists looked at through slices, and copies a match eight bytes at a time when
-  it lies 8 back or more (1647), but each byte it writes and each entry it reads is checked against the end
-  of its slice, a literal is decoded one at a time and a match closer than 8 is copied a byte at a time. In
-  the trial of `std/compression` it opens 100 MB in 0.084 s, as `zlib-rs` does (0.086 s), and faster than
-  `flate2`'s default (0.175 s) and Zig (0.171 s). Candidates: two literals decoded in one step, a short distance
-  copied by widening its pattern, and the checks the compiler can see are needed once a block.
+- **Opening DEFLATE** (`std/zip`, a document of 40 KB opened 17,000 times, 1.18 to 1.28 times Rust's `zip`
+  with `zlib-rs` on a Xeon 6975P and three EPYCs; `std/compression`, 100 MB of a log, 1.08 to 1.24 times;
+  choices 1486, 1647, 4391). On an Arm server and the Mac it takes 0.83 to 1.02 of Rust's time. Since
+  4391 no symbol asks for its bits away from the end of the input, and a match is copied 16 bytes at a time.
+  **Why**: for much of it a check safety needs. Each entry read from a table, each byte written and each piece
+  copied is checked against the end of its slice, where `zlib-rs` copies in `unsafe` code. Before the slices
+  were made inline the document took 1.32 and 1.39 times Rust on a Xeon and an EPYC, and 1.09 and 1.11 times
+  built without its checks, only to see. Candidate: slices of a known width whose two ends are checked once
+  for a loop.
 
 - **Compressing as zlib-ng does** (`std/compression`, 1.72 times `flate2` with `zlib-rs` on 100 MB of a log,
   1.19 times on bytes that do not compress, 1.41 times the `zip` crate writing 10,001 entries; choices 1485,

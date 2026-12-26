@@ -1386,6 +1386,9 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
 
 /* A panic is never the usual path: its code is kept out of the way of the code that runs. */
 #define SG_COLD __attribute__((cold, noinline))
+/* What a slice whose width the source says is made and copied with, inlined by order: the width is
+   known only where it stands, and GCC makes a call of a helper many places use (choice 4391). */
+#define SG_INLINE __attribute__((always_inline, unused)) static inline
 
 /* A temporary of a debug build is left out of what clang writes for a debugger (choice 2575):
    a block that declares one would be a block of its own there, and lldb would stop twice on
@@ -3868,6 +3871,10 @@ static void sg_name_own(uint8_t** bytes, int64_t* len) {
     *len = n;
 }
 SG_COLD static _Noreturn void sg_panicf(const char* loc, const char* format, ...);
+/* `xs.copyFrom(ys)` of another length. */
+SG_COLD static _Noreturn void sg_copy_fail(long long given, long long len, const char* loc) {
+    sg_panicf(loc, "`copyFrom` is given %lld item(s) to copy over %lld\n  the two have the same length: copy over a window of as many, `xs[a..a + n].copyFrom(ys)`", given, len);
+}
 /* Set by the program of tests: there `exit` fails the test, as in the interpreter. */
 static bool sg_in_tests = false;
 /* `exit(code)`: what was printed goes out, and nothing is freed: the system takes it all. */
@@ -4155,7 +4162,7 @@ static void sg_room(sg_string* out, int64_t count) {
    keeps the library's: with this in it the compiler no longer places it where it is called, and a
    program that writes many short texts lost more there than a copy gains (10,000,000 numbers
    written out: 0.134 s to 0.155 s). */
-static inline void sg_move_small(void* to_, const void* from_, size_t n) {
+SG_INLINE void sg_move_known(void* to_, const void* from_, size_t n) {
 #if defined(__OPTIMIZE__)
     uint8_t* to = to_;
     const uint8_t* from = from_;
@@ -4179,6 +4186,8 @@ static inline void sg_move_small(void* to_, const void* from_, size_t n) {
     memmove(to_, from_, n);
 #endif
 }
+/* The same, of which the compiler may make one function for the places that do not know `n`. */
+static inline void sg_move_small(void* to, const void* from, size_t n) { sg_move_known(to, from, n); }
 /* Bytes moved as `memmove` moves them, a few of them with no call. */
 static inline void sg_move(void* to, const void* from, size_t n) {
     if (n <= 64) sg_move_small(to, from, n);
@@ -4846,7 +4855,12 @@ static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int coun
         uint64_t eight = sg_hex_eight((uint32_t)value, upper);
         const uint8_t* digits = (const uint8_t*)&eight;
         if (count >= 4) { memcpy(at, digits + 8 - count, 4); memcpy(at + count - 4, digits + 4, 4); }
-        else for (int i = 0; i < count; i++) at[i] = digits[8 - count + i];
+        else {
+            /* Not a loop: GCC warned of a fourth turn that there never is. */
+            if (count > 2) at[count - 3] = digits[5];
+            if (count > 1) at[count - 2] = digits[6];
+            if (count > 0) at[count - 1] = digits[7];
+        }
     }
     return at + count;
 }

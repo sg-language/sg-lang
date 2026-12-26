@@ -1,0 +1,7 @@
+// The widths that the source says are compared as any others are (choice 4391).
+void main() {
+    var into = List<byte>.repeat(0, 40)
+    var from = List<byte>.repeat(1, 40)
+    var at = 4
+    into[at..at + 16].copyFrom(from[at..at + 8])
+}
