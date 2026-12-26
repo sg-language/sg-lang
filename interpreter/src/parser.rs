@@ -5491,6 +5491,17 @@ impl<'a> Parser<'a> {
                 let items = fields.is_empty() && name.starts_with(char::is_uppercase)
                     && (matches!(p.peek(), Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Interp(_) | Tok::Char(_) | Tok::True | Tok::False | Tok::Minus)
                         || matches!(p.peek(), Tok::Ident(_)) && matches!(p.peek_at(1), Tok::Comma | Tok::RBrace));
+                // The language server asks which field may be written at `HOLE` (choice 4403): it
+                // has no value yet, and the field after it may be written already.
+                if p.at_word(crate::check::HOLE) && *p.peek_at(1) != Tok::Assign {
+                    let span = p.bump().span;
+                    let value = Expr { ty: Ty::Void, moved: false, kind: ExprKind::Null, span };
+                    fields.push(FieldInit { name: crate::check::HOLE.to_string(), span, value, index: 0 });
+                    p.skip_newlines();
+                    p.eat(&Tok::Comma);
+                    p.skip_newlines();
+                    continue;
+                }
                 let (name, span) = p.member_name("a field name").map_err(|diag| match items {
                     true => diag.note(format!(
                         "`{name} {{ ... }}` builds a struct, one `field = value` at a time; a collection is built by the name of its type, not by an alias: `List<int> {{ 1, 2 }}`"
@@ -5500,8 +5511,10 @@ impl<'a> Parser<'a> {
                 p.expect(Tok::Assign, "`=`")?;
                 let value = p.expr()?;
                 fields.push(FieldInit { name, span, value, index: 0 });
+                let line_ended = *p.peek() == Tok::Newline;
                 p.skip_newlines();
-                if !p.eat(&Tok::Comma) {
+                // A field being written on a line of its own, the comma above it still to come.
+                if !p.eat(&Tok::Comma) && !(line_ended && p.at_word(crate::check::HOLE)) {
                     break;
                 }
                 p.skip_newlines();
@@ -5558,6 +5571,16 @@ impl<'a> Parser<'a> {
             let mut ahead = 1;
             while *self.peek_at(ahead) == Tok::Newline {
                 ahead += 1;
+            }
+            // The field being written in front of another, `Pair<int, string> { HOLE first = 1 }`.
+            if matches!(self.peek_at(ahead), Tok::Ident(word) if word == crate::check::HOLE) {
+                let mut after = ahead + 1;
+                while matches!(self.peek_at(after), Tok::Newline | Tok::Comma) {
+                    after += 1;
+                }
+                if matches!(self.peek_at(after), Tok::Ident(_)) {
+                    ahead = after;
+                }
             }
             if matches!(self.peek_at(ahead), Tok::Ident(_)) && *self.peek_at(ahead + 1) == Tok::Assign {
                 let plain = ty.mode.is_none() && ty.holder.is_none() && ty.atomic.is_none() && ty.raw == 0 && !ty.vector && ty.suffixes.is_empty();

@@ -302,7 +302,8 @@ the program and its `local` packages: the server checks the program again with t
 only when nothing is wrong and every name means what it meant, so a new name that another already has where it
 is used is refused, with why. A name of the language, of a package of the cache, or one C knows is not renamed.
 A name against the naming rule has a quick fix that renames it as the rule writes it, and one that renames
-every such name of the file or of the program. As you write, it offers what may be written at the cursor and
+every such name of the file or of the program. As you write, it offers what may be written at the cursor, the
+fields still to be written in the braces of a value among it, and
 shows the parameters of the call you are in; it colours the names by what they mean, tells which parts of a file
 fold, and shows the type of each variable declared with `var` right after the word (`var ‹int› count = 3`); and
 the editor finds the declarations of every program open by a few of their letters. Above `main` a lens runs the

@@ -623,6 +623,9 @@ pub struct Recorder {
     pub scope: Option<Vec<(String, Ty)>>,
     /// The consts and statics of the blocks seen there, by their full names, the innermost first.
     pub scope_globals: Vec<String>,
+    /// Where `HOLE` is read as the name of a field in the braces of a value, `Point { HOLE }`:
+    /// the struct, and its fields that are not written there yet (choice 4403).
+    pub fields: Option<(String, Vec<String>)>,
     /// The parts holding `HOLE` read ahead of what they are in, by where they are written.
     pub pre_read: HashSet<(usize, usize)>,
     /// Each cast of an integer to an integer type, by where it starts (choice 3287).
@@ -12310,6 +12313,25 @@ impl<'a> Checker<'a> {
         record.scope_globals = globals;
     }
 
+    /// Notes the fields of the struct `name` still to be written when `HOLE` is one of those
+    /// written in the braces of a value (choice 4403); none of a name that is no struct.
+    fn hole_in_fields(&self, name: &str, fields: &[FieldInit]) {
+        if fields.iter().any(|field| field.name == HOLE) {
+            self.fields_at_hole(name, fields);
+        }
+    }
+
+    fn fields_at_hole(&self, name: &str, fields: &[FieldInit]) {
+        let Some(record) = self.names.record.as_ref() else { return };
+        let written = |name: &str| fields.iter().any(|field| field.name == name);
+        let left = self.structs.get(name).map_or(Vec::new(), |info| match info.shape.union && fields.iter().any(|field| field.name != HOLE) {
+            // A union is built with one of its fields.
+            true => Vec::new(),
+            false => info.fields.iter().map(|(field, _)| field.clone()).filter(|field| !written(field)).collect(),
+        });
+        record.borrow_mut().fields = Some((name.to_string(), left));
+    }
+
     /// Notes what is seen here when `HOLE` is the count of an array in a type written in a body,
     /// `int[HOLE]`: the consts of the blocks are there to be counted by (choice 2527).
     fn hole_in_count(&self, ty: &TypeExpr) {
@@ -19527,6 +19549,10 @@ impl<'a> Checker<'a> {
         }
         let Some(full) = self.names.full(&ty.name, ty.span)?.filter(|full| self.names.templates.contains_key(full) && self.names.kinds.get(full) == Some(&TypeKind::Struct)) else { return Ok(()) };
         let short = short_name(&full);
+        // `Pair<int, string> { HOLE }`: its first field being written, read as an item.
+        if items.iter().flatten().flat_map(|item| &item.values).any(|value| matches!(&value.kind, ExprKind::Var(name) if name == HOLE)) {
+            self.fields_at_hole(&full, &[]);
+        }
         if let Some(first) = items.iter().flatten().next() {
             return Err(Diag::error(first.span, format!("`{short}` is a struct, built field by field")).hint(format!("`{} {{ field = value }}`", &self.src[ty.span.start..ty.span.end])));
         }
@@ -21049,6 +21075,7 @@ impl<'a> Checker<'a> {
                 Ok(Ty::Tuple(types, wanted.map(|(_, labels)| labels).unwrap_or_default()))
             }
             ExprKind::StructLit { name, name_span, types, fields } => {
+                self.hole_in_fields(name, fields);
                 // A generic struct: with its types written, or found from the values (2823).
                 let mut read = Vec::new();
                 if self.names.templates.contains_key(name.as_str()) {
@@ -21147,6 +21174,7 @@ impl<'a> Checker<'a> {
                         return Err(self.with_behind(diag, base, other));
                     }
                 };
+                self.hole_in_fields(&name, fields);
                 let info = &self.structs[name.as_str()];
                 if found.is_borrow() && !found.strip_borrow().is_copyable(self.copyable) {
                     let text = &self.src[base.span.start..base.span.end];

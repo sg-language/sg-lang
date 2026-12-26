@@ -183,6 +183,9 @@ pub struct Index {
     pub hole_scope: Option<Vec<(String, Ty)>>,
     /// The consts and statics of the blocks seen there, the innermost first.
     pub hole_globals: Vec<usize>,
+    /// Where `check::HOLE` is read as the name of a field in the braces of a value (choice 4403):
+    /// the fields of the struct that are not written there yet, in the order it declares them.
+    pub hole_fields: Option<Vec<usize>>,
     /// The example of a declaration (`test half { ... }`, choice 2806), by the number of its
     /// symbol: the lines of the body of the test, as written there, without the indent they
     /// share.
@@ -648,7 +651,7 @@ impl<'a> Builder<'a> {
         self.index.hole_scope = recorded.scope;
         self.index.idle_casts = recorded.casts.into_values().filter(|cast| cast.changes_nothing()).collect();
         self.index.idle_casts.sort_by_key(|cast| cast.written.start);
-        let scope_globals = recorded.scope_globals;
+        let (scope_globals, fields) = (recorded.scope_globals, recorded.fields);
         // The parameters and the variables, each once: a body read twice declares them twice.
         for (span, name, ty) in recorded.locals {
             // The variable `var (q, r) = e` takes apart is named by its parentheses: no program
@@ -734,6 +737,11 @@ impl<'a> Builder<'a> {
             let (file, span) = self.in_file(span);
             self.index.files[file].refs.push(Ref { span, target, declares: false });
         }
+        self.index.hole_fields = fields.map(|(owner, left)| {
+            let owner = self.index.owner_symbol(&Ty::Struct(owner));
+            let field = |name: &String| self.index.symbols.iter().position(|symbol| symbol.kind == SymbolKind::Field && symbol.container == owner && symbol.name == *name);
+            left.iter().filter_map(field).collect()
+        });
         self.index.hole_globals = scope_globals.iter().filter_map(|full| self.index.globals.get(full).copied()).collect();
         // The modules the `use` lines name.
         for file in &prog.files {

@@ -605,6 +605,7 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
                 carried.scope = left.scope;
                 carried.scope_globals = left.scope_globals;
             }
+            carried.fields = left.fields.or(carried.fields);
         }
         gone.push(unit);
         leave_out(&mut prog, unit, hole.filter(|_| !read));

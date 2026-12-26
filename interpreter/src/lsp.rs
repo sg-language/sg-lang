@@ -568,7 +568,7 @@ fn capabilities() -> Json {
                 ("referencesProvider", Json::Bool(true)),
                 ("documentHighlightProvider", Json::Bool(true)),
                 ("renameProvider", Json::obj(vec![("prepareProvider", Json::Bool(true))])),
-                ("completionProvider", Json::obj(vec![("triggerCharacters", Json::Arr(vec![Json::str(".")])), ("resolveProvider", Json::Bool(false))])),
+                ("completionProvider", Json::obj(vec![("triggerCharacters", Json::Arr(vec![Json::str("."), Json::str("{"), Json::str(" ")])), ("resolveProvider", Json::Bool(false))])),
                 ("signatureHelpProvider", Json::obj(vec![("triggerCharacters", Json::Arr(vec![Json::str("("), Json::str(",")])), ("retriggerCharacters", Json::Arr(vec![Json::str(")")]))])),
                 // The colours of the names, of a whole file at a time (choice 2546).
                 (
@@ -1402,7 +1402,10 @@ pub(crate) fn markdown_text(text: &str) -> String {
 /// name is written in, over the part of the word before the cursor.
 fn completion(state: &Arc<Mutex<State>>, params: &Json) -> Option<Json> {
     let asked = Asked::of(state, params)?;
-    let (start, items) = crate::complete::offered(&asked.root, asked.every, asked.texts, &asked.path, &read_as(&asked.path, &asked.cache), asked.at, &asked.cache)?;
+    // A `{` and a space ask by themselves only in the braces of a value (choice 4404).
+    let typed = params.get("context").get("triggerCharacter").as_str().is_some_and(|typed| typed == "{" || typed == " ");
+    let offered = if typed { crate::complete::offered_as_typed } else { crate::complete::offered };
+    let (start, items) = offered(&asked.root, asked.every, asked.texts, &asked.path, &read_as(&asked.path, &asked.cache), asked.at, &asked.cache)?;
     let (text, lines, at) = (&asked.text, Lines::of(&asked.text), asked.at);
     let range = range_json(lines.range(text, Span::new(start, at)));
     let items = items
