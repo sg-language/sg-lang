@@ -2687,8 +2687,10 @@ fn compiled_tables_go_over() {
 /// made while many run. And the tasks that wait for a core (choice 4100): no more compute at once than there are cores, one
 /// goes on where those before it wait, seen by the runtime or not, or never end, one that somebody waits for starts at once
 /// while the others stay in line (choice 4101), but not before others that somebody waits for too (choice 4133), tasks that
-/// compute are not taken for those before them, which waited (choice 4361), and the count of the cores is even after each. With a time of a fifth of a millisecond the threads end just as they are given a
-/// task, and cores are taken away just as their threads sleep and end.
+/// compute are not taken for those before them, which waited (choice 4361), calls of C that sleep for less than the time
+/// between two looks run beside each other while one task computes (choice 4362), and the count of the cores is even after
+/// each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

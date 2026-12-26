@@ -373,7 +373,8 @@ __attribute__((noinline)) static void sg_bounded_run(sg_task* task) {
    ways. A thread that sleeps until another task tells it gives its core back as it falls asleep
    (`sg_live_sleep`), and has one again as it is told, whether one is free or not. And while a task waits
    for a core, the clock's thread looks every 10 ms at those that have one (`sg_tasks_look`): one that is
-   still in the task it was in lets go of its core, and goes on beside the others as the system lets it.
+   still in the task it was in, or only waited since, lets go of its core, and goes on beside the others as the
+   system lets it.
    It may wait for something the runtime does not see (a file, a call of C), or have no end.
    A task that somebody waits for does not stand behind the others (choice 4101): it starts at once, in the
    place of the one that waits for it, which has nothing to do until it ends. So no more compute than
@@ -485,10 +486,13 @@ typedef struct sg_spare {
     /* As it got its task, others that somebody waits for had none. */
     bool others;
     /* For the look at those that keep a core for long: the thread, and what was seen last (its turn,
-       whether that was the turn before too, whether it computed since, and the time of the processor it
-       had used); whether it computes beside those that have a core, since the look took its own; and
-       whether it takes the newest of the tasks that wait, one after another (`sg_tasks_look`). */
+       whether that was the turn before too, whether it only waited since, whether it was ready to run, whether it
+       computed since in that one task, and the time of the processor it had used); whether it computes beside those that
+       have a core, since the look took its own; and whether it takes the newest of the tasks that wait, one after
+       another (`sg_tasks_look`). */
     bool stays;
+    bool waits;
+    bool ready;
     bool computes;
     bool beside;
     bool newest;
@@ -868,7 +872,7 @@ static void sg_task_run_all(sg_task* task, bool keen) {
     me.idle = 0;
     me.looked = 0;
     me.keen = keen;
-    me.listed = me.stays = me.computes = me.beside = false;
+    me.listed = me.stays = me.waits = me.ready = me.computes = me.beside = false;
     me.ahead = task->state == SG_AHEAD;
     me.lent = task->state == SG_LENT;
     me.newest = task->state == SG_NEWEST;
@@ -1055,11 +1059,13 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
 }
 /* The look at the tasks that run while others wait for a core, on the clock's thread: how long until the
    next, 0 for none. One that was in the same task at the look before lets go of its core, or of its place
-   ahead of its turn. Where all of them only waited, those that come in their place mostly do the same (a
-   thousand calls of C that sleep). So the first two looks come after a millisecond each, and as long as
-   none computes the next do too, and as many start as were seen to wait since the line last was empty,
-   twice as many each time: all of the thousand run within some 15 ms. One that computes ends that, and
-   nothing of it is taken before 10 ms.
+   ahead of its turn, and so does one that only waited since, whatever task it is in by now (choice 4362): calls
+   of C that sleep for 5 ms are never seen twice, and a thousand of them ran a few at a time. Those that come in the
+   place of tasks that wait mostly do the same. So the first two looks come after a millisecond each, and as long as
+   some wait and fewer compute than there are cores the next do too, and as many start as were seen to wait since
+   the line last was empty, twice as many each time: a thousand calls that sleep for 5 ms are all over after some
+   0.1 s on four cores. As many that compute as there are cores end that, and nothing of one that computes is taken
+   before 10 ms.
    Those that compute go on beside the ones that come in their place, and the more there are, the longer
    the system lets a short task wait for its turn: behind a thousand of a second each, a request waited
    up to 1.5 s on eight cores of Linux where ten more came at each look, and 0.05 s this way. So as
@@ -1069,7 +1075,8 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
    A thread that wants a core and had none since the last look computes too (choice 4105). Taken for one that
    sleeps, it had another start in its place, which then had less of a core still: of a thousand tasks
    that compute 940 ran at once on sixteen cores, and 35 this way. So tasks that wait awake, in a loop, for
-   one that has not started have it start at this pace, and no sooner.
+   one that has not started have it start at this pace, and no sooner. Seen so once, one that has a core counts
+   as neither: a thread that sleeps again and again is seen now and then just as it wakes.
    One that was given its task and has had no core since is in no task yet, so it keeps its place (choice 4340).
    Where other programs keep the cores busy that takes a while, and with its place given to another, which had
    to wait as long, twice as many tasks computed at once. */
@@ -1079,11 +1086,11 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
 #define SG_TASKS_SOON 2
 static int64_t sg_tasks_look(void) {
     static int soon = SG_TASKS_SOON;
+    static uint32_t look = 0;
+    look++;
 #if defined(__APPLE__)
     static int64_t looked_at = 0;
-    static uint32_t look = 0;
     int64_t now = sg_monotonic(), spent = 0;
-    look++;
 #endif
     int64_t back = 0, little = soon ? SG_USED_LITTLE / 10 : SG_USED_LITTLE;
     bool computes = false;
@@ -1101,32 +1108,37 @@ static int64_t sg_tasks_look(void) {
         soon = SG_TASKS_SOON;
         return 0;
     }
-    int beside = 0;
+    int beside = 0, computing = 0, waiting = 0;
     for (sg_spare* s = sg_runners; s; s = s->below) {
         bool has = __atomic_load_n(&s->me->counts, __ATOMIC_ACQUIRE) > 1 || s->ahead;
-        s->stays = false;
+        s->stays = s->waits = false;
         if (!has && !s->beside && !s->newest && !s->keen) continue;
         uint32_t turn = __atomic_load_n(&s->me->turns, __ATOMIC_RELAXED);
         int64_t used = sg_used(s->of);
-        bool stays = turn == s->turn && __atomic_load_n(&s->begun, __ATOMIC_RELAXED);
+        bool begun = __atomic_load_n(&s->begun, __ATOMIC_RELAXED), same = turn == s->turn, seen = s->looked + 1 == look;
 #if defined(__APPLE__)
-        if (s->keen && s->looked + 1 == look) spent += used - s->used;
-        s->looked = look;
+        if (s->keen && seen) spent += used - s->used;
 #endif
-        s->idle = stays && used - s->used < little ? s->idle + 1 : 0;
-        /* (On Linux the answer is read from a file: asked for once, and then at every eighth look.) */
-        bool ready = !s->idle || (s->idle % 8 == 1 ? sg_used_ready(s->of, s->idle) : s->computes);
-        s->computes = stays && ready;
+        s->looked = look;
+        /* What it did since the look before is known where that saw it too, or it is in the same task still. */
+        bool known = begun && (same || seen);
+        s->idle = known && used - s->used < little ? s->idle + 1 : 0;
+        /* (On Linux the answer is read from a file: asked for once, once more if it was ready, and then at every eighth look.) */
+        if (s->idle && (!same || s->idle % 8 == 1 || (s->idle == 2 && s->ready))) s->ready = sg_used_ready(s->of, s->idle);
+        bool unsure = has && s->idle == 1 && s->ready, computes_now = known && !unsure && (!s->idle || s->ready);
+        s->computes = same && computes_now;
         s->turn = turn;
         s->used = used;
         if (s->computes) sg_spare_keen(s, false);
         if (has) {
-            s->stays = stays;
+            s->stays = same && begun;
+            s->waits = known && !computes_now && !unsure;
             s->beside = false;
+            if (computes_now) computing++;
             if (s->computes) computes = true;
         } else {
             if (s->newest || s->computes) beside++;
-            if (stays) s->newest = false;
+            if (same && begun) s->newest = false;
             s->beside = s->computes;
         }
     }
@@ -1134,17 +1146,24 @@ static int64_t sg_tasks_look(void) {
     sg_keen_look(spent, looked_at ? now - looked_at : 0);
     looked_at = now;
 #endif
-    int newest = 0;
-    if (sg_tasks_waiting && (!soon || !computes)) {
+    int newest = 0, cores = sg_cores_there();
+    bool crowded = computing + beside >= cores;
+    if (sg_tasks_waiting) {
         static int full = 0;
-        int cores = sg_cores_there(), room = cores - beside, times = beside / cores + 1;
-        if (!computes || room > 0) full = 0;
-        else room = ++full >= times * times ? (full = 0, 1) : 0;
-        newest = computes ? (room + 1) / 2 : 0;
-        room -= newest;
+        int room = 0, times = beside / cores + 1;
+        if (!computes) {
+            full = 0;
+        } else if (!soon) {
+            room = cores - beside;
+            if (room > 0) full = 0;
+            else room = ++full >= times * times ? (full = 0, 1) : 0;
+            newest = (room + 1) / 2;
+            room -= newest;
+        }
         for (sg_spare* s = sg_runners; s; s = s->below) {
-            if (!s->stays || (s->computes && room == 0)) continue;
-            if (s->computes) room--;
+            if (!s->waits && !(s->computes && s->stays && room > 0)) continue;
+            if (s->waits) waiting += __atomic_load_n(&s->me->counts, __ATOMIC_RELAXED) > 1;
+            else room--;
             s->beside = s->computes;
             back += __atomic_exchange_n(&s->me->counts, 1, __ATOMIC_RELAXED) - 1;
             if (s->ahead) sg_tasks_ahead--;
@@ -1154,13 +1173,13 @@ static int64_t sg_tasks_look(void) {
     beside = 0;
     for (sg_spare* s = sg_runners; s; s = s->below) beside += s->beside;
     __atomic_store_n(&sg_tasks_beside, beside, __ATOMIC_RELAXED);
-    if (computes) soon = sg_tasks_seen = 0;
-    else if (back) soon = SG_TASKS_SOON, sg_tasks_seen += (int)(back / SG_A_CORE);
+    if (crowded) soon = sg_tasks_seen = 0;
+    else if (waiting) soon = SG_TASKS_SOON, sg_tasks_seen += waiting;
     else if (soon) soon--;
     int waited = sg_tasks_seen;
     sg_core_mtx_unlock(&sg_spares_lock);
     if (back) (void)__atomic_sub_fetch(&sg_awake, back, __ATOMIC_SEQ_CST);
-    sg_tasks_go_to(waited > sg_cores_there() ? waited : sg_cores_there());
+    sg_tasks_go_to(waited > cores ? waited : cores);
     for (; newest > 0; newest--) {
         sg_core_mtx_lock(&sg_spares_lock);
         sg_task* task = sg_line_all.last ? sg_line_take(sg_line_all.last, SG_NEWEST) : NULL;

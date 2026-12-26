@@ -138,6 +138,15 @@ static int place(void) {
 static int usual_place;
 static void has_place(sg_task* t) { ((work*)t)->gives = place(); }
 #endif
+/* Tasks that sleep for 5 ms in a call of C, and count how many of them do at once. */
+static int asleep, most_asleep;
+static void naps(sg_task* t) {
+    int now = __atomic_add_fetch(&asleep, 1, __ATOMIC_SEQ_CST), most = __atomic_load_n(&most_asleep, __ATOMIC_SEQ_CST);
+    while (now > most && !__atomic_compare_exchange_n(&most_asleep, &most, now, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+    rest(5000000);
+    __atomic_sub_fetch(&asleep, 1, __ATOMIC_SEQ_CST);
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
 /* Tasks that turn round and round until `said`, which the last one started sets. */
 static int said;
 static void turns_round(sg_task* t) {
@@ -472,6 +481,32 @@ int main(void) {
     int too_many = 9 * sg_cores();
 #else
     int too_many = 10 * sg_cores();
+#endif
+#if defined(__linux__) || defined(__APPLE__)
+    /* Tasks shorter than the time from one look to the next, that sleep in C while one computes (choice 4362): on four cores
+       six of them were asleep at once, and more than a hundred of a thousand are. (Windows does not tell which sleep.) */
+    if (sg_cores() > 1) {
+        int naps_there = 50 * sg_cores();
+        work* short_ones = calloc((size_t)naps_there, sizeof *short_ones);
+        if (!short_ones) hurt("no memory");
+        for (int round = 0; round < 10 && most_asleep < 3 * sg_cores(); round++) {
+            __atomic_store_n(&said, 0, __ATOMIC_RELAXED);
+            work turner;
+            starts(&turner, turns_round, 0);
+            for (int i = 0; i < naps_there; i++) starts(&short_ones[i], naps, i);
+            for (int i = 0; i < naps_there; i++) {
+                if (ends(&short_ones[i]) != i + 1) hurt("a task that sleeps gave something else");
+            }
+            __atomic_store_n(&said, 1, __ATOMIC_RELAXED);
+            if (ends(&turner) != 1) hurt("a task that turns round gave something else");
+        }
+        free(short_ones);
+        if (most_asleep < 3 * sg_cores()) {
+            fprintf(stderr, "%d on %d cores: ", most_asleep, sg_cores());
+            hurt("too few tasks slept at once");
+        }
+        balanced("the count is off after tasks that sleep");
+    }
 #endif
     int crowd = 30 * sg_cores();
     work* many = calloc((size_t)crowd, sizeof *many);
