@@ -5137,17 +5137,20 @@ impl<'a> Emitter<'a> {
                 );
                 let _ = writeln!(self.glue, "static inline {window} sg_after_{name}({window} v, int64_t from, const char* loc) {{ return sg_cut_{name}(v, from, v.len, loc); }}");
                 let _ = writeln!(self.glue, "static inline {window} sg_before_{name}({window} v, int64_t to, const char* loc) {{ return sg_cut_{name}(v, 0, to, loc); }}");
-                // The same where an index or an end is `a + c` (see `sg_sum`).
+                // The same where an index or an end is `a + c` (see `sg_sum`). A part is made inline by
+                // order: GCC calls a helper many places use, and then does not know that
+                // `xs[a..a + 16]` has 16 items (choice 4391). By order for the parts above too, other
+                // code got slower (`std/encoding`'s `Percent` 1.1 times on x86-64).
                 let _ = writeln!(
                     self.glue,
                     "static inline {held}* sg_ats_{name}({window} v, int64_t at, const sg_sum* sum, const char* loc) {{ if (__builtin_expect((uint64_t)at >= (uint64_t)v.len, 0)) sg_item_sum_fail(at, v.len, sum, loc); return &v.ptr[at]; }}"
                 );
                 let _ = writeln!(
                     self.glue,
-                    "static inline {window} sg_cuts_{name}({window} v, int64_t from, int64_t to, const sg_sum* sf, const sg_sum* st, const char* loc) {{ if (__builtin_expect(from < 0 || to > v.len || from > to, 0)) sg_span_sum_fail(from, to, v.len, sf, st, loc); return ({window}){{ from ? v.ptr + from : v.ptr, to - from }}; }}"
+                    "SG_INLINE {window} sg_cuts_{name}({window} v, int64_t from, int64_t to, const sg_sum* sf, const sg_sum* st, const char* loc) {{ if (__builtin_expect(from < 0 || to > v.len || from > to, 0)) sg_span_sum_fail(from, to, v.len, sf, st, loc); return ({window}){{ from ? v.ptr + from : v.ptr, to - from }}; }}"
                 );
-                let _ = writeln!(self.glue, "static inline {window} sg_afters_{name}({window} v, int64_t from, const sg_sum* sf, const char* loc) {{ return sg_cuts_{name}(v, from, v.len, sf, NULL, loc); }}");
-                let _ = writeln!(self.glue, "static inline {window} sg_befores_{name}({window} v, int64_t to, const sg_sum* st, const char* loc) {{ return sg_cuts_{name}(v, 0, to, NULL, st, loc); }}");
+                let _ = writeln!(self.glue, "SG_INLINE {window} sg_afters_{name}({window} v, int64_t from, const sg_sum* sf, const char* loc) {{ return sg_cuts_{name}(v, from, v.len, sf, NULL, loc); }}");
+                let _ = writeln!(self.glue, "SG_INLINE {window} sg_befores_{name}({window} v, int64_t to, const sg_sum* st, const char* loc) {{ return sg_cuts_{name}(v, 0, to, NULL, st, loc); }}");
             }
             // The same shape as an enum with the variants `Ok(T value)` and `Error(E cause)`,
             // so `match` and `is` read both in one way.
@@ -7474,8 +7477,9 @@ impl<'a> Emitter<'a> {
             "copyFrom" => {
                 let _ = writeln!(
                     self.glue,
-                    "static inline void {helper}(const char* loc, {window} v, {window} from) {{ if (v.len != from.len) sg_panicf(loc, \"`copyFrom` is given %lld item(s) to copy over %lld\\n  the two have the same length: copy over a window of as many, `xs[a..a + n].copyFrom(ys)`\", (long long)from.len, (long long)v.len); \
-                     if (v.len) sg_move(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
+"SG_INLINE void {helper}(const char* loc, {window} v, {window} from) {{ if (__builtin_expect(v.len != from.len, 0)) sg_copy_fail(from.len, v.len, loc); \
+                     if (__builtin_constant_p(v.len) && v.len * sizeof({held}) <= 64) sg_move_known(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); \
+                     else if (v.len) sg_move(v.ptr, from.ptr, (size_t)v.len * sizeof({held})); }}"
                 );
                 self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice.clone()))]);
             }

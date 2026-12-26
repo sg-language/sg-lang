@@ -1,0 +1,280 @@
+// The decoder of DEFLATE has a quick loop for where 15 bytes of input are there and one that counts
+// each bit for the end (choice 4391). Streams of the fixed codes, written here a bit at a time, go
+// through both: matches of each length from 3 to 40 and of longer ones, to 258, at each distance
+// from 1 to 40 and at far ones, against a copy made a byte at a time. What is wrong in a stream (a
+// distance before its beginning, a length and a distance no code has) is told at the same byte with
+// bytes after it and without. The most bits a pair of literals and a match can take, 68 of them, at
+// each place in a byte. Codes of up to 15 bits. All of it at once, in pieces, and up to a limit.
+
+struct Bits {
+    List<byte> bytes
+    uint held
+    int count
+
+    // `count` bits of `value`, the low one first.
+    void put(ref this, uint value, int count) {
+        for i in 0..count {
+            this.held = this.held | (value >> i & 1) << this.count
+            this.count += 1
+            if this.count == 8 {
+                this.bytes.add((byte)this.held)
+                this.held = 0
+                this.count = 0
+            }
+        }
+    }
+
+    // A code of Huffman, whose high bit comes first.
+    void code(ref this, uint value, int count) {
+        for i in 0..count {
+            this.put(value >> (count - 1 - i) & 1, 1)
+        }
+    }
+
+    // A symbol of the fixed code of literals and lengths (RFC 1951, 3.2.6).
+    void symbol(ref this, uint symbol) {
+        if symbol < 144 {
+            this.code(0x30 + symbol, 8)
+        } else if symbol < 256 {
+            this.code(0x190 + symbol - 144, 9)
+        } else if symbol < 280 {
+            this.code(symbol - 256, 7)
+        } else {
+            this.code(0xC0 + symbol - 280, 8)
+        }
+    }
+
+    void copy(ref this, uint length, uint distance) {
+        nint at = 0
+        while at + 1 < LengthBase.length() && LengthBase[at + 1] <= length {
+            at += 1
+        }
+        this.symbol(257 + (uint)at)
+        this.put(length - LengthBase[at], LengthExtra[at])
+        at = 0
+        while at + 1 < DistanceBase.length() && DistanceBase[at + 1] <= distance {
+            at += 1
+        }
+        this.code((uint)at, 5)
+        this.put(distance - DistanceBase[at], DistanceExtra[at])
+    }
+
+    // The end of the block, and of its last byte.
+    List<byte> end(ref this) {
+        this.symbol(256)
+        while this.count != 0 {
+            this.put(0, 1)
+        }
+        return this.bytes.replace(List<byte>())
+    }
+}
+
+const uint[] LengthBase = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }
+const int[] LengthExtra = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }
+const uint[] DistanceBase = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 }
+const int[] DistanceExtra = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }
+
+// How many bytes a stream is given at a time, how far some matches reach, and how many bytes follow
+// what is wrong.
+const nint[] Steps = { 1, 14, 15, 16, 1000 }
+const uint[] FarDistances = { 255, 256, 4097, 32768 }
+const nint[] BytesAfter = { 0, 12, 13, 14, 15, 40 }
+
+// The first block of a stream, of the fixed codes; the last one too, or not.
+Bits fixed(bool last) {
+    var bits = Bits { bytes = List<byte>(), held = 0, count = 0 }
+    bits.put(last ? 1 : 0, 1)
+    bits.put(1, 2)
+    return bits
+}
+
+// What opens of `data` given `step` bytes at a time into a buffer of 700, or the error.
+string inPieces(read byte[] data, nint step, ref List<byte> out) {
+    var opening = Deflate.decompression(1 << 30)
+    var buffer = byte[700]
+    nint at = 0
+    while true {
+        match opening.readSome(ref buffer) {
+            Ok(count) => {
+                out.addAll(buffer[..count])
+                if count == 0 {
+                    if opening.isDone() {
+                        return "done"
+                    }
+                    if at == data.length() {
+                        opening.end()
+                    } else {
+                        nint next = (at + step).min(data.length())
+                        opening.give(data[at..next])
+                        at = next
+                    }
+                }
+            }
+            Error(cause) => return $"{cause}".toString()
+        }
+    }
+}
+
+// Whether `stream` opens into `wanted` whole and in pieces, and with a limit of each size near its
+// end says so.
+bool opens(read byte[] stream, read byte[] wanted) {
+    var good = Deflate.decompress(stream, wanted.length()) is Ok(whole) && whole[..] == wanted
+    good = good && Deflate.decompress(stream, wanted.length() - 1) is Error(TooLarge)
+    for step in Steps {
+        var out = List<byte>()
+        good = good && inPieces(stream, step, ref out) == "done" && out[..] == wanted
+    }
+    return good
+}
+
+// Matches of many lengths from 3 to 258 at `distance`, a literal or two between some of them.
+bool atDistance(uint distance) {
+    var bits = fixed(true)
+    var wanted = List<byte>()
+    uint seed = distance
+    for _ in 0..distance.min(300) {
+        seed = seed.wrappingMultiply(1103515245).wrappingAdd(12345)
+        bits.symbol(seed >> 16 & 255)
+        wanted.add((byte)(seed >> 16 & 255))
+    }
+    while wanted.length() < (nint)distance {
+        bits.copy(258, 299)
+        for _ in 0..258 {
+            wanted.add(wanted[wanted.length() - 299])
+        }
+    }
+    for each in (uint)3..52 {
+        // Every length to 40, and then every 19th or so to the longest.
+        uint length = each <= 40 ? each : 258 - (51 - each) * 19
+        bits.copy(length, distance)
+        for _ in 0..length {
+            wanted.add(wanted[wanted.length() - (nint)distance])
+        }
+        for _ in 0..length % 3 {
+            bits.symbol(length & 255)
+            wanted.add((byte)(length & 255))
+        }
+    }
+    return opens(bits.end(), wanted)
+}
+
+// 24,768 bytes, and then a block of its own codes in which the literal `a` takes 10 bits, the length
+// used 15 and 5 more, and the distance 15 and 13 more: the most the decoder may need between two
+// fillings of its bits. Literals of one bit before them move all of it through the places of a byte.
+bool longest() {
+    var bits = fixed(false)
+    var wanted = List<byte>()
+    for i in (uint)0..258 {
+        bits.symbol(i * 7 & 255)
+        wanted.add((byte)(i * 7 & 255))
+    }
+    for _ in 0..95 {
+        bits.copy(258, 257)
+        for _ in 0..258 {
+            wanted.add(wanted[wanted.length() - 257])
+        }
+    }
+    bits.symbol(256)
+    bits.put(1, 1)
+    bits.put(2, 2)
+    // 286 codes of lengths, 30 of distances, and the 19 lengths of the code they are written in: 4
+    // bits for each length from 0 to 15, none for the three that repeat.
+    bits.put(29, 5)
+    bits.put(29, 5)
+    bits.put(15, 4)
+    for i in 0..19 {
+        bits.put(i < 3 ? 0 : 4, 3)
+    }
+    for symbol in 0..286 {
+        // A code of each length from 1 to 14 and two of 15: `a` has 10, the end and 284 have 15.
+        bits.code(symbol >= 88 && symbol < 102 ? (uint)symbol - 87 : symbol == 256 || symbol == 284 ? 15 : 0, 4)
+    }
+    for symbol in 0..30 {
+        bits.code(symbol < 14 ? 0 : symbol < 29 ? (uint)symbol - 13 : 15, 4)
+    }
+    for i in (uint)0..300 {
+        for _ in 0..i % 9 {
+            bits.code(0, 1)
+            wanted.add(88)
+        }
+        for _ in 0..2 {
+            bits.code(1022, 10)
+            wanted.add('a')
+        }
+        uint length = 227 + i % 31
+        uint distance = 24577 + i * 641 % 180
+        bits.code(32767, 15)
+        bits.put(length - 227, 5)
+        bits.code(32767, 15)
+        bits.put(distance - 24577, 13)
+        for _ in 0..length {
+            wanted.add(wanted[wanted.length() - (nint)distance])
+        }
+    }
+    bits.code(32766, 15)
+    while bits.count != 0 {
+        bits.put(0, 1)
+    }
+    return opens(bits.bytes, wanted)
+}
+
+// What is said of a stream of 40 literals and then what `wrong` writes, with `after` bytes behind it.
+void wrong(read string what, int kind, nint after) {
+    var bits = fixed(true)
+    for i in (uint)0..40 {
+        bits.symbol('a' + i % 26)
+    }
+    if kind == 0 {
+        bits.copy(10, 41)
+    } else if kind == 1 {
+        bits.symbol(286)
+    } else {
+        bits.symbol(257)
+        bits.code(30, 5)
+    }
+    var stream = bits.end()
+    for _ in 0..after {
+        stream.add(0)
+    }
+    var out = List<byte>()
+    var said = inPieces(stream, stream.length(), ref out)
+    if Deflate.decompress(stream, 1000) is Error(cause) {
+        print($"{what}, {after} bytes after it: {cause}; in pieces {said}, {out.length()} opened")
+    } else {
+        print($"{what}, {after} bytes after it: opened")
+    }
+}
+
+void main() {
+    var bad = List<uint>()
+    for distance in (uint)1..41 {
+        if !atDistance(distance) {
+            bad.add(distance)
+        }
+    }
+    for distance in FarDistances {
+        if !atDistance(distance) {
+            bad.add(distance)
+        }
+    }
+    print($"wrong distances: {bad.length()}")
+    print($"the longest symbols opened: {longest()}")
+    for after in BytesAfter {
+        wrong("a distance before the beginning", 0, after)
+        wrong("a length no code has", 1, after)
+        wrong("a distance no code has", 2, after)
+    }
+    // Bytes each half as many as the one before: codes of up to 15 bits, below the first table.
+    var rare = List<byte>()
+    for i in (nint)1..32768 {
+        nint kind = 0
+        while i >> kind & 1 == 0 {
+            kind += 1
+        }
+        rare.add((byte)(kind * 16 + (i * 7 >> 3) % 3))
+    }
+    var packed = Deflate.compress(rare, 6)
+    var out = List<byte>()
+    bool same = Deflate.decompress(packed, rare.length()) is Ok(whole) && whole[..] == rare[..]
+    print($"long codes opened: {same}, in pieces {inPieces(packed, 1000, ref out)}, {out[..] == rare[..]}")
+}

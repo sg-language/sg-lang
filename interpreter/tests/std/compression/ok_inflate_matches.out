@@ -1,0 +1,21 @@
+wrong distances: 0
+the longest symbols opened: true
+a distance before the beginning, 0 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 0 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 0 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance before the beginning, 12 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 12 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 12 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance before the beginning, 13 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 13 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 13 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance before the beginning, 14 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 14 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 14 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance before the beginning, 15 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 15 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 15 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance before the beginning, 40 bytes after it: corrupt compressed data at byte 42; in pieces corrupt compressed data at byte 42, 40 opened
+a length no code has, 40 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+a distance no code has, 40 bytes after it: corrupt compressed data at byte 41; in pieces corrupt compressed data at byte 41, 40 opened
+long codes opened: true, in pieces done, true
