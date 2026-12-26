@@ -84,6 +84,38 @@ SG over the best build of either, for the first input / the second where both ar
   **Why**: not looked into; about 410 bytes a task. Of **a hundred tasks that are cancelled** (`cancel`, 4.7 to 5.2 MB, Rust 2.5 to 3.5). **Why**: not looked into. And of
   **3000 limits of time** (`timeout`, 12.6 to 13.0 MB, Rust 11.2 to 12.2). **Why**: not measured; each thread keeps its limits in a heap of its own (choice 4136).
 
+## Text and data against Go and Rust
+
+Measured on 25 December 2026 on servers with Linux, of 4 processors each, and on an M3 Max, ten rounds ([all the numbers](data.md)); each figure is
+SG over the best build of either, on the servers unless it says otherwise, for the first input / the second where both are given.
+
+- **An id of version 4** (`uuid v4`, 4.8 to 6.8 / 4.2 to 4.4 times Rust with `fast-rng`; 20 / 17 on the Mac, where version 7 is 1.14 / 1.16). **Why**: our library, by choice: the bytes come from the generator of the system and
+  not from one in the program (choices 1676, 4346, 4386). On macOS `arc4random_buf` takes 165 ns for 16 bytes and 29 for 8, so there 16 asked for as twice 8 would take some 59 ns, from the same
+  generator. Candidate, macOS alone.
+- **An id written as text** (`uuid write`, 1.59 and 2.46 / 1.98 and 2.00 times Rust tuned on x86-64, 1.15 to 1.22 times Rust as it is built by default, 6 to 15 ns an id; 1.24 / 1.08 on the Mac; ahead on Arm). **Why**: not found; without GCC's reading of two
+  fields as one it took 0.73 of the time on an EPYC 7763. Candidate: the two read apart in the source.
+- **A few words in any case, past ASCII** (`regex find`, 1.26 to 1.78, 1.82 on the Mac, with the second input). **Why**: our library: a letter past ASCII, `s` or `k` in any case is no way for a match to start that a search can look for at many places at
+  once (choice 4348), so the DFA reads every byte. Candidate: such ways, with the bytes of each case.
+- **Short texts held to a pattern** (`regex check`, 1.04 to 1.28 / 1.11 to 1.60, 1.41 / 1.75 on the Mac; 2 to 23 ns a text). **Why**: not looked into. Candidate: what a call sets up before it reads the first byte.
+- **Words of many writings** (`\p{L}+`, 1.16 and 1.17 on Arm, 1.20 on the Mac, 0.82 and 0.87 on x86-64). **Why**: our library, a trade: the loop of a DFA that stays where it is makes this a tenth slower on Arm, and short texts, `split` and the search
+  for an address 3 to 12% quicker. On the Mac also **`split`** (1.15 / 0.71), **`hostile`** (1.61, 15 ms for 9) and two searches (1.09 and 1.10 with the second). **Why**: not looked into; `split` gives texts of their own where Rust lends.
+- **JSON read into types** (on Arm a record a line 1.13 / 1.35 and six fields of one 1.28 / 1.18, requests of 300 bytes 1.15; on x86-64 six fields 1.05 and 1.22 / 1.35 and 1.45; within 3% or ahead on the Mac, but for 100 MB in an order of their own, 1.08). **Why**: our library; a profile has no
+  single place: the step from token to token 18%, going over texts 16%, what is set up for each document 8%. A name out of its order is looked for among all (choice 4345).
+- **JSON written** (records 0.96 to 1.11, long texts with escapes 1.22 to 1.26, 1.18 on the Mac) and **small documents into a tree** (three members a line, 1.06 to 1.21). **Why**: not looked into.
+- **`json-serde`** (0.95 to 1.10 / 1.22 to 1.44, against a Rust program without the tree the published one makes). **Why**: a third of the first is the program's own MD5, which `std` does not have; the rest not looked into.
+- **Characters of ASCII told apart** (`unicode kinds` on an access log, 1.17 to 1.36; 0.89 on the Mac; 0.47 to 0.56 in many writings). **Why**: not looked into.
+- **Base64** (tokens of 1 KB 0.98 to 1.31, 0.85 on the Mac; the processor of a file written or read back 1.07 to 1.29, for 0.96 to 1.07 of the time). **Why: our code**, for a part: much Base64 read in memory takes 1.17 times Rust's time (0.21 s against 0.18 s for 400 MB,
+  EPYC 7763, choice 4377), since six bytes go into the list with two stores and a look at its room, where Rust stores eight into a buffer it is given. Candidate: eight bytes stored and six counted, as `System.writeWord` does for a text.
+- **An address made from values** (`url build`, 1.12 and 1.13 times Go on x86-64, 1.26 on the Mac, 0.93 and 0.96 on Arm; 0.62 to 0.77 with long values). **Why: a check safety needs**: Go does not look whether the text is an address (choice 4372).
+- **A step of months** (`date months`, 1.05 to 1.13 / 1.06 to 1.21, 1.77 / 1.74 on the Mac; 1 to 4 ns). **Why**: our library, by choice: a `Date` is a count of days (choice 4370), which makes a step of days 0.46 to 0.61 of `chrono`'s.
+- **`decimal` on Arm** (amounts read 1.18 and 1.19, numbers of mixed places and signs added 1.25 with the second; ahead on x86-64). **Why**: such a sum goes the long way (choice 4383); the reading was not looked into.
+- **A moment in the time zone on macOS** (`time local`, 4.0 times Go / 3.6 times `chrono`; 0.55 to 0.85 on Linux). **Why**: by choice: each `toLocal()` asks the C library, which takes a lock and looks at `TZ` again, and follows a zone
+  that is set while a program runs, as on a laptop that travels (choices 1675, 4371); Windows keeps the rules of its system.
+- **Dates and the clock on the EPYC 9V74 with the second input** (dates of HTTP of which one in four is none 1.11 and 1.13, the clock of the calendar 1.08, whole seconds in ISO 8601 1.06) and **ISO 8601 on the Mac** (1.13 / 1.23 times Go). **Why**: not looked into.
+- **The processor of `regex-redux`** (1.22 and 1.24 on x86-64 with the second input, 1.13 on the Mac with the first, for 0.94 to 0.97 of the time). **Why**: Rust's vector code compares with a table of the processor's own where a pattern is only counted (choice 4348); how much of it that is was not measured.
+- **Memory of a megabyte or more** (orders of 20 KB as JSON 10.3 to 10.7 MB against 3.5 to 3.9; a stream of records of a megabyte 7.0 to 7.4 against 3.3 to 3.8; coordinates in a tree 528 against Go's 383, Rust 1042; `regex-redux` 107 against 77; a
+  text of 10 MB held to a pattern 22 to 23 against 12 to 13). **Why**: not looked into, none of them. The orders come first when it is.
+
 ## The library
 
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
@@ -152,32 +184,14 @@ SG over the best build of either, for the first input / the second where both ar
   the time goes is not looked into yet. Since the package `regex` left `std` (slice 201, choice 2280) the DFA's table is read with the
   check of its index, which `std` alone could leave out (1803): `grep` over 100 MB takes 3 to 6 per cent more
   (`-c ERROR` 0.040 s against 0.039, the address 0.138 against 0.133, `日本` 0.054 against 0.051, best of five on
-  macOS); **a check safety needs** until the compiler can see that `row + b` stays inside the row.
+  macOS); **a check safety needs** until the compiler can see that `row + b` stays inside the row. These are the numbers of slices 164 to 201. Since then a DFA that stays where it is reads on in a quicker loop
+  (choice 4348), and `in [0-9]{4} ms: .*日本` takes 0.11 s where Rust's `regex` takes 0.11 (EPYC 7763; 0.09 and 0.08 on the Mac); the others are to be run again.
 - **A text in any case found nowhere** (`findAll` of `(?i)qz` over 100 MB, 1.22 times Rust's `regex`, slice
   174): 0.0061 s against 0.0050 s. The search holds sixteen places at a time to the two rarest bytes of the
   text, read from two slices made for each block; read from one window, the release build took Rust's time,
   but the checked build checked each sum of the index and lost its vector code. The candidate is a form that
   needs neither: one slice whose two places the compiler can see. `grep -c -i` of a word found nowhere is
   not slower (0.038 s against 0.044 s before; Zig 0.034 s, Rust 0.055 s).
-
-- **Decomposing a text** (NFD of 16 MB in eight languages, 1.24 times Rust's `icu_normalizer`, choice
-  1612, 1613): SG looks up the record of each character a decomposition gives, for its class, and pushes the
-  characters of a piece one at a time; ICU4X keeps the classes with the decompositions and copies a run of
-  characters that have none at once. Candidates: the class of each character of a decomposition kept beside
-  it in `NORM_DECOMPOSED`, and a run of starters with nothing to change written straight to the output. On the
-  text of the trial of `std/unicode` (choice 1662), each line of 100 MB decomposed on its own, SG took the
-  time of ICU4X (0.650 s against 0.657 s). **Why: our code.** Since the normal forms are the package `unicode`,
-  written in SG (slice 202, choice 2290), the class is kept with each character of a decomposition (the first
-  candidate, done), and the same text took 0.715 s against 0.664 s, 1.08 times: the work is what the C did, and
-  the rest is what the compiler writes for it (the entry on a small function in Compiled code below). Since
-  small functions are written `static inline` (slice 203, choice 2297) it takes 0.685 s, 1.03 times.
-
-- **Hex and Base64** (`std/encoding`, choices 4375 to 4377): 1.17 times Rust reading 400 MB of Base64 in memory,
-  8,000 digits a call (0.21 s against 0.18 s of processor time, AMD EPYC 7763), and 1.19 times writing 32 bytes in
-  Base64 alone (32 ns against 27 ns). Written and read back together, 10,000,000 tokens take 0.87 s against 0.99 s,
-  and values in hex 0.70 s against Go's 0.78 s; much Base64 is written in Rust's time. **Why: our code.** Six bytes
-  read go into the list with two stores and a look at its room, where Rust stores eight into a buffer it is given.
-  Candidate: eight bytes stored and six counted, as `System.writeWord` does for a text.
 
 - **CRC-32 of short pieces, and of much at once** (`std/checksum`, 1.26 times `crc32fast` on the 921,952
   lines of the log, 0.044 s against 0.035 s, and 1.3 times on 100 MB, 0.013 s against 0.010 s; choices
@@ -224,13 +238,6 @@ SG over the best build of either, for the first input / the second where both ar
   processor has the instructions, the checks of the last block's slices. The HMAC of a line reads it as
   text, checked to be UTF-8, where Zig's `takeDelimiter` lends the bytes of its buffer. Candidates: the
   question of the processor asked once for a program; the last block made in C beside the rounds.
-
-- **A moment in the time zone on macOS** (`std/time`, 3.8 times `chrono` on a million moments, 0.203 s against 0.054,
-  as Zig's program that also calls `localtime_r`, 0.189; choice 1675): each `toLocal()` asks the C library,
-  which takes a lock and looks at `TZ` again on every call. `chrono` reads the TZif file of the zone once and
-  finds each offset by a search through its transitions. On Linux SG does so too (choice 4371) and is ahead of it.
-  Kept so on purpose on macOS, whose library follows a zone that is set while a program runs, as on a laptop that
-  travels; Windows keeps the rules of its system.
 
 - **A token from the random bytes of the system** (`std/random`, 4.7 times Zig on a million tokens of 32
   bytes, 0.242 s against 0.051, four times as fast as Rust's `SysRng`, 0.957; choice 1676): `SecureRandom`

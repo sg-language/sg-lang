@@ -3,6 +3,7 @@
 The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex`,
 `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` (choice 4302). [Two programs](#two-programs) then have
 all of them at once, and two of [a public benchmark](../public/README.md), `json-serde` and `regex-redux`, stand beside them.
+The numbers are in [Text and data against Go and Rust](../../benchmarks/data.md).
 How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md), and compression, zip archives, hashes, checksums, streams, random numbers and the log on [the page of bytes](bytes.md), files, paths, the environment, the command line and other programs on [the page of the system](system.md),
@@ -20,8 +21,8 @@ and cryptography and TLS on [a page](crypto.md) too, each of the three with two 
 
 **What had been seen before.** Most of these trials are older than the module's turn, and were run once or twice between 21
 November and 23 December 2026, some with Zig; what they told is in [the library](../../benchmarks/library.md). So their first inputs are
-not new to us. New are the operations marked so below and **all of the second inputs**, which are not run while SG is
-mended (choice 4057).
+not new to us. New are the operations marked so below and **all of the second inputs**, which were not run while SG was
+mended (choice 4057); they were run once it was done, on 25 December 2026.
 
 **Zig** is measured no more (choice 4301). Its programs stay in the folders of the older trials, beside the dated tables they
 are of.

@@ -7,10 +7,10 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `decimal`, `decode`, `der`, `files`, `form`, `frames`, `headers`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `inplace`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `read`, `records`, `regex`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `url`, `uuid`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `files`, `form`, `frames`, `headers`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
 
-In `time`, `Date` and `TimeOfDay` are not measured yet: they are measured with their module before the preview
-(choice 3929).
+The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
+more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
@@ -345,7 +345,7 @@ Rust is `base64` 0.22.1 and `hex` 0.4.3 with their default features, through `en
 `encode_to_slice` and `decode_to_slice`; Zig `std.base64` and `std.fmt.bytesToHex` and `hexToBytes`, whose
 hex of 32 bytes is an array of a size known when the program is compiled. SG reads its Base64 text checked to
 be UTF-8 first, as `decode` takes a `string`. Before 1664 and 1665 SG took 0.437 s, 0.635 s, 3.931 s and 4.531 s: a character written into a text at a time, each digit read through a row of comparisons, the bytes added to a list that grew, and a new text and list for each value. What is still slower is in
-[Slower than C](slower-than-c.md#the-library).
+[Slower than C](slower-than-c.md#text-and-data-against-go-and-rust).
 
 ## UTF-8
 
@@ -437,7 +437,7 @@ seeing the zone with `with_timezone(&Local)`; its clock is `std::time::Instant`.
 calendar before 1970, no ISO 8601 and no time zones: its program writes the calendar by hand (the days of
 Howard Hinnant), the text with `std.fmt`, reads RFC 3339 by hand, asks the C library's `localtime_r` for the
 zone, and reads `std.Io.Clock.awake`. Before choice 1673 SG wrote the moments in 1.183 s, each part of a date going through `snprintf`, and before 1674 read the clock in 0.178 s (`CLOCK_MONOTONIC` of macOS, where Rust and Zig read `CLOCK_UPTIME_RAW`). `chrono` sees a zone 3.8 times as fast, having read its TZif file once;
-SG asks `localtime_r` each time on macOS, as Zig does ([Slower than C](slower-than-c.md#the-library)); on Linux it reads the file once (choice 4371).
+SG asks `localtime_r` each time on macOS, as Zig does ([Slower than C](slower-than-c.md#text-and-data-against-go-and-rust)); on Linux it reads the file once (choice 4371).
 
 ## random
 
@@ -823,3 +823,27 @@ async alone, its rows read on the connection, and the driver opens its connectio
 one task uses it at a time ([choices 3862 to
 3870](../design/decisions/2026-12-20.md#the-doors-of-a-database)); `trials/std/sql` runs that contract now, and
 it is measured again with the other modules before the preview.
+
+## decimal
+
+`trials/std/decimal`, against `shopspring/decimal` and `rust_decimal`: [its cases](data.md#decimal).
+
+## decode
+
+The decoder of JSON into the types of a program, `trials/std/json_typed`, against `encoding/json`, `json/v2` and `serde_json`: [its cases](data.md#json-into-types).
+
+## inplace
+
+Values that borrow from the bytes of JSON they are read from: the six fields of a record a line, among [the cases of JSON into types](data.md#json-into-types).
+
+## regex
+
+`trials/std/regex`, against `regexp` and the crate `regex`: [its cases](data.md#regex).
+
+## url
+
+`trials/std/url`, against `net/url` and the crate `url`: [its cases](data.md#url).
+
+## uuid
+
+`trials/std/uuid`, against Go's `uuid` and the crate `uuid`: [its cases](data.md#uuid).
