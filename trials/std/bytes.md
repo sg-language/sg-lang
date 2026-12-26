@@ -51,8 +51,8 @@ names for speed, each also [tuned](../../benchmarks/method.md). All of them coun
 
 - **Each finds its own matches**, so what they write is not the same, and is opened by Python and held to the input before anything is timed.
   How many bytes each wrote stands under its table: a level is a promise of effort and not of a size, and one that is quicker and writes more has not won.
-- **SG writes the bytes zlib writes**, at every level (choice 1485), which others do not promise. `zlib-rs` at level 6 looks for its matches by zlib-ng's way, which is
-  quicker and leaves the file a little larger.
+- **SG's compressor is its own** ([choice 4393](../../design/decisions/2026-12-26.md#a-compressor-of-sgs-own)), as Go's and `zlib-rs`'s are: at level 6 it writes less than
+  `klauspost/compress` and more than `zlib-rs`, and takes a time between theirs.
 - **Go's own library compresses by the way of `klauspost/compress`** since Go 1.27, so in `compress` and `fast` its two builds do nearly the same. They open by
   code of their own.
 - **`records` keeps the compressor** from one line to the next in all three, by the call each has for it (`reset` of `Compression`, `Reset`, `reset`). What opens a record,

@@ -218,12 +218,15 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   built without its checks, only to see. Candidate: slices of a known width whose two ends are checked once
   for a loop.
 
-- **Compressing as zlib-ng does** (`std/compression`, 1.72 times `flate2` with `zlib-rs` on 100 MB of a log,
-  1.19 times on bytes that do not compress, 1.41 times the `zip` crate writing 10,001 entries; choices 1485,
-  1651): `zlib-rs` is zlib-ng in Rust, whose level 6 is a way of its own (its "medium"): it writes 3 per
-  cent more bytes (19,275,743 against 18,728,988) in 0.58 of the time. SG gives zlib's bytes at every level
-  (1485) and takes the time of `flate2`'s default (`miniz_oxide`, 1.675 s against SG's 1.616 s) and of Zig
-  (1.556 s). Candidate, if speed is wanted over zlib's bytes: zlib-ng's levels as a choice of their own.
+- **Compressing DEFLATE** (`std/compression` at level 6, 100 MB of a log, 1.39 to 1.47 times Go's
+  `klauspost/compress` on a Neoverse N2, an EPYC 9V74 and a Xeon 8573C, for 3 per cent fewer bytes; at level 1
+  1.35 to 1.47 times, for 7 per cent fewer, and 1.4 to 1.8 times `zlib-rs`, which writes 37 per cent more
+  there; noise 1.2 to 1.5 times, records 1.07 to 1.10, 10,001 entries of a zip archive 1.11 to 1.18; choice
+  4393). At level 6 it takes about half the time of `zlib-rs`. **Why**: level 6 looks at more places than
+  `klauspost/compress` does, which is what makes its output smaller: with 3 places instead of 8 it took 1.13 to
+  1.24 times and wrote as much. **Memory**: a compressor holds about 335 KB, and the program that compresses
+  the log 5.1 MB, where Go's holds 3.4 and Rust's 2.6. A single call on 50 bytes takes 5.6 µs, as its tables
+  are made for it. Candidate: smaller tables for a short input.
 
 - **Listing a zip archive** (`std/zip`, 3.4 times Zig's `std.zip` on 100,000 entries, 0.027 s against
   0.008 s, and 19.6 MB against 2.2 MB; choices 1503, 1652): Zig reads each record of the central directory

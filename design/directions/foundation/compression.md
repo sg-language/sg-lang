@@ -29,8 +29,8 @@ memory it holds; and the speed of the libraries of C that the rivals call.
 
 ## Where SG stands
 
-- `std.compression` holds DEFLATE, zlib and gzip in SG, both ways, at once or as a stream, the compressor giving
-  zlib's bytes level by level ([compression](../../../website/docs/library/compression.md), choices 1465, 1466
+- `std.compression` holds DEFLATE, zlib and gzip in SG, both ways, at once or as a stream, with a compressor
+  of its own since choice 4393 ([compression](../../../website/docs/library/compression.md), choices 1465, 1466
   and 1482 to 1489); every decompression takes a limit on what it gives. Zip archives are read and written over
   them, checked for Zip Slip and bombs before anything is read.
 - The streams are sync only (`IReader`, `IWriter`); the server and the client of HTTP read and write async ones.

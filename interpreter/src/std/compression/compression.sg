@@ -1216,7 +1216,7 @@ nint alikeFrom(read byte[] w, nint a, nint b, nint from) {
     while length < 258 {
         ulong apart = ulong.fromLittleEndian(w[a + length..a + length + 8]) ^ ulong.fromLittleEndian(w[b + length..b + length + 8])
         if apart != 0 {
-            return length + (nint)(apart.trailingZeros() >> 3)
+            return length + (apart.trailingZeros() >> 3)
         }
         length += 8
     }
@@ -1251,8 +1251,8 @@ void searchPairs(ref DeflateState s, nint stop) {
         nint d = (nint)(pair >> 16)
         nint less = p - 1 - c
         nint less2 = p - 1 - d
-        nint length = (nint)((ulong.fromLittleEndian(w[c..c + 8]) ^ v).trailingZeros() >> 3)
-        nint other = (nint)((ulong.fromLittleEndian(w[d..d + 8]) ^ v).trailingZeros() >> 3)
+        nint length = (ulong.fromLittleEndian(w[c..c + 8]) ^ v).trailingZeros() >> 3
+        nint other = (ulong.fromLittleEndian(w[d..d + 8]) ^ v).trailingZeros() >> 3
         length = c >= low ? length : 0
         other = d >= low ? other : 0
         if length < 4 && other < 4 {
@@ -1388,7 +1388,9 @@ void searchChains(ref DeflateState s, nint stop) {
             depth -= 1
         }
         length = length.min(end - p).min(258)
-        if best != 0 && found >= 0 && 4 * (length - best) + (nint)((ulong)found + 1).leadingZeros() - (nint)((ulong)bestLess + 1).leadingZeros() <= 2 {
+        // Better than the match that waits, as libdeflate tells it: four for a byte more, one for a distance twice
+        // as near.
+        if best != 0 && found >= 0 && 4 * (length - best) + ((ulong)found + 1).leadingZeros() - ((ulong)bestLess + 1).leadingZeros() <= 2 {
             found = -1
         }
         nint place = p
@@ -1670,7 +1672,7 @@ bool looksRandom(read byte[] bytes) {
     }
     long pairs = 0
     for count in counts {
-        pairs += (long)count * (long)count
+        pairs += (long)count * count
     }
     return (pairs - seen) * 256 < seen * seen * 107 / 100
 }
@@ -1762,7 +1764,7 @@ long countSymbols(ref DeflateState s) {
             uint far = distInfo(seq & 32767)
             s.freqL[257 + (info & 31)] += 1
             s.freqD[far & 31] += 1
-            extra += (long)(info >> 16) + (long)(far >> 8)
+            extra += (long)(info >> 16) + (far >> 8)
         }
     }
     s.freqL[256] = 1
@@ -1773,7 +1775,7 @@ long countSymbols(ref DeflateState s) {
 long codedBits(read uint[] freq, read uint[] codes) {
     long bits = 0
     for i in 0..freq.length() {
-        bits += (long)(freq[i] * (codes[i] & 31))
+        bits += freq[i] * (codes[i] & 31)
     }
     return bits
 }
@@ -1831,7 +1833,7 @@ void writeSymbols(ref DeflateState s) {
     int bits = s.bits
     // No more than 7 bits wait when a symbol begins.
     buffer[0..8].copyFrom(hold.toLittleEndian())
-    size = (nint)(bits >> 3)
+    size = bits >> 3
     hold = hold >> (bits & 56)
     bits = bits & 7
     for i in 0..s.seqCount {
@@ -1857,7 +1859,7 @@ void writeSymbols(ref DeflateState s) {
             bits += (int)(code & 31)
             nint now = run.min(4)
             buffer[size..size + 8].copyFrom(hold.toLittleEndian())
-            size += (nint)(bits >> 3)
+            size += bits >> 3
             hold = hold >> (bits & 56)
             bits = bits & 7
             lit += now
@@ -1882,7 +1884,7 @@ void writeSymbols(ref DeflateState s) {
             hold = hold | (ulong)(less & (((uint)1 << (int)(far >> 8)) - 1)) << bits
             bits += (int)(far >> 8)
             buffer[size..size + 8].copyFrom(hold.toLittleEndian())
-            size += (nint)(bits >> 3)
+            size += bits >> 3
             hold = hold >> (bits & 56)
             bits = bits & 7
         }
@@ -1891,7 +1893,7 @@ void writeSymbols(ref DeflateState s) {
     hold = hold | (ulong)(done >> 5) << bits
     bits += (int)(done & 31)
     buffer[size..size + 8].copyFrom(hold.toLittleEndian())
-    size += (nint)(bits >> 3)
+    size += bits >> 3
     s.out.addAll(buffer[..size])
     s.hold = hold >> (bits & 56)
     s.bits = bits & 7

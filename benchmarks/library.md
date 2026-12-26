@@ -256,7 +256,7 @@ Rust is `flate2` 1.1.11, with its default `miniz_oxide` 0.9.1 and once more with
 `measure.py` opens what each wrote and holds it to the input. The log took SG 18,728,988 bytes (zlib's own,
 byte for byte), `miniz_oxide` 18,371,889, `zlib-rs` 19,275,743 and Zig 19,229,859; the records 27,113,059,
 27,110,665, 27,101,349 and 27,112,644; the bytes that do not compress 100,030,523, 100,015,773, 100,030,538
-and 100,167,750. `zlib-rs` compresses at level 6 by zlib-ng's own way, which SG does not take (1485, 1651). Before 1646 to 1649, SG took 1.768 s, 0.169 s, 2.253 s and 1.490 s; before the CRC-32 and Adler-32 of the hundred-and-fifty-first slice (1656, 1658), 1.632 s, 0.108 s, 1.564 s and 1.511 s.
+and 100,167,750. `zlib-rs` compresses at level 6 by zlib-ng's own way, and SG gave zlib's bytes then (1485, 1651); since 26 December 2026 it compresses by a way of its own, in about a third of the time ([choice 4393](../design/decisions/2026-12-26.md#a-compressor-of-sgs-own)). Before 1646 to 1649, SG took 1.768 s, 0.169 s, 2.253 s and 1.490 s; before the CRC-32 and Adler-32 of the hundred-and-fifty-first slice (1656, 1658), 1.632 s, 0.108 s, 1.564 s and 1.511 s.
 
 ## zip
 

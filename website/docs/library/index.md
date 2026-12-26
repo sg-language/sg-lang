@@ -141,7 +141,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Regular expressions](./regex.md): `Regex`, `RegexMatch` and `RegexCaptures`, patterns matched in a
   time that grows with the text and no more.
 - [Compression](./compression.md): `Deflate`, `Zlib` and `Gzip`, both ways, at once or
-  as a stream; zlib's bytes at every level, and a limit on what is opened.
+  as a stream; ten levels, and a limit on what is opened.
 - [Zip archives](./zip.md): `ZipReader` and `ZipWriter`, archives checked for Zip Slip
   and bombs before anything is read.
 - [HTTP](./http.md): `HttpConnection`, `HttpRequest` and `HttpOptions`, the server's side of

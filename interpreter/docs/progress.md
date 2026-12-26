@@ -287,8 +287,9 @@ SHA-256 with HMAC (`Sha256`, `Hmac`, `Bytes.equalInConstantTime`, 1409) and the 
 GNU's way of writing, 1410, 1423-1433) and JSON (`Json`, `JsonValue`, read strictly and tested with
 JSONTestSuite, 1411, 1434-1445) and a log (`Log`, a level that is off building nothing, 1412, 1447-1456), and regular expressions (`Regex`, RE2's
 meaning, a pattern of the program checked when it is compiled, and the general category of Unicode with
-`c.category()`, 1457-1481), and compression (`Deflate`, `Zlib`, `Gzip`, zlib's bytes at every level, opened with a limit, 1465, 1466,
-1482-1500), and zip archives (`ZipReader`, `ZipWriter`, checked before anything is read, 1467, 1490, 1491,
+`c.category()`, 1457-1481), and compression (`Deflate`, `Zlib`, `Gzip`, ten levels, opened with a limit, 1465, 1466,
+1482-1500; the compressor is SG's own since 26 December 2026,
+[choice 4393](../../design/decisions/2026-12-26.md#a-compressor-of-sgs-own)), and zip archives (`ZipReader`, `ZipWriter`, checked before anything is read, 1467, 1490, 1491,
 1501-1524).
 
 ## Trials against Rust and Zig
@@ -1147,7 +1148,7 @@ when it is missing, also one that owns memory, and why a `T?` and a `T*` are no 
 
 The library takes the contracts where it reads or writes a stream (2994-2996, 3001-3004): bytes in memory are a
 `MemoryReader` and a `MemoryWriter`; `Deflate`, `Zlib` and `Gzip` read any reader and write any writer, with a
-flush that gives zlib's bytes; zip reads any reader that seeks, so an archive in memory is read where it lies; and
+flush as zlib's; zip reads any reader that seeks, so an archive in memory is read where it lies; and
 behind the contract a reader gives what is there, as Rust's `Read` and Go's `io.Reader` do. HTTP serves any
 `IStream`, a reader and a writer that sends the head and a part of the body of an answer together (`writev` on a
 connection): `HttpConnection<S> where S : IStream`, so a server may listen at a path, and the module is fuzzed
