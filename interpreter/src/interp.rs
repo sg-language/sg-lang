@@ -11882,7 +11882,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         // The processor's instructions are the compiled program's: interpreted, `std` works the
         // checksums out itself.
-        if call == SystemCall::Crc32Hardware {
+        if matches!(call, SystemCall::Crc32Hardware | SystemCall::Adler32Hardware) {
             return Ok(Value::Int(IntTy::Long, -1));
         }
         if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
@@ -12338,6 +12338,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::NameBytes
             | SystemCall::NameText
             | SystemCall::Crc32Hardware
+            | SystemCall::Adler32Hardware
             | SystemCall::Sha256Hardware
             | SystemCall::Sha512Hardware
             | SystemCall::AesHardware

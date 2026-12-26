@@ -871,8 +871,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 |---|---|---|---|
 | `crc32fast::hash(bytes)` | `Crc32.of(bytes)` | built | In the language's own module; a `uint` |
 | `let mut h = crc32fast::Hasher::new(); h.update(bytes); h.finalize()` | `var c = Crc32(); c.update(bytes); c.value()` | built | `value()` does not end it: more may be taken in after it |
-| `crc32fast` with the processor's CRC instructions | `Crc32` | built | Compiled, folded with ARMv8's PMULL and `crc32x` or x86-64's PCLMULQDQ where the processor has them, through tables elsewhere; the same bytes (1656) |
-| `adler::adler32_slice(bytes)` | `Adler32.of(bytes)` | built | zlib's checksum; `var a = Adler32(); a.update(bytes); a.value()` piece by piece |
+| `crc32fast` with the processor's CRC instructions | `Crc32` | built | Compiled, folded with ARMv8's PMULL and `crc32x` or x86-64's PCLMULQDQ and VPCLMULQDQ where the processor has them, through tables elsewhere; the same bytes (1656, 4387) |
+| `adler::adler32_slice(bytes)`, `simd-adler32` | `Adler32.of(bytes)` | built | zlib's checksum; `var a = Adler32(); a.update(bytes); a.value()` piece by piece. Compiled, 32 bytes at a time with AVX2 or NEON (4387) |
 | `sha2::Sha256::digest(bytes)` | `Sha256.of(bytes)` | built | A `byte[32]`; `Hex.encode(hash)` of the package `encoding` writes it as text |
 | `let mut h = Sha256::new(); h.update(bytes); h.finalize()` | `var h = Sha256(); h.update(bytes); h.finish()` | built | `finish()` does not end it: more may be taken in after it |
 | `Hmac::<Sha256>::new_from_slice(key)?.chain_update(data).finalize()` | `Hmac.sha256(key, data)` | built | One call; a key of any length |

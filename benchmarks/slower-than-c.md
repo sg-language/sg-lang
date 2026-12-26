@@ -193,15 +193,14 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   needs neither: one slice whose two places the compiler can see. `grep -c -i` of a word found nowhere is
   not slower (0.038 s against 0.044 s before; Zig 0.034 s, Rust 0.055 s).
 
-- **CRC-32 of short pieces, and of much at once** (`std/checksum`, 1.26 times `crc32fast` on the 921,952
-  lines of the log, 0.044 s against 0.035 s, and 1.3 times on 100 MB, 0.013 s against 0.010 s; choices
-  1415, 1656): since 1656 the processor's carry-less product folds what is 64 bytes or longer, eight streams
-  at a time, and on ARM `crc32x` takes what is shorter, faster than zlib on macOS (`checksum`, 0.69 times).
-  What is left: reading a line takes 3 ms more over the log than Rust's `read_until`, as SG checks it is
-  UTF-8; each call goes from `Crc32.of` through `std` to the C that holds the instructions, and asks once
-  more whether the processor has them; and `crc32fast` folds sixteen streams from 4 KB, which in SG's C
-  took twice the time, the streams no longer kept in registers. Candidates: sixteen streams written out
-  by hand rather than as a loop; the question of the processor asked once for a program, not at each call.
+- **CRC-32 of short pieces, and of much at once** (`std/checksum`, 1.37 times Go on servers of ARM64 on the
+  921,952 lines of the log, 0.065 s against 0.048 s, and 1.13 to 1.15 times `crc32fast` on x86-64; on 100 MB
+  1.08 to 1.14 times, 2 ms; choices 1415, 1656, 4387): the processor's carry-less product folds what is 64
+  bytes or longer, on x86-64 16 bytes or longer with its last bytes. What is left of the lines is not the sum:
+  on ARM64 a sum in half of the time left the whole as it was. They are read as text, which SG checks is
+  UTF-8. Of the 100 MB: `crc32fast` folds sixteen streams from 4 KB, which in SG's C took twice the time, the
+  streams no longer kept in registers, and 64 bytes in a register where the processor has AVX-512.
+  Candidates: the reading of a line; sixteen streams written out by hand rather than as a loop.
 
 - **Opening DEFLATE** (`gunzip`, 1.31 times zlib on macOS, 1.74 before the CRC-32 of 1656 and 2.60 before choice 1647; choice 1486): the
   decoder reads its codes from tables as zlib's does, with the bits, the place in the input and the length of

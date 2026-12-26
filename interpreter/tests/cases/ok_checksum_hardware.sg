@@ -1,6 +1,6 @@
 // CRC-32, Adler-32 and SHA-256 over every length around where the processor's instructions take
-// over (choices 1656-1658: 128 bytes for folding a CRC-32, whole blocks of 64 for SHA-256, runs of
-// 5,552 for the lanes of Adler-32), from every place in a word, and given in pieces: the compiled
+// over (choices 1656-1658 and 4387: 16, 128 and 256 bytes for folding a CRC-32, whole blocks of 64
+// for SHA-256, runs of 32 bytes and of 5,536 or 5,552 for Adler-32), from every place in a word, and given in pieces: the compiled
 // program, which hands them to the processor where it can, prints what the interpreter, which never
 // does, printed into this test's output.
 
@@ -46,6 +46,15 @@ void main() {
         bool same = c.value() == Crc32.of(data[0..n]) && a.value() == Adler32.of(data[0..n])
         print($"{n}: crc32 {Crc32.of(data[3..3 + n]):x8} adler32 {Adler32.of(data[3..3 + n]):x8}, in pieces the same: {same}")
     }
+
+    // The largest bytes there are, for which the sums of Adler-32 grow the most.
+    var highest = List<byte>.repeat(255, 23000)
+    uint most = 0
+    for n in 0..500 {
+        most = most.rotateLeft(1) ^ Adler32.of(highest[0..5300 + n]) ^ Crc32.of(highest[0..5300 + n])
+        most = most.rotateLeft(1) ^ Adler32.of(highest[n..23000 - n])
+    }
+    print($"the highest bytes: {most:x8}")
 
     var hashes = byte[32]
     for start in 0..4 {
