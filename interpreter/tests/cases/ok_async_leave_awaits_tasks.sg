@@ -35,14 +35,16 @@ int? none(int n) {
     return n > 0 ? null : n
 }
 
+// What it is started for has long gone on when this ends, on a machine under load too: a line that comes before
+// its own here was not kept back by it.
 async int slow(int n) {
     var held = open($"slow {n}".toString())
-    await Task.delay(5)
+    await Task.delay(50)
     return n + held.size()
 }
 
 async void tell(int n) {
-    await Task.delay(5)
+    await Task.delay(50)
     if n > 0 {
         print($"  told {n}")
     }
