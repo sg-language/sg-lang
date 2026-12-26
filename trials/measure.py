@@ -179,6 +179,8 @@ OTHER_INPUTS = {
     "small-deep": "deep-1000.zip",
     "document": "document.zip",
     "package": "package.zip",
+    "workbook": "workbook.zip",
+    "small-workbook": "workbook-small.zip",
     "one-log": "one-log-100.zip",
     "small-one-log": "one-log-2.zip",
     "one-film": "one-film-100.zip",
@@ -930,6 +932,8 @@ def zip_entries(placeholder):
         return entries
     if kind == "package":
         return [(f"package/dist/module-{i // 100:02d}/part-{i:04d}.js", some_text(rng, rng.randrange(500, 4000), "exports.say(\"", "\")\n")) for i in range(2000)]
+    if kind == "workbook":
+        return workbook_entries(rng, 200 if small else 6000)
     return document_entries(rng, 40000, 30000)
 
 
@@ -957,6 +961,21 @@ def document_entries(rng, text, *pictures):
              "docProps/app.xml": 700, "docProps/custom.xml": 500, "customXml/item1.xml": 300}
     return [*((name, some_text(rng, size, *paragraph)) for name, size in sizes.items()),
             *((f"word/media/image{i + 1}.jpeg", rng.randbytes(size), ZIP_STORED) for i, size in enumerate(pictures))]
+
+
+def workbook_entries(rng, rows):
+    """The entries of a workbook as Excel writes one, its first sheet of `rows` rows of ten cells: a day, whole numbers and prices."""
+    sheet = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>']
+    for row in range(1, rows + 1):
+        values = [46000 + row // 40, row, rng.randrange(100000), rng.randrange(1000), *(f"{rng.randrange(10_000_000) / 100}" for _ in range(6))]
+        cells = "".join(f'<c r="{column}{row}" s="{style}"><v>{value}</v></c>' for column, style, value in zip("ABCDEFGHIJ", "1222333333", values))
+        sheet.append(f'<row r="{row}" spans="1:10">{cells}</row>')
+    sheet.append("</sheetData></worksheet>")
+    paragraph = ('<si><t xml:space="preserve">', "</t></si>")
+    sizes = {"[Content_Types].xml": 1200, "_rels/.rels": 600, "xl/workbook.xml": 1500, "xl/_rels/workbook.xml.rels": 900}
+    after = {"xl/theme/theme1.xml": 8000, "xl/styles.xml": 6000, "xl/sharedStrings.xml": 20000, "docProps/core.xml": 700, "docProps/app.xml": 800}
+    return [*((name, some_text(rng, size, *paragraph)) for name, size in sizes.items()), ("xl/worksheets/sheet1.xml", "".join(sheet).encode()),
+            *((name, some_text(rng, size, *paragraph)) for name, size in after.items())]
 
 
 def write_uploads(folder, kind):
@@ -1136,7 +1155,7 @@ def other_input(placeholder):
         path.write_bytes(b"\xff" * (100_000_000 if placeholder == "ones" else 2_000_000))
     elif placeholder in ("cache-keys", "small-cache-keys"):
         path.write_bytes(cache_keys(10_000_000 if placeholder == "cache-keys" else 1000))
-    elif placeholder.removeprefix("small-") in ("mixed", "deep", "document", "package", "one-log", "one-film"):
+    elif placeholder.removeprefix("small-") in ("mixed", "deep", "document", "package", "workbook", "one-log", "one-film"):
         write_zip(path, zip_entries(placeholder))
     elif placeholder == "bad-lines":
         path.write_bytes(b"QUJD\nQU!D\n")
@@ -1754,6 +1773,7 @@ TRIALS_CASES = {
             ("1,000 entries deep in folders, listed", ["list", "{small-deep}"], None),
             ("a document opened for one entry", ["open", "{document}", "3", "word/document.xml"], None),
             ("a package of 2,000 files opened for one", ["open", "{package}", "3", "package/dist/module-15/part-1503.js"], None),
+            ("a workbook opened for its sheet", ["open", "{small-workbook}", "3", "xl/worksheets/sheet1.xml"], None),
             ("an entry stored in a document", ["open", "{document}", "3", "word/media/image1.jpeg"], None),
             ("no such entry", ["open", "{document}", "3", "word/none.xml"], None),
             ("one log, copied out", ["copy", "{small-one-log}", "{out}"], None, "first"),
@@ -1774,7 +1794,7 @@ TRIALS_CASES = {
             ("100 MB in 4 entries, written", ["write", "{access}", "26214400", "{out}"], None, "zip"),
             ("1,000 entries of many sizes, half of them stored, read", ["read", "{mixed}"], None),
             ("100,000 entries deep in folders, listed", ["list", "{deep}"], None),
-            ("1,300 packages of 2,000 files, each opened for one", ["open", "{package}", "1300", "package/dist/module-15/part-1503.js"], None),
+            ("80 workbooks, each opened for a sheet of 6,000 rows", ["open", "{workbook}", "80", "xl/worksheets/sheet1.xml"], None),
             ("100 MB stored, copied out", ["copy", "{one-film}", "{out}"], None, "first"),
         ],
     },

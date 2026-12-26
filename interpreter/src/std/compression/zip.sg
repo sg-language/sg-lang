@@ -378,29 +378,26 @@ struct ZipArchive {
             Ok(end) => size = end
             Error(error) => return Error(ZipError.Io(error))
         }
-        // The end record is 22 bytes and a comment of at most 65,535; the last one whose comment
-        // fits is taken, as Go takes it.
-        long tail = size.min(65557)
+        // The end record is 22 bytes and a comment of at most 65,535. Few archives have a comment, so
+        // the last 1,024 bytes are read first, and the rest only when the record is not in them, as Go
+        // does it.
+        long tail = size.min(1024)
         var block = List<byte>.repeat(0, (nint)tail)
         try this.seekTo(size - tail)
         try this.fill(ref block)
-        long found = -1
-        nint at = block.length() - 22
-        while at >= 0 {
-            if block[at] == 0x50 && block[at + 1] == 0x4B && block[at + 2] == 5 && block[at + 3] == 6 {
-                nint comment = ushort.fromLittleEndian(block[at + 20..at + 22])
-                if at + 22 + comment <= block.length() {
-                    found = at
-                }
-                break
-            }
-            at -= 1
+        nint? found = endRecordIn(block)
+        if found is null && tail < size {
+            tail = size.min(65557)
+            block = List<byte>.repeat(0, (nint)tail)
+            try this.seekTo(size - tail)
+            try this.fill(ref block)
+            found = endRecordIn(block)
         }
-        if found < 0 {
+        if found is null {
             return Error(ZipError.NotZip)
         }
-        nint e = (nint)found
-        long endAt = size - tail + found
+        nint e = found
+        long endAt = size - tail + e
         ulong records = ushort.fromLittleEndian(block[e + 10..e + 12])
         ulong directorySize = uint.fromLittleEndian(block[e + 12..e + 16])
         ulong directoryOffset = uint.fromLittleEndian(block[e + 16..e + 20])
@@ -528,6 +525,20 @@ struct ZipArchive {
         }
         return Ok(list)
     }
+}
+
+// Where the end record begins in the last bytes of an archive: the last one there, as Go takes it,
+// and none when its comment is longer than what follows it.
+nint? endRecordIn(read byte[] block) {
+    nint at = block.length() - 22
+    while at >= 0 {
+        if block[at] == 0x50 && block[at + 1] == 0x4B && block[at + 2] == 5 && block[at + 3] == 6 {
+            nint comment = ushort.fromLittleEndian(block[at + 20..at + 22])
+            return at + 22 + comment <= block.length() ? at : null
+        }
+        at -= 1
+    }
+    return null
 }
 
 // The central directory, read a block at a time: `held[at..end]` are its bytes from `before + at`

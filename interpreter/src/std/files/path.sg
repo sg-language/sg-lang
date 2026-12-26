@@ -87,6 +87,16 @@ public struct Path {
         if part.length() == 0 || part.endsWith('.') || part.endsWith(' ') {
             return false
         }
+        bool ascii = true
+        for b in part.asBytes() {
+            if b < 32 || b == 127 {
+                return false
+            }
+            ascii = ascii && b < 128
+        }
+        if ascii {
+            return !Path.isDevice(part)
+        }
         for c in part.chars() {
             // The control characters: C0, DEL and C1 (U+0080 to U+009F). A character that stands
             // for a byte is that byte to the system, so two of them write a name of others: `é`,
@@ -101,6 +111,12 @@ public struct Path {
     // Whether Windows takes the part for a device: the name before the first `.`, without the
     // spaces after it and in any case, is one of the devices' names.
     bool isDevice(read string part) {
+        // All but a few names are told by their first letter: those of the devices begin with one
+        // of five.
+        byte first = part.length() == 0 ? 0 : part.asBytes()[0] | 0x20
+        if first != (byte)'a' && first != (byte)'c' && first != (byte)'l' && first != (byte)'n' && first != (byte)'p' {
+            return false
+        }
         var dot = part.indexOf('.') ?? part.length()
         var base = part[..dot].trimEnd()
         if base.equalsIgnoreAsciiCase("CON") || base.equalsIgnoreAsciiCase("PRN") || base.equalsIgnoreAsciiCase("AUX") || base.equalsIgnoreAsciiCase("NUL") {

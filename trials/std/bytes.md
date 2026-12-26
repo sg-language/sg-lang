@@ -71,10 +71,10 @@ have; and gzip on every core at once (`pgzip`), which is for a program that has 
 | `write` | A file cut into parts, each an entry deflated at level 6 | A service that gives many files at once; an export | 100 MB of a log in 10,001 entries of 10,000 bytes | 100 MB of an access log in 4 entries, as logs that were turned over are: what an entry costs is gone, the bytes are left |
 | `read` | Every entry opened into memory, its CRC-32 checked | An import, a package unpacked | The same 10,001 entries | 1,000 entries of 100 bytes to 1 MB, half of them stored: texts are deflated, and pictures, which are compressed already, are kept as they are |
 | `list` | The name and the size of each entry | What is inside, before anything is opened | 100,000 names of 23 bytes in 100 folders | 100,000 names of 112 bytes, deep in folders and past ASCII, as people name them |
-| `open` **new** | An archive in memory opened, one entry looked up by its name and read | What a service does with a document it was sent: the text of a `.docx`, the sheet of an `.xlsx` | A document of 20 entries, its text 40 KB | A package of 2,000 files, one of 1 KB read: nearly all of the work is the list of what is inside |
+| `open` **new** | An archive in memory opened, one entry looked up by its name and read | What a service does with a document it was sent: the text of a `.docx`, the sheet of an `.xlsx` | A document of 20 entries, its text 40 KB | A workbook of ten entries whose sheet, 6,000 rows of ten cells and 2.4 MB, is read: nearly all of the work is the opening of one entry |
 | `copy` **new** | One large entry written into a file, a piece at a time | A film or a dump taken out of an archive. **The memory is worth a look**: it should be that of a piece, and not of the entry | 100 MB of a log, deflated | 100 MB that do not compress, stored: the CRC-32 and the copying are left |
 
-The archives that are read are made by Python's `zipfile`, which is none of the three, the document and the package of words drawn from a seed. What `write` writes is opened by
+The archives that are read are made by Python's `zipfile`, which is none of the three, the document, the package and the workbook of words and numbers drawn from a seed. What `write` writes is opened by
 Python and each entry held to its part of the input, and what `copy` writes must be the entry Python reads. `open` is done as often as takes SG about 0.4 s on
 the day it was written; the work is the same for all three, and is never changed for a result.
 
@@ -304,6 +304,9 @@ python3 trials/measure.py std/compression std/zip std/hash std/checksum std/stre
 
 - **`compression records`** made a new compressor for each line in Rust until 24 December 2026, and keeps one since then, as people write it who have many; SG's program is as it was.
 - **`zip write`** is told the size of its parts since 24 December 2026, and the first input has the 10,000 bytes it always had.
+- **`zip open`** has another second input since 26 December 2026 ([4390](../../design/decisions/2026-12-26.md#the-end-of-an-archive-looked-for-near-its-end)). The one planned,
+  packages of 2,000 files of which one of 1 KB is read, was run and profiled by mistake, in all three languages, before an archive was made quicker to open, and the profile is where the checking of
+  names was seen to cost. It stays among the checks. The new one was chosen, and not run at its size, after that work was done, and asks for what it did not make quicker.
 - **`hash` and `checksum`** are told how many bytes to give at a time, and `chain` how many it hashes, since 25 December 2026; the first inputs are as they were, 64 KB and 32 bytes.
 - **`hash hmac`** took the key in anew for each line in Rust and in SG until 25 December 2026, and takes it in once since then.
 - **`streams`** is told how many bytes to take at a time and how many readers to put in one another since 25 December 2026; `small` is `copy` with 16. Its files are read and written with 64 KB before them in Rust since
