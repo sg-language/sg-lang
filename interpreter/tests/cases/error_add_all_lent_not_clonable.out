@@ -1,0 +1,6 @@
+error: `more` is lent, and `addAll` takes the items out of what it is given
+  `Layer` is not `ICopyable`: each item is moved, as `add` moves one
+  --> error_add_all_lent_not_clonable.sg:7:19
+ 7 |     layers.addAll(more)
+   |                   ^^^^
+  hint: make `Layer` `IClonable`, then add copies of them

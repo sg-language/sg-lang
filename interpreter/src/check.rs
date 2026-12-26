@@ -9791,6 +9791,12 @@ fn all_have<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (St
     Ok(())
 }
 
+/// Whether what was moved at `moved` was given to `addAll`, which takes the items out of it where
+/// they are not `ICopyable` (choice 4396): a copy is the way to keep them.
+fn added_whole(src: &str, moved: Span) -> bool {
+    src[..moved.start].trim_end().ends_with(".addAll(")
+}
+
 /// The type behind borrows and pointers.
 fn peel(mut ty: &Ty) -> &Ty {
     while let Ty::Read(inner) | Ty::Ref(inner) | Ty::Ptr(inner) | Ty::Shared(inner, _) = ty {
@@ -13181,7 +13187,7 @@ impl<'a> Checker<'a> {
 
     /// A variable that is about to be read: it must still hold its value.
     fn live_var(&mut self, name: &str, span: Span) -> Res<&mut Var> {
-        let src = self.src;
+        let (src, names, copyable) = (self.src, self.names, self.copyable);
         let var = self.var(name, span)?;
         if let Some(moved) = var.moved.whole {
             if var.moved.emptied {
@@ -13205,7 +13211,10 @@ impl<'a> Checker<'a> {
                     .note("a `Random` is not `ICopyable`: a copy would give the same numbers again")
                     .hint(format!("lend it where it is needed: `ref {name}`; for numbers of their own, another `Random.fromSeed(seed)` or `Random.fromSystem()`")));
             }
-            return Err(diag);
+            return Err(match added_whole(src, moved) && can_clone(&var.declared, &names.clonable, copyable) {
+                true => diag.hint(format!("to keep `{name}`, give `addAll` a copy of it: `{name}.clone()`")).fix(moved, format!("{name}.clone()")),
+                false => diag,
+            });
         }
         if let Some(made) = var.unsent {
             return Err(Diag::error(span, format!("`{name}` has no sender yet, and a channel no sender holds has ended: what receives from it now finds nothing and stops"))
@@ -14557,18 +14566,27 @@ impl<'a> Checker<'a> {
             };
             if same_place || lent || through {
                 let (text, into) = (&self.src[part.span.start..part.span.end], &self.src[recv.span.start..recv.span.end]);
-                let items = matches!(part.ty.strip_borrow(), Ty::Slice(_));
+                let items = matches!(peel(&recv.ty), Ty::List(_));
                 let diag = match (text == into || text == format!("read {into}"), items) {
                     (true, false) => Diag::error(part.span, format!("`{into}` is written into itself"))
                         .note(format!("`{into}` may move to a larger block while it grows, and what is written would be read from the old one")),
+                    // A list whose items are moved out of it (choice 4396).
+                    (true, true) if !part.ty.is_borrow() => {
+                        Diag::error(part.span, format!("`{into}` is added to itself")).note("`addAll` takes the items out of what it is given, and here they would go back into it")
+                    }
                     (true, true) => Diag::error(part.span, format!("`{into}` is added to itself"))
                         .note(format!("`{into}` may move to a larger block while it grows, and the items would be read from the old one")),
                     (false, _) => Diag::error(part.span, format!("`{text}` looks at {}`{into}`{}, which this call {}", if through { "what " } else { "" }, if through { " borrows" } else { "" }, if items { "adds to" } else { "writes into" }))
                         .note(format!("`{into}` may move to a larger block while it grows, and `{text}` would be read from the old one")),
                 };
+                let copied = |item: &Ty| item.is_copyable(self.copyable);
+                let cloned = |item: &Ty| can_clone(item, &self.names.clonable, self.copyable);
                 return Err(match part.ty.strip_borrow() {
                     Ty::Str => diag.hint(format!("copy it first: `var copy = {text}.clone()`")),
-                    Ty::Slice(_) => diag.hint(format!("add the items one by one: `{into}.add({into}[i])` copies each before the list grows")),
+                    Ty::Slice(item) if !items || copied(item) => diag.hint(format!("add the items one by one: `{into}.add({into}[i])` copies each before the list grows")),
+                    Ty::Slice(item) if cloned(item) => diag.hint(format!("add the items one by one, each a copy: `{into}.add({into}[i].clone())`")),
+                    Ty::List(item) if items && cloned(item) => diag.hint(format!("add copies of them: `{into}.addAll({into}.clone())`")),
+                    _ if items => diag,
                     _ => diag.hint("write it into a text of its own first"),
                 });
             }
@@ -19052,12 +19070,16 @@ impl<'a> Checker<'a> {
     /// the place gets a new value, so only a moved field above it is in the way.
     fn check_parts(&mut self, expr: &Expr, assigning: bool) -> Res<()> {
         let Some((name, path)) = path_of(expr) else { return Ok(()) };
-        let text = &self.src[expr.span.start..expr.span.end];
+        let (src, names, copyable) = (self.src, self.names, self.copyable);
+        let text = &src[expr.span.start..expr.span.end];
         let Some(var) = self.find(name) else { return Ok(()) };
         for (part, at) in &var.moved.parts {
             if within(&path, part) && (!assigning || path != *part) {
-                return Err(Diag::error(expr.span, format!("`{name}.{part}` was moved and can no longer be used"))
-                    .related(*at, "it was moved here"));
+                let diag = Diag::error(expr.span, format!("`{name}.{part}` was moved and can no longer be used")).related(*at, "it was moved here");
+                return Err(match added_whole(src, *at) && path == *part && can_clone(expr.ty.strip_borrow(), &names.clonable, copyable) {
+                    true => diag.hint(format!("to keep `{name}.{part}`, give `addAll` a copy of it: `{name}.{part}.clone()`")).fix(*at, format!("{name}.{part}.clone()")),
+                    false => diag,
+                });
             }
             if !assigning && (path.is_empty() || within(part, &path)) {
                 return Err(Diag::error(expr.span, format!("`{text}` cannot be used as a whole: `{name}.{part}` was moved out of it"))
@@ -30259,6 +30281,57 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// What `addAll` is given on a list whose items are not `ICopyable` (choice 4396): a list or
+    /// an array of them that is used up, its items moved out, as `add` moves one. One that is
+    /// lent, and a slice, keeps its items.
+    fn all_moved(&mut self, recv: &Expr, given: &mut Expr, item: &Ty) -> Res<()> {
+        let list = Ty::List(Box::new(item.clone()));
+        let clones = can_clone(item, &self.names.clonable, self.copyable);
+        let into = &self.src[recv.span.start..recv.span.end];
+        let at = given.span;
+        let copies = |diag: Diag, of: &Expr, text: &str| {
+            let copy = format!("{}.clone()", lent_operand(of, text, true));
+            diag.hint(format!("add copies of them: `{into}.addAll({copy})`")).fix(at, copy)
+        };
+        let text = &self.src[at.start..at.end];
+        let found = match self.arg_found(given, &list, Some(&list)) {
+            // A place that nothing is moved out of: `this.names`, a field of a `shared` value.
+            Err(diag) if clones && given.is_place() && diag.msg.contains("cannot be moved out") => return Err(copies(diag, given, text)),
+            found => found?,
+        };
+        let whole = match found.strip_borrow() {
+            Ty::List(of) | Ty::Array(of, _) if **of == *item => true,
+            Ty::Slice(of) if **of == *item => false,
+            _ => return self.arg_fits(given, found, &list),
+        };
+        if !found.is_borrow() {
+            return Ok(());
+        }
+        self.written_into_itself(recv, given)?;
+        let lent = match &given.kind {
+            ExprKind::Borrow { expr: inner, .. } => inner,
+            _ => &*given,
+        };
+        let text = &self.src[lent.span.start..lent.span.end];
+        let diag = match whole {
+            true => Diag::error(at, format!("`{text}` is lent, and `addAll` takes the items out of what it is given")),
+            false => Diag::error(at, format!("`{text}` is a slice, which lends its items, and `addAll` takes the items out of what it is given")),
+        };
+        let diag = match item {
+            Ty::Param(..) if !clones => diag.note(format!("`{item}` is asked to be neither `ICopyable` nor `IClonable`: each item is moved, as `add` moves one")),
+            _ => diag.note(format!("`{item}` is not `ICopyable`: each item is moved, as `add` moves one")),
+        };
+        Err(match (clones, whole) {
+            (true, true) => copies(diag, lent, text),
+            (true, false) => diag.hint(format!("add them one by one, each a copy: `for item in {text} {{ {into}.add(item.clone()) }}`")),
+            (false, _) => match item {
+                Ty::Struct(inner) | Ty::Enum(inner) => diag.hint(format!("make `{}` `IClonable`, then add copies of them", short_name(inner))),
+                Ty::Param(param, _) => self.ask_for(diag, param, "IClonable"),
+                _ => diag,
+            },
+        })
+    }
+
     /// A method of the built-in `List<T>` or `HashMap<K, V>`.
     #[allow(clippy::too_many_arguments)]
     fn collection_method(
@@ -30373,7 +30446,8 @@ impl<'a> Checker<'a> {
                 }
                 Ok(Ty::Void)
             }
-            // The items of a slice, copied to the end: one copy of a block in compiled code.
+            // Each item goes in as `add` puts it in (choice 4396): one that is `ICopyable` is copied
+            // out of a slice, any other is moved out of a list or an array, which is used up.
             (Ty::List(item), "addAll") => {
                 arity(1)?;
                 changes()?;
@@ -30381,15 +30455,11 @@ impl<'a> Checker<'a> {
                     return Err(Diag::error(name_span, format!("`addAll` on a `List<{item}>` is not in the language yet: the items carry borrows"))
                         .hint("add them one by one with `add`"));
                 }
-                if !item.is_copyable(self.copyable) {
-                    let diag = Diag::error(name_span, format!("`addAll` copies the items, and `{item}` is not `ICopyable`"));
-                    return Err(match &**item {
-                        Ty::Str => diag.hint(format!("add them one by one, each a copy: `{}.add(item.clone())`", &self.src[recv.span.start..recv.span.end])),
-                        Ty::Struct(inner) | Ty::Enum(inner) => diag.hint(format!("make `{inner}` `ICopyable`, or add the items one by one with `add`")),
-                        _ => diag.hint("add them one by one with `add`"),
-                    });
+                if item.is_copyable(self.copyable) {
+                    self.args(name, args, &[Ty::Read(Box::new(Ty::Slice(item.clone())))], span)?;
+                } else {
+                    self.all_moved(recv, &mut args[0], item)?;
                 }
-                self.args(name, args, &[Ty::Read(Box::new(Ty::Slice(item.clone())))], span)?;
                 self.written_into_itself(recv, &args[0])?;
                 Ok(Ty::Void)
             }

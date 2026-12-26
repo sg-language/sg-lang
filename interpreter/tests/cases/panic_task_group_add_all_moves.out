@@ -1,0 +1,19 @@
+5 are here, 2 at the door
+lost1 leaves
+lost2 leaves
+d1 leaves
+d2 leaves
+a1 leaves
+a2 leaves
+b1 leaves
+b2 leaves
+c leaves
+the end
+panic: 2 of them do not come
+  --> panic_task_group_add_all_moves.sg:17:5
+ 17 |     panic($"{made.length()} of them do not come")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `party` started here:
+  --> panic_task_group_add_all_moves.sg:33:15
+ 33 |     group.add(party())
+    |               ^^^^^^^

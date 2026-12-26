@@ -1,0 +1,9 @@
+error: `more` was moved and can no longer be used
+  --> error_add_all_moved.sg:7:11
+ 7 |     print(more.length())
+   |           ^^^^
+  it was moved here:
+  --> error_add_all_moved.sg:6:18
+ 6 |     names.addAll(more)
+   |                  ^^^^
+  hint: to keep `more`, give `addAll` a copy of it: `more.clone()`

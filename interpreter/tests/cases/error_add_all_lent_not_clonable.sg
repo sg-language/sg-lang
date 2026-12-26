@@ -1,0 +1,13 @@
+// Of items that cannot be cloned there is no copy to add.
+struct Layer {
+    List<byte> pixels
+}
+
+void join(ref List<Layer> layers, read List<Layer> more) {
+    layers.addAll(more)
+}
+
+void main() {
+    var layers = List<Layer>()
+    join(ref layers, List<Layer>())
+}

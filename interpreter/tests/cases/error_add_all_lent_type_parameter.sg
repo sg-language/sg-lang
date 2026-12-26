@@ -1,0 +1,8 @@
+void join<T>(ref List<T> all, read List<T> more) {
+    all.addAll(more)
+}
+
+void main() {
+    var names = List<string>()
+    join(ref names, List<string> { "grace" })
+}

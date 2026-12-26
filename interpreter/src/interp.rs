@@ -504,7 +504,7 @@ impl Items {
         }) == Some(true)
     }
 
-    /// Adds a copy of each item of `given` after the last, of a list.
+    /// Adds each item of `given` after the last, of a list, as `fresh` reads one.
     fn extend(&self, given: &Items) {
         // Taken out first: what is given may be a part of this list.
         if let Some((kind, added)) = given.bytes(|kind, added| (kind, added.to_vec())) {
@@ -14386,7 +14386,8 @@ fn collection_method(recv: Value, name: &str, mut args: Vec<Value>) -> Value {
             items.push(args.remove(0));
             Value::Void
         }
-        // The items are `ICopyable`: each gets a cell of its own.
+        // Each item gets a cell of its own: a copy of one that is `ICopyable`, and any other as it
+        // is, out of a list or an array that is used up by the call (choice 4396).
         (Value::List(items), "addAll") => {
             items.extend(&cells_of(&args[0]));
             Value::Void

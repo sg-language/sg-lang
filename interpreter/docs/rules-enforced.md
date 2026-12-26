@@ -69,7 +69,8 @@ behind them is in [`design/decisions/`](../../design/decisions/README.md).
   `ref string`) and not in a `readonly` field. Writing a text into itself, or anything that looks at it
   (`s.write(s[..3])`, `s.write(s.trim())`), is an error whose hint is `.clone()`; a number computed from
   it is fine (`s.write($"{s.length()}")`). `text += "x"` is an error whose hint is `write`.
-- `addAll` copies, so the items must be `ICopyable` (for text the hint is `add(item.clone())`), and a list
+- `addAll` copies items that are `ICopyable` and moves any others, as `add` does: the list or the array they
+  were in is used up, and one that is lent, or a slice, is an error whose hint is `.clone()` (4396). A list
   is not added to itself (`xs.addAll(xs[1..])`; the hint is `xs.add(xs[i])`). `sort` and `reverse` change
   the order of the items and not their number, so an array and a `ref T[]` have them and a `read T[]` does
   not; a range in front of them (`xs[2..5].sort()`) is lent as `ref`, with what `ref xs[2..5]` needs.

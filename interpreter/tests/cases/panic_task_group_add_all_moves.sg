@@ -1,0 +1,36 @@
+// Items moved by `addAll` are ended once where a panic unwinds a task of a `TaskGroup`: by the list
+// they are in by then, and those that never got there by the list they were made in.
+struct Guest : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"{this.name} leaves")
+    }
+}
+
+List<Guest> two(string name) {
+    return List<Guest> { Guest { name = $"{name}1".toString() }, Guest { name = $"{name}2".toString() } }
+}
+
+List<Guest> gone() {
+    var made = two("lost")
+    panic($"{made.length()} of them do not come")
+}
+
+async void party() {
+    var all = two("a")
+    var kept = two("b")
+    all.addAll(kept)
+    await Task.delay(1)
+    all.addAll(Guest[1] { Guest { name = "c" } })
+    var stays = two("d")
+    print($"{all.length()} are here, {stays.length()} at the door")
+    all.addAll(gone())
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(party())
+    await group.whenAll()
+    print("the end")
+}

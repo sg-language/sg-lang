@@ -1,0 +1,6 @@
+error: `more` is lent, and `addAll` takes the items out of what it is given
+  `string` is not `ICopyable`: each item is moved, as `add` moves one
+  --> error_add_all_lent.sg:3:18
+ 3 |     names.addAll(more)
+   |                  ^^^^
+  hint: add copies of them: `names.addAll(more.clone())`

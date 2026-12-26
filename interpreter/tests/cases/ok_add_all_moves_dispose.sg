@@ -1,0 +1,34 @@
+// Items with an end are ended once, by the list they were moved into; a list or an array they left
+// ends none of them.
+struct Guest : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"{this.name} leaves")
+    }
+}
+
+List<Guest> two(string name) {
+    return List<Guest> { Guest { name = $"{name}1".toString() }, Guest { name = $"{name}2".toString() } }
+}
+
+void main() {
+    var all = List<Guest>()
+    all.addAll(two("a"))
+    print("one list")
+    all.addAll(two("b"))
+    var kept = two("c")
+    var other = two("d")
+    all.addAll(kept)
+    if all.length() > 5 {
+        all.addAll(other)
+    } else {
+        print("the others stay")
+    }
+    all.addAll(Guest[1] { Guest { name = "e" } })
+    print($"{all.length()} are here")
+    all.clear()
+    print("the room is empty")
+    all.addAll(two("f"))
+    print("the end")
+}

@@ -98,9 +98,10 @@
 //! A `Result<T, E>` is such an enum with the variants `Ok(T value)` and `Error(E cause)`; `try`
 //! is one test on the tag and, on an error, a `return`. A `List<T>` is a pointer to its items,
 //! a length and a capacity; `xs[i]` is the item where it is, behind a check of the index, and
-//! `addAll` is one test for room and a `memcpy` (the items are `ICopyable`). In a checked build an
-//! index or an end of a range written `a + c` is tested for overflow with the place: the sum wraps,
-//! and an overflow is told only where the check of the place fails (`index_sum`, `sg_sum`).
+//! `addAll` is one test for room and a `memcpy`, of a slice whose items are `ICopyable` or of a
+//! list or an array that is used up (`all_moved`). In a checked build an index or an end of a range
+//! written `a + c` is tested for overflow with the place: the sum wraps, and an overflow is told
+//! only where the check of the place fails (`index_sum`, `sg_sum`).
 //! A sum kept in a loop (`sum += b`) runs without its overflow test for as many rounds as it
 //! has room for: the loop is written twice, and the second copy, with the test, takes over
 //! (`counted_loop`, `sums.rs`).
@@ -8103,6 +8104,33 @@ impl<'a> Emitter<'a> {
             }
             _ => unreachable!("the helpers are named here"),
         }
+        Ok(helper)
+    }
+
+    /// `addAll` given a list or an array that is used up (choice 4396): its items are not
+    /// `ICopyable`, and their bytes move to the end of the list as they are. What held them goes
+    /// without ending any: the block of a list is freed. A list with no block of its own yet
+    /// takes the one it is given.
+    fn all_moved(&mut self, list: &Ty, given: &Ty, span: Span) -> Res<String> {
+        let Ty::List(item) = list else { unreachable!("only called for a list") };
+        let (Some(name), Some(from)) = (mangle(list), mangle(given)) else { return Err(not_yet(span, &format!("`addAll` on a `{list}`"))) };
+        let helper = format!("sg_addAll_{name}_of_{from}");
+        let (list_c, given_c, held) = (self.ctype(list, span)?, self.ctype(given, span)?, self.ctype(item, span)?);
+        if !self.made.insert(helper.clone()) {
+            return Ok(helper);
+        }
+        let moved = |ptr: &str, len: &str| {
+            format!(
+                "if ({len} > v->cap - v->len) v->ptr = sg_reserve(v->ptr, &v->cap, v->len + {len}, sizeof({held}), _Alignof({held})); \
+                 memcpy(v->ptr + v->len, {ptr}, (size_t){len} * sizeof({held})); v->len += {len};"
+            )
+        };
+        let body = match given {
+            Ty::Array(_, count) => moved("items.items", &count.to_string()),
+            _ => format!("if (v->cap == 0) {{ *v = items; return; }} if (items.len > 0) {{ {} }} sg_free_as(items.ptr, {held});", moved("items.ptr", "items.len")),
+        };
+        let _ = writeln!(self.glue, "static inline void {helper}({list_c}* v, {given_c} items) {{ {body} }}");
+        self.sigs.insert(helper.clone(), vec![given.clone()]);
         Ok(helper)
     }
 
@@ -19804,6 +19832,7 @@ impl<'a> Emitter<'a> {
                         "removeLast" => self.list_helper(list, "pop", expr.span)?,
                         "indexOf" | "contains" => self.list_helper(list, "index", expr.span)?,
                         "sort" => self.list_helper(list, "sort", expr.span)?,
+                        "addAll" if !args[0].ty.is_borrow() => self.all_moved(list, &args[0].ty, expr.span)?,
                         "addAll" => self.list_helper(list, "addAll", expr.span)?,
                         _ => return Err(not_yet(expr.span, &format!("the method `{name}`"))),
                     };

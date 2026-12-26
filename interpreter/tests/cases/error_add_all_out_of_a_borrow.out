@@ -1,0 +1,5 @@
+error: a `List<string>` field cannot be moved out through a borrow
+  --> error_add_all_out_of_a_borrow.sg:7:25
+ 7 |         this.out.addAll(this.extra)
+   |                         ^^^^^^^^^^
+  hint: add copies of them: `this.out.addAll(this.extra.clone())`

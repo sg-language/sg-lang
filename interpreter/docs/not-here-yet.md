@@ -356,10 +356,9 @@
   number (`nextUp` and `nextDown` do it), the sign of Γ beside `logGamma`, `lround` and the other roundings
   to an integer (`round()` and then a conversion do it), `fdim`, `fenv` and the rounding modes (1225-1236).
   `saturatingDivide`, `saturatingNegate`, `saturatingAbs` and a saturating shift.
-- An array as a key, looking for a run of items in a slice. `addAll` of
-  items that are not `ICopyable`, moving every item of one list into another, adding a range of a list to
-  the same list (`extend_from_within`), a sort that does not allocate (choices 235, 236, 239). A sort or
-  a search in order with a function that compares, or by a key (`sortBy`, `binarySearchBy`; 1254).
+- An array as a key, looking for a run of items in a slice. `addAll` of items that carry borrows, adding a
+  range of a list to the same list (`extend_from_within`), a sort that does not allocate (choices 235, 236,
+  239). A sort or a search in order with a function that compares, or by a key (`sortBy`, `binarySearchBy`; 1254).
 - A panic of a shift names no way out: there is no `tryShiftLeft` yet.
 - `IoError` does not carry the path
   (choice 195). `PermissionDenied` and `NoSpace` are mapped but have no test: the tests cannot make a file

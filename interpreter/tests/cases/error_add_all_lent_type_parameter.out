@@ -1,0 +1,6 @@
+error: `more` is lent, and `addAll` takes the items out of what it is given
+  `T` is asked to be neither `ICopyable` nor `IClonable`: each item is moved, as `add` moves one
+  --> error_add_all_lent_type_parameter.sg:2:16
+ 2 |     all.addAll(more)
+   |                ^^^^
+  hint: ask for it after the parameters of the function: `where T : IClonable`

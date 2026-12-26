@@ -1,0 +1,121 @@
+// `addAll` given items to move from the places a value comes from, and items of each kind: values
+// that hold themselves, unions, maps, pointers, tuples and items of a wide alignment.
+struct Node {
+    string name
+    List<Node> children
+}
+
+union Shape {
+    Named(string name)
+    Many(List<string> names)
+    None
+}
+
+struct Stock {
+    List<string> names
+}
+
+struct Wide {
+    vector double[8] lanes
+    string name
+}
+
+List<string> made(string prefix, int n) {
+    var out = List<string>()
+    for i in 0..n {
+        out.add($"{prefix}-{i}, longer than a word".toString())
+    }
+    return out
+}
+
+Result<List<string>, string> load(bool good) {
+    if !good {
+        return Error("no list".clone())
+    }
+    return Ok(made("loaded", 2))
+}
+
+Result<nint, string> gather(bool good) {
+    var all = made("first", 1)
+    all.addAll(try load(true))
+    all.addAll(try load(good))
+    return Ok(all.length())
+}
+
+async List<string> later(int n) {
+    return made("later", n)
+}
+
+async nint waits() {
+    var all = List<string>()
+    var kept = await later(2)
+    all.addAll(await later(1))
+    all.addAll(kept)
+    all.addAll(await later(3))
+    return all.length()
+}
+
+ref List<string> pick(ref List<string> names) {
+    return ref names
+}
+
+async void main() {
+    print($"{gather(true) is Ok(5)} {gather(false) is Error(_)}")
+    print(await waits())
+
+    var names = made("a", 1)
+    pick(ref names).addAll(made("b", 1))
+    var several = names.length() > 1
+    names.addAll(several ? made("c", 1) : made("d", 2))
+    List<string>? none = null
+    names.addAll(none ?? made("e", 1))
+    List<string>? some = made("f", 1)
+    names.addAll(some ?? List<string>())
+    names.addAll(match several {
+        true => made("g", 1)
+        false => List<string>()
+    })
+    print(names)
+
+    var tree = List<Node>()
+    tree.addAll(List<Node> { Node { name = "root", children = List<Node>() } })
+    tree[0].children.addAll(Node[2] { Node { name = "x", children = List<Node>() }, Node { name = "y", children = List<Node>() } })
+    print($"{tree.length()} {tree[0].children.length()} {tree[0].children[1].name}")
+
+    var shapes = List<Shape> { Shape.None }
+    shapes.addAll(List<Shape> { Shape.Named("n"), Shape.Many(made("m", 2)) })
+    print($"{shapes.length()} {shapes[1] is Named("n")}")
+
+    var stock = new shared checked Stock { names = List<string>() }
+    var other = share stock
+    stock.names.addAll(made("s", 2))
+    stock.names.addAll(other.names.clone())
+    print(stock.names.length())
+
+    var one = HashMap<string, int>()
+    one.add("k", 1)
+    var maps = List<HashMap<string, int>>()
+    maps.addAll(HashMap<string, int>[1] { one })
+    print(maps[0]["k"])
+
+    var boxes = List<string*>()
+    boxes.addAll(string*[2] { new "p", new "q" })
+    print($"{boxes.length()} {boxes[1]}")
+
+    var pairs = List<(string, int)>()
+    pairs.addAll(List<(string, int)> { ("one", 1), ("two", 2) })
+    print($"{pairs[1].0} {pairs[1].1}")
+
+    var maybe = List<string?>()
+    maybe.addAll(string?[2] { "s", null })
+    print(maybe)
+
+    var numbers = double[8] { 0, 1, 2, 3, 4, 5, 6, 7 }
+    var wide = List<Wide>()
+    for i in 0..6 {
+        wide.addAll(List<Wide> { Wide { lanes = (vector double[8])numbers, name = $"wide {i}".toString() } })
+        wide.addAll(Wide[1] { Wide { lanes = (vector double[8])numbers, name = "more" } })
+    }
+    var back = (double[8])wide[10].lanes
+    print($"{wide.length()} {wide[10].name} {back[7]}")
+}
