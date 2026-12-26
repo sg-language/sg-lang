@@ -5139,8 +5139,8 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static inline {window} sg_before_{name}({window} v, int64_t to, const char* loc) {{ return sg_cut_{name}(v, 0, to, loc); }}");
                 // The same where an index or an end is `a + c` (see `sg_sum`). A part is made inline by
                 // order: GCC calls a helper many places use, and then does not know that
-                // `xs[a..a + 16]` has 16 items (choice 4391). By order for the parts above too, other
-                // code got slower (`std/encoding`'s `Percent` 1.1 times on x86-64).
+                // `xs[a..a + 16]` has 16 items (choice 4391). The parts above are left to it: by order
+                // too, DEFLATE opened no faster, and other code took from 0.92 to 1.10 of its time.
                 let _ = writeln!(
                     self.glue,
                     "static inline {held}* sg_ats_{name}({window} v, int64_t at, const sg_sum* sum, const char* loc) {{ if (__builtin_expect((uint64_t)at >= (uint64_t)v.len, 0)) sg_item_sum_fail(at, v.len, sum, loc); return &v.ptr[at]; }}"

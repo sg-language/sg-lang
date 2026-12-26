@@ -1386,8 +1386,8 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
 
 /* A panic is never the usual path: its code is kept out of the way of the code that runs. */
 #define SG_COLD __attribute__((cold, noinline))
-/* What a slice is made and copied with, inlined by order: how many items it has is often known only
-   where it stands, and GCC makes a call of it in a program that has many (choice 4391). */
+/* What a slice of a known width is made and copied with, inlined by order: its width is known only
+   where it stands, and GCC makes a call of a helper many places use (choice 4391). */
 #define SG_INLINE __attribute__((always_inline, unused)) static inline
 
 /* A temporary of a debug build is left out of what clang writes for a debugger (choice 2575):
