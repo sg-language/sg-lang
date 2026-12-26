@@ -206,8 +206,9 @@ DESCRIPTION
             there, true and false, null, or consts, by that type
 
      after a value
-            the words that go on from it: is and with, in after the name of a
-            for, else after the } of an if
+            the words that go on from it: is and with, as in a lock, a read or
+            a ref and after the name of a field, in after the name of a for,
+            else after the } of an if
 
      The variables and the parameters seen there come first, the innermost
      first; then the names the file sees, those of its own module before the

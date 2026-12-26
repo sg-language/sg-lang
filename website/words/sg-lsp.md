@@ -134,7 +134,7 @@ stand in that place and nothing else, by the words around it:
 | the start of a statement | the same names, and `if`, `for`, `return`, `var` and the others that start one |
 | the body of a type, the top of a file | types and interfaces, and the words a field, a method or a declaration starts with |
 | a pattern: an arm of a `match`, after `is` | the variants of the type that is matched, as they are written there, `true` and `false`, `null`, or consts, by that type |
-| after a value | the words that go on from it: `is` and `with`, `in` after the name of a `for`, `else` after the `}` of an `if` |
+| after a value | the words that go on from it: `is` and `with`, `as` in a `lock`, a `read` or a `ref` and after the name of a field, `in` after the name of a `for`, `else` after the `}` of an `if` |
 
 The variables and the parameters seen there come first, the innermost first; then the names the file sees, those of
 its own module before the others; then the functions, the types and the words of the language. Where the place asks

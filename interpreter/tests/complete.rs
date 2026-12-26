@@ -191,8 +191,10 @@ fn a_name_written_is_offered_where_it_is_written() {
 type Written = (PathBuf, usize, usize);
 
 /// A word of the language is offered where the programs of the repository write it (choice 4406):
-/// each word after each kind of thing it stands after, some times of each, with the word taken
-/// away, once with the rest of the line still there and once with the line cut. The places are
+/// each word after each kind of thing it stands after, some times of each, and once more in a line
+/// of each word a line starts with (`as` after a name is one thing in a `lock` and another in a
+/// `read`), with the word taken away, once with the rest of the line still there and once with the
+/// line cut. The places are
 /// told from the words around them (`src/place.rs`), and one read wrong would hide the word.
 #[test]
 fn a_word_written_is_offered_where_it_is_written() {
@@ -242,9 +244,15 @@ fn a_word_written_is_offered_where_it_is_written() {
                         _ => text[token.span.start..token.span.end].to_string(),
                     },
                 };
-                let times = taken.entry((written.to_string(), after)).or_default();
-                *times += 1;
-                if *times <= times_asked {
+                let line_start = text[..token.span.start].rfind('\n').map_or(0, |found| found + 1);
+                let first = tokens[..at].iter().rev().take_while(|each| each.span.start >= line_start).last().map_or("", |each| &text[each.span.start..each.span.end]);
+                let mut seen = |after: String| {
+                    let times = taken.entry((written.to_string(), after)).or_default();
+                    *times += 1;
+                    *times
+                };
+                let first_of_line = words.contains(first) && seen(format!("{after}, in a line of {first}")) == 1;
+                if seen(after) <= times_asked || first_of_line {
                     places.push((file.clone(), token.span.start, token.span.end));
                 }
             }
@@ -363,6 +371,8 @@ fn what_is_offered_fits_the_place() {
         ("if true {\n        print(1)\n    } |", &["cancelled", "else"]),
         ("for each |", &["in"]),
         ("break |", &[]),
+        ("read origin |", &["as", "is", "with"]),
+        ("ref origin.x |", &["as", "is", "with"]),
     ];
     for (body, wanted) in whole {
         let found = offered(&main(body));

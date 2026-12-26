@@ -42,7 +42,7 @@ pub(crate) const CONST: u32 = 1 << 13;
 pub(crate) const THIS: u32 = 1 << 15;
 /// After the names of a `for`: `in`.
 pub(crate) const IN: u32 = 1 << 16;
-/// After what a `lock` or an arm of a `select` takes: `as`.
+/// After what a `lock` or an arm of a `select` takes, what a `read` opens, and the name of a field: `as`.
 pub(crate) const AS: u32 = 1 << 17;
 /// After the same, and after a pattern: `when`.
 pub(crate) const WHEN: u32 = 1 << 18;
@@ -345,7 +345,9 @@ fn before(words: &[Token], here: Open) -> (u32, Option<usize>) {
         Tok::Public | Tok::Readonly => modified(declared) | TYPE,
         Tok::Read | Tok::Ref => match before(front, here).0 {
             ANYWHERE => ANYWHERE,
-            may if may & (STATEMENT | declared) != 0 => TYPE | may & VALUE,
+            // `read tag as value {`, or the type of a variable that borrows.
+            may if may & STATEMENT != 0 => TYPE | VALUE,
+            may if may & declared != 0 => TYPE | may & VALUE,
             may => may & (VALUE | TYPE | THIS),
         },
         Tok::Ident(name) => match name.as_str() {
@@ -387,6 +389,9 @@ fn after(words: &[Token], here: Open) -> u32 {
     }
     if !here.valued {
         match here.what {
+            // `nint hits as "hit-count"`, `Circle(int radius) as "circle"`: the name it is written
+            // under outside, of a field or a variant and not of a method.
+            Opened::Body if words.last().and_then(word).is_some() || words.get(1).is_some_and(|token| token.tok == Tok::LParen) => return HEAD | AS,
             Opened::File | Opened::Body | Opened::Extern => return HEAD,
             Opened::Match(_) | Opened::Pattern => return JOINED | WHEN,
             Opened::Select => return AS | WHEN | OPERAND,
@@ -396,14 +401,17 @@ fn after(words: &[Token], here: Open) -> u32 {
             _ => {}
         }
     }
-    if words.iter().take(2).any(waits) {
+    // After the `when` of a `lock` is a value as any other: `lock shelf as s when s.slot is Full(v) {`.
+    if !here.valued && words.iter().take(2).any(waits) {
         return AS | WHEN;
     }
     let written = |wanted: Tok| outside(words).any(|(_, token)| token.tok == wanted);
     if written(Tok::For) && !written(Tok::In) {
         return IN;
     }
-    OPERAND | if written(Tok::Is) { JOINED } else { 0 }
+    // `read tag as value {`, `Red => ref list[0] as first {`: the value opened is given a name.
+    let opens = matches!(here.what, Opened::Block { .. } | Opened::Match(_)) && outside(words).any(|(at, token)| matches!(token.tok, Tok::Read | Tok::Ref) && (at == 0 || words[at - 1].tok == Tok::FatArrow));
+    OPERAND | if written(Tok::Is) { JOINED } else { 0 } | if opens { AS } else { 0 }
 }
 
 /// The words of `head` outside every bracket in it, the last first, each with its number; a
@@ -551,11 +559,19 @@ mod tests {
             ("rows: |", STATEMENT),
             ("lock from |", AS | WHEN),
             ("lock (t) a as b when |", VALUE),
+            ("lock a as b when b.c |", OPERAND),
+            ("lock a as b when b.c is Full(v) |", OPERAND | JOINED | VALUE),
             ("await |", VALUE | AWAITED),
             ("static |", TYPE | KEPT),
             ("static int |", OPERAND),
             ("shared |", TYPE | KEPT),
-            ("read |", TYPE),
+            ("read |", TYPE | VALUE),
+            ("read a |", OPERAND | AS),
+            ("ref a.b[0] |", OPERAND | AS),
+            ("read f(a) |", VALUE | OPERAND | AS),
+            ("read a as b {\n        |", STATEMENT),
+            ("f(read a |", OPERAND),
+            ("match a {\n        Ok(n) => read n |", OPERAND | AS),
             ("f(read |", VALUE),
             ("new |", VALUE),
             ("var a = new shared |", VALUE | TYPE | KEPT),
@@ -597,6 +613,10 @@ mod tests {
             ("struct Line {\n    int a\n\n    void f(this, |", TYPE),
             ("struct Line {\n    int a\n\n    void f(this) {\n        |", STATEMENT),
             ("struct Line {\n    int a = |", VALUE),
+            ("struct Line {\n    int a |", HEAD | AS),
+            ("struct Line {\n    int a\n\n    int f(this) |", VALUE | HEAD),
+            ("enum Color {\n    Red |", HEAD | AS),
+            ("union Shape {\n    Circle(int radius) |", VALUE | HEAD | AS),
             ("struct Kept<T> : IFormattable\n    where T : IFormattable {\n    |", MEMBER),
             ("struct Line {\n    int a\n\n    void f(Line |", THIS),
             ("struct Line {\n    int a\n\n    read int f(read this) from |", VALUE | THIS),
