@@ -527,6 +527,11 @@ const SANITIZED_DEBUG: &str = "-g1";
 /// leak that shows once in some thousand runs, on a machine of CI, is found from that one run.
 const BLOCK_SITES: &str = "-DSG_BLOCK_SITES";
 
+/// The same for a build without them, which reads the calls from the frames of the stack (choice
+/// 4392): GCC leaves the frames out of optimized code for x86-64 unless it is told not to, and
+/// Clang leaves out that of a function whose last act is a call.
+const BLOCK_SITES_BY_FRAMES: [&str; 3] = [BLOCK_SITES, "-fno-omit-frame-pointer", "-fno-optimize-sibling-calls"];
+
 /// How long a compiled program, or one the interpreter runs in a process of its own, may run in
 /// the tests before it is taken for hung: far more than any needs under the sanitizers.
 const PROGRAM_SECONDS: u64 = 180;
@@ -1444,7 +1449,7 @@ fn compiled() {
         let threads = code.contains("#define SG_THREADS 1") || code.contains("#define SG_SIGNALS_ASYNC");
         std::fs::write(&c_file, &code).unwrap();
         let mut cc = c_command();
-        cc.args(["-std=c11", "-O1", "-ffp-contract=off"]).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
+        cc.args(["-std=c11", "-O1", "-ffp-contract=off"]).args(BLOCK_SITES_BY_FRAMES).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
         let mut cc = ready(cc, &code);
         // The same C again under the address and undefined-behaviour sanitizers (below). A large C
         // is not optimized (see `address_level`).
@@ -3780,7 +3785,7 @@ fn shutdown_on_signals_here() {
         let code = sg::emit_c_sources(&sources, true).unwrap();
         let c_file = work.join("shutdown.c");
         std::fs::write(&c_file, &code).unwrap();
-        for (name, flags) in [("compiled", &["-O1"][..]), ("compiled under the thread sanitizer", &["-O1", "-g", "-fsanitize=thread", BLOCK_SITES][..])] {
+        for (name, flags) in [("compiled", &[&["-O1"][..], &BLOCK_SITES_BY_FRAMES].concat()[..]), ("compiled under the thread sanitizer", &["-O1", "-g", "-fsanitize=thread", BLOCK_SITES][..])] {
             let binary = work.join(name.replace(' ', "-"));
             let cc = std::process::Command::new("cc").arg("-std=c11").args(flags).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(sg::emit_c::link_flags(&code)).arg("-lm").arg("-pthread").output().unwrap();
             assert!(cc.status.success(), "the C compiler rejected examples/shutdown ({name}):\n{}", String::from_utf8_lossy(&cc.stderr));
@@ -4432,7 +4437,7 @@ fn block_sites_tell_where() {
     let c_file = work.join("left.c");
     let code = code.replacen(tell, &format!("void the_list_was_read(void);\n{tell}"), 1).replacen(read, "    the_list_was_read();\n", 1);
     std::fs::write(&c_file, code.replacen(main, later, 1).replacen(check, &format!("    leaves_two();\n{check}"), 1)).unwrap();
-    for flags in [&["-fsanitize=address", BLOCK_SITES][..], &["-fsanitize=thread", BLOCK_SITES][..], &["-fsanitize=thread"][..]] {
+    for flags in [&["-fsanitize=address", BLOCK_SITES][..], &["-fsanitize=thread", BLOCK_SITES][..], &BLOCK_SITES_BY_FRAMES[..], &[&["-O1", "-g0"][..], &BLOCK_SITES_BY_FRAMES].concat(), &["-fsanitize=thread"][..]] {
         let binary = program_at(&work, &flags.concat().replace(['-', '='], ""));
         let cc = c_command().args(["-std=c11", "-O0", "-g", "-pthread", "-fstack-protector-strong"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
         assert!(cc.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&cc.stderr));
@@ -4448,13 +4453,19 @@ fn block_sites_tell_where() {
         if flags.contains(&BLOCK_SITES) {
             assert_eq!(before("taken_for_good"), Some("1 taken here, 0 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
             assert_eq!(before("taken_for_a_moment"), Some("1 taken here, 1 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
-            // Both blocks were taken from calls of `leaves_two`, and each is told with its line.
+            // Both blocks were taken from calls of `leaves_two`, and each is told with its line;
+            // the plain builds of the tests carry no lines, and there it is part of another function.
             let calls: Vec<&str> = said.lines().filter(|line| line.contains(" leaves_two ")).collect();
-            assert!(calls.len() == 2 && calls.iter().all(|line| line.contains("left.c:")), "{flags:?}: {said}");
+            assert!(flags.contains(&"-g0") || calls.len() == 2 && calls.iter().all(|line| line.contains("left.c:")), "{flags:?}: {said}");
         } else {
             assert!(!said.contains("taken here"), "{flags:?}: {said}");
         }
     }
+    // The list does not hide a block from what looks for leaks, which takes one whose address
+    // stands somewhere for one in use (choice 4392).
+    let named = |flags: &[&str]| program_at(&work, &flags.concat().replace(['-', '='], ""));
+    let seen = left_behind(&named(&BLOCK_SITES_BY_FRAMES), &named(&["-fsanitize=address", BLOCK_SITES]), &[], Path::new(""));
+    assert!(seen.as_deref().is_some_and(|told| told.contains("1 leak for ") || told.contains("LeakSanitizer: detected")), "{seen:?}");
 }
 
 /// A `CancellationSource` set to cancel itself later and then let go is seen by nobody, so the

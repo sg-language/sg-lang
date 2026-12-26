@@ -973,10 +973,11 @@ static void sg_out_end(void) {
 static int64_t sg_blocks;
 /* Only in the tests (`-DSG_BLOCK_SITES`, choice 4089): the blocks taken and not given back are kept
    in a list too, and when some are left at the end it is told where each was taken. The address
-   sanitizer and the thread sanitizer know the calls that took a block, and are asked for them; so
-   without one of the two, and on Windows, the word does nothing. The list is read and written
-   relaxed, as the count is: a lock here would put the threads in an order that the program does not
-   have, and hide a race from the thread sanitizer. */
+   sanitizer and the thread sanitizer know the calls that took a block, and are asked for them; in a
+   build without them the calls are read from the frames of the stack as the block is taken (choice
+   4392). On Windows the word does nothing. The list is read and written relaxed, as the count is: a
+   lock here would put the threads in an order that the program does not have, and hide a race from
+   the thread sanitizer. */
 #if defined(SG_BLOCK_SITES) && !defined(_WIN32)
 #if defined(__SANITIZE_THREAD__)
 #define SG_LEFT_BY_THREAD 1
@@ -989,11 +990,104 @@ static int64_t sg_blocks;
 #define SG_LEFT_BY_ADDRESS 1
 #endif
 #endif
+#if !defined(SG_LEFT_BY_THREAD) && !defined(SG_LEFT_BY_ADDRESS)
+#define SG_LEFT_BY_FRAMES 1
 #endif
-#if defined(SG_LEFT_BY_THREAD) || defined(SG_LEFT_BY_ADDRESS)
+#endif
+#if defined(SG_LEFT_BY_THREAD) || defined(SG_LEFT_BY_ADDRESS) || defined(SG_LEFT_BY_FRAMES)
 #include <time.h>
+#define SG_LEFT_PLACES (1u << 20)
+/* The calls that took a block, the last first, and how many they are (`sg_block_calls`), and what
+   they are called (`sg_left_name`). */
+#ifdef SG_LEFT_BY_FRAMES
+#include <pthread.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+enum { SG_LEFT_HELD = 12 };
+/* The calls of the block at the same place of the list. */
+static void* sg_left_calls[SG_LEFT_PLACES][SG_LEFT_HELD];
+/* The end of the stack of this thread: a frame is read only below it, for code of the system may
+   keep something else where the frame before would be. */
+static char* sg_left_stack_end(void) {
+    static _Thread_local char* end;
+    static _Thread_local bool asked;
+    if (asked) return end;
+    asked = true;
+#if defined(__APPLE__)
+    end = pthread_get_stackaddr_np(pthread_self());
+#elif defined(__linux__)
+    extern int pthread_getattr_np(pthread_t thread, pthread_attr_t* attr);
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void* low = NULL;
+        size_t size = 0;
+        if (pthread_attr_getstack(&attr, &low, &size) == 0) end = (char*)low + size;
+        pthread_attr_destroy(&attr);
+    }
+#endif
+    return end;
+}
+/* Built with `-fno-omit-frame-pointer`, each function has the frame of the one that called it, and
+   after it where the call goes back to. Inline in `sg_left_add`, which is not, so the first is the
+   function that took the block. */
+__attribute__((always_inline)) static inline void sg_left_walk(void** calls) {
+    void** frame = __builtin_frame_address(0);
+    char* end = sg_left_stack_end();
+    int n = 0;
+    while (n < SG_LEFT_HELD && end && (uintptr_t)frame % sizeof(void*) == 0 && (char*)(frame + 2) <= end) {
+        /* Arm signs the address in its high bits. */
+        void* back = (void*)((uintptr_t)frame[1] & 0xFFFFFFFFFFFF);
+        void** before = frame[0];
+        if (!back) break;
+        calls[n++] = back;
+        if (before <= frame) break;
+        frame = before;
+    }
+    if (n < SG_LEFT_HELD) calls[n] = NULL;
+}
+/* By the tool for it that comes with the C compiler: the functions of a program are not in the
+   table the system looks names up in. Without the tool the addresses are told. */
+static void sg_left_name(void** calls, int count) {
+    char line[2048];
+    int n = 0;
+#if defined(__APPLE__)
+    n = snprintf(line, sizeof line, "atos -i -o '%s' -l %p", _dyld_get_image_name(0), (const void*)_dyld_get_image_header(0));
+    uintptr_t moved = 0;
+#else
+    /* A program that may lie anywhere is linked as if it lay at 0; its header tells which it is. */
+    extern const unsigned char __executable_start[];
+    char program[1024] = { 0 };
+    if (readlink("/proc/self/exe", program, sizeof program - 1) < 0) program[0] = 0;
+    n = snprintf(line, sizeof line, "addr2line -f -i -p -s -e '%s'", program);
+    uintptr_t moved = __executable_start[16] == 3 ? (uintptr_t)__executable_start : 0;
+#endif
+    /* The place before the one the call goes back to is in the call. */
+    for (int i = 0; i < count; i++) n += snprintf(line + n, sizeof line - (size_t)n, " 0x%llx", (unsigned long long)((uintptr_t)calls[i] - 1 - moved));
+    n += snprintf(line + n, sizeof line - (size_t)n, " 2>/dev/null");
+    FILE* names = (size_t)n < sizeof line ? popen(line, "r") : NULL;
+    bool any = false;
+    while (names && fgets(line, sizeof line, names)) {
+        /* An empty line, and a call of the system's, which has no name here. */
+        if (line[0] == '\n' || strncmp(line, "0x", 2) == 0 || strncmp(line, "??", 2) == 0) continue;
+        any = true;
+        fprintf(stderr, "      %s", line);
+    }
+    if (names) pclose(names);
+    for (int i = 0; !any && i < count; i++) fprintf(stderr, "      0x%llx in the program\n", (unsigned long long)((uintptr_t)calls[i] - 1 - moved));
+}
+#else
 extern void __sanitizer_symbolize_pc(void* call, const char* format, char* out, size_t most);
-/* The calls that took a block, the last first, and how many they are. */
+static void sg_left_name(void** calls, int count) {
+    for (int c = 0; c < count; c++) {
+        char told[1024] = { 0 };
+        /* Given the place a call goes back to, it tells of the call. */
+        __sanitizer_symbolize_pc(calls[c], "%f %L", told, sizeof told - 1);
+        fprintf(stderr, "      %s\n", told);
+    }
+}
+#endif
 #ifdef SG_LEFT_BY_THREAD
 /* The system's number of a thread is written as eight bytes, on Linux too. */
 extern int __tsan_get_alloc_stack(void* p, void** calls, size_t most, int* thread, uint64_t* os_thread);
@@ -1002,7 +1096,7 @@ static int sg_block_calls(void* p, void** calls, size_t most) {
     uint64_t os_thread = 0;
     return __tsan_get_alloc_stack(p, calls, most, &thread, &os_thread);
 }
-#else
+#elif defined(SG_LEFT_BY_ADDRESS)
 extern size_t __asan_get_alloc_stack(void* p, void** calls, size_t most, int* thread);
 #if defined(__APPLE__)
 #include <dlfcn.h>
@@ -1021,46 +1115,65 @@ static int sg_block_calls(void* p, void** calls, size_t most) {
     return (int)ask(p, calls, most, &thread);
 }
 #endif
-#define SG_LEFT_PLACES (1u << 20)
 #define SG_LEFT_LOOK 256
-static void* sg_left_at[SG_LEFT_PLACES];
+/* Each address with its bits turned (`sg_left_turned`): a tool that looks for leaks takes a block
+   whose address stands somewhere for one that is still in use, and would tell of none in the list. */
+static uintptr_t sg_left_at[SG_LEFT_PLACES];
+static inline uintptr_t sg_left_turned(const void* p) { return ~(uintptr_t)p; }
 /* The blocks there was no place for near their own: told, so that the list is not taken for whole. */
 static int64_t sg_left_missed;
-static inline void** sg_left_place(const void* p, unsigned i) {
+static inline uintptr_t* sg_left_place(const void* p, unsigned i) {
     return &sg_left_at[((size_t)((uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15u >> 44) + i) % SG_LEFT_PLACES];
 }
-static void sg_left_add(void* p) {
+__attribute__((noinline)) static void sg_left_add(void* p) {
     for (unsigned i = 0; i < SG_LEFT_LOOK; i++) {
-        void* none = NULL;
-        if (__atomic_compare_exchange_n(sg_left_place(p, i), &none, p, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+        uintptr_t none = 0;
+        if (!__atomic_compare_exchange_n(sg_left_place(p, i), &none, sg_left_turned(p), false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) continue;
+#ifdef SG_LEFT_BY_FRAMES
+        sg_left_walk(sg_left_calls[sg_left_place(p, i) - sg_left_at]);
+#endif
+        return;
     }
     __atomic_fetch_add(&sg_left_missed, 1, __ATOMIC_RELAXED);
 }
 static bool sg_left_is(const void* p, bool drop) {
     for (unsigned i = 0; i < SG_LEFT_LOOK; i++) {
-        void** site = sg_left_place(p, i);
-        if (__atomic_load_n(site, __ATOMIC_RELAXED) != p) continue;
-        if (drop) __atomic_store_n(site, NULL, __ATOMIC_RELAXED);
+        uintptr_t* site = sg_left_place(p, i);
+        if (__atomic_load_n(site, __ATOMIC_RELAXED) != sg_left_turned(p)) continue;
+        if (drop) __atomic_store_n(site, 0, __ATOMIC_RELAXED);
         return true;
     }
     return false;
 }
+#ifdef SG_LEFT_BY_FRAMES
+static int sg_block_calls(void* p, void** calls, size_t most) {
+    for (unsigned i = 0; i < SG_LEFT_LOOK; i++) {
+        uintptr_t* site = sg_left_place(p, i);
+        if (__atomic_load_n(site, __ATOMIC_RELAXED) != sg_left_turned(p)) continue;
+        void** held = sg_left_calls[site - sg_left_at];
+        int n = 0;
+        while (n < SG_LEFT_HELD && (size_t)n < most && held[n]) { calls[n] = held[n]; n++; }
+        return n;
+    }
+    return 0;
+}
+#endif
 /* Every block of the list, those the runtime keeps too, since only their number is known: those
    taken by the same calls together, and how many of them were given back a moment later, which is a
    thread that had not come to its end and no leak. */
 static void sg_left_tell(void) {
     enum { MOST = 512, DEEP = 24 };
-    static void* blocks[MOST];
+    static uintptr_t blocks[MOST];
     static void* calls[MOST][DEEP];
     static int deep[MOST];
     int count = 0;
     int64_t more = 0, there = __atomic_load_n(&sg_blocks, __ATOMIC_RELAXED);
     for (size_t i = 0; i < SG_LEFT_PLACES; i++) {
-        void* p = __atomic_load_n(&sg_left_at[i], __ATOMIC_RELAXED);
-        if (!p) continue;
+        uintptr_t turned = __atomic_load_n(&sg_left_at[i], __ATOMIC_RELAXED);
+        if (!turned) continue;
         if (count == MOST) { more++; continue; }
-        blocks[count] = p;
-        int n = sg_block_calls(p, calls[count], DEEP);
+        blocks[count] = turned;
+        int n = sg_block_calls((void*)~turned, calls[count], DEEP);
         deep[count++] = n < 0 ? 0 : n;
     }
     int64_t gone = there - __atomic_load_n(&sg_blocks, __ATOMIC_RELAXED);
@@ -1073,16 +1186,11 @@ static void sg_left_tell(void) {
         for (int k = i; k < count; k++) {
             if (!blocks[k] || deep[k] != deep[i] || memcmp(calls[k], calls[i], sizeof(void*) * (size_t)deep[i]) != 0) continue;
             same++;
-            if (!sg_left_is(blocks[k], false)) late++;
-            if (k > i) blocks[k] = NULL;
+            if (!sg_left_is((void*)~blocks[k], false)) late++;
+            if (k > i) blocks[k] = 0;
         }
         fprintf(stderr, "  %d taken here, %d of them given back within 0.3 s of the end:\n", same, late);
-        for (int c = 0; c < deep[i]; c++) {
-            char told[1024] = { 0 };
-            /* Given the place a call goes back to, it tells of the call. */
-            __sanitizer_symbolize_pc(calls[i][c], "%f %L", told, sizeof told - 1);
-            fprintf(stderr, "      %s\n", told);
-        }
+        sg_left_name(calls[i], deep[i]);
     }
 }
 #define SG_LEFT_ADD(p) sg_left_add(p)
