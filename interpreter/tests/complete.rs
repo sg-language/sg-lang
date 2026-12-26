@@ -76,6 +76,11 @@ fn a_name_written_is_offered_where_it_is_written() {
     sg::fetch::fetch_nothing();
     let programs = programs();
     let only = places_named();
+    // `SG_COMPLETE_ALL` looks for more names, as a slower look for holes that tells each miss as it is
+    // found (with `--nocapture`): so many of each program, `SG_COMPLETE_ALL=30`, or every one,
+    // which takes long, since one thread looks for all of a large program.
+    let more = std::env::var("SG_COMPLETE_ALL").ok();
+    let per_program = more.as_ref().map_or(PER_PROGRAM, |count| count.parse().ok().filter(|count| *count > 1).unwrap_or(usize::MAX));
     let next = AtomicUsize::new(0);
     let (asked, passed_over) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let missed: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -100,9 +105,8 @@ fn a_name_written_is_offered_where_it_is_written() {
                         places.push((file, each.span.start, each.span.end, each.target.clone()));
                     }
                 }
-                // `SG_COMPLETE_ALL` looks for every name, as a slower look for holes; so does
-                // `SG_COMPLETE_AT`, on the lines it names alone.
-                let step = if std::env::var_os("SG_COMPLETE_ALL").is_some() || only.is_some() { 1 } else { places.len().div_ceil(PER_PROGRAM).max(1) };
+                // Every name on the lines `SG_COMPLETE_AT` names.
+                let step = if only.is_some() { 1 } else { places.len().div_ceil(per_program).max(1) };
                 for (file, start, end, target) in places.into_iter().step_by(step) {
                     let read = &sources.files[file];
                     let text = &sources.text[read.start..read.end];
@@ -155,7 +159,11 @@ fn a_name_written_is_offered_where_it_is_written() {
                             let line = text[..start].matches('\n').count() + 1;
                             let shown: String = text[text[..start].rfind('\n').map_or(0, |at| at + 1)..line_end].trim().chars().take(90).collect();
                             let count = found.map_or("nothing".to_string(), |(_, items)| format!("{} items", items.len()));
-                            missed.lock().unwrap().push(format!("{}\t{way}\t{count}\t{}:{line}\t`{name}`\t{shown}", kind_of(&index, &target, after_dot), read.path));
+                            let miss = format!("{}\t{way}\t{count}\t{}:{line}\t`{name}`\t{shown}", kind_of(&index, &target, after_dot), read.path);
+                            if more.is_some() {
+                                eprintln!("  {miss}");
+                            }
+                            missed.lock().unwrap().push(miss);
                         }
                     }
                 }
@@ -177,6 +185,232 @@ fn a_name_written_is_offered_where_it_is_written() {
     // A member of the language is offered from its row in the pages of the library: one with no row
     // is a gap of the pages (website/docs/library/).
     assert!(no_row.is_empty(), "members of the language with no row in the pages of the library: {no_row:?}");
+}
+
+/// A word in a file: where it starts and where it ends.
+type Written = (PathBuf, usize, usize);
+
+/// A word of the language is offered where the programs of the repository write it (choice 4406):
+/// each word after each kind of thing it stands after, some times of each, and once more in a line
+/// of each word a line starts with (`as` after a name is one thing in a `lock` and another in a
+/// `read`), with the word taken away, once with the rest of the line still there and once with the
+/// line cut. The places are
+/// told from the words around them (`src/place.rs`), and one read wrong would hide the word.
+#[test]
+fn a_word_written_is_offered_where_it_is_written() {
+    use sg::lexer::Tok;
+    /// How many times a word is asked for after the same thing; `SG_COMPLETE_ALL=20` asks for more.
+    const TIMES: usize = 2;
+    let times_asked = std::env::var("SG_COMPLETE_ALL").ok().map_or(TIMES, |count| count.parse().ok().filter(|count| *count > 1).unwrap_or(usize::MAX));
+    sg::fetch::fetch_nothing();
+    let words: std::collections::HashSet<&str> = sg::help::words().filter(|(_, kind, ..)| *kind != "library type").map(|(word, ..)| word).chain(["this"]).collect();
+    let mut taken: HashMap<(String, String), usize> = HashMap::new();
+    // Each program with the places to ask for in its files, by the path of the file.
+    let mut chosen: Vec<(PathBuf, Vec<Written>)> = Vec::new();
+    for program in programs() {
+        let files: Vec<PathBuf> = match program.is_dir() {
+            true => {
+                let mut files: Vec<PathBuf> = std::fs::read_dir(&program).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "sg")).collect();
+                files.sort();
+                files
+            }
+            false => vec![program.clone()],
+        };
+        let mut places = Vec::new();
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            let (tokens, _) = sg::lexer::lex_all(&text, sg::diag::Span::new(0, text.len()), None);
+            for (at, token) in tokens.iter().enumerate() {
+                let written = &text[token.span.start..token.span.end];
+                if !(token.tok.is_word() || matches!(token.tok, Tok::Ident(_) | Tok::True | Tok::False | Tok::Null)) || !words.contains(written) {
+                    continue;
+                }
+                // `true.encode(ref to)`: no statement starts with a value but in a test of its methods.
+                if matches!(token.tok, Tok::True | Tok::False) && tokens.get(at + 1).is_some_and(|next| next.tok == Tok::Dot) {
+                    continue;
+                }
+                let before = at.checked_sub(1).map(|before| &tokens[before]);
+                let after = match before {
+                    Some(token) if token.tok == Tok::Dot => continue,
+                    None => "the start".to_string(),
+                    // The start of a line, by how far in it is.
+                    Some(token) if token.tok == Tok::Newline => {
+                        let line_start = text[..tokens[at].span.start].rfind('\n').map_or(0, |found| found + 1);
+                        format!("a line {} in", (tokens[at].span.start - line_start).min(8))
+                    }
+                    Some(token) => match &token.tok {
+                        Tok::Ident(name) if !words.contains(name.as_str()) => "a name".to_string(),
+                        Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Char(_) | Tok::Interp(_) => "a value".to_string(),
+                        _ => text[token.span.start..token.span.end].to_string(),
+                    },
+                };
+                let line_start = text[..token.span.start].rfind('\n').map_or(0, |found| found + 1);
+                let first = tokens[..at].iter().rev().take_while(|each| each.span.start >= line_start).last().map_or("", |each| &text[each.span.start..each.span.end]);
+                let mut seen = |after: String| {
+                    let times = taken.entry((written.to_string(), after)).or_default();
+                    *times += 1;
+                    *times
+                };
+                let first_of_line = words.contains(first) && seen(format!("{after}, in a line of {first}")) == 1;
+                if seen(after) <= times_asked || first_of_line {
+                    places.push((file.clone(), token.span.start, token.span.end));
+                }
+            }
+        }
+        if !places.is_empty() {
+            chosen.push((program, places));
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let asked = AtomicUsize::new(0);
+    let missed: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |count| count.get()) {
+            scope.spawn(|| loop {
+                let Some((program, places)) = chosen.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
+                let Ok(sources) = sg::load_over(program, true, &HashMap::new()) else { continue };
+                let found = sg::examine(&sources, |prog, decls| Index::build(prog, decls, &sources, &[]));
+                let Some(index) = found.seen.filter(|_| found.wrong.is_empty()) else { continue };
+                for (path, start, end) in places {
+                    let Some(file) = sources.files.iter().position(|each| Path::new(&each.path) == path) else { continue };
+                    // `open` and `from` are names a program gives too.
+                    let known = &index.files[file];
+                    let is_name = known.refs.iter().any(|each| each.span.start == *start && matches!(each.target, Target::Symbol(_))) || index.symbols.iter().any(|symbol| symbol.file == file && symbol.name_span.start == *start);
+                    let read = &sources.files[file];
+                    let text = &sources.text[read.start..read.end];
+                    let name = &text[*start..*end];
+                    if is_name && name != "this" {
+                        continue;
+                    }
+                    let line_end = text[*end..].find('\n').map_or(text.len(), |at| end + at);
+                    for (way, written) in [("whole line", text.to_string()), ("line cut", format!("{}{}", &text[..*start], &text[line_end..]))] {
+                        asked.fetch_add(1, Ordering::Relaxed);
+                        let texts = HashMap::from([(path.clone(), written)]);
+                        let found = sg::complete::offered(program, true, texts, path, path, *start, &[]);
+                        if !found.as_ref().is_some_and(|(_, items)| items.iter().any(|item| item.label == name)) {
+                            let line = text[..*start].matches('\n').count() + 1;
+                            let shown: String = text[text[..*start].rfind('\n').map_or(0, |at| at + 1)..line_end].trim().chars().take(90).collect();
+                            missed.lock().unwrap().push(format!("{way}\t{}\t`{name}`\t{shown}\t{}:{line}", found.map_or("nothing".to_string(), |(_, items)| format!("{} items", items.len())), read.path));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let mut missed = missed.into_inner().unwrap();
+    missed.sort();
+    eprintln!("{} places of words asked, {} missed", asked.load(Ordering::Relaxed), missed.len());
+    assert!(missed.is_empty(), "{} words were not offered where they are written:\n{}", missed.len(), missed.join("\n"));
+}
+
+/// The types of the library no value starts with, which are not offered where a value is (choice
+/// 4406), are read from the lines of `std`: they are those the check of `std` says so of.
+#[test]
+fn the_types_no_value_starts_with_are_those_of_the_check() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("std");
+    let sources = sg::source::load_std_over(&folder, &HashMap::new()).unwrap();
+    let index = sg::examine(&sources, |prog, decls| Index::build(prog, decls, &sources, &[])).seen.expect("`std` is read");
+    let mut wanted: Vec<&str> = Vec::new();
+    let mut structs = 0;
+    for name in sg::source::std_types().chain(sg::source::std_module_types()) {
+        let Some(id) = index.symbols.iter().position(|symbol| symbol.kind == SymbolKind::Struct && symbol.public && symbol.container.is_none() && symbol.name == name) else { continue };
+        structs += 1;
+        let mut members = index.symbols.iter().filter(|symbol| symbol.container == Some(id));
+        let kept = members.clone().any(|symbol| symbol.kind == SymbolKind::Field && !symbol.public);
+        let made = members.any(|symbol| symbol.kind == SymbolKind::Method && symbol.is_static && symbol.public);
+        if kept && !made {
+            wanted.push(name);
+        }
+    }
+    // One made by another type, `Gzip.compressor()`.
+    assert!(structs > 100 && wanted.contains(&"Compressor"), "{structs} structs, {wanted:?}");
+    let listed: std::collections::HashSet<&str> = sg::source::std_types().chain(sg::source::std_module_types()).collect();
+    let mut found: Vec<&str> = sg::complete::given_only().iter().copied().filter(|name| listed.contains(name)).collect();
+    found.sort_unstable();
+    wanted.sort_unstable();
+    assert_eq!(found, wanted);
+}
+
+/// A place, with what comes first there, some of what is offered after it, and some of what is not.
+type Fits<'a> = (&'a str, &'a [&'a str], &'a [&'a str], &'a [&'a str]);
+
+/// What is offered fits the place (choice 4406): in a value no statement and no interface, in a
+/// type no variable, after a value only the words that go on from it, and in a pattern the
+/// variants of what is matched. And what the place asks for comes first (choice 4407).
+#[test]
+fn what_is_offered_fits_the_place() {
+    sg::fetch::fetch_nothing();
+    let head = "interface IShape {\n    double area(read this)\n}\n\nstruct Point {\n    int x\n    int y\n}\n\nenum Color {\n    Red\n    Green\n}\n\nunion Shape {\n    Circle(int radius)\n    Empty\n}\n\nconst int Limit = 3\n\nint count(Color color) {\n    return 1\n}\n\nPoint start() {\n    return Point { x = 1, y = 2 }\n}\n\nvoid show(Point p, Color color) {\n    print(p.x)\n}\n\n";
+    let path = std::env::temp_dir().join(format!("sg-complete-place-{}.sg", std::process::id()));
+    std::fs::write(&path, format!("{head}void main() {{\n    print(1)\n}}\n")).unwrap();
+    // What is offered at the `|` of a program, in the order an editor shows it.
+    let offered = |text: &str| -> Vec<String> {
+        let at = text.find('|').unwrap_or_else(|| panic!("the cursor is in `{text}`"));
+        let texts = HashMap::from([(path.clone(), text.replacen('|', "", 1))]);
+        let mut items = sg::complete::offered(&path, false, texts, &path, &path, at, &[]).map_or(Vec::new(), |(_, items)| items);
+        items.sort_by(|one, other| one.sort.cmp(&other.sort));
+        items.into_iter().map(|item| item.label).collect()
+    };
+    let locals = "var name = \"a\"\n    var origin = start()\n    var color = Color.Red\n    int size = 2\n    ";
+    let main = |body: &str| format!("{head}void main() {{\n    {locals}{body}\n}}\n");
+    let mut wrong = Vec::new();
+    // The whole of what is offered.
+    let whole: &[(&str, &[&str])] = &[
+        ("if size |", &["is", "with"]),
+        ("if color is |", &["Red", "Green", "var", "not"]),
+        ("if color is not |", &["Red", "Green", "var"]),
+        ("if color is Red or |", &["Red", "Green", "var"]),
+        ("match color {\n        |\n    }", &["Red", "Green", "var"]),
+        ("match color {\n        Red => print(1)\n        |", &["Red", "Green", "var"]),
+        ("match Shape.Empty {\n        |", &["Circle", "Empty", "var"]),
+        ("match size > 1 {\n        |", &["true", "false", "var"]),
+        ("match size {\n        |", &["var", "Limit"]),
+        ("match File.readText(name) {\n        Error(|", &[]),
+        ("match int.parse(name) {\n        |", &["Ok", "Error", "var"]),
+        ("Result<Color, string> r = Ok(color)\n    match r {\n        Ok(|", &["Red", "Green"]),
+        ("if true {\n        print(1)\n    } |", &["cancelled", "else"]),
+        ("for each |", &["in"]),
+        ("break |", &[]),
+        ("read origin |", &["as", "is", "with"]),
+        ("ref origin.x |", &["as", "is", "with"]),
+    ];
+    for (body, wanted) in whole {
+        let found = offered(&main(body));
+        if found != *wanted {
+            wrong.push(format!("{body}\n  wanted {wanted:?}, offered {:?}", found.iter().take(12).collect::<Vec<_>>()));
+        }
+    }
+    let places: &[Fits] = &[
+        ("int n = |", &["size", "Limit", "count"], &["name", "Point", "int", "match", "File"], &["while", "struct", "return", "print", "IShape", "IReader", "void", "var", "Self"]),
+        ("show(|", &["origin", "Point", "start"], &["size", "name"], &["while", "IShape"]),
+        ("show(origin, |", &["color", "Color.Red", "Color.Green", "Color"], &["size"], &["while"]),
+        ("show(start(), Color.Red)\n    var ok = size > 1 && |", &[], &["size", "true"], &["return", "struct"]),
+        ("if |", &["false", "true"], &["size", "count"], &["while", "return"]),
+        ("|", &["size", "color", "origin", "name"], &["while", "return", "print", "var", "Point", "IShape", "count"], &["struct", "use", "public", "interface", "else", "true", "Limits"]),
+        ("var l = List<|", &[], &["Point", "IShape", "string", "shared"], &["size", "count", "Limit", "while", "true"]),
+        ("var c = (|", &[], &["size", "IShape", "raw"], &["while", "struct"]),
+        ("int? none = null\n    var c = none ?? |", &[], &["size", "return", "panic"], &["while", "struct", "IShape"]),
+    ];
+    let outside: &[Fits] = &[
+        ("|", &[], &["struct", "use", "const", "Point", "void", "IShape"], &["while", "return", "count", "Limit", "true", "Self"]),
+        ("struct Line {\n    |\n}", &[], &["Point", "IShape", "int", "public", "Self"], &["while", "struct", "count", "Limit", "print"]),
+        ("struct Line {\n    int a\n\n    void draw(|", &["this"], &["Point", "read", "Self"], &["while", "count", "Limit", "print", "true"]),
+        ("void draw(|", &[], &["Point", "read", "IShape"], &["this", "Self", "while", "count", "Limit", "print", "true"]),
+        ("alias Place = |", &[], &["Point", "HashMap"], &["count", "Limit", "true"]),
+        ("const int Most = |", &["Limit"], &["true"], &["while", "IShape"]),
+    ];
+    let bodies = places.iter().map(|(body, first, with, without)| (*body, main(body), first, with, without));
+    let declared = outside.iter().map(|(text, first, with, without)| (*text, format!("{head}{text}\n\nvoid main() {{\n    print(1)\n}}\n"), first, with, without));
+    for (shown, text, first, with, without) in bodies.chain(declared) {
+        let found = offered(&text);
+        let has = |name: &&&str| found.iter().any(|each| each == *name);
+        let (missing, extra): (Vec<_>, Vec<_>) = (with.iter().filter(|name| !has(name)).collect(), without.iter().filter(has).collect());
+        if !found.iter().zip(*first).all(|(one, other)| one == other) || found.len() < first.len() || !missing.is_empty() || !extra.is_empty() {
+            wrong.push(format!("{shown}\n  first {:?}, wanted {first:?}; missing {missing:?}, not to be there {extra:?}", found.iter().take(6).collect::<Vec<_>>()));
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// What is offered where a declaration being written is wrong for the checker as long as the

@@ -124,9 +124,24 @@ text the editor holds again, with a name no program writes in the place of the w
 what the check sees there; the line is closed first as an editor that closes what is opened would have closed it,
 so `print(point.` reads. After a dot it offers the fields and the methods of the value in front, of another module
 only those that are public; the variants and the functions of a type named there; the public names of a module; and
-the members of a type of the language, from the rows of its page. Where a name stands alone, the variables and the
-parameters seen there come first, the innermost first; then the names the file sees, those of its own module before
-the others; then the functions, the types and the words of the language. In the braces of a value of a struct,
+the members of a type of the language, from the rows of its page. Where a name stands alone, it offers what may
+stand in that place and nothing else, by the words around it:
+
+| Where | What is offered |
+|---|---|
+| a value: after `=`, `return` or an operator, an argument | variables, consts, functions, the types a value starts with (`Seat { ... }`, `int.parse(...)`), and words such as `await`, `match` and `new` |
+| a type: of a parameter, in `List<...>`, after `alias Place =` | types and interfaces, and words such as `read` and `shared` |
+| the start of a statement | the same names, and `if`, `for`, `return`, `var` and the others that start one |
+| the body of a type, the top of a file | types and interfaces, and the words a field, a method or a declaration starts with |
+| a pattern: an arm of a `match`, after `is` | the variants of the type that is matched, as they are written there, `true` and `false`, `null`, or consts, by that type |
+| after a value | the words that go on from it: `is` and `with`, `as` in a `lock`, a `read` or a `ref` and after the name of a field, `in` after the name of a `for`, `else` after the `}` of an `if` |
+
+The variables and the parameters seen there come first, the innermost first; then the names the file sees, those of
+its own module before the others; then the functions, the types and the words of the language. Where the place asks
+for a type, as a parameter, a field, a variable with its type written or `return` does, what gives that type comes
+before all the others, `Color.Red` of an enum among it. A place the server does not know is offered every name.
+
+In the braces of a value of a struct,
 `Seat { row = 3, }`, and of `with`, it offers the fields that are not written there yet and nothing else, in the
 order the struct declares them, each with its type and its default (`int port = 80`); the list opens as the `{`
 is typed, and with a space after it or after a `,`. After `use`, the modules: those of the

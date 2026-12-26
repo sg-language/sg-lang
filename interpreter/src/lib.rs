@@ -47,6 +47,7 @@ pub mod log_feed;
 pub mod log_line;
 pub mod net;
 pub mod parser;
+mod place;
 pub mod plain;
 pub mod quiet;
 pub mod raw;
@@ -606,6 +607,7 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
                 carried.scope_globals = left.scope_globals;
             }
             carried.fields = left.fields.or(carried.fields);
+            carried.asked = left.asked.or(carried.asked);
         }
         gone.push(unit);
         leave_out(&mut prog, unit, hole.filter(|_| !read));
@@ -655,9 +657,11 @@ fn unit_at(prog: &ast::Program, at: usize) -> Option<Unit> {
         })
         .collect();
     let asserts = prog.consts.iter().filter(|decl| !defaults.contains(decl.name.as_str()) && (decl.local.is_some() || !prog.extents.contains_key(&decl.name_span.start))).map(|decl| (decl.name_span.start, decl.name_span.to(decl.init.span)));
+    // Nor has a static of a block: the type written wrong is its own.
+    let statics = prog.statics.iter().filter(|decl| decl.local.is_some()).map(|decl| (decl.name_span.start, diag::Span::new(decl.ty.span.start.min(decl.name_span.start), decl.name_span.end)));
     // A name after `:` in the head of a type: what the type says it is.
     let said = prog.structs.iter().flat_map(|decl| &decl.interfaces).chain(prog.enums.iter().flat_map(|decl| &decl.interfaces)).chain(prog.interfaces.iter().flat_map(|decl| &decl.over)).map(|(_, span)| (span.start, *span));
-    let (key, extent) = prog.extents.iter().map(|(key, extent)| (*key, *extent)).chain(asserts).chain(said).filter(|(_, extent)| around(extent)).min_by_key(|(key, extent)| (extent.end - extent.start, *key))?;
+    let (key, extent) = prog.extents.iter().map(|(key, extent)| (*key, *extent)).chain(asserts).chain(statics).chain(said).filter(|(_, extent)| around(extent)).min_by_key(|(key, extent)| (extent.end - extent.start, *key))?;
     Some(Unit { key, extent, used: false })
 }
 
@@ -721,6 +725,10 @@ fn leave_out(prog: &mut ast::Program, unit: Unit, hole: Option<usize>) {
         }
     }
     prog.statics.retain(|decl| kept(&decl.name_span) && (decl.local.is_none() || outside(&decl.name_span)));
+    let live: std::collections::HashSet<String> = prog.statics.iter().map(|decl| decl.name.clone()).collect();
+    for decl in prog.statics.iter_mut() {
+        decl.statics.retain(|(_, seen)| live.contains(seen));
+    }
     prog.aliases.retain(|decl| kept(&decl.name_span));
     prog.interfaces.retain(|decl| kept(&decl.name_span));
     for decl in prog.interfaces.iter_mut() {
