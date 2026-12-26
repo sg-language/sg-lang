@@ -107,9 +107,9 @@ was run).
 container (choice 4126). `--linux` runs `measure.py`, `memory.py` and `service.py` in a container of the image
 `trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are.
 
-- **Servers, where a page names them.** [The tasks](tasks.md) were measured on four of the machines GitHub runs its jobs on, two with x86-64 and two with
+- **Servers, where a page names them.** [The tasks](tasks.md) and [text and data](data.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
   arm64, by `measure.py` in a job of Actions without a container. They have four processors each and are shared with others, so a page gives each
-  machine a column of its own and says how far apart the runs lay. A service is asked on the machine below, whose processors do not change from run to run.
+  machine a column of its own and says how far apart the runs lay. A run that is too long for one job is made in parts, each on a machine of its own, and the page says which processor each part met. A service is asked on the machine below, whose processors do not change from run to run.
 - **The machine of `--linux` is a virtual one**, of eight processors, on the Mac the other tables are of. Its numbers are held to each other,
   not to those of the Mac, and a table says of what it is.
 - **The builds.** SG's C is compiled by GCC there, as `cc` is GCC on most Linux systems; Rust is of the version the Mac has. Go is not

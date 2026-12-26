@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on: [the core](core.md) and [the tasks](tasks.md) are closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md) and [text and data](data.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -13,6 +13,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 |---|---|
 | [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; and what a service that lives long holds of memory, on macOS and Linux |
 | [Tasks against Go and Rust](tasks.md) | Tasks, channels, the clock and values shared between tasks, a log summed up on every core, the sieve of a public benchmark, and how long a service lets its users wait: time, time of the processor and memory, with two inputs each, on four servers with Linux and on macOS; [every number](tasks-numbers.md) has a page of its own |
+| [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -61,6 +62,28 @@ are 0.1 to 0.8 MB away ([all of them, and why the others are not](tasks.md)).
 | A list under a lock, waited for by threads (Go's goroutines take turns on one) | 0.99 to 1.79 | 1.73 to 3.15 | 1.08 to 1.33 |
 | A log of 1 GB summed up on every core | 1.01 to 1.20 | 1.01 to 1.23 | 1.14 to 1.23 |
 | A service asked 12,000 times a second, the middle answer (not among the 25; on a virtual machine) | 0.77 | 1.01 | 2.00 |
+
+## At a glance: text and data against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, the lowest and the highest on four servers with Linux, with the input SG was mended by; below 1 SG is faster.
+Of 58 cases SG is within 5% or faster in 48 to 54 of them, by the server, in 47 to 53 in time of the processor and in 16 to 20 in memory, where most of the others are 0.2 to 1 MB away. With a
+second input, which nothing was mended for, it is so in 44 or 45 in time, 41 to 43 in time of the processor and 12 to 15 in memory ([all of them, and why the others are not](data.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| 100 MB of JSON read into a tree and summed | 0.29 to 0.41 | 0.22 to 0.36 | 1.03 |
+| 100 MB of JSON read into a list of records | 0.63 to 0.84 | 0.63 to 0.84 | 0.85 |
+| Six fields of each record read from 100 MB of JSON, a record a line | 1.05 to 1.28 | 1.05 to 1.28 | 1.37 to 1.66 |
+| Addresses found in a log of 100 MB by a pattern | 0.67 to 0.68 | 0.67 to 0.68 | 0.89 |
+| Short texts held to a pattern | 1.04 to 1.28 | 1.04 to 1.29 | 0.95 to 1.04 |
+| 100 MB of text brought into NFC, line by line | 0.76 to 0.82 | 0.74 to 0.79 | 1.18 to 1.39 |
+| A file of 100 MB written in Base64 | 1.00 to 1.05 | 1.22 to 1.29 | 1.12 to 1.31 |
+| Ids of version 4 (that build of Rust keeps a generator in the program) | 4.78 to 6.80 | 4.79 to 6.81 | 1.15 to 1.36 |
+| Ids written as text | 0.58 to 2.46 | 0.58 to 2.46 | 1.16 to 1.34 |
+| Amounts of money added up | 0.17 to 0.37 | 0.17 to 0.37 | 1.09 to 1.36 |
+| Moments written in ISO 8601 | 0.83 to 1.02 | 0.83 to 1.01 | 1.09 to 1.35 |
+| 1 GB of orders read, checked and summed up | 0.67 to 0.93 | 0.67 to 0.93 | 1.35 to 1.52 |
+| 150,000 orders answered in memory | 0.70 to 0.85 | 0.70 to 0.85 | 0.83 to 0.89 |
 
 ## At a glance: against C
 
