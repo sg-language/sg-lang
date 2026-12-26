@@ -244,8 +244,10 @@ there. `removeLast()` takes the last item out and gives a `T?`, `null` for an em
 `null` already, an `int?` or a raw pointer, is given as it is, so `null` is then either, and `length()` tells
 them apart. `sort()` needs items that are `IComparable` (numbers and texts are), and `indexOf` and `contains` items
 that are `IEquatable`. `binarySearch(v)` looks for a value in a sorted list by halving it, and gives its place or
-`null`. There are also `reverse()`, `clear()`, `addAll(...)`, and `lowerBound` and `upperBound` for ranges of sorted
-values. `sortBy` puts the items in the order of a function, which gives below zero when `a` comes first: a lambda,
+`null`. There are also `reverse()`, `clear()`, and `lowerBound` and `upperBound` for ranges of sorted values.
+`addAll` puts each item of another list in as `add` would: numbers are copied, and texts move, so the other list is
+used up (`names.addAll(more)`), unless a copy is given, `names.addAll(more.clone())`. `sortBy` puts the items in the
+order of a function, which gives below zero when `a` comes first: a lambda,
 `words.sortBy((a, b) => a.length().compare(b.length()))` sorts texts by their length, or a function you name,
 `int byLength(read string a, read string b)`. `binarySearchBy(key, f)`, `lowerBoundBy` and `upperBoundBy` search in
 such an order.

@@ -1,0 +1,6 @@
+error: `more[0..1]` is a slice, which lends its items, and `addAll` takes the items out of what it is given
+  `string` is not `ICopyable`: each item is moved, as `add` moves one
+  --> error_add_all_lent_slice.sg:5:18
+ 5 |     names.addAll(more[0..1])
+   |                  ^^^^^^^^^^
+  hint: add them one by one, each a copy: `for item in more[0..1] { names.add(item.clone()) }`

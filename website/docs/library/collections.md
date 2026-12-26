@@ -84,7 +84,8 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `List<T> List<T>.repeat(T item, nint count)` | `count` copies of an `ICopyable` item, in one block: `List<byte>.repeat(0, 65536)` is a buffer of a size known when the program runs. Zeros come from fresh zeroed memory, nothing written; fewer than 0 items is a panic |
 | `List<T> List<T>.withCapacity(nint count)` | An empty list with room for `count` items, taken at once, so that adding that many never moves it; fewer than 0 is a panic |
 | `void add(ref this, T item)` | Adds the item at the end |
-| `void addAll(ref this, read T[] items)` | Copies the items to the end, when they are `ICopyable` |
+| `void addAll(ref this, read T[] items)` | Of `ICopyable` items: copies those of a list, an array or a part of one to the end, and what is given keeps them |
+| `void addAll(ref this, List<T> items)`, `void addAll(ref this, T[N] items)` | Of any other items: moves them to the end, as `add` moves one, so the list or the array given is used up; `items.clone()` gives a copy |
 | `nint length(read this)` | The number of items |
 | `List<T> clone(read this)` | A copy that owns its items: each one cloned, for items that can be |
 | `xs[i]`, `xs[i] = v`, `xs[i] += 1`, `ref xs[i]` | Reads, writes or lends one item; a panic outside the list |
@@ -170,7 +171,32 @@ It prints:
 [0, 9, 0, 0] ["ada"]
 ```
 
-`addAll` on text is refused, since a `string` is not copied silently; the hint is `more.add(item.clone())`.
+`addAll` puts each item in as `add` does. Numbers are copied, so the list they come from stays as it was. A
+`string` is not copied silently, so it moves, and the list it was in is used up:
+
+```sg
+void main() {
+    var names = List<string> { "ada" }
+    names.addAll(List<string> { "grace", "alan" })
+    names.addAll(string[2] { "edsger", "barbara" })
+    var more = List<string> { "tony" }
+    names.addAll(more.clone())
+    print(more)
+    names.addAll(more)
+    print(names)
+}
+```
+
+It prints:
+
+```text
+["tony"]
+["ada", "grace", "alan", "edsger", "barbara", "tony", "tony"]
+```
+
+After the last `addAll` the program can no longer use `more`. What is only lent keeps its items: of a `read
+List<string>` a copy goes in, `names.addAll(more.clone())`, and of a part of a list each item is cloned,
+`for item in more[1..] { names.add(item.clone()) }`.
 
 ### Asking the items
 

@@ -1,0 +1,8 @@
+// `addAll` takes the items out of a list whose items are not `ICopyable`, as `add` takes one: the
+// list is used up, and a copy is the way to keep it.
+void main() {
+    var names = List<string> { "ada" }
+    var more = List<string> { "grace" }
+    names.addAll(more)
+    print(more.length())
+}

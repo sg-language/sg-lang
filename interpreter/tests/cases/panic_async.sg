@@ -1,13 +1,14 @@
 // A panic in an async task ends the program at once, even while the task that started it
-// waits for something else.
+// waits for something else. The line before it is printed before the task starts: once it runs, a
+// busy machine may let it panic first.
 async int divide(int x) {
     await Task.delay(5)
     return 10 / x
 }
 
 async void main() {
-    var bad = divide(0)
     print("waiting")
+    var bad = divide(0)
     await Task.delay(5000)
     print("not reached")
     print(await bad)

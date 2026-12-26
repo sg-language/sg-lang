@@ -2094,7 +2094,10 @@ buffer.addAll(block[..size])                     // the items copied to the end 
                                                  // Rust: extend_from_slice, C#: AddRange
 buffer.addAll(buffer)                            // error: buffer is added to itself; it may move while it grows.
                                                  // Hint: buffer.add(buffer[i])
-names.addAll(others)                             // error: addAll copies the items, and string is not ICopyable
+names.addAll(others)                             // texts move, as add moves one: others is used up
+names.addAll(others.clone())                     // a copy moves, and others stays
+names.addAll(string[2] { "ada", "grace" })       // out of an array too
+names.addAll(others[1..])                        // error: a slice lends its items
 scores[2..5].sort()                              // a range in front of sort or reverse is lent as ref:
                                                  // those items are put in order where they are
 void sortAll(ref int[] items) { items.sort() }   // sort and reverse through a ref T[] and on an array;

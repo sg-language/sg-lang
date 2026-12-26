@@ -1,0 +1,5 @@
+// The items would be taken out of the list they go into.
+void main() {
+    var names = List<string> { "ada" }
+    names.addAll(names)
+}

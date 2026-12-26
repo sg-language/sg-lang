@@ -1,0 +1,73 @@
+// `addAll` puts each item in as `add` does: items that are not `ICopyable` are moved out of the
+// list or the array they are in, and nothing is copied (choice 4396).
+struct Bag<T> {
+    List<T> items
+
+    void all(ref this, List<T> more) {
+        this.items.addAll(more)
+    }
+
+    void two(ref this, T[2] pair) {
+        this.items.addAll(pair)
+    }
+}
+
+struct Pair {
+    List<string> left
+    List<string> right
+}
+
+List<string> made(string prefix, int n) {
+    var out = List<string>()
+    for i in 0..n {
+        out.add($"{prefix}-{i}, longer than a word".toString())
+    }
+    return out
+}
+
+void main() {
+    // Written in the call: a list, and an array.
+    var names = List<string>()
+    names.addAll(List<string> { "ada", "grace" })
+    names.addAll(string[2] { "alan", "edsger" })
+    print(names)
+
+    // What a function gives, an empty list, a copy that leaves the list to be used again.
+    names.addAll(made("made", 2))
+    names.addAll(List<string>())
+    var more = made("more", 2)
+    names.addAll(more.clone())
+    print(more)
+    names.addAll(more)
+    more = List<string> { "again" }
+    names.addAll(more)
+    var pair = string[2] { "first", "second" }
+    names.addAll(pair)
+    print(names.length())
+    print($"{names[4]} {names[^3]} {names.last() ?? ""}")
+
+    // A list with room keeps its room; one that grows call by call.
+    var grown = List<string>.withCapacity(4)
+    grown.addAll(made("a", 3))
+    grown.addAll(made("b", 3))
+    grown.clear()
+    for i in 0..40 {
+        grown.addAll(made("c", i % 5))
+    }
+    print($"{grown.length()} {grown[79]}")
+
+    // Of a type parameter: moved in the function as it is written, whatever the type is.
+    var bag = Bag<string> { items = List<string>() }
+    bag.all(made("bag", 1))
+    bag.two(string[2] { "x", "y" })
+    print(bag.items)
+    var counts = Bag<int> { items = List<int> { 9 } }
+    counts.all(List<int> { 1, 2 })
+    counts.two(int[2] { 3, 4 })
+    print(counts.items)
+
+    // One field out of a value the function owns.
+    var both = Pair { left = made("left", 1), right = made("right", 2) }
+    both.left.addAll(both.right)
+    print(both.left)
+}

@@ -324,7 +324,7 @@ fn a_call_is_shown_as_it_is_written() {
         ("Stack<int>.create(|)", &["Stack<int> create(nint room)"], Some("nint room")),
         // The types known at the call.
         ("names.add(|)", &["void add(string item)"], Some("string item")),
-        ("names.addAll(|)", &["void addAll(read string[] items)"], Some("read string[] items")),
+        ("names.addAll(|)", &["void addAll(read string[] items)", "void addAll(List<string> items)", "void addAll(string[N] items)"], Some("read string[] items")),
         ("some.add(|)", &["void add(int? item)"], Some("int? item")),
         ("boxed.add(|)", &["void add(double item)"], Some("double item")),
         ("counts.get(|)", &["read int? get(read string key)"], Some("read string key")),

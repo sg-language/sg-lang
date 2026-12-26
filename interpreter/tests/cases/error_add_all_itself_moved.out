@@ -1,0 +1,6 @@
+error: `names` is added to itself
+  `addAll` takes the items out of what it is given, and here they would go back into it
+  --> error_add_all_itself_moved.sg:4:18
+ 4 |     names.addAll(names)
+   |                  ^^^^^
+  hint: add copies of them: `names.addAll(names.clone())`

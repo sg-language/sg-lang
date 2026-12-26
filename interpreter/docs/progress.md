@@ -32,8 +32,8 @@ written piece by piece (`readBytes`, `writeBytes`); copying the log as bytes tak
 `fread` and `fwrite` in C. A value in `$"..."` takes a width and a letter, as in C# (`{n,5}`, `{b:X2}`,
 `{mask:b8}`, `{n:D3}`, `{x:F2}`), and `parseHex` reads hex; printing two million lines with them takes
 0.89 times the time of `printf` in C. `list.addAll(slice)` copies a slice of `ICopyable` items to the end of
-a list, and gathering a gigabyte of bytes in pieces of up to 255 with it takes the time of `memcpy` in C;
-`sort` and `reverse` work on an array and through a `ref T[]`, and on a range in front of them. A pattern
+a list and moves items of any other kind out of the list they are in, and gathering a gigabyte of bytes in
+pieces of up to 255 with it takes the time of `memcpy` in C; `sort` and `reverse` work on an array and through a `ref T[]`, and on a range in front of them. A pattern
 stands inside a pattern (`Add(Number(0), right)`), a `match` looks at text, and an enum has methods; a
 `match` on text takes the time of a chain of `memcmp` in C. Patterns are joined with `or`, numbers and
 characters come in ranges (`'a'..='z'`), and `null`, `true` and `false` are patterns; sorting bytes into

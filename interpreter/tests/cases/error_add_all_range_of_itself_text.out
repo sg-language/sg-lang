@@ -1,0 +1,6 @@
+error: `names[1..]` looks at `names`, which this call adds to
+  `names` may move to a larger block while it grows, and `names[1..]` would be read from the old one
+  --> error_add_all_range_of_itself_text.sg:3:18
+ 3 |     names.addAll(names[1..])
+   |                  ^^^^^^^^^^
+  hint: add the items one by one, each a copy: `names.add(names[i].clone())`

@@ -1,0 +1,9 @@
+error: `pair.right` was moved and can no longer be used
+  --> error_add_all_field_moved.sg:10:11
+ 10 |     print(pair.right.length())
+    |           ^^^^^^^^^^
+  it was moved here:
+  --> error_add_all_field_moved.sg:9:22
+ 9 |     pair.left.addAll(pair.right)
+   |                      ^^^^^^^^^^
+  hint: to keep `pair.right`, give `addAll` a copy of it: `pair.right.clone()`

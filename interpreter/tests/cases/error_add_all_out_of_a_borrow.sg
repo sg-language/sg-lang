@@ -1,0 +1,14 @@
+// Nothing is moved out of a field behind `ref this`: a copy of the list is added.
+struct Reply {
+    List<string> out
+    List<string> extra
+
+    void join(ref this) {
+        this.out.addAll(this.extra)
+    }
+}
+
+void main() {
+    var reply = Reply { out = List<string>(), extra = List<string> { "ada" } }
+    reply.join()
+}

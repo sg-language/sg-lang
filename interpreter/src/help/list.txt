@@ -224,21 +224,28 @@ WHAT STOPS THE PROGRAM
          panic: index 3 is out of range: the length is 3
 
 WHAT THE COMPILER REFUSES
-   Copying items that are not copied silently
+   A list whose items went into another
          void main() {
-             var names = List<string> { "Ada".clone() }
+             var names = List<string> { "Ada" }
              var more = List<string>()
              more.addAll(names)
+             print(names.length())
          }
 
-         error: `addAll` copies the items, and `string` is not `ICopyable`
-           --> example.sg:4:10
+         error: `names` was moved and can no longer be used
+           --> example.sg:5:11
+          5 |     print(names.length())
+            |           ^^^^^
+           it was moved here:
+           --> example.sg:4:17
           4 |     more.addAll(names)
-            |          ^^^^^^
-           hint: add them one by one, each a copy: `more.add(item.clone())`
+            |                 ^^^^^
+           hint: to keep `names`, give `addAll` a copy of it: `names.clone()`
 
-     A text owns its memory, so a copy of it is asked for with .clone(), where
-     you can see it.
+     addAll puts each item in as add does. A number is copied, and the list it
+     comes from stays as it was. A text owns its memory, so it moves, and
+     names is used up; a copy of it is asked for with .clone(), where you can
+     see it.
 
 SEE ALSO
      sg help read, sg help ref, sg help lambda

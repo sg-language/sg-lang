@@ -1,0 +1,6 @@
+// A slice lends its items, so they stay where they are; a copy of each is asked for.
+void main() {
+    var names = List<string>()
+    var more = List<string> { "ada", "grace" }
+    names.addAll(more[0..1])
+}

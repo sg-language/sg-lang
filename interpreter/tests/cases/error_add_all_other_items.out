@@ -1,0 +1,4 @@
+error: expected `List<string>`, found `List<int>`
+  --> error_add_all_other_items.sg:3:18
+ 3 |     names.addAll(List<int> { 1 })
+   |                  ^^^^^^^^^^^^^^^

@@ -1,0 +1,11 @@
+// A field given to `addAll` is moved out of what it is in, as one given to `add` is.
+struct Pair {
+    List<string> left
+    List<string> right
+}
+
+void main() {
+    var pair = Pair { left = List<string>(), right = List<string> { "ada" } }
+    pair.left.addAll(pair.right)
+    print(pair.right.length())
+}
