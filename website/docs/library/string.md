@@ -22,7 +22,7 @@ Lengths and places in a text are counted in bytes, as a `nint`; going over the c
 | `string toString()` on `$"..."` and on a number | The text as a new `string` |
 | `string clone(read this)` | A copy that owns its bytes |
 | `string string.withCapacity(nint n)` | An empty text with room for `n` bytes |
-| `void write(ref this, x)` | Adds at the end whatever `print` takes |
+| `void write<T>(ref this, read T value) where T : IFormattable` | Adds at the end whatever `print` takes |
 | `void clear(ref this)` | Empties the text and keeps its memory |
 
 ```sg
@@ -140,10 +140,10 @@ copied, printed and compared with `==`.
 
 | Signature | What it does |
 |---|---|
-| `nint? indexOf(read this, x)` | The place of the first `x`, a `char`, a `read string` or a `byte`, or `null` |
-| `nint? lastIndexOf(read this, x)` | The place of the last one |
-| `bool contains(read this, x)` | Whether `x` (a `char` or a `read string`) is in the text |
-| `bool startsWith(read this, x)`, `bool endsWith(read this, x)` | Whether the text starts or ends with `x` |
+| `nint? indexOf(read this, read string part)`, `nint? indexOf(read this, char part)`, `nint? indexOf(read this, byte part)` | The place of the first `part`, or `null` |
+| `nint? lastIndexOf(read this, read string part)`, `nint? lastIndexOf(read this, char part)`, `nint? lastIndexOf(read this, byte part)` | The place of the last one |
+| `bool contains(read this, read string part)`, `bool contains(read this, char part)` | Whether `part` is in the text |
+| `bool startsWith(read this, read string part)`, `bool startsWith(read this, char part)`, `bool endsWith(read this, read string part)`, `bool endsWith(read this, char part)` | Whether the text starts or ends with `part` |
 | `bool equalsIgnoreAsciiCase(read this, read string other)` | Equal when `A`-`Z` and `a`-`z` are taken as the same |
 | `bool equalsIgnoreCase(read this, read string other)` | Equal by Unicode's full case folding, with no allocation |
 | `int compare(read this, read string other)`, `bool equals(read this, read string other)` | What `<` and `==` are short for: the order of the bytes |
@@ -188,9 +188,9 @@ cannot be changed or moved.
 | Signature | What it gives |
 |---|---|
 | `read string trim(read this)`, `trimStart`, `trimEnd` | The text without the white space around it |
-| `read string? stripPrefix(read this, x)`, `stripSuffix` | The text without `x`, a `char` or a `read string`, at its start (its end), or `null` when it does not start (end) with `x` |
-| `read string? before(read this, x)`, `after` | The text before (after) the first `x`, a `char` or a `read string`, or `null` when there is none |
-| `split(read this, x)` | The parts between each `x`, a `char` or a `read string`; `split("")` is an error |
+| `read string? stripPrefix(read this, read string part)`, `read string? stripPrefix(read this, char part)`, `read string? stripSuffix(read this, read string part)`, `read string? stripSuffix(read this, char part)` | The text without `part` at its start (its end), or `null` when it does not start (end) with `part` |
+| `read string? before(read this, read string part)`, `read string? before(read this, char part)`, `read string? after(read this, read string part)`, `read string? after(read this, char part)` | The text before (after) the first `part`, or `null` when there is none |
+| `split(read this, read string separator)`, `split(read this, char separator)` | The parts between each `separator`; `split("")` is an error |
 | `splitWhitespace(read this)` | The words, apart at any Unicode white space |
 | `lines(read this)` | The lines, without `\n` or `\r\n` |
 | `chars(read this)` | Each `char` |
@@ -265,7 +265,7 @@ error: the text that `trim` gives is not used: it leaves `name` as it was
 
 | Signature | What it gives |
 |---|---|
-| `string replaceAll(read this, old, new)` | Every `old` replaced by `new`, each a `char` or a `read string` |
+| `string replaceAll(read this, read string old, read string new)`, `string replaceAll(read this, char old, char new)` | Every `old` replaced by `new`; one may be a text and the other a `char` too |
 | `string repeat(read this, nint n)` | The text `n` times |
 | `string toUpper(read this)`, `string toLower(read this)` | By Unicode's full mappings: `"straße".toUpper()` is `"STRASSE"`, and `Σ` at the end of a word becomes `ς` |
 | `string foldCase(read this)` | The text as it is compared without case |

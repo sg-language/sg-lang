@@ -423,7 +423,7 @@ fn generic_owner(text: &str) -> Option<&str> {
 
 /// Where the `<` is that opens the types `text` ends with, `Stack<List<int>>`: where the name
 /// they are written after ends.
-fn types_start(text: &str) -> Option<usize> {
+pub(crate) fn types_start(text: &str) -> Option<usize> {
     let mut depth = 0;
     for (at, c) in text.char_indices().rev() {
         match c {
@@ -1582,6 +1582,15 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
     offer.items
 }
 
+/// The type of what ends at `end` in a file: of the widest expression that ends there, or of the
+/// name.
+pub(crate) fn type_before(index: &Index, known: &crate::index::FileIndex, end: usize) -> Option<Ty> {
+    let typed = known.types.iter().filter(|(span, _)| span.end == end).min_by_key(|(span, _)| span.start).map(|(_, ty)| ty.clone());
+    let next = known.refs.partition_point(|each| each.span.start < end);
+    let named = known.refs[..next].last().filter(|each| each.span.end == end);
+    typed.or_else(|| named.and_then(|named| index.symbol(&named.target)).and_then(|symbol| symbol.ty.clone()))
+}
+
 /// What is offered after a dot, by what stands in front of it, ending at `end`.
 fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
     let index = offer.index;
@@ -1620,10 +1629,7 @@ fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
             Target::Language(_) => {}
         }
     }
-    // The widest expression that ends there.
-    let typed = known.types.iter().filter(|(span, _)| span.end == end).min_by_key(|(span, _)| span.start).map(|(_, ty)| ty.clone());
-    let typed = typed.or_else(|| named.and_then(|named| index.symbol(&named.target)).and_then(|symbol| symbol.ty.clone()));
-    if let Some(ty) = typed {
+    if let Some(ty) = type_before(index, known, end) {
         return offer.of_value(&ty);
     }
     // A type of the language's own, written by its name: `File.`, `int.`; the streams of the

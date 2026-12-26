@@ -3,18 +3,18 @@
 string	toString	method	string toString() on $"..." and on a number	The text as a new string	https://sg-lang.org/library/string#making-text
 string	clone	method	string clone(read this)	A copy that owns its bytes	https://sg-lang.org/library/string#making-text
 string	withCapacity	static	string string.withCapacity(nint n)	An empty text with room for n bytes	https://sg-lang.org/library/string#making-text
-string	write	method	void write(ref this, x)	Adds at the end whatever print takes	https://sg-lang.org/library/string#making-text
+string	write	method	void write<T>(ref this, read T value) where T : IFormattable	Adds at the end whatever print takes	https://sg-lang.org/library/string#making-text
 string	clear	method	void clear(ref this)	Empties the text and keeps its memory	https://sg-lang.org/library/string#making-text
 string	length	method	nint length(read this)	The length in bytes	https://sg-lang.org/library/string#bytes-and-views
 string	isEmpty	method	bool isEmpty(read this)	Whether the text has no bytes: length() == 0	https://sg-lang.org/library/string#bytes-and-views
 string	asBytes	method	read byte[] asBytes(read this)	The bytes, to look at	https://sg-lang.org/library/string#bytes-and-views
 string	fromUtf8	static	Result<read string, TextError> string.fromUtf8(read byte[] bytes)	The bytes as text, or the place of the first byte that is not UTF-8 (cause.position)	https://sg-lang.org/library/string#bytes-and-views
 TextError	position	method	position	A readonly nint: the place of the first byte that is not UTF-8, or of the zero byte inside a text CString.from was given	https://sg-lang.org/library/string#texterror
-string	indexOf	method	nint? indexOf(read this, x)	The place of the first x, a char, a read string or a byte, or null	https://sg-lang.org/library/string#looking-inside
-string	lastIndexOf	method	nint? lastIndexOf(read this, x)	The place of the last one	https://sg-lang.org/library/string#looking-inside
-string	contains	method	bool contains(read this, x)	Whether x (a char or a read string) is in the text	https://sg-lang.org/library/string#looking-inside
-string	startsWith	method	bool startsWith(read this, x), bool endsWith(read this, x)	Whether the text starts or ends with x	https://sg-lang.org/library/string#looking-inside
-string	endsWith	method	bool startsWith(read this, x), bool endsWith(read this, x)	Whether the text starts or ends with x	https://sg-lang.org/library/string#looking-inside
+string	indexOf	method	nint? indexOf(read this, read string part), nint? indexOf(read this, char part), nint? indexOf(read this, byte part)	The place of the first part, or null	https://sg-lang.org/library/string#looking-inside
+string	lastIndexOf	method	nint? lastIndexOf(read this, read string part), nint? lastIndexOf(read this, char part), nint? lastIndexOf(read this, byte part)	The place of the last one	https://sg-lang.org/library/string#looking-inside
+string	contains	method	bool contains(read this, read string part), bool contains(read this, char part)	Whether part is in the text	https://sg-lang.org/library/string#looking-inside
+string	startsWith	method	bool startsWith(read this, read string part), bool startsWith(read this, char part), bool endsWith(read this, read string part), bool endsWith(read this, char part)	Whether the text starts or ends with part	https://sg-lang.org/library/string#looking-inside
+string	endsWith	method	bool startsWith(read this, read string part), bool startsWith(read this, char part), bool endsWith(read this, read string part), bool endsWith(read this, char part)	Whether the text starts or ends with part	https://sg-lang.org/library/string#looking-inside
 string	equalsIgnoreAsciiCase	method	bool equalsIgnoreAsciiCase(read this, read string other)	Equal when A-Z and a-z are taken as the same	https://sg-lang.org/library/string#looking-inside
 string	equalsIgnoreCase	method	bool equalsIgnoreCase(read this, read string other)	Equal by Unicode's full case folding, with no allocation	https://sg-lang.org/library/string#looking-inside
 string	compare	method	int compare(read this, read string other), bool equals(read this, read string other)	What < and == are short for: the order of the bytes	https://sg-lang.org/library/string#looking-inside
@@ -22,15 +22,15 @@ string	equals	method	int compare(read this, read string other), bool equals(read
 string	trim	method	read string trim(read this), trimStart, trimEnd	The text without the white space around it	https://sg-lang.org/library/string#parts-of-a-text
 string	trimStart	method	read string trim(read this), trimStart, trimEnd	The text without the white space around it	https://sg-lang.org/library/string#parts-of-a-text
 string	trimEnd	method	read string trim(read this), trimStart, trimEnd	The text without the white space around it	https://sg-lang.org/library/string#parts-of-a-text
-string	stripPrefix	method	read string? stripPrefix(read this, x), stripSuffix	The text without x, a char or a read string, at its start (its end), or null when it does not start (end) with x	https://sg-lang.org/library/string#parts-of-a-text
-string	stripSuffix	method	read string? stripPrefix(read this, x), stripSuffix	The text without x, a char or a read string, at its start (its end), or null when it does not start (end) with x	https://sg-lang.org/library/string#parts-of-a-text
-string	before	method	read string? before(read this, x), after	The text before (after) the first x, a char or a read string, or null when there is none	https://sg-lang.org/library/string#parts-of-a-text
-string	after	method	read string? before(read this, x), after	The text before (after) the first x, a char or a read string, or null when there is none	https://sg-lang.org/library/string#parts-of-a-text
-string	split	method	split(read this, x)	The parts between each x, a char or a read string; split("") is an error	https://sg-lang.org/library/string#parts-of-a-text
+string	stripPrefix	method	read string? stripPrefix(read this, read string part), read string? stripPrefix(read this, char part), read string? stripSuffix(read this, read string part), read string? stripSuffix(read this, char part)	The text without part at its start (its end), or null when it does not start (end) with part	https://sg-lang.org/library/string#parts-of-a-text
+string	stripSuffix	method	read string? stripPrefix(read this, read string part), read string? stripPrefix(read this, char part), read string? stripSuffix(read this, read string part), read string? stripSuffix(read this, char part)	The text without part at its start (its end), or null when it does not start (end) with part	https://sg-lang.org/library/string#parts-of-a-text
+string	before	method	read string? before(read this, read string part), read string? before(read this, char part), read string? after(read this, read string part), read string? after(read this, char part)	The text before (after) the first part, or null when there is none	https://sg-lang.org/library/string#parts-of-a-text
+string	after	method	read string? before(read this, read string part), read string? before(read this, char part), read string? after(read this, read string part), read string? after(read this, char part)	The text before (after) the first part, or null when there is none	https://sg-lang.org/library/string#parts-of-a-text
+string	split	method	split(read this, read string separator), split(read this, char separator)	The parts between each separator; split("") is an error	https://sg-lang.org/library/string#parts-of-a-text
 string	splitWhitespace	method	splitWhitespace(read this)	The words, apart at any Unicode white space	https://sg-lang.org/library/string#parts-of-a-text
 string	lines	method	lines(read this)	The lines, without \n or \r\n	https://sg-lang.org/library/string#parts-of-a-text
 string	chars	method	chars(read this)	Each char	https://sg-lang.org/library/string#parts-of-a-text
-string	replaceAll	method	string replaceAll(read this, old, new)	Every old replaced by new, each a char or a read string	https://sg-lang.org/library/string#new-text-from-text
+string	replaceAll	method	string replaceAll(read this, read string old, read string new), string replaceAll(read this, char old, char new)	Every old replaced by new; one may be a text and the other a char too	https://sg-lang.org/library/string#new-text-from-text
 string	repeat	method	string repeat(read this, nint n)	The text n times	https://sg-lang.org/library/string#new-text-from-text
 string	toUpper	method	string toUpper(read this), string toLower(read this)	By Unicode's full mappings: "straße".toUpper() is "STRASSE", and Σ at the end of a word becomes ς	https://sg-lang.org/library/string#new-text-from-text
 string	toLower	method	string toUpper(read this), string toLower(read this)	By Unicode's full mappings: "straße".toUpper() is "STRASSE", and Σ at the end of a word becomes ς	https://sg-lang.org/library/string#new-text-from-text
@@ -205,9 +205,9 @@ number	isNaN	method	bool isNaN(), isInfinite, isFinite, isSignNegative	what the 
 number	isInfinite	method	bool isNaN(), isInfinite, isFinite, isSignNegative	what the number is; isSignNegative is true for -0.0 too	https://sg-lang.org/library/numbers#math-on-float-and-double
 number	isFinite	method	bool isNaN(), isInfinite, isFinite, isSignNegative	what the number is; isSignNegative is true for -0.0 too	https://sg-lang.org/library/numbers#math-on-float-and-double
 number	isSignNegative	method	bool isNaN(), isInfinite, isFinite, isSignNegative	what the number is; isSignNegative is true for -0.0 too	https://sg-lang.org/library/numbers#math-on-float-and-double
-number	min	method	T min(T y), T max(T y), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
-number	max	method	T min(T y), T max(T y), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
-number	clamp	method	T min(T y), T max(T y), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
+number	min	method	T min(T other), T max(T other), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
+number	max	method	T min(T other), T max(T other), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
+number	clamp	method	T min(T other), T max(T other), T clamp(T low, T high)	the smaller, the larger, the value kept inside low..=high	https://sg-lang.org/library/numbers#math-on-float-and-double
 number	parse	static	Result<T, NumberError> T.parse(read string text)	the number the text writes, on every number type	https://sg-lang.org/library/numbers#numbers-from-text
 number	parseHex	static	Result<T, NumberError> T.parseHex(read string text)	hex digits (ff, FF, no 0x), on every integer type	https://sg-lang.org/library/numbers#numbers-from-text
 NumberError	Invalid	variant	Invalid(nint position)	The text stops being a number at that place	https://sg-lang.org/library/numbers#numbererror
@@ -388,8 +388,8 @@ File	create	static	Result<StreamWriter, IoError> File.create(read string path)	A
 File	openAppend	static	Result<StreamWriter, IoError> File.openAppend(read string path)	One that writes after what the file holds	https://sg-lang.org/library/files#streamwriter
 File	openWrite	static	Result<StreamWriter, IoError> File.openWrite(read string path)	One that writes from the start over what the file holds; a missing file is made	https://sg-lang.org/library/files#streamwriter
 File	openUpdate	static	Result<StreamWriter, IoError> File.openUpdate(read string path)	The same of a file that is there, opened to be read too (see One file, read and written)	https://sg-lang.org/library/files#streamwriter
-StreamWriter	write	method	Result<void, IoError> write(ref this, x), writeLine(ref this, x)	Writes whatever print takes, with or without a line end	https://sg-lang.org/library/files#streamwriter
-StreamWriter	writeLine	method	Result<void, IoError> write(ref this, x), writeLine(ref this, x)	Writes whatever print takes, with or without a line end	https://sg-lang.org/library/files#streamwriter
+StreamWriter	write	method	Result<void, IoError> write<T>(ref this, read T value) where T : IFormattable, Result<void, IoError> writeLine<T>(ref this, read T value) where T : IFormattable	Writes whatever print takes, with or without a line end	https://sg-lang.org/library/files#streamwriter
+StreamWriter	writeLine	method	Result<void, IoError> write<T>(ref this, read T value) where T : IFormattable, Result<void, IoError> writeLine<T>(ref this, read T value) where T : IFormattable	Writes whatever print takes, with or without a line end	https://sg-lang.org/library/files#streamwriter
 StreamWriter	writeBytes	method	Result<void, IoError> writeBytes(ref this, read byte[] bytes)	Writes the bytes as they are	https://sg-lang.org/library/files#streamwriter
 StreamWriter	writePieces	method	Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)	Writes every piece in turn, as writeBytes of each would; what the block has no room for goes to the file with one call of the system (writev) on Linux and macOS	https://sg-lang.org/library/files#streamwriter
 StreamWriter	flush	method	Result<void, IoError> flush(ref this)	Hands what the block holds to the system	https://sg-lang.org/library/files#streamwriter
@@ -405,10 +405,10 @@ File	createAsync	static	File.createAsync(read string path), File.openAppendAsync
 File	openAppendAsync	static	File.createAsync(read string path), File.openAppendAsync(read string path), File.openWriteAsync(read string path), File.openUpdateAsync(read string path)	What create, openAppend, openWrite and openUpdate give	https://sg-lang.org/library/files#streamwriter
 File	openWriteAsync	static	File.createAsync(read string path), File.openAppendAsync(read string path), File.openWriteAsync(read string path), File.openUpdateAsync(read string path)	What create, openAppend, openWrite and openUpdate give	https://sg-lang.org/library/files#streamwriter
 File	openUpdateAsync	static	File.createAsync(read string path), File.openAppendAsync(read string path), File.openWriteAsync(read string path), File.openUpdateAsync(read string path)	What create, openAppend, openWrite and openUpdate give	https://sg-lang.org/library/files#streamwriter
-StreamWriter	writeAsync	method	writeAsync(ref this, x), writeLineAsync(ref this, x), writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
-StreamWriter	writeLineAsync	method	writeAsync(ref this, x), writeLineAsync(ref this, x), writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
-StreamWriter	writeBytesAsync	method	writeAsync(ref this, x), writeLineAsync(ref this, x), writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
-StreamWriter	writePiecesAsync	method	writeAsync(ref this, x), writeLineAsync(ref this, x), writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
+StreamWriter	writeAsync	method	writeAsync<T>(ref this, read T value) where T : IFormattable, writeLineAsync<T>(ref this, read T value) where T : IFormattable, writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
+StreamWriter	writeLineAsync	method	writeAsync<T>(ref this, read T value) where T : IFormattable, writeLineAsync<T>(ref this, read T value) where T : IFormattable, writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
+StreamWriter	writeBytesAsync	method	writeAsync<T>(ref this, read T value) where T : IFormattable, writeLineAsync<T>(ref this, read T value) where T : IFormattable, writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
+StreamWriter	writePiecesAsync	method	writeAsync<T>(ref this, read T value) where T : IFormattable, writeLineAsync<T>(ref this, read T value) where T : IFormattable, writeBytesAsync(ref this, read byte[] bytes), writePiecesAsync(ref this, read List<read byte[]> pieces)	What write, writeLine, writeBytes and writePieces give	https://sg-lang.org/library/files#streamwriter
 StreamWriter	flushAsync	method	flushAsync(ref this), closeAsync(this), seekAsync(ref this, SeekFrom to)	What flush, close and seek give	https://sg-lang.org/library/files#streamwriter
 StreamWriter	closeAsync	method	flushAsync(ref this), closeAsync(this), seekAsync(ref this, SeekFrom to)	What flush, close and seek give	https://sg-lang.org/library/files#streamwriter
 StreamWriter	seekAsync	method	flushAsync(ref this), closeAsync(this), seekAsync(ref this, SeekFrom to)	What flush, close and seek give	https://sg-lang.org/library/files#streamwriter
@@ -501,10 +501,10 @@ Channel	send	method	bool send(read this, T item) on Sender<T>	Waits while the ch
 Sender	send	method	bool send(read this, T item) on Sender<T>	Waits while the channel is full; false when no end receives any more (the item is dropped)	https://sg-lang.org/library/tasks#channelt-and-sendert
 Channel	receive	method	T? receive(read this)	Waits while it is empty; null once every sender has ended and nothing is left	https://sg-lang.org/library/tasks#channelt-and-sendert
 Sender	receive	method	T? receive(read this)	Waits while it is empty; null once every sender has ended and nothing is left	https://sg-lang.org/library/tasks#channelt-and-sendert
-Channel	sendAsync	method	sendAsync(item), receiveAsync()	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
-Sender	sendAsync	method	sendAsync(item), receiveAsync()	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
-Channel	receiveAsync	method	sendAsync(item), receiveAsync()	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
-Sender	receiveAsync	method	sendAsync(item), receiveAsync()	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
+Channel	sendAsync	method	sendAsync(read this, T item), receiveAsync(read this)	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
+Sender	sendAsync	method	sendAsync(read this, T item), receiveAsync(read this)	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
+Channel	receiveAsync	method	sendAsync(read this, T item), receiveAsync(read this)	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
+Sender	receiveAsync	method	sendAsync(read this, T item), receiveAsync(read this)	The same in an async function, awaited	https://sg-lang.org/library/tasks#channelt-and-sendert
 atomic	load	method	T load(read this), void store(read this, T value)	Reads, writes	https://sg-lang.org/library/tasks#atomic-t
 atomic	store	method	T load(read this), void store(read this, T value)	Reads, writes	https://sg-lang.org/library/tasks#atomic-t
 atomic	exchange	method	T exchange(read this, T value)	Writes and gives the value before	https://sg-lang.org/library/tasks#atomic-t
@@ -522,9 +522,9 @@ atomic	fetchMin	method	T fetchMax(read this, T n), fetchMin	On integers: keeps t
 atomic	wait	method	void wait(read this, T old)	On integers, bool and raw T: sleeps while the value is old, until a notify finds it changed. Not in an async function or a lock block	https://sg-lang.org/library/tasks#atomic-t
 atomic	notifyOne	method	void notifyOne(read this), notifyAll	Wakes one thread asleep in wait on the value, or all of them	https://sg-lang.org/library/tasks#atomic-t
 atomic	notifyAll	method	void notifyOne(read this), notifyAll	Wakes one thread asleep in wait on the value, or all of them	https://sg-lang.org/library/tasks#atomic-t
-Atomic	fence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
-Atomic	compilerFence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
-Atomic	spinLoop	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
+Atomic	fence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(MemoryOrder order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
+Atomic	compilerFence	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(MemoryOrder order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
+Atomic	spinLoop	static	Atomic.fence(MemoryOrder order), Atomic.compilerFence(MemoryOrder order), Atomic.spinLoop()	A fence, one for the compiler only, a hint inside a spin loop	https://sg-lang.org/library/tasks#atomic-t
 CancellationSource	after	static	CancellationSource CancellationSource.after(int ms)	One that cancels by itself after so many milliseconds, counted as a delay counts them	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	linked	static	CancellationSource CancellationSource.linked(read CancellationToken token)	One cancelled when the token's source is, as well as by itself; cancelling it leaves that source as it is (tokio's child_token())	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	token	method	CancellationToken token(read this)	A token of the source	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
@@ -641,8 +641,8 @@ Place	format	method	string format<T>(read this, read T value)	The text $"..." wr
 Template	into	method	void into(read this, ref R made)	Makes the calls of the template on made: text for each piece, value or join for each value, then end; no begin. The values are read now, in order, each time it is called	https://sg-lang.org/library/types#templater
 Template	template	method	TemplateText template(read this)	The record of the template, read without reading a value	https://sg-lang.org/library/types#templater
 Func	name	method	string name(read this)	The name of the function, its module from the root of the program in front, orders.getOrder; a function of the root folder by its own name, getOrder. A text of the program: nothing is allocated	https://sg-lang.org/library/types#funca-async-r
-	print	method	void print(x)	Writes whatever a $"..." takes to the standard output, with a line end	https://sg-lang.org/library/types#functions-of-the-language
-	printError	method	void printError(x)	The same to the standard error	https://sg-lang.org/library/types#functions-of-the-language
+	print	method	void print<T>(read T value) where T : IFormattable	Writes whatever a $"..." takes to the standard output, with a line end	https://sg-lang.org/library/types#functions-of-the-language
+	printError	method	void printError<T>(read T value) where T : IFormattable	The same to the standard error	https://sg-lang.org/library/types#functions-of-the-language
 	assert	method	void assert(bool condition)	Stops the program, or fails the test, when the condition is false, with the condition as its message	https://sg-lang.org/library/types#functions-of-the-language
 	panic	method	never panic(read string message)	Stops the program with the message, for a case the code says cannot happen	https://sg-lang.org/library/types#functions-of-the-language
 	notImplemented	method	never notImplemented()	Stops the program where a function is not written yet, naming it; sg build --release refuses a program that has one	https://sg-lang.org/library/types#functions-of-the-language

@@ -261,7 +261,7 @@ Each is a method of the value and gives the same type, from C's `<math.h>`, unle
 | `T nextUp()`, `nextDown` | the next number above and below |
 | `int? exponent()` | the power of 2 in front of the bits of the number, 3 for 8 and for 9.5; `null` for 0, `NaN` and the infinities |
 | `bool isNaN()`, `isInfinite`, `isFinite`, `isSignNegative` | what the number is; `isSignNegative` is true for `-0.0` too |
-| `T min(T y)`, `T max(T y)`, `T clamp(T low, T high)` | the smaller, the larger, the value kept inside `low..=high` |
+| `T min(T other)`, `T max(T other)`, `T clamp(T low, T high)` | the smaller, the larger, the value kept inside `low..=high` |
 
 `==` and `<` are the hardware's, so a `NaN` is not `==` to itself; `equals`, `compare`, `sort` and `==` on a
 struct use a total order, in which `NaN` equals itself. A comparison with `NaN` written out, `x == double.NaN`,

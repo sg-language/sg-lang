@@ -144,13 +144,16 @@ The editor can ask for the parameters of the call the cursor is in, as `(` and `
 the `(` the cursor is in from what is written before it, and counts the commas of the call itself, not those of
 a call, a list or a text inside it; to know what is called, it checks the text again as for what may be written
 there, so a call being written, with too few arguments yet, is known. The answer is the line that declares what
-is called, a function, a method or a variant, with the comment above it; for a member of a type of the language,
-each way its page writes it, with what it does and a link to the page. The parameter being written is the one
-after as many commas: the editor marks it. A `this` is not a parameter there, since the call does not write it
-in the parentheses. `print` and the other functions of the language show their line of the library too. A call
+is called, a function, a method or a variant, with the comment above it; for a type made by its name, `Size(3, 4)`,
+that of its `create`; for a member of a type of the language, each way its page writes it, with what it does and a
+link to the page. It is shown as the call writes it: without the `this`, which stands in front of the dot, with the
+types known there in the place of `T`, `void add(string item)` of a `List<string>`, and with the default of a
+parameter that may be left out, `int port = 80`. The parameter being written is the one
+after as many commas: the editor marks it. `print` and the other functions of the language show their line of the
+library too. A call
 the language does for a type is shown as the type written: `File.exists(path)` with the line of `File`, even
 though another function does the work. In brackets, in braces and in parentheses with no name in front,
-nothing is shown; nor in the value of a `const`.
+nothing is shown.
 
 The editor can ask for the colours of the names of a file, which it shows over those of its grammar. The server
 gives each name the last check knew, with what it is in the words of the protocol: a module is a `namespace`, an

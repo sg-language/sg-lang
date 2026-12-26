@@ -1624,8 +1624,8 @@ fn shows_and_completes_a_flags_enum() {
     assert_eq!(client.offered_names(&uri, &with("var a = access.|")), ["encode", "equals", "has", "isEmpty", "replace"]);
     assert_eq!(client.offered_names(&uri, &with("var b = Access.|")), ["All", "Read", "Write", "decode", "fromValue", "none"]);
     let parameters = |shown: Option<(Vec<Shown>, u64, u64)>| shown.map(|(signatures, _, _)| signatures);
-    assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var c = access.has(|"))), Some(vec![("bool has(this, T flags)".to_string(), vec!["T flags".to_string()])]));
-    assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var d = Access.fromValue(|"))), Some(vec![("T? T.fromValue(N value)".to_string(), vec!["N value".to_string()])]));
+    assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var c = access.has(|"))), Some(vec![("bool has(Access flags)".to_string(), vec!["Access flags".to_string()])]));
+    assert_eq!(parameters(signatures_at(&mut client, &uri, &with("var d = Access.fromValue(|"))), Some(vec![("Access? Access.fromValue(uint value)".to_string(), vec!["uint value".to_string()])]));
     client.change(&uri, TEXT);
     assert!(client.diagnostics(&uri).is_empty());
     // A flag renamed is renamed where a flag below it is made of it.
@@ -1879,9 +1879,11 @@ fn follows_the_type_parameters_of_a_generic_function() {
     let interfaces = ["ICopyable", "IClonable", "IEquatable", "IHashable", "IComparable", "IFormattable", "IEncodable", "IDecodable", "ISendable"];
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : C| {", 1)), interfaces);
     assert_eq!(client.offered_names(&uri, &text.replacen("where T : IComparable {", "where T : IComparable, | {", 1)), interfaces);
-    // A call with its types written shows the function it calls, as one without them does.
+    // A call with its types written shows the function it calls with them; one without them, as
+    // it is declared.
+    let written = Some((vec![("string larger<string>(string a, string b)".to_string(), vec!["string a".to_string(), "string b".to_string()])], 0, 1));
+    assert_eq!(signatures_at(&mut client, &uri, &text.replacen("larger<string>(\"a\", \"b\")", "larger<string>(\"a\", |\"b\")", 1)), written);
     let shown = Some((vec![("T larger<T>(T a, T b) where T : IComparable".to_string(), vec!["T a".to_string(), "T b".to_string()])], 0, 1));
-    assert_eq!(signatures_at(&mut client, &uri, &text.replacen("larger<string>(\"a\", \"b\")", "larger<string>(\"a\", |\"b\")", 1)), shown);
     assert_eq!(signatures_at(&mut client, &uri, &text.replacen("larger(1, 2)", "larger(1, |2)", 1)), shown);
     assert_eq!(client.finish(), 0);
 }
@@ -1940,8 +1942,8 @@ fn follows_the_type_parameters_of_a_generic_struct() {
     assert!(!offered.contains(&"T".to_string()), "{offered:?}");
     let offered = client.offered_names(&uri, &text.replacen("    numbers.push(1)", "    numbers.|", 1));
     assert!(offered.contains(&"push".to_string()) && offered.contains(&"has".to_string()) && offered.contains(&"items".to_string()), "{offered:?}");
-    // A call of a method shows the method as it is written.
-    let shown = Some((vec![("void push(ref this, T item)".to_string(), vec!["T item".to_string()])], 0, 0));
+    // A call of a method shows the method with the types of what it is called on.
+    let shown = Some((vec![("void push(int item)".to_string(), vec!["int item".to_string()])], 0, 0));
     assert_eq!(signatures_at(&mut client, &uri, &text.replacen("numbers.push(1)", "numbers.push(|1)", 1)), shown);
     assert_eq!(client.finish(), 0);
 }
@@ -2101,9 +2103,10 @@ fn follows_the_type_parameters_of_a_generic_union_and_of_a_method() {
     assert_eq!(offered, ["None", "Some"]);
     let offered = client.offered_names(&uri, &text.replacen("    print(box.pick(\"a\", \"b\"))", "    box.|", 1));
     assert!(offered.contains(&"pick".to_string()) && offered.contains(&"value".to_string()), "{offered:?}");
-    // A call of a method shows the method as it is written, with its types written or found.
-    let shown = Some((vec![("U pick<U>(read this, U first, U second)".to_string(), vec!["U first".to_string(), "U second".to_string()])], 0, 1));
-    assert_eq!(signatures_at(&mut client, &uri, &text.replacen("box.pick<long>(1, 2)", "box.pick<long>(1, |2)", 1)), shown);
+    // A call of a method shows the method, with its types where they are written.
+    let written = Some((vec![("long pick<long>(long first, long second)".to_string(), vec!["long first".to_string(), "long second".to_string()])], 0, 1));
+    assert_eq!(signatures_at(&mut client, &uri, &text.replacen("box.pick<long>(1, 2)", "box.pick<long>(1, |2)", 1)), written);
+    let shown = Some((vec![("U pick<U>(U first, U second)".to_string(), vec!["U first".to_string(), "U second".to_string()])], 0, 1));
     assert_eq!(signatures_at(&mut client, &uri, &text.replacen("box.pick(\"a\", \"b\")", "box.pick(\"a\", |\"b\")", 1)), shown);
     assert_eq!(client.finish(), 0);
 }
@@ -3090,18 +3093,20 @@ fn shows_the_parameters_of_a_call() {
     assert!(client.diagnostics(&uri).is_empty());
     let one = |label: &str, parameters: &[&str]| vec![(label.to_string(), parameters.iter().map(|each| each.to_string()).collect::<Vec<_>>())];
     // A function of another module, right after the `(`, and with the `)` the editor wrote.
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(|")), Some((one("public int twice(int x)", &["int x"]), 0, 0)));
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(|)")), Some((one("public int twice(int x)", &["int x"]), 0, 0)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(|")), Some((one("int twice(int x)", &["int x"]), 0, 0)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(|)")), Some((one("int twice(int x)", &["int x"]), 0, 0)));
     // The commas of the call itself, not those of a call or a text in it.
     let area = one("int area(read Shape shape)", &["read Shape shape"]);
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = area(shape, |")), Some((area.clone(), 0, 1)));
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(area(read sh|")), Some((area, 0, 0)));
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(twice(1) + 2, \"a, b\".length(), |")).map(|(found, _, at)| (found[0].0.clone(), at)), Some(("public int twice(int x)".to_string(), 2)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = twice(twice(1) + 2, \"a, b\".length(), |")).map(|(found, _, at)| (found[0].0.clone(), at)), Some(("int twice(int x)".to_string(), 2)));
     // A method, whose `this` the call does not write; a variant.
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = point.sum(|")), Some((one("int sum(read this)", &[]), 0, 0)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var a = point.sum(|")), Some((one("int sum()", &[]), 0, 0)));
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var b = Shape.Circle(|")), Some((one("Shape.Circle(int radius)", &["int radius"]), 0, 0)));
     // A member of the language's own, from the row of its page.
-    assert_eq!(signatures_at(&mut client, &uri, &in_main("var c = \"a b\".split(|")), Some((one("split(read this, x)", &["x"]), 0, 0)));
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var c = \"a b\".split(|")), Some((vec![("split(read string separator)".to_string(), vec!["read string separator".to_string()]), ("split(char separator)".to_string(), vec!["char separator".to_string()])], 0, 0)));
+    // With the types of what it is called on in the place of their names (choice 4405).
+    assert_eq!(signatures_at(&mut client, &uri, &in_main("var names = List<string>()\n    names.addAll(|")), Some((one("void addAll(read string[] items)", &["read string[] items"]), 0, 0)));
     // With fewer arguments than the call takes yet: a function, a method, a function of a type,
     // a member of the language's own.
     let more = "struct Pair {\n    int a\n    int b\n\n    int put(ref this, int a, int b) {\n        this.a = a\n        this.b = b\n        return a + b\n    }\n\n    Pair make(int a, int b) {\n        return Pair { a = a, b = b }\n    }\n}\n\nint add(int a, int b) {\n    return a + b\n}\n";
@@ -3110,7 +3115,7 @@ fn shows_the_parameters_of_a_call() {
     assert_eq!(signatures_at(&mut client, &uri, &with_more("var a = add(|")), Some((add.clone(), 0, 0)));
     assert_eq!(signatures_at(&mut client, &uri, &with_more("var a = add(1,|")), Some((add, 0, 1)));
     assert_eq!(signatures_at(&mut client, &uri, &with_more("var p = Pair.make(1, |")), Some((one("Pair make(int a, int b)", &["int a", "int b"]), 0, 1)));
-    assert_eq!(signatures_at(&mut client, &uri, &with_more("var q = Pair.make(1, 2)\n    var r = q.put(|")), Some((one("int put(ref this, int a, int b)", &["int a", "int b"]), 0, 0)));
+    assert_eq!(signatures_at(&mut client, &uri, &with_more("var q = Pair.make(1, 2)\n    var r = q.put(|")), Some((one("int put(int a, int b)", &["int a", "int b"]), 0, 0)));
     let write = one("Result<void, IoError> File.writeText(read string path, read string text)", &["read string path", "read string text"]);
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var w = File.writeText(|")), Some((write, 0, 0)));
     // Not in a call: after it, in brackets, in parentheses with no name, where a function is declared.
