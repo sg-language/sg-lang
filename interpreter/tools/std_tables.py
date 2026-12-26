@@ -38,36 +38,18 @@ def crc32_tables():
 
 # RFC 1951, 3.2.5: the extra bits of each length code and of each distance code.
 EXTRA_LENGTH = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
-EXTRA_DIST = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
 
 
-def length_codes():
-    """The length code of a length less 3."""
-    codes = [0] * 256
+def lengths():
+    """The code less 257 of each length less 3, its extra bits above 8 bits and their number above 16."""
+    made = [0] * 256
     length = 0
     for code in range(28):
-        for _ in range(1 << EXTRA_LENGTH[code]):
-            codes[length] = code
+        for extra in range(1 << EXTRA_LENGTH[code]):
+            made[length] = code | extra << 8 | EXTRA_LENGTH[code] << 16
             length += 1
-    codes[255] = 28
-    return codes
-
-
-def dist_codes():
-    """The distance code of a distance less 1: below 256 the distance itself, above it 256 and
-    the distance divided by 128."""
-    codes = [0] * 512
-    dist = 0
-    for code in range(16):
-        for _ in range(1 << EXTRA_DIST[code]):
-            codes[dist] = code
-            dist += 1
-    dist >>= 7
-    for code in range(16, 30):
-        for _ in range(1 << (EXTRA_DIST[code] - 7)):
-            codes[256 + dist] = code
-            dist += 1
-    return codes
+    made[255] = 28
+    return made
 
 
 def static_lengths():
@@ -75,11 +57,10 @@ def static_lengths():
     return [8 if n <= 143 else 9 if n <= 255 else 7 if n <= 279 else 8 for n in range(288)]
 
 
-def static_codes():
-    """The codes of the fixed code of literals and lengths, their bits reversed as they are sent."""
-    lengths = static_lengths()
+def codes_of(all_lengths):
+    """The codes that lengths make (RFC 1951, 3.2.2): their bits as they are sent << 5 | the length."""
     counts = [0] * 16
-    for length in lengths:
+    for length in all_lengths:
         counts[length] += 1
     following = [0] * 16
     code = 0
@@ -87,11 +68,20 @@ def static_codes():
         code = (code + counts[bits - 1]) << 1
         following[bits] = code
     codes = []
-    for length in lengths:
-        reversed_code = int(format(following[length], f"0{length}b")[::-1], 2)
-        codes.append(reversed_code)
+    for length in all_lengths:
+        codes.append(int(format(following[length], f"0{length}b")[::-1], 2) << 5 | length)
         following[length] += 1
     return codes
+
+
+def fixed_codes():
+    """The fixed codes of literals and lengths: their bits as they are sent << 5 | their number."""
+    return codes_of(static_lengths())
+
+
+def fixed_dists():
+    """The fixed codes of distances, in the same form."""
+    return codes_of([5] * 32)
 
 
 def written(about, ty, name, numbers, per_line, form):
@@ -110,12 +100,12 @@ def tables():
     """Each file and the text of the tables it holds."""
     hexadecimal = lambda number: f"0x{number >> 16:04X}_{number & 0xFFFF:04X}"
     return {
-        "checksum.sg": written(crc32_tables, "uint", "Crc32Tables", crc32_tables(), 8, hexadecimal),
-        "compression.sg": "\n\n".join([
-            written(length_codes, "byte", "DeflateLengthCode", length_codes(), 32, str),
-            written(dist_codes, "byte", "DeflateDistCode", dist_codes(), 32, str),
+        "hash/checksum.sg": written(crc32_tables, "uint", "Crc32Tables", crc32_tables(), 8, hexadecimal),
+        "compression/compression.sg": "\n\n".join([
+            written(lengths, "uint", "DeflateLengths", lengths(), 16, str),
             written(static_lengths, "int", "DeflateStaticLength", static_lengths(), 32, str),
-            written(static_codes, "int", "DeflateStaticCode", static_codes(), 16, str),
+            written(fixed_codes, "uint", "DeflateFixedCodes", fixed_codes(), 16, str),
+            written(fixed_dists, "uint", "DeflateFixedDists", fixed_dists(), 16, str),
         ]),
     }
 

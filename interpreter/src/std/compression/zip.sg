@@ -954,7 +954,7 @@ public struct ZipWriter : IClosable {
     // A writer of an archive into `target`, which the archive begins at: a file, a connection, a
     // compressor or any other writer, since it never seeks.
     public ZipWriter create(IWriter* target) {
-        return ZipWriter { target = target, at = 0, records = List<ZipRecord>(), names = HashSet<string>(), deflater = deflateNew(DeflateRaw, 6, nint.MaxValue) }
+        return ZipWriter { target = target, at = 0, records = List<ZipRecord>(), names = HashSet<string>(), deflater = deflateNew(DeflateRaw, 6) }
     }
 
     // An entry `name` that holds `data`, changed last at `modified`.

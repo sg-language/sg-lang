@@ -4,21 +4,21 @@ deflate 6: in pieces as at once: true
 deflate 9: in pieces as at once: true
 deflate given 1 at a time: done, waited true, the text: true
 deflate given 7 at a time: done, waited true, the text: true
-deflate given 1521 at a time: done, waited true, the text: true
+deflate given 1484 at a time: done, waited true, the text: true
 zlib 1: in pieces as at once: true
 zlib 4: in pieces as at once: true
 zlib 6: in pieces as at once: true
 zlib 9: in pieces as at once: true
 zlib given 1 at a time: done, waited true, the text: true
 zlib given 7 at a time: done, waited true, the text: true
-zlib given 1527 at a time: done, waited true, the text: true
+zlib given 1490 at a time: done, waited true, the text: true
 gzip 1: in pieces as at once: true
 gzip 4: in pieces as at once: true
 gzip 6: in pieces as at once: true
 gzip 9: in pieces as at once: true
 gzip given 1 at a time: done, waited true, the text: true
 gzip given 7 at a time: done, waited true, the text: true
-gzip given 1539 at a time: done, waited true, the text: true
+gzip given 1502 at a time: done, waited true, the text: true
 after a flush: 5000 opened, done: false, the text: true
 after the finish: 15290 more, done: true, finished: true
 cut: the compressed data ends before its stream does

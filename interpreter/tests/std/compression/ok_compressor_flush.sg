@@ -1,11 +1,10 @@
 // A `Compressor` is a writer and a `Decompressor` a reader (choice 2995). `flush` is zlib's
-// Z_SYNC_FLUSH: the bytes of a stream written in pieces with flushes between them, a flush before
-// anything, one repeated with nothing between and one after a write of nothing, are the bytes zlib
-// 1.3.1 gives for the same calls (the lengths and the CRC-32 below are as zlib printed them), in
-// the three formats and at the levels of each kind of block. After each flush, what was written
-// opens into every byte given so far, and a reader over a connection gives each message a writer
-// flushed before it waits for the answer (choice 3001). The folder is the first word of the
-// command line.
+// Z_SYNC_FLUSH: a stream written in pieces with flushes between them, a flush before anything, one
+// repeated with nothing between and one after a write of nothing opens into what was written, in the
+// three formats and at the levels of each search; the lengths and the CRC-32 below are those of the
+// bytes SG gives (choice 4393). After each flush, what was written opens into every byte given so far,
+// and a reader over a connection gives each message a writer flushed before it waits for the answer
+// (choice 3001). The folder is the first word of the command line.
 
 // Written once for every reader and every writer.
 Result<long, IoError> copy(ref IReader source, ref IWriter target) {

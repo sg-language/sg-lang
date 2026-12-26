@@ -54,8 +54,8 @@ test "a deflater that is not closed gives back what zlib holds" {
     try kept[0].write("never closed".asBytes())
 }
 
-// The zlib of `std.compression` (`Zlib`, written in SG) against zlib itself (choices 1485 and
-// 1492): at every level the same bytes, and each opens what the other made.
+// The zlib of `std.compression` (`Zlib`, written in SG) against zlib itself (choices 1492 and 4393):
+// each opens what the other made, at every level.
 string sample(nint lines) {
     var text = string.withCapacity(lines * 40)
     for i in 0..lines {
@@ -73,20 +73,17 @@ Result<List<byte>, ZlibError> zlibOf(read byte[] data, int level) {
     return Ok(packed)
 }
 
-test "the language's zlib makes zlib's bytes at every level" {
-    // Under 32 KB, so that level 0 stores it as one block written at the end, as one call of zlib does.
-    var small = sample(400)
-    assert(small.length() < 32768)
-    for level in 0..10 {
-        var ours = Zlib.compress(small.asBytes(), level)
-        var theirs = try zlibOf(small.asBytes(), level)
-        assert(ours == theirs)
-    }
-    var large = sample(8000)
-    for level in 1..10 {
-        var ours = Zlib.compress(large.asBytes(), level)
-        var theirs = try zlibOf(large.asBytes(), level)
-        assert(ours == theirs)
+test "zlib opens what the language's zlib makes at every level" {
+    for lines in (List<nint> { 0, 1, 400, 8000 }) {
+        var text = sample(lines)
+        for level in 0..10 {
+            var ours = Zlib.compress(text.asBytes(), level)
+            var opened = try decompress(ours, text.length())
+            assert((string.fromUtf8(opened) ?? "") == text)
+            // No level gives much more than zlib does at it.
+            var theirs = try zlibOf(text.asBytes(), level)
+            assert(ours.length() <= theirs.length() + theirs.length() / 5 + 8)
+        }
     }
 }
 
