@@ -1,0 +1,5 @@
+panic: `copyFrom` is given 8 item(s) to copy over 16
+  the two have the same length: copy over a window of as many, `xs[a..a + n].copyFrom(ys)`
+  --> panic_copy_widths.sg:6:5
+ 6 |     into[at..at + 16].copyFrom(from[at..at + 8])
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

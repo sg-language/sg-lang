@@ -1386,8 +1386,8 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
 
 /* A panic is never the usual path: its code is kept out of the way of the code that runs. */
 #define SG_COLD __attribute__((cold, noinline))
-/* What a slice of a known width is made and copied with, inlined by order: its width is known only
-   where it stands, and GCC makes a call of a helper many places use (choice 4391). */
+/* What a slice whose width the source says is made and copied with, inlined by order: the width is
+   known only where it stands, and GCC makes a call of a helper many places use (choice 4391). */
 #define SG_INLINE __attribute__((always_inline, unused)) static inline
 
 /* A temporary of a debug build is left out of what clang writes for a debugger (choice 2575):
@@ -4855,7 +4855,12 @@ static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int coun
         uint64_t eight = sg_hex_eight((uint32_t)value, upper);
         const uint8_t* digits = (const uint8_t*)&eight;
         if (count >= 4) { memcpy(at, digits + 8 - count, 4); memcpy(at + count - 4, digits + 4, 4); }
-        else for (int i = 0; i < count; i++) at[i] = digits[8 - count + i];
+        else {
+            /* Not a loop: GCC warned of a fourth turn that there never is. */
+            if (count > 2) at[count - 3] = digits[5];
+            if (count > 1) at[count - 2] = digits[6];
+            if (count > 0) at[count - 1] = digits[7];
+        }
     }
     return at + count;
 }
