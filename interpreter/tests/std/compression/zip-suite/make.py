@@ -154,6 +154,16 @@ body = local(b"dd.txt", 0, 0, 0, 0, flags=8) + hello + struct.pack("<IIII", 0x08
 cd = central(b"dd.txt", 0, crc, len(hello), len(hello), 0, flags=8)
 write("descriptor.zip", body + cd + end(1, len(cd), len(body)))
 
+# A comment behind the end record: the longest with which the record is still in the last 1,024 bytes, which are
+# read first, one byte more, and the longest there is. The last has the mark of an end record in its comment,
+# which the comment it says to have does not fit behind: no archive, as Go has it.
+def commented(comment):
+    return good[:-2] + struct.pack("<H", len(comment)) + comment
+write("comment-1002.zip", commented(b"c" * 1002))
+write("comment-1003.zip", commented(b"c" * 1003))
+write("comment-longest.zip", commented(b"c" * 65535))
+write("comment-with-a-record.zip", commented(b"c" * 2000 + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 1, 1, 46, 0, 500) + b"c" * 100))
+
 bomb = fifield(50, 1 << 20)
 write("overlap-fifield.zip", bomb)
 zipfile.ZipFile(io.BytesIO(bomb)).testzip()  # Python opens it: 50 MB from a few KB

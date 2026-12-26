@@ -80,6 +80,14 @@ go/zip64-2.zip
   README: file, 36 bytes, 36 in the archive, method 8, 2012-08-10T18:33:32Z, CRC 69ffe77e
 go/zip64.zip
   README: file, 36 bytes, 36 in the archive, method 8, 2012-08-10T14:33:32Z, CRC 69ffe77e
+made/comment-1002.zip
+  good.txt: file, 11 bytes, 11 in the archive, method 0, 1980-01-01T00:00:00Z, CRC cb72381b
+made/comment-1003.zip
+  good.txt: file, 11 bytes, 11 in the archive, method 0, 1980-01-01T00:00:00Z, CRC cb72381b
+made/comment-longest.zip
+  good.txt: file, 11 bytes, 11 in the archive, method 0, 1980-01-01T00:00:00Z, CRC cb72381b
+made/comment-with-a-record.zip
+  not a zip archive
 made/corrupt-data.zip
   broken.bin: file, 4 bytes, 4 in the archive, method 8, 1980-01-01T00:00:00Z: corrupt zip archive at byte 40
 made/count-bomb.zip
