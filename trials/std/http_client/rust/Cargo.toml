@@ -1,0 +1,18 @@
+[package]
+name = "http_client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# reqwest, the client nearly every Rust program takes, over hyper and tokio, with what it brings when nothing is said (HTTP/2, rustls) and the
+# features for what is asked of it here (choice 4402). `zlib-rs` opens a compressed answer with the port of zlib-ng (choice 1632).
+[features]
+zlib-rs = ["dep:flate2", "flate2/zlib-rs"]
+
+[dependencies]
+flate2 = { version = "1", optional = true }
+futures-util = "0.3"
+reqwest = { version = "0.13", features = ["gzip", "json", "multipart", "stream"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }

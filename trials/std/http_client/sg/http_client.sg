@@ -1,0 +1,448 @@
+// `http_client`: the client of HTTP measured (choices 1553, 4402), one `HttpClient` for the whole run, shared by
+// its tasks, as a service has it. The other side is another program, the same for every language: nginx, and
+// `trials/peer.c` for what nginx has no answer to (`trials/peers.py`).
+//
+//     http_client calls URL COUNT               one task asks for URL COUNT times, one after another
+//     http_client many URL TASKS CALLS MOST     TASKS tasks, each asking CALLS times, over MOST connections
+//                                               at most; 0 for as many as they need
+//     http_client h2 URL TASKS CALLS            the same over HTTP/2, which the client begins with, after one
+//                                               call that opens the connection
+//     http_client json FROM TO TASKS ROUNDS     TASKS tasks, each reading the order FROM/N, N from 0 to 99 in
+//                                               turn, ROUNDS times, and sending what it read to TO; an order
+//                                               the server refuses is counted by its status
+//     http_client download URL [OUT]            the body read in pieces of 64 KB and counted, or written into OUT
+//     http_client upload URL FILE               FILE sent as the body, read as it goes
+//     http_client parts URL FOLDER TIMES        the files of FOLDER sent as the parts of one form, TIMES times
+//     http_client limit QUICK SLOW TASKS CALLS  TASKS tasks, each asking CALLS times within a limit of time of
+//                                               its own for each call: 30 s that nobody needs, and where SLOW is
+//                                               not `-` every other call goes there and is cut off after 100 ms
+//     http_client rate URL A_SECOND SECONDS TASKS OUT [CA]   TASKS tasks ask A_SECOND times in each of SECONDS seconds,
+//                                               each call at its own moment, and how long each took is
+//                                               written into OUT, in nanoseconds, a line each; CA is the root
+//                                               that is trusted
+//
+// What is printed is counted from what came back, so that it says that every answer came whole. An answer
+// of a status that is not looked for, or a call that fails, ends the program with exit code 1; a wrong use with 2.
+
+const int Limit = 30000
+const int ShortLimit = 100
+
+// What ends a run: a call, or a file that is sent or written.
+union Failure : IFormattable {
+    Http(HttpClientError cause)
+    File(IoError cause)
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            Http(cause) => f.write($"{cause}")
+            File(cause) => f.write($"{cause}")
+        }
+    }
+}
+
+struct Counted : ICopyable {
+    long answers
+    long bytes
+    long sum
+    long cut
+
+    void add(ref this, Counted other) {
+        this.answers += other.answers
+        this.bytes += other.bytes
+        this.sum += other.sum
+        this.cut += other.cut
+    }
+
+    // A body that came whole: its last byte says so.
+    void body(ref this, read List<byte> body) {
+        this.answers += 1
+        this.bytes += body.length()
+        this.sum += body[body.length() - 1]
+    }
+}
+
+Counted none() {
+    return Counted { answers = 0, bytes = 0, sum = 0, cut = 0 }
+}
+
+shared HttpClient clientOf(HttpClientOptions options) {
+    return new shared HttpClient(options)
+}
+
+// ---- calls, many and h2
+
+// The body of an answer whose status is 200.
+async Result<List<byte>, HttpClientError> get(read shared HttpClient api, read Url url, read CancellationToken token) {
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url.clone()), token)
+    if answer.status() != 200 {
+        return Error(HttpClientError.Status(answer.status()))
+    }
+    return await answer.readAllBytesAsync(token)
+}
+
+async Result<Counted, HttpClientError> ask(shared HttpClient api, Url url, long calls) {
+    var all = none()
+    for _ in 0..calls {
+        all.body(try await get(api, url, CancellationToken.None))
+    }
+    return Ok(all)
+}
+
+async Result<Counted, HttpClientError> askAll(HttpClientOptions options, Url url, int tasks, long calls, bool opened) {
+    var api = clientOf(options)
+    if opened {
+        // The first call opens the connection, which the others find.
+        _ = try await get(api, url, CancellationToken.None)
+    }
+    var asking = List<Task<Result<Counted, HttpClientError>>>()
+    for _ in 0..tasks {
+        asking.add(ask(share api, url.clone(), calls))
+    }
+    return total(await Task.whenAll(asking))
+}
+
+Result<Counted, HttpClientError> total(List<Result<Counted, HttpClientError>> counted) {
+    var all = none()
+    for one in counted {
+        all.add(try one)
+    }
+    return Ok(all)
+}
+
+// ---- json
+
+struct Line : IDecodable, IEncodable {
+    string sku
+    string name
+    int quantity
+    long cents
+}
+
+struct Order : IDecodable, IEncodable {
+    long id
+    string customer
+    string email
+    string currency
+    bool paid
+    List<Line> lines
+}
+
+struct Receipt : IDecodable {
+    long bytes
+    long check
+}
+
+struct Traded : ICopyable {
+    long orders
+    long lines
+    long cents
+    long missing
+    long failed
+    long bytes
+    long check
+}
+
+// Orders `first`, `first + tasks`, ... of the hundred, over and over.
+async Result<Traded, HttpClientError> trade(shared HttpClient api, string from, Url to, int first, int tasks, int rounds) {
+    var all = Traded { orders = 0, lines = 0, cents = 0, missing = 0, failed = 0, bytes = 0, check = 0 }
+    for round in 0..rounds {
+        var url = address($"{from}/{(first + round * tasks) % 100}".toString())
+        var order = match await api.getJsonAsync<Order>(url, CancellationToken.None) {
+            Ok(order) => order
+            Error(Status(404)) => {
+                all.missing += 1
+                continue
+            }
+            Error(Status(500)) => {
+                all.failed += 1
+                continue
+            }
+            Error(cause) => return Error(cause)
+        }
+        all.orders += 1
+        all.lines += order.lines.length()
+        for line in read order.lines {
+            all.cents += line.cents * line.quantity
+        }
+        var receipt = try await api.postJsonAsync<Order, Receipt>(to.clone(), order, CancellationToken.None)
+        all.bytes += receipt.bytes
+        all.check += receipt.check
+    }
+    return Ok(all)
+}
+
+async Result<Traded, HttpClientError> tradeAll(string from, Url to, int tasks, int rounds) {
+    var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
+    var trading = List<Task<Result<Traded, HttpClientError>>>()
+    for first in 0..tasks {
+        trading.add(trade(share api, from.clone(), to.clone(), first, tasks, rounds))
+    }
+    var all = Traded { orders = 0, lines = 0, cents = 0, missing = 0, failed = 0, bytes = 0, check = 0 }
+    for done in await Task.whenAll(trading) {
+        var one = try done
+        all.orders += one.orders
+        all.lines += one.lines
+        all.cents += one.cents
+        all.missing += one.missing
+        all.failed += one.failed
+        all.bytes += one.bytes
+        all.check += one.check
+    }
+    return Ok(all)
+}
+
+// ---- download, upload and parts
+
+async Result<long, Failure> download(Url url, string? out) {
+    var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+    if answer.status() != 200 {
+        return Error(Failure.Http(HttpClientError.Status(answer.status())))
+    }
+    StreamWriter? file = null
+    if out is not null {
+        file = try await File.createAsync(out)
+    }
+    var buffer = List<byte>.repeat(0, 65536)
+    long bytes = 0
+    while true {
+        var n = try await answer.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        bytes += n
+        if file is not null {
+            try await file.writeBytesAsync(buffer[..n])
+        }
+    }
+    if file is not null {
+        try await file.flushAsync()
+    }
+    try await answer.closeAsync()
+    return Ok(bytes)
+}
+
+// A file as the body of a request, read as it is sent.
+struct Upload : IHttpBodyStream {
+    StreamReader file
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.file.readBytesAsync(ref buffer, token)
+    }
+}
+
+async Result<Receipt, Failure> upload(Url url, string path) {
+    var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
+    var size = (try await File.infoAsync(path)).size
+    var request = HttpRequestMessage(HttpMethod.Post, url)
+    request.body = HttpBody.Stream(new Upload { file = try await File.openAsync(path) }, size)
+    var answer = try await api.sendAsync(request, CancellationToken.None)
+    return Ok(try await answer.readJsonAsync<Receipt>(CancellationToken.None))
+}
+
+struct PartsReceipt : IDecodable {
+    long bytes
+    long check
+    long parts
+}
+
+async Result<PartsReceipt, Failure> uploadParts(Url url, string folder, int times) {
+    var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
+    var names = List<string>()
+    for entry in try await Directory.listAsync(folder) {
+        names.add(entry.name.clone())
+    }
+    names.sort()
+    var all = PartsReceipt { bytes = 0, check = 0, parts = 0 }
+    for _ in 0..times {
+        var form = HttpMultipartContent()
+        for name in read names {
+            if form.addFile("pictures", name, "image/jpeg", Path.join(folder, name)) is Error(cause) {
+                panic($"{cause}")
+            }
+        }
+        var request = HttpRequestMessage(HttpMethod.Post, url.clone())
+        request.body = HttpBody.Multipart(form)
+        var answer = try await api.sendAsync(request, CancellationToken.None)
+        var one = try await answer.readJsonAsync<PartsReceipt>(CancellationToken.None)
+        all.bytes += one.bytes
+        all.check += one.check
+        all.parts += one.parts
+    }
+    return Ok(all)
+}
+
+// ---- limit
+
+async Result<Counted, HttpClientError> askWithin(shared HttpClient api, Url quick, Url? slow, int calls) {
+    var all = none()
+    for call in 0..calls {
+        if slow is not null && call % 2 == 1 {
+            var limit = CancellationSource.after(ShortLimit)
+            match await get(api, slow, limit.token()) {
+                Ok(_) => panic("an answer came before its time")
+                Error(Cancelled) => all.cut += 1
+                Error(cause) => return Error(cause)
+            }
+            continue
+        }
+        var limit = CancellationSource.after(Limit)
+        all.body(try await get(api, quick, limit.token()))
+    }
+    return Ok(all)
+}
+
+async Result<Counted, HttpClientError> limitAll(Url quick, Url? slow, int tasks, int calls) {
+    var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
+    var asking = List<Task<Result<Counted, HttpClientError>>>()
+    for _ in 0..tasks {
+        asking.add(askWithin(share api, quick.clone(), slow is null ? null : slow.clone(), calls))
+    }
+    return total(await Task.whenAll(asking))
+}
+
+// ---- rate
+
+// Every `tasks`th call of the run from `first` on, each at its moment. A call that is due while the one before it is
+// still under way counts from when it was due; one the task has slept until counts from when the task
+// is awake, since how late a sleep ends is the clock's doing and not the client's.
+async Result<List<long>, HttpClientError> askInTime(shared HttpClient api, Url url, Instant start, int first, int tasks, long aSecond, long count) {
+    var took = List<long>()
+    long call = first
+    while call < count {
+        var from = start.plus(Duration.fromNanoseconds(call * 1_000_000_000 / aSecond))
+        var early = from.since(Instant.now()).nanoseconds()
+        if early > 0 {
+            await Task.delay((int)((early + 999_999) / 1_000_000))
+            from = Instant.now()
+        }
+        _ = try await get(api, url, CancellationToken.None)
+        took.add(from.elapsed().nanoseconds())
+        call += tasks
+    }
+    return Ok(took)
+}
+
+async Result<long, Failure> rate(HttpClientOptions options, Url url, long aSecond, long seconds, int tasks, string out) {
+    var api = clientOf(options)
+    // The first call opens the connection, or the first of them, and is not counted.
+    _ = try await get(api, url, CancellationToken.None)
+    var start = Instant.now()
+    var asking = List<Task<Result<List<long>, HttpClientError>>>()
+    for first in 0..tasks {
+        asking.add(askInTime(share api, url.clone(), start, first, tasks, aSecond, aSecond * seconds))
+    }
+    var text = string.withCapacity(1048576)
+    long calls = 0
+    for done in await Task.whenAll(asking) {
+        for took in try done {
+            text.write($"{took}\n")
+            calls += 1
+        }
+    }
+    try await File.writeTextAsync(out, text)
+    return Ok(calls)
+}
+
+// ---- the command line
+
+const string Usage = "usage: http_client calls URL COUNT | many URL TASKS CALLS MOST | h2 URL TASKS CALLS | json FROM TO TASKS ROUNDS | download URL [OUT] | upload URL FILE | parts URL FOLDER TIMES | limit QUICK SLOW TASKS CALLS | rate URL A_SECOND SECONDS TASKS OUT [CA]"
+
+void usage() {
+    printError(Usage)
+    exit(2)
+}
+
+long number(read List<string> args, nint at, long least, long most) {
+    long value = long.parse(args[at]) ?? -1
+    if value < least || value > most {
+        usage()
+    }
+    return value
+}
+
+Url address(read string text) {
+    match Url.parse(text) {
+        Ok(url) => {
+            if url.isAbsolute() {
+                return url
+            }
+        }
+        Error(_) => {}
+    }
+    printError($"http_client: {text} is no address")
+    exit(2)
+}
+
+T done<T, E>(Result<T, E> result) where E : IFormattable {
+    match result {
+        Ok(value) => return value
+        Error(cause) => {
+            printError($"http_client: {cause}")
+            exit(1)
+        }
+    }
+}
+
+void main(List<string> args) {
+    if args.length() < 2 {
+        usage()
+    }
+    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    var url = address(args[1])
+    if args[0] == "calls" && args.length() == 3 {
+        var all = done(askAll(options, url, 1, number(args, 2, 1, 1_000_000_000), false).wait())
+        print($"answers {all.answers}\nbytes {all.bytes}\nsum {all.sum}")
+        return
+    }
+    if args[0] == "many" && args.length() == 5 {
+        var tasks = (int)number(args, 2, 1, 100_000)
+        var most = (int)number(args, 4, 0, 100_000)
+        options.maxConnectionsPerOrigin = most == 0 ? tasks : most
+        var all = done(askAll(options, url, tasks, number(args, 3, 1, 1_000_000_000), false).wait())
+        print($"answers {all.answers}\nbytes {all.bytes}\nsum {all.sum}")
+        return
+    }
+    if args[0] == "h2" && args.length() == 4 {
+        options.protocols = HttpProtocols.Http2
+        var all = done(askAll(options, url, (int)number(args, 2, 1, 100_000), number(args, 3, 1, 1_000_000_000), true).wait())
+        print($"answers {all.answers}\nbytes {all.bytes}\nsum {all.sum}")
+        return
+    }
+    if args[0] == "json" && args.length() == 5 {
+        var all = done(tradeAll(args[1].clone(), address(args[2]), (int)number(args, 3, 1, 10_000), (int)number(args, 4, 1, 1_000_000)).wait())
+        print($"orders {all.orders}\nlines {all.lines}\ncents {all.cents}\nmissing {all.missing}\nfailed {all.failed}\nsent {all.bytes}\ncheck {all.check}")
+        return
+    }
+    if args[0] == "download" && (args.length() == 2 || args.length() == 3) {
+        var bytes = done(download(url, args.length() == 3 ? args[2].clone() : null).wait())
+        print($"bytes {bytes}")
+        return
+    }
+    if args[0] == "upload" && args.length() == 3 {
+        var receipt = done(upload(url, args[2].clone()).wait())
+        print($"bytes {receipt.bytes}\ncheck {receipt.check}")
+        return
+    }
+    if args[0] == "parts" && args.length() == 4 {
+        var receipt = done(uploadParts(url, args[2].clone(), (int)number(args, 3, 1, 1_000_000)).wait())
+        print($"parts {receipt.parts}\nbytes {receipt.bytes}\ncheck {receipt.check}")
+        return
+    }
+    if args[0] == "limit" && args.length() == 5 {
+        Url? slow = args[2] == "-" ? null : address(args[2])
+        var all = done(limitAll(url, slow, (int)number(args, 3, 1, 10_000), (int)number(args, 4, 1, 1_000_000_000)).wait())
+        print($"answers {all.answers}\nbytes {all.bytes}\nsum {all.sum}\ncut {all.cut}")
+        return
+    }
+    if args[0] == "rate" && (args.length() == 6 || args.length() == 7) {
+        if args.length() == 7 {
+            var pem = done(File.readText(args[6]))
+            options.tls.roots = Roots.fromPem(pem) ?? panic("no root in the file")
+        }
+        var calls = done(rate(options, url, number(args, 2, 1, 1_000_000), number(args, 3, 1, 3600), (int)number(args, 4, 1, 10_000), args[5].clone()).wait())
+        print($"calls {calls}")
+        return
+    }
+    usage()
+}
