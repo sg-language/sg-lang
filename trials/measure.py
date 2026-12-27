@@ -3001,11 +3001,11 @@ def go_builds(trial):
             for name, flags in [("Go", []), *GO_FLAGS.get(trial, [])]]
 
 
-def on_linux(script, argv, programs, results, settings=()):
+def on_linux(script, argv, programs, results, settings=(), files=None):
     """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
     repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
     same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
-    `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`)."""
+    `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`), and `files` how many a program may have open."""
     crossed = OUT / "linux-go"
     shutil.rmtree(crossed, ignore_errors=True)
     crossed.mkdir(parents=True)
@@ -3019,7 +3019,7 @@ def on_linux(script, argv, programs, results, settings=()):
     inner = (f"cd /src && tar --warning=no-file-changed {left} -cf - . | tar -xf - -C ~/work && cd ~/work && mkdir -p trials/target/{results} && "
              f"cp -r /go/. trials/target/ && python3 {script} {' '.join(argv)}; code=$?; "
              f"cp trials/target/{results}/*.json /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
-    network = [word for one in settings for word in ("--sysctl", one)]
+    network = [word for one in settings for word in ("--sysctl", one)] + (["--ulimit", f"nofile={files}:{files}"] if files else [])
     return subprocess.run(["podman", "run", "--rm", *network, "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
                            "-v", f"{crossed}:/go:ro", "-v", f"{OUT / results}:/results",
                            "-v", "sg-linux-target:/home/sg/work/interpreter/target", "-v", "sg-server-cargo:/home/sg/.cargo/registry",

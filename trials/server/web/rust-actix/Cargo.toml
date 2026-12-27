@@ -1,0 +1,27 @@
+[package]
+name = "web-actix"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# actix-web 4 with mimalloc and the profile of `frameworks/actix` of HttpArena (commit 3ac680cc). What it does not
+# have, a form of parts, a hash and the log, are what people take for each.
+# HttpArena has `rustls` on `ring`, which `rustls` has given up for want of the exchange of keys that stands a quantum
+# computer; this has `aws-lc-rs`, which it takes when nothing is said.
+[dependencies]
+actix-web = { version = "4.13", default-features = false, features = ["macros", "rustls-0_23"] }
+actix-multipart = "0.7"
+mimalloc = { version = "0.1", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "logging", "std", "tls12"] }
+rustls-pemfile = "2"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11.1"
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

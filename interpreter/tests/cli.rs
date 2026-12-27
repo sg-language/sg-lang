@@ -5476,6 +5476,106 @@ fn the_servers_of_the_server_lane() {
     }
 }
 
+/// The server of HTTP/1.1 that `trials/web.py` measures beside Go's and Rust's (choice 4409), built for release, and the load in C
+/// that asks it: every path answers byte for byte, bodies of known and of unknown length, forms of both kinds, an order that is none;
+/// silent and slow clients are kept, events come each 100 ms, and there is a line of the log for each answer.
+/// `trials/web.py --check` holds the five servers to more of the same.
+#[test]
+fn the_web_server_of_the_server_lane() {
+    if !has_compiler() || cfg!(windows) {
+        return;
+    }
+    let dir = work("the_web_server_of_the_server_lane");
+    let server = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("server");
+    let asks = dir.join("asks");
+    let cc = sg::cc::compiler().unwrap();
+    let built = Command::new(&cc).args(["-O2", "-pthread", "-o"]).arg(&asks).arg(server.join("load").join("asks.c")).arg("-lm").finished();
+    assert_eq!(ran(&built).0, 0, "the load: {}", ran(&built).2);
+    let source = server.join("web").join("sg").to_string_lossy().into_owned();
+    let program = program(&dir, "web").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &program])), (0, String::new(), String::new()));
+
+    // The word of `--ask`: a file of the request and one of its answer, the status on its first line.
+    let ask = |name: &str, line: &str, head: &str, body: &[u8], status: u16, answer: &[u8]| {
+        let mut request = format!("{line} HTTP/1.1\r\nHost: localhost\r\n{head}\r\n").into_bytes();
+        request.extend_from_slice(body);
+        std::fs::write(dir.join(format!("{name}.request")), request).unwrap();
+        std::fs::write(dir.join(format!("{name}.answer")), [format!("{status}\n").as_bytes(), answer].concat()).unwrap();
+        format!("{0}.request:{0}.answer", dir.join(name).display())
+    };
+    let pattern = |bytes: usize| (0..bytes).map(|i| 32 + (i % 64) as u8).collect::<Vec<u8>>();
+    let sent = |body: &str, kind: &str| format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len());
+    let order = r#"{"id":7,"customer":"Zoë","email":"z@example.com","currency":"EUR","paid":true,"lines":[{"sku":"A1","name":"a \"b\"","quantity":2,"cents":150},{"sku":"B2","name":"şemsiye","quantity":1,"cents":99}]}"#;
+    let receipt = r#"{"id":7,"customer":"Zoë","currency":"EUR","lines":[{"sku":"A1","name":"a \"b\"","quantity":2,"cents":300},{"sku":"B2","name":"şemsiye","quantity":1,"cents":99}],"total":399}"#;
+    let fields = "name=Zo%C3%AB+Wei%C3%9F&city=%C4%B0zmir";
+    let parts = "--b\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nZoë\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\n1234567\r\n--b--\r\n";
+    // A million of the letter `a` in chunks, whose SHA-256 is one of those NIST gives.
+    let chunks: Vec<u8> = (0..100).flat_map(|_| [b"2710\r\n".as_slice(), &[b'a'; 10_000], b"\r\n"].concat()).chain(*b"0\r\n\r\n").collect();
+    let ping = ask("ping", "GET /ping", "User-Agent: \"a\" ü\r\n", b"", 200, b"pong");
+    let every = [
+        ping.clone(),
+        ask("ping-last", "GET /ping", "Connection: close\r\n", b"", 200, b"pong"),
+        ask("page", "GET /page", "", b"", 200, &pattern(1024)),
+        ask("large", "GET /large", "", b"", 200, &pattern(102_400)),
+        ask("last", "GET /last", "", b"", 200, &pattern(102_400)),
+        ask("download", "GET /download", "", b"", 200, &pattern(10_485_760)),
+        ask("chunks", "GET /chunks", "", b"", 200, &pattern(1024).repeat(100)),
+        ask("none", "GET /none", "", b"", 404, b"not found"),
+        ask("order", "POST /json", &sent(order, "application/json"), order.as_bytes(), 200, receipt.as_bytes()),
+        ask("no-order", "POST /json", &sent(&order[..60], "application/json"), &order.as_bytes()[..60], 400, b"not an order"),
+        ask("upload", "POST /upload", "Transfer-Encoding: chunked\r\n", &chunks, 200, b"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"),
+        ask("fields", "POST /form", &sent(fields, "application/x-www-form-urlencoded"), fields.as_bytes(), 200, b"fields=2 bytes=24 files=0 size=0\n"),
+        ask("parts", "POST /form", &sent(parts, "multipart/form-data; boundary=b"), parts.as_bytes(), 200, b"fields=1 bytes=8 files=1 size=7\n"),
+    ];
+    let each: Vec<&str> = every.iter().flat_map(|word| ["--ask", word]).collect();
+    let events = ask("events", "GET /events", "", b"", 200, b"\n\n");
+    let log = dir.join("web.log").to_string_lossy().into_owned();
+    // For each server, what it is started with and what it is asked.
+    let asked: [(&[&str], Vec<Vec<&str>>); 2] = [
+        (&[], vec![
+            [&each[..], &["--conns", "13", "--duration", "1", "--warmup", "0"]].concat(),
+            vec!["--ask", &events, "--events", "100", "--conns", "8", "--duration", "0.5", "--warmup", "0"],
+            vec!["--ask", &every[2], "--silent", "--slow", "5,8", "--conns", "40", "--duration", "0.2", "--warmup", "0"],
+        ]),
+        (&["--log-file", &log], vec![vec!["--ask", &ping, "--silent", "--conns", "40", "--duration", "0.2", "--warmup", "0"]]),
+    ];
+    for (with, runs) in asked {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut child = Command::new(&program).arg(port.to_string()).args(with).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let started = std::time::Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if started.elapsed().as_secs() >= 10 {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("web does not listen on {port}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // The server is ended before a run that failed is told, so that it is not left running.
+        let failed = runs.iter().find_map(|args| {
+            let (code, stdout, stderr) = ran(&Command::new(&asks).arg(format!("127.0.0.1:{port}")).args(args).finished());
+            let whole = stdout.starts_with("ready\n") && stdout.contains("\"cut\":0,");
+            (code != 0 || !whole).then(|| format!("web {args:?}: exit {code}\n{stdout}\n{stderr}"))
+        });
+        // The log is written by a task of its own: it is given a while to come.
+        let lines = || std::fs::read_to_string(&log).unwrap_or_default();
+        while !with.is_empty() && failed.is_none() && lines().lines().count() < 40 && started.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        if let Some(failed) = failed {
+            panic!("{failed}");
+        }
+        if !with.is_empty() {
+            let lines = lines();
+            assert_eq!(lines.lines().count(), 40, "{lines}");
+            let first = lines.lines().next().unwrap();
+            assert!(first.ends_with(r#""method":"GET","path":"/ping","status":200,"agent":"\"a\" ü"}}"#), "{first}");
+        }
+    }
+}
+
 /// The file server of the server lane in SG (choices 1861 to 1871), built for release: the load's own check
 /// of every byte of whole files, of ranges at random places, of 304 and of 404, on files written as the load
 /// expects them (byte O of file F is (7F + O) mod 251); then requests at the edges, each sent as it is

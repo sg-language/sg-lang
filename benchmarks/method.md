@@ -109,8 +109,9 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py` and `service.py` in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are.
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py` and `web.py` in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for `web.py`, whose servers may have 524,288 files open and
+as many clients waiting to be taken as they ask for.
 
 - **Servers, where a page names them.** [The tasks](tasks.md), [text and data](data.md) and [bytes](bytes.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
   arm64, by `measure.py` in a job of Actions without a container. They have four processors each and are shared with others, so a page gives each
@@ -137,6 +138,11 @@ that falls behind cannot hide it. The tables show the middle answer, the one 99 
 and the longest, with the time of the processor and the memory; five rounds count, each build serving alone, and the
 tables show the median. The time on the clock is given by the rate and is not shown. Its [page](../trials/tasks/README.md#the-two-programs)
 says at which rates and why.
+
+**What a server of HTTP answers, and how late**, is measured by `trials/web.py` (choice 4409), on Linux alone: each server has one half of the
+processors, four at the most, and what asks it the other, on the same machine. `h2load` tells how much it answers, `oha` how long answers take at a steady rate, counted from
+when each request was due, and programs of ours in C do what neither can, each answer held to its bytes. A server is started anew for each case and has two seconds of the load before the ten that count; three
+rounds count, and the tables show the median. The processor and the memory are the server's alone. Where what asks had no time left, the number has a mark. Its [page](../trials/server/web/README.md) says what is asked and why, and whom each case favours.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
@@ -195,5 +201,6 @@ python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
 python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
+python3 trials/web.py --linux           # what a server of HTTP/1.1 answers, how late, and what that costs
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```

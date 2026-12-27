@@ -10,6 +10,7 @@ Three servers, each written in SG, Rust, Zig and C, and one load that drives the
 | [load](load) | The load, in C (`resp`, `http` and `files`, whose answers it checks byte for byte against what each file holds): closed loop (answers a second) or open loop (`--rate`, the time of each answer counted from when it was due, so a server that stalls is charged for what waited behind it), idle connections from several source addresses, a check of every answer byte for byte, a line for each interval of a long run (`--report`), connections opened again (`--reconnect`) |
 | [resp](resp) | A store that speaks a part of RESP2, Redis's protocol: PING, GET, SET, DEL, over 64 maps each behind a lock |
 | [http](http) | An HTTP/1.1 server that answers GET /ping with `pong`, connections kept open; SG's is on `HttpServer` (`sg`), with the one on `HttpConnection` beneath it (`sg-connection`) and the one written by hand on `TcpStream` before `std` had HTTP (`sg-by-hand`) beside it |
+| [web](web) | A server of HTTP/1.1 as services use one, in SG, Go and Rust (choice 4409): JSON, bodies up and down, forms, events, TLS, silent clients, a log; asked by `h2load`, `oha` and [load/asks.c](load/asks.c), measured by [`../web.py`](../web.py) and not by `measure.py`; its page says what each case is for |
 | [files](files) | A file server: GET and HEAD of the files under a folder, ranges, `If-Modified-Since`, folders, with nginx measured beside the four (choices 1861-1871); its own `measure.py` and `check.py` |
 | [http/conformance](http/conformance) | Requests on the edges of HTTP/1.1 sent to the package `http` and to hyper, the answers set side by side (choice 1794); run by hand, the table is in [library.md](../../benchmarks/library.md#against-hyper) |
 | [pieces](pieces) | A head of 100 bytes and a body of 4 KB or 64 KB sent over the loopback, copied into one buffer, with SG's `sendPieces` and with C's `writev` (choice 1740): `pieces copy\|pieces SIZE COUNT` prints the nanoseconds of one message |
@@ -40,6 +41,6 @@ The SG servers take `--idle-limit MS` (a connection that goes that long without 
 its answers not taken in, is closed) and `--grace MS` (the first SIGTERM or Ctrl-C stops them taking
 connections, gives those open that long, and they end with 0); the others have neither.
 
-`interpreter/tests/cli.rs` (`the_servers_of_the_server_lane`) builds the SG servers and the load and
+`interpreter/tests/cli.rs` (`the_servers_of_the_server_lane`, `the_web_server_of_the_server_lane`) builds the SG servers and the load and
 runs the check on every test run, on Linux and macOS; `the_servers_stand` runs the stand's quick level
 against them, built for release and under the sanitizers (10,000 connections on Linux, a tenth on macOS).

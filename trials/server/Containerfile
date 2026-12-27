@@ -1,6 +1,7 @@
 # The Linux the server lane is measured on (choice 1699): Rust, Clang for SG's C, Zig 0.17.1 (its
 # tarball checked against the checksum ziglang.org publishes), redis-benchmark and wrk to hold
-# the load of `load/load.c` against once, and nginx, measured beside the file servers (choice 1861).
+# the load of `load/load.c` against once, nginx, measured beside the file servers (choice 1861), and `h2load` and
+# `oha`, which ask the servers of `web` (choice 4409).
 # Built once, with the network, from the repository's root:
 #   podman build -t sg-server -f trials/server/Containerfile trials/server
 # `measure.py` starts it and runs everything inside; see the top of that file. Everything inside runs
@@ -12,6 +13,7 @@
 FROM docker.io/library/rust:1.100.1@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2
 RUN apt-get update \
  && apt-get install -y --no-install-recommends clang procps redis-tools wrk xz-utils nginx-light util-linux \
+      cmake pkg-config libev-dev libssl-dev zlib1g-dev \
  && rm -rf /var/lib/apt/lists/*
 ARG ZIG=0.17.1
 RUN set -e; arch="$(uname -m)"; \
@@ -24,6 +26,8 @@ RUN set -e; arch="$(uname -m)"; \
     echo "$sum  /tmp/zig.tar.xz" | sha256sum -c -; \
     tar -xJf /tmp/zig.tar.xz -C /opt; rm /tmp/zig.tar.xz; \
     ln -s "/opt/zig-$arch-linux-$ZIG/zig" /usr/local/bin/zig
+COPY load/tools.sh /opt/load/tools.sh
+RUN sh /opt/load/tools.sh /opt/load && rm -rf /usr/local/cargo/registry
 # nginx keeps the bodies of requests in `/var/lib/nginx`, so `sg` is given its folders.
 RUN useradd --create-home --uid 1000 sg \
  && mkdir -p /home/sg/work/interpreter/target /home/sg/work/trials/target/server-bin-linux \
