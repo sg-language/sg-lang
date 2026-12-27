@@ -110,9 +110,10 @@ Seen nothing() {
 async Result<DbConnection, DbError> openAsync(read string path) {
     var drivers = List<IDriver*> { new SqliteDriver() }
     var db = try await Sql.openAsync(drivers, $"sqlite:{path}".toString(), CancellationToken.None)
+    // The first of them: `synchronous` reads the file already, which another connection may be writing.
+    _ = try await db.queryValueAsync<long>($"pragma busy_timeout = 5000", CancellationToken.None)
     _ = try await db.executeAsync($"pragma foreign_keys = 1", CancellationToken.None)
     _ = try await db.executeAsync($"pragma synchronous = off", CancellationToken.None)
-    _ = try await db.queryValueAsync<long>($"pragma busy_timeout = 5000", CancellationToken.None)
     return Ok(db)
 }
 

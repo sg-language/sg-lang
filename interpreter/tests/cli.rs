@@ -4819,7 +4819,8 @@ fn the_trial_of_sql() {
         // More texts than the driver keeps prepared.
         (&["statements", "users.db", "300", "2"], 0, "rows 600\nids 3300\nseconds 162000\nbytes 14400\nactive 600\n", ""),
         (&["together", "users.db", "4"], 0, "rows 40\nids 220\nseconds 10800\nbytes 960\nactive 40\n", ""),
-        (&["beside", "users.db", "3", "20", "30"], 0, "rows 600\nids 3300\nseconds 162000\nbytes 14400\nactive 600\nwritten 300\n", ""),
+        // So many that some open the file while the writer has it: they wait, and none is told that it is locked.
+        (&["beside", "users.db", "16", "20", "30"], 0, "rows 3200\nids 17600\nseconds 864000\nbytes 76800\nactive 3200\nwritten 300\n", ""),
         (&["insert-wide", "wide.db", "20"], 0, "rows 20\n", ""),
         (
             &["wide", "wide.db", "1"],
