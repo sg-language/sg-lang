@@ -671,6 +671,25 @@ static int sg_fs_move(sg_str from, sg_str to, bool replace) {
     free(b);
     return code;
 }
+#if defined(__linux__)
+#include <sys/syscall.h>
+/* The bytes of `in` into the empty file `out` by the system alone (`copy_file_range`, choice 4399), so that
+   none comes into the program, and a file system that can lets both files share what they hold: true when
+   all are there, or with `*code` when it failed on the way. False with nothing written where the system
+   does not do it between these two, or says that there is nothing: a file of `/proc` says so too. By its
+   number, since Android's older libraries do not know the call. */
+static bool sg_fs_copy_inside(int in, int out, int* code) {
+    bool any = false;
+    for (;;) {
+        long got = syscall(SYS_copy_file_range, in, NULL, out, NULL, (size_t)1 << 30, 0u);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0 && !any) return false;
+        if (got < 0) *code = sg_os_error();
+        if (got <= 0) return true;
+        any = true;
+    }
+}
+#endif
 /* What the file holds into a new file, which gets its permissions without the bits of setuid,
    setgid and sticky. A target that is there is EEXIST; one that could not be written whole is
    removed. */
@@ -691,9 +710,13 @@ static int sg_fs_copy(sg_str from, sg_str to) {
         if (out < 0) code = sg_os_error();
     }
     if (out >= 0) {
-        uint8_t* block = malloc(65536);
-        if (!block) abort();
-        for (;;) {
+        bool copied = false;
+#if defined(__linux__)
+        copied = sg_fs_copy_inside(in, out, &code);
+#endif
+        uint8_t* block = copied ? NULL : malloc(65536);
+        if (!copied && !block) abort();
+        while (!copied) {
             ssize_t got = read(in, block, 65536);
             if (got < 0) { if (errno == EINTR) continue; code = sg_os_error(); break; }
             if (got == 0) break;
