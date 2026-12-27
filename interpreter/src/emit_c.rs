@@ -9719,8 +9719,16 @@ impl<'a> Emitter<'a> {
         // place the frame drops that is not a parameter is moved out of once, which leaves it as
         // a move does.
         let mut empty = String::new();
+        // The frames of what it calls are left as they are: they come last (`sg_u`), each is cleared
+        // as its call begins, and no frame drops what is in another. Cleared here, a buffer in one
+        // function would be written at each call of all that may lead to it.
         if self.unwinds {
-            empty.push_str(" sg_zero(f, sizeof *f);");
+            match shared.is_empty() {
+                true => empty.push_str(" sg_zero(f, sizeof *f);"),
+                false => {
+                    let _ = write!(empty, " sg_zero(f, offsetof({frame}, sg_u));");
+                }
+            }
             for (cname, ty) in self.frame_drops.borrow().iter() {
                 let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
                 if unset && *ty != Ty::Void && !holds_tasks(ty) {

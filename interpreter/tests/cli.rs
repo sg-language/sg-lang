@@ -988,6 +988,44 @@ fn what_nothing_calls_is_left_out_of_the_c() {
     }
 }
 
+/// In a program whose panics unwind, a call of an async function clears its own part of its frame and
+/// not the frames of what it may call: a buffer in one of those would be written, and its memory
+/// taken, by every call that never comes to it.
+#[test]
+fn a_call_does_not_clear_the_frames_of_what_it_may_call() {
+    let dir = work("a_call_does_not_clear_the_frames_of_what_it_may_call");
+    let program = "async void main() {
+    var group = TaskGroup()
+    group.add(asked(1))
+    await group.whenAll()
+}
+
+async void asked(int n) {
+    if n > 1 {
+        await filled(n)
+    }
+    print($\"asked {n}\")
+}
+
+async void filled(int n) {
+    var buffer = byte[65536](0)
+    await Task.delay(1)
+    buffer[n] = 1
+    print(buffer[n])
+}
+";
+    write(&dir, "p.sg", program);
+    let (code, c, err) = ran(&sg(&dir, &["emit-c", "p.sg"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let cleared = |name: &str| {
+        let line = c.lines().find(|line| line.starts_with(&format!("static inline void a_init_{name}(")) && line.contains('{'));
+        line.unwrap_or_else(|| panic!("the C has no a_init_{name}")).to_string()
+    };
+    for name in ["asked", "filled"] {
+        assert!(cleared(name).contains(&format!("sg_zero(f, offsetof(F_{name}, sg_u));")), "{}", cleared(name));
+    }
+}
+
 /// What the C compiler refuses is told by whose mistake it is (choice 2230): a C file of the
 /// program's own, with the compiler's first error said again; a compiler that names no error, or
 /// ends with 0 and writes nothing, as one that may not be a C compiler.
