@@ -118,7 +118,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    when it is next idle, so that a change of DNS reaches the client, which .NET leaves to the program.
 
 6. **Reaching a host:** its name looked up on a thread of its own, the addresses tried by Happy Eyeballs (RFC 8305:
-   IPv6 first, IPv4 250 ms later, the first to answer taken), 10 s to connect. HTTPS by [`tls.md`](tls.md): SNI, the
+   IPv6 first, IPv4 250 ms later, the first to answer taken), 10 s to connect; an address silent for a second is
+   tried once more ([choice 4408](../../decisions/2026-12-27.md#an-address-that-says-nothing)). HTTPS by [`tls.md`](tls.md): SNI, the
    ALPN of the protocols the client speaks, tickets kept for each origin to resume. A certificate of the client and
    roots of its own are options of the client. *Built with SNI, ALPN, the roots and a pinned key ([choices 3419 to
    3422](../../decisions/2026-12-13.md#the-client-over-https)); tickets and a certificate of the client come after

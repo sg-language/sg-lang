@@ -917,9 +917,9 @@ static inline int sg_reader_read(sg_reader* r, uint8_t* to, int64_t n, int64_t* 
 #define SG_SOUGHT_ASK 4096
 static inline int64_t sg_reader_ask(sg_reader* r) {
     int64_t ask = r->limit;
-    if (ask == 0) return r->cap;
     r->limit = ask < r->cap / 2 ? ask * 2 : 0;
-    return ask;
+    /* Never more than the block holds, whatever `limit` says. */
+    return ask == 0 || ask > r->cap ? r->cap : ask;
 }
 /* The call wants `n` bytes more than the block holds: the next fill asks for no less. */
 static inline void sg_reader_want(sg_reader* r, int64_t n) {

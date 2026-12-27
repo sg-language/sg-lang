@@ -1478,7 +1478,10 @@ closed, and one 5 minutes old when it is next idle, so a change of DNS reaches t
 that fails before the first byte of its answer, as one the remote closed while it was idle does, is tried once more
 on a new connection when the request may be repeated: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that
 carries `idempotency-key`. A host is reached by Happy Eyeballs (RFC 8305): its addresses of v6 and v4 in turn, v6
-first, each tried 250 ms after the one before or as soon as it fails, within `connectTimeout`.
+first, each tried 250 ms after the one before or as soon as it fails, within `connectTimeout`. An address that says
+nothing for a second is tried once more, beside the first try and from another port, and the first of the two to
+connect is taken: a packet can be lost, and Windows may leave a connection without an answer when it comes from the
+port of one that ended shortly before.
 
 An address of `https` is reached over [TLS 1.3 or 1.2](./tls.md), which the client opens itself on the connection
 Happy Eyeballs took, a connector's too, within what is left of `connectTimeout`. The server is checked as `tls` says:
@@ -1870,7 +1873,9 @@ Bearer s3
 
 An `IConnector` connects in place of TCP: `async Result<IStream*, IoError> connectAsync(read this, SocketAddress to,
 read Url origin, read CancellationToken token)`. It is given an address the client looked up and checked against its
-policy, and the origin it is for; Happy Eyeballs is the client's. It gives bytes alone: for `https` the client
+policy, and the origin it is for; Happy Eyeballs is the client's. It is called once more for an address it has not
+connected to in a second, while the first call still runs, and the call that is not needed has its token cancelled.
+It gives bytes alone: for `https` the client
 opens TLS over what it gives, and checks the server.
 
 ### An answer over another
