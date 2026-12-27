@@ -1,17 +1,32 @@
-// The curve P-256 of NIST (FIPS 186-5, SP 800-56A): a key exchange here, and the arithmetic of
-// ECDSA over it for `PrivateKey` and `PublicKey`. The arithmetic is HACL*'s (choice 3115), which
-// checks every point it is given (on the curve, not the point at infinity, each coordinate below
-// the prime) and every scalar (above zero, below the order of the curve).
+// The curve P-256 of NIST (FIPS 186-5, SP 800-186, SP 800-56A): a key exchange here, and ECDSA over
+// it in `PrivateKey` and `PublicKey`. The arithmetic of its field, its scalars and its points is
+// s2n-bignum's machine code (`s2n/p256.c`, choice 4420), proven correct and to take a time that does
+// not depend on what it computes; on a processor it is not written for, HACL*'s C (choice 3115).
+// What is around it is SG's: whether a point is on the curve and a scalar in its range, and the
+// steps of a signature and of its check.
+//
+// An element of the field or of the scalars is four words in the domain of Montgomery
+// (`ulong[4]`), and a point three of them (`ulong[12]`), read by nothing but the arithmetic; a
+// number outside is 32 bytes, big-endian, as SEC 1 writes it.
 
-extern "./hacl/p256.c" {
-    bool Hacl_P256_ecdsa_sign_p256_without_hash(raw byte signature, uint hashLength, raw byte hash, raw byte secret, raw byte nonce)
-    bool Hacl_P256_ecdsa_verif_without_hash(uint hashLength, raw byte hash, raw byte point, raw byte r, raw byte s)
-    bool Hacl_P256_validate_public_key(raw byte point)
-    bool Hacl_P256_validate_private_key(raw byte secret)
-    bool Hacl_P256_uncompressed_to_raw(raw byte uncompressed, raw byte point)
-    void Hacl_P256_raw_to_uncompressed(raw byte point, raw byte uncompressed)
-    bool Hacl_P256_dh_initiator(raw byte point, raw byte secret)
-    bool Hacl_P256_dh_responder(raw byte agreed, raw byte theirs, raw byte secret)
+extern "./s2n/p256.c" {
+    void sg_p256_mul(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p256_add(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p256_sub(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p256_from_bytes(raw ulong out, raw byte bytes)
+    void sg_p256_to_bytes(raw byte bytes, raw ulong a)
+    void sg_p256_scalar_mul(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p256_scalar_add(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p256_scalar_invert(raw ulong out, raw ulong a)
+    void sg_p256_scalar_from_bytes(raw ulong out, raw byte bytes)
+    void sg_p256_scalar_to_bytes(raw byte bytes, raw ulong a)
+    void sg_p256_multiply(raw ulong out, raw ulong point, raw byte scalar)
+    void sg_p256_multiply_generator(raw byte pair, raw byte scalar)
+    void sg_p256_affine(raw byte pair, raw ulong point)
+    bool sg_p256_has_x(raw ulong point, raw ulong x)
+    void sg_p256_double(raw ulong point)
+    void sg_p256_sum(raw ulong point, raw ulong more)
+    void sg_p256_sum_generator(raw ulong point, uint index, bool negative)
 }
 
 // A secret of a key exchange over P-256 (ECDH), made for one exchange and wiped after it (choice
@@ -26,7 +41,7 @@ public struct P256 : IDisposable, IFormattable {
     // `CryptoError.Invalid`: 32 random bytes are one about once in 2³² tries, and are drawn again.
     public Result<P256, CryptoError> create(read byte[32] secret) {
         bool was = System.timingBegin()
-        bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        bool right = p256InRange(secret)
         System.timingEnd(was)
         if !right {
             return Error(CryptoError.Invalid)
@@ -38,12 +53,13 @@ public struct P256 : IDisposable, IFormattable {
 
     // The public value sent to the other side: 65 bytes, `0x04`, x and y.
     public byte[65] publicValue(read this) {
-        var point = byte[64]
+        var pair = byte[64]
         bool was = System.timingBegin()
-        _ = unsafe Hacl_P256_dh_initiator(point.pointer(), this.secret.pointer())
+        p256PublicKey(this.secret[..], ref pair)
         System.timingEnd(was)
         var value = byte[65]
-        unsafe Hacl_P256_raw_to_uncompressed(point.pointer(), value.pointer())
+        value[0] = 0x04
+        value[1..].copyFrom(pair)
         return value
     }
 
@@ -52,20 +68,23 @@ public struct P256 : IDisposable, IFormattable {
     // public value that does not start with `0x04` or is not a point of the curve is
     // `CryptoError.Invalid`, and `agreed` is zeros.
     public Result<void, CryptoError> agree(this, read byte[65] theirs, ref byte[32] agreed) {
-        var point = byte[64]
-        var both = byte[64]
-        bool right = unsafe Hacl_P256_uncompressed_to_raw(theirs.pointer(), point.pointer())
-        if right {
-            bool was = System.timingBegin()
-            right = unsafe Hacl_P256_dh_responder(both.pointer(), point.pointer(), this.secret.pointer())
-            System.timingEnd(was)
-        }
-        if !right {
+        var pair = byte[64]
+        pair.copyFrom(theirs[1..])
+        var point = p256Point(pair)
+        if theirs[0] != 0x04 || point is null {
             Memory.zeroSecurely(ref agreed)
             return Error(CryptoError.Invalid)
         }
-        agreed.copyFrom(both[..32])
+        // The curve has a prime number of points and the scalar is below it, so what they agree on
+        // is a point and not infinity.
+        bool was = System.timingBegin()
+        var both = ulong[12]
+        unsafe sg_p256_multiply(both.pointer(), point.pointer(), this.secret.pointer())
+        unsafe sg_p256_affine(pair.pointer(), both.pointer())
+        System.timingEnd(was)
+        agreed.copyFrom(pair[..32])
         Memory.zeroSecurely(ref both)
+        Memory.zeroSecurely(ref pair)
         return Ok()
     }
 
@@ -77,4 +96,278 @@ public struct P256 : IDisposable, IFormattable {
     void dispose(ref this) {
         Memory.zeroSecurely(ref this.secret)
     }
+}
+
+// The prime of the field, p = 2²⁵⁶ - 2²²⁴ + 2¹⁹² + 2⁹⁶ - 1.
+const byte[32] P256Prime = { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }
+
+// The order of the curve, n: the number of its points, and the modulus of its scalars.
+const byte[32] P256Order = { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 }
+
+// 1, and b of the curve y² = x³ - 3x + b, in the domain of Montgomery.
+const ulong[4] P256One = { 0x0000000000000001, 0xffffffff00000000, 0xffffffffffffffff, 0x00000000fffffffe }
+const ulong[4] P256Coefficient = { 0xd89cdf6229c4bddf, 0xacf005cd78843090, 0xe5a220abf7212ed6, 0xdc30061d04874834 }
+
+// Whether `number` is below `bound`, in time that does not depend on either: the borrow out of
+// their difference.
+bool p256Below(read byte[32] number, read byte[32] bound) {
+    ulong borrow = 0
+    for j in 0..32 {
+        nint i = 31 - j
+        ulong difference = ((ulong)number[i]).wrappingSubtract(bound[i]).wrappingSubtract(borrow)
+        borrow = difference >> 63
+    }
+    return System.barrier(borrow) == 1
+}
+
+// Whether `number` is zero, in time that does not depend on it.
+bool p256Zero(read byte[32] number) {
+    ulong any = 0
+    for i in 0..32 {
+        any = any | number[i]
+    }
+    return System.barrier(any) == 0
+}
+
+// Whether `number` is a scalar of a key or of a signature: above zero and below the order. In
+// time that does not depend on it: the borrow out of its difference from the order, and whether
+// any of its bits is set.
+bool p256InRange(read byte[32] number) {
+    ulong borrow = 0
+    ulong any = 0
+    for j in 0..32 {
+        nint i = 31 - j
+        ulong difference = ((ulong)number[i]).wrappingSubtract(P256Order[i]).wrappingSubtract(borrow)
+        borrow = difference >> 63
+        any = any | number[i]
+    }
+    // `any` is below 256, so 0 - any has its highest bit set where it is not zero.
+    ulong nonzero = 0.wrappingSubtract(any) >> 63
+    return System.barrier(borrow & nonzero) == 1
+}
+
+ulong[4] p256Mul(read ulong[4] a, read ulong[4] b) {
+    var out = ulong[4]
+    unsafe sg_p256_mul(out.pointer(), a.pointer(), b.pointer())
+    return out
+}
+
+ulong[4] p256Add(read ulong[4] a, read ulong[4] b) {
+    var out = ulong[4]
+    unsafe sg_p256_add(out.pointer(), a.pointer(), b.pointer())
+    return out
+}
+
+// The element of the field of `bytes`, a number below the prime.
+ulong[4] p256Element(read byte[32] bytes) {
+    var out = ulong[4]
+    unsafe sg_p256_from_bytes(out.pointer(), bytes.pointer())
+    return out
+}
+
+// The scalar of `bytes`, taken modulo the order.
+ulong[4] p256Scalar(read byte[32] bytes) {
+    var out = ulong[4]
+    unsafe sg_p256_scalar_from_bytes(out.pointer(), bytes.pointer())
+    return out
+}
+
+ulong[4] p256ScalarMul(read ulong[4] a, read ulong[4] b) {
+    var out = ulong[4]
+    unsafe sg_p256_scalar_mul(out.pointer(), a.pointer(), b.pointer())
+    return out
+}
+
+// The bytes of a scalar.
+byte[32] p256ScalarBytes(read ulong[4] a) {
+    var bytes = byte[32]
+    unsafe sg_p256_scalar_to_bytes(bytes.pointer(), a.pointer())
+    return bytes
+}
+
+// The point of x and y, 32 bytes each, if both are below the prime and it is on the curve:
+// y² = x³ - 3x + b.
+ulong[12]? p256Point(read byte[64] pair) {
+    var bytes = byte[32]
+    bytes.copyFrom(pair[..32])
+    if !p256Below(bytes, P256Prime) {
+        return null
+    }
+    var x = p256Element(bytes)
+    bytes.copyFrom(pair[32..])
+    if !p256Below(bytes, P256Prime) {
+        return null
+    }
+    var y = p256Element(bytes)
+    // y² + 3x = x³ + b
+    var left = p256Add(p256Mul(y, y), p256Add(p256Add(x, x), x))
+    var right = p256Add(p256Mul(p256Mul(x, x), x), P256Coefficient)
+    if left != right {
+        return null
+    }
+    var point = ulong[12]
+    point[..4].copyFrom(x)
+    point[4..8].copyFrom(y)
+    point[8..].copyFrom(P256One)
+    return point
+}
+
+// The public key of the scalar `secret`, x and y, 32 bytes each.
+void p256PublicKey(read byte[] secret, ref byte[] held) {
+    unsafe sg_p256_multiply_generator(held.pointer(), secret.pointer())
+}
+
+// r and s of the signature of `hash` (32 bytes) under the scalar `secret` with the nonce `nonce`;
+// false where the nonce is not between 1 and n - 1, or r or s comes out zero, for the next nonce
+// (RFC 6979, step h.3). s = (hash + r·secret) / nonce.
+bool p256Sign(read byte[] secret, read byte[32] hash, read byte[32] nonce, ref byte[] pair) {
+    if !p256InRange(nonce) {
+        return false
+    }
+    var both = byte[64]
+    unsafe sg_p256_multiply_generator(both.pointer(), nonce.pointer())
+    var x = byte[32]
+    x.copyFrom(both[..32])
+    var r = p256Scalar(x)
+    x = p256ScalarBytes(r)
+    if p256Zero(x) {
+        return false
+    }
+    var key = byte[32]
+    key.copyFrom(secret)
+    var d = p256Scalar(key)
+    var k = p256Scalar(nonce)
+    var inverse = ulong[4]
+    unsafe sg_p256_scalar_invert(inverse.pointer(), k.pointer())
+    var product = p256ScalarMul(r, d)
+    var message = p256Scalar(hash)
+    var sum = ulong[4]
+    unsafe sg_p256_scalar_add(sum.pointer(), message.pointer(), product.pointer())
+    var s = p256ScalarBytes(p256ScalarMul(inverse, sum))
+    Memory.zeroSecurely(ref key)
+    Memory.zeroSecurely(ref d)
+    Memory.zeroSecurely(ref k)
+    Memory.zeroSecurely(ref inverse)
+    Memory.zeroSecurely(ref product)
+    Memory.zeroSecurely(ref sum)
+    if p256Zero(s) {
+        return false
+    }
+    pair[..32].copyFrom(x)
+    pair[32..].copyFrom(s)
+    return true
+}
+
+// Whether r and s are a signature of `hash` (32 bytes) under the public key `held` (x and y): with
+// w = 1/s, the x of [hash·w]G + [r·w]Q is r modulo n. Nothing here is secret, and the time depends
+// on all of it.
+bool p256Verify(read byte[] held, read byte[32] hash, read byte[32] r, read byte[32] s) {
+    if !p256InRange(r) || !p256InRange(s) {
+        return false
+    }
+    var key = byte[64]
+    key.copyFrom(held)
+    var point = p256Point(key) ?? return false
+    var w = ulong[4]
+    var divisor = p256Scalar(s)
+    unsafe sg_p256_scalar_invert(w.pointer(), divisor.pointer())
+    var ofGenerator = p256Digits(p256ScalarBytes(p256ScalarMul(p256Scalar(hash), w)), 8)
+    var ofPoint = p256Digits(p256ScalarBytes(p256ScalarMul(p256Scalar(r), w)), 5)
+
+    // Q, [3]Q, [5]Q and on to [15]Q.
+    var multiples = ulong[96]
+    multiples[..12].copyFrom(point)
+    var twice = point
+    unsafe sg_p256_double(twice.pointer())
+    var sum = point
+    for i in 1..8 {
+        unsafe sg_p256_sum(sum.pointer(), twice.pointer())
+        multiples[12 * i..12 * i + 12].copyFrom(sum)
+    }
+
+    // Both scalars at once, from the highest digit down: a doubling for each, and a sum where it is
+    // not zero. It starts at infinity, (0, 1, 0).
+    sum = ulong[12]
+    sum[4..8].copyFrom(P256One)
+    bool begun = false
+    for j in 0..257 {
+        nint i = 256 - j
+        if begun {
+            unsafe sg_p256_double(sum.pointer())
+        }
+        int digit = ofPoint[i]
+        if digit != 0 {
+            nint at = 12 * ((digit < 0 ? -digit : digit) >> 1)
+            var more = ulong[12]
+            more.copyFrom(multiples[at..at + 12])
+            if digit < 0 {
+                var y = ulong[4]
+                var zero = ulong[4]
+                unsafe sg_p256_sub(y.pointer(), zero.pointer(), more[4..].pointer())
+                more[4..8].copyFrom(y)
+            }
+            unsafe sg_p256_sum(sum.pointer(), more.pointer())
+            begun = true
+        }
+        digit = ofGenerator[i]
+        if digit != 0 {
+            unsafe sg_p256_sum_generator(sum.pointer(), (uint)((digit < 0 ? -digit : digit) >> 1), digit < 0)
+            begun = true
+        }
+    }
+    if (sum[8] | sum[9] | sum[10] | sum[11]) == 0 {
+        return false
+    }
+
+    // The x is a number below the prime, which is a little above the order: r, or r + n where that
+    // is below the prime too.
+    var x = p256Element(r)
+    if unsafe sg_p256_has_x(sum.pointer(), x.pointer()) {
+        return true
+    }
+    var above = byte[32]
+    int carry = 0
+    for j in 0..32 {
+        nint i = 31 - j
+        int whole = (int)r[i] + P256Order[i] + carry
+        above[i] = (byte)(whole & 0xff)
+        carry = whole >> 8
+    }
+    if carry != 0 || !p256Below(above, P256Prime) {
+        return false
+    }
+    x = p256Element(above)
+    return unsafe sg_p256_has_x(sum.pointer(), x.pointer())
+}
+
+// `scalar`, no secret, as digits of which the `i`th counts for 2ⁱ: each is zero or odd, and below
+// 2^(width - 1) either way, and of any `width` in a row one is not zero at most.
+int[257] p256Digits(read byte[32] scalar, int width) {
+    var digits = int[257]
+    int window = 1 << width
+    int carry = 0
+    nint i = 0
+    while i < 257 {
+        if p256Bit(scalar, i) == carry {
+            i += 1
+            continue
+        }
+        int digit = carry
+        for j in 0..width {
+            digit += p256Bit(scalar, i + j) << j
+        }
+        carry = 0
+        if digit > window >> 1 {
+            digit -= window
+            carry = 1
+        }
+        digits[i] = digit
+        i += width
+    }
+    return digits
+}
+
+// The `i`th bit of `scalar` from the lowest, and 0 above them.
+int p256Bit(read byte[32] scalar, nint i) {
+    return i < 256 ? (scalar[31 - (i >> 3)] >> (i & 7)) & 1 : 0
 }

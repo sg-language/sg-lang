@@ -26,12 +26,12 @@
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
+static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
 
 /// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
 /// for the machine it runs on, and which says here on which processors the proven assembly is
 /// compiled (choice 3331).
-static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h"))];
+static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h"))];
 
 /// The files HACL\* names only where they are (`__has_include`), and does not have: a line that
 /// names one gives nothing, so the C compiler looks for none beside the program.
@@ -64,6 +64,9 @@ pub fn text(path: &str) -> Option<String> {
     let name = path.strip_prefix(BUILT_IN)?;
     let (_, unit) = *UNITS.iter().find(|(unit, _)| *unit == name)?;
     let mut out = String::from(HIDDEN);
+    if unit.contains("#include \"s2n/") {
+        out.push_str(crate::s2n::NAMES);
+    }
     expand("", unit, true, &mut Written::default(), &mut out);
     Some(out)
 }
@@ -129,13 +132,15 @@ fn plain(path: &str) -> String {
 }
 
 /// The file an `#include "name"` in a file of `folder` names: beside that file, then in the
-/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto.
+/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto, and `s2n/...` one of
+/// s2n-bignum.
 fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
     let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
     places
         .filter_map(|place| FILES.iter().find(|(path, _)| *path == place))
         .next()
         .or_else(|| FIAT.iter().find(|(path, _)| *path == name))
+        .or_else(|| crate::s2n::find(name))
         .or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
 }
 
@@ -299,6 +304,10 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             continue;
         }
         let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/` or `src/runtime/fiat/`"));
+        if inner.starts_with("s2n/") {
+            crate::s2n::written(inner, file, out);
+            continue;
+        }
         if inner.ends_with(".S") {
             assembly(inner, file, out);
             continue;

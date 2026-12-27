@@ -55,6 +55,7 @@ pub mod reading;
 pub mod reach;
 pub mod rename;
 pub mod root;
+pub mod s2n;
 pub mod shortest;
 pub mod signature;
 #[cfg(unix)]
