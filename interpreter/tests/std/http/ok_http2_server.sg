@@ -6,9 +6,12 @@
 // The application sees `ctx.request.majorVersion()` 2, reads bodies as streams, sends trailers;
 // streams of one connection are answered at once; `ctx.abort()` resets its stream alone, with
 // `INTERNAL_ERROR`, and the trace and the host come from the stream's head; an answer larger than the client's window waits
-// for its `WINDOW_UPDATE`. Each bound against an attacker ends its connection with
+// for its `WINDOW_UPDATE`. A client that opens its windows every 4 KB, and one that answers each small
+// frame with a `PING`, send thousands of frames that bring no request and are answered whole
+// (choice 4501). Each bound against an attacker ends its connection with
 // `ENHANCE_YOUR_CALM` and is counted in `ctx.server.abusiveConnections()`: streams opened and
-// reset by the hundred, headers continued without end, frames of no request; a frame on a stream
+// reset by the hundred, headers continued without end, frames of no request, windows opened a byte at
+// a time; a frame on a stream
 // of the server's, which it never opens, ends its connection with `PROTOCOL_ERROR`. A stop sends
 // the two `GOAWAY` of RFC 9113, and the stream already on its way is answered.
 
@@ -42,6 +45,17 @@ struct Site : IHttpApplication {
             var big = List<byte>.repeat('x', BigBytes)
             return await ctx.response.respondAsync(200, "text/plain", big[..])
         }
+        if path == "/ticks" {
+            // One for each byte that comes, so that no two of them go in one frame.
+            var reader = ctx.request.bodyReader()
+            var byByte = byte[1](0)
+            try await ctx.response.beginAsync(200, "text/plain")
+            while try await reader.readBytesAsync(ref byByte[..]) > 0 {
+                try await ctx.response.writeAsync("tick".asBytes())
+                try await ctx.response.flushAsync()
+            }
+            return await ctx.response.endAsync()
+        }
         if path == "/abort" {
             ctx.abort()
             return Ok()
@@ -65,6 +79,7 @@ struct Site : IHttpApplication {
 }
 
 const nint BigBytes = 100000
+const nint Ticks = 500
 
 PrivateKey keyOf(read string pem) {
     match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
@@ -432,6 +447,74 @@ async Result<void, IoError> requests(int port) {
     return Ok()
 }
 
+// Clients that send more frames of no request than 1,000 in 10 seconds, each for something they read:
+// the windows opened again each 4 KB, as Go's client does, over 3 MB; and a `PING` beside an opened window
+// for each small frame, as grpc-go does.
+async Result<void, IoError> readers(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    nint updates = 0
+    long came = 0
+    uint stream = 1
+    for _ in 0..30 {
+        try await client.requestAsync(stream, "GET", "/big", List<string>(), "")
+        long unopened = 0
+        while true {
+            var frame = try await client.nextAsync(5000)
+            if frame is null || frame.kind == GoAway {
+                print($"cut after {updates} windows opened")
+                return Ok()
+            }
+            if frame.kind != Data {
+                continue
+            }
+            came += frame.payload.length()
+            unopened += frame.payload.length()
+            bool ended = (frame.flags & EndStream) != 0
+            while unopened >= 4096 || (ended && unopened > 0) {
+                long step = unopened < 4096 ? unopened : 4096
+                try await client.openAsync(stream, (uint)step)
+                updates += 2
+                unopened -= step
+            }
+            if ended {
+                break
+            }
+        }
+        stream += 2
+    }
+    print($"windows opened each 4 KB: {came} bytes, more than 1,000 frames for them: {updates > 1000}")
+
+    client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    var block = requestBlock("POST", "/ticks", List<string>())
+    putFrame(ref client.out, Headers, EndHeaders, 1, block[..])
+    client.out.addAll(block)
+    nint ticks = 0
+    bool going = true
+    while going && ticks < Ticks {
+        putFrame(ref client.out, Data, 0, 1, "x".asBytes())
+        client.out.addAll("x".asBytes())
+        try await client.flushAsync()
+        while true {
+            var frame = try await client.nextAsync(5000)
+            if frame is null || frame.kind == GoAway {
+                going = false
+                break
+            }
+            if frame.kind == Data {
+                ticks += 1
+                putFrame(ref client.out, Ping, 0, 0, "12345678".asBytes())
+                client.out.addAll("12345678".asBytes())
+                try await client.openAsync(1, (uint)frame.payload.length())
+                break
+            }
+        }
+    }
+    print($"a PING and two windows for each small frame: {ticks} of {Ticks}")
+    return Ok()
+}
+
 // Each attack on a connection of its own.
 async Result<void, IoError> attacks(int port) {
     // Streams opened and reset at once, past the 100 a client has and 2 for each answer.
@@ -475,6 +558,37 @@ async Result<void, IoError> attacks(int port) {
     }
     _ = await pinging.flushAsync()
     print($"PING after PING: {try await pinging.endingAsync()}")
+
+    // The window of a stream opened a byte at a time, each once the byte before it came: the frames it
+    // is answered with are of one byte, and earn it nothing.
+    var dribbling = try await connect(port)
+    _ = try await dribbling.startAsync(List<uint> { 4, 0 })
+    try await dribbling.requestAsync(1, "GET", "/big", List<string>(), "")
+    var one = List<byte>()
+    putWord(ref one, 1)
+    long bytes = 0
+    var ending = "no GOAWAY"
+    while bytes < 5000 && ending == "no GOAWAY" {
+        putFrame(ref dribbling.out, WindowUpdate, 0, 1, one[..])
+        dribbling.out.addAll(one)
+        _ = await dribbling.flushAsync()
+        while true {
+            var frame = try await dribbling.nextAsync(20000)
+            if frame is null {
+                ending = "closed"
+                break
+            }
+            if frame.kind == GoAway {
+                ending = $"GOAWAY {codeName(wordAt(frame.payload[..], 4))}".toString()
+                break
+            }
+            if frame.kind == Data {
+                bytes += frame.payload.length()
+                break
+            }
+        }
+    }
+    print($"a window opened a byte at a time: {ending}, after more than 1,100 bytes: {bytes > 1100}")
 
     // `DATA` on a stream of the server's, below the client's last: such a stream is never opened,
     // so it is idle, a fault of the connection and no attack (section 5.1).
@@ -603,6 +717,7 @@ async void clients(int alone, int mixed, int secure, string root, CancellationSo
 
 async Result<void, IoError> talk(int alone, int mixed, int secure, read string root) {
     try await requests(alone)
+    try await readers(alone)
     try await attacks(alone)
     try await both(mixed)
     try await secured(secure, root)

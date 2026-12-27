@@ -10,18 +10,21 @@ a stream the program cuts, beside one answered:
   9: reset INTERNAL_ERROR
 within the window: 65535 bytes, then nothing
 once the window opened: 100000 bytes, ended true
+windows opened each 4 KB: 3000000 bytes, more than 1,000 frames for them: true
+a PING and two windows for each small frame: 500 of 500
 rapid reset: GOAWAY ENHANCE_YOUR_CALM, then closed
 CONTINUATION without end: GOAWAY ENHANCE_YOUR_CALM, then closed
 PING after PING: GOAWAY ENHANCE_YOUR_CALM, then closed
+a window opened a byte at a time: GOAWAY ENHANCE_YOUR_CALM, after more than 1,100 bytes: false
 DATA on a stream of the server's: GOAWAY PROTOCOL_ERROR, then closed
 then, counted:
-  1: 200 abusive 3
+  1: 200 abusive 4
 HTTP/1.1 on both: HTTP/1.1 200 OK, HTTP/1.1 GET /hi
 HTTP/2 on both:
   1: 200 HTTP/2.0 GET /hi
 over TLS, ALPN chose h2
   1: 200 echo:over TLS
-abusive connections: 3
+abusive connections: 4
 a window that never opens:
   1: 200 reset INTERNAL_ERROR
   let go of after its 300 ms: true
