@@ -1,5 +1,5 @@
-"""The server of PostgreSQL that `std/postgres` (choice 4505) and `std/pool` (choice 4507) ask: one of its own, made anew when `measure.py` begins such a trial and
-gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
+"""The server of PostgreSQL that `std/postgres` (choice 4505), `std/pool` (choice 4507) and the servers of `web_sql.py` (choice 4509) ask: one of its own, made
+anew when `measure.py` begins such a trial and gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
 memory measured are the program's alone, and what the server took is shown in a table of its own, on Linux.
 
 A case names the database it asks by a word, which becomes its address:
@@ -53,13 +53,24 @@ ACCOUNTS = """create table pgbench_branches (bid integer primary key, bbalance i
               insert into pgbench_branches select i, 0, null from generate_series(1, {0}) i;
               insert into pgbench_tellers select i, (i - 1) / 10 + 1, 0, null from generate_series(1, {0} * 10) i;
               insert into pgbench_accounts select i, (i - 1) / 100000 + 1, 0, '' from generate_series(1, {0} * 100000) i;"""
+NUMBERS = f"""create table numbers (id integer primary key, number integer not null);
+              insert into numbers select i, {DRAWN} % 10000 + 1 from generate_series(1::bigint, {{0}}) i;"""
+ITEM_NAMES = ("Prime Gear", "Nano Gadget", "Alpha Widget", "Swift Switch", "Core Relay", "Flex Module", "Edge Link", "Ultra Driver", "Pro Valve")
+ITEM_KINDS = ("home", "books", "office", "toys", "sports", "auto", "electronics", "garden")
+ITEM_LABELS = ("heavy-duty", "wireless", "fast", "compact", "eco", "premium", "limited", "new", "popular", "sale")
+
+
+def drawn_word(number, words):
+    """One of `words`, as SQL, by a number that is drawn."""
+    return f"(array[{', '.join(repr(word) for word in words)}])[({number}) % {len(words)} + 1]"
+
+
 PLAIN_BROAD = [("text", "'text ' || {0} || ' of the one row'"), ("whole", "{0}::bigint * 1000003"), ("part", "{0}::double precision / 8")]
 LETTERS = "abcdefghij"
 
 DATABASES = {
     # `World` of TechEmpower: 10,000 rows of two numbers.
-    "numbers": f"""create table numbers (id integer primary key, number integer not null);
-                   insert into numbers select i, {DRAWN} % 10000 + 1 from generate_series(1::bigint, {{0}}) i;""",
+    "numbers": NUMBERS,
     "events": f"""{EVENTS}
                   insert into events select i, d % 100000, (d % 1000000)::double precision / 100, 'order ' || i || ' of a customer',
                                             {MOMENT} + d * interval '1 millisecond'
@@ -88,6 +99,15 @@ DATABASES = {
                         f"{value.format(at + 1)} as {kind}_{letter}" for kind, value in PLAIN_BROAD for at, letter in enumerate(LETTERS))},
                         {", ".join(f"{at % 2 == 0} as flag_{letter}" for at, letter in enumerate(LETTERS[:5]))},
                         {", ".join(f"{MOMENT} + interval '{at + 1} day' as moment_{letter}" for at, letter in enumerate(LETTERS[:4]))};""",
+    # What a server of HTTP has behind it: `numbers`, and `items`, the table of HttpArena's `async-db` (commit 3ac680cc), with rows made here.
+    # Its price has no index there either, so a page is found by reading from the first row on.
+    "service": f"""{NUMBERS}
+                   create table items (id integer primary key, name text not null, category text not null, price integer not null, quantity integer not null,
+                                       active boolean not null, tags jsonb not null, rating_score integer not null, rating_count integer not null);
+                   insert into items
+                   select i, {drawn_word("d >> 4", ITEM_NAMES)} || ' ' || i, {drawn_word("d >> 7", ITEM_KINDS)}, (d >> 3) % 500 + 1, (d >> 5) % 1000 + 1, d >> 9 & 1 = 0,
+                          (select jsonb_agg({drawn_word("d >> k * 5", ITEM_LABELS)} order by k) from generate_series(1, (d >> 11)::int % 4 + 1) k), (d >> 6) % 50 + 1, (d >> 8) % 500 + 1
+                   from (select i, {DRAWN} as d from generate_series(1::bigint, {{1}}) i) as drawn;""",
     # Where rows are put in: `events`, and `orders`, whose numbers the server gives.
     "empty": f"""{EVENTS}
                  create table orders (id bigint generated always as identity primary key, customer integer not null, amount double precision not null,
@@ -134,7 +154,9 @@ def pg_config(what):
 class Postgres:
     """The server, running from the moment it is made until `stop`."""
 
-    def __init__(self, out):
+    def __init__(self, out, cores=None):
+        """`cores` are those it runs on, and what else runs is then the caller's to place. Without them it has the second half of those there
+        are on Linux, and the programs the first."""
         version = int(re.search(r"\d+", pg_config("--version")).group())
         self.bin = Path(pg_config("--bindir"))
         if version < OLDEST or not (self.bin / "initdb").exists():
@@ -156,16 +178,18 @@ class Postgres:
         with open(data / "postgresql.conf", "a") as conf:
             conf.write("".join(f"{name} = {value}\n" for name, value in {**SETTINGS, "port": self.port}.items()))
         os.environ["PGPASSWORD"] = self.password
-        self.cores = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
-        both = sorted(self.cores or ())
+        # macOS has no such call.
+        before = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+        both = sorted(before or ())
         half = len(both) // 2
-        # The server has the second half of the cores, the programs the first; macOS has no such call.
-        if half:
-            os.sched_setaffinity(0, both[half:])
+        # The cores to give back when it ends, where it is what took them.
+        self.cores = None if cores else before
+        if cores or half:
+            os.sched_setaffinity(0, cores or both[half:])
         self.log = self.folder / "log"
         self.process = subprocess.Popen([self.bin / "postgres", "-D", data], stdout=subprocess.DEVNULL, stderr=open(self.log, "w"))
-        if half:
-            os.sched_setaffinity(0, both[:half])
+        if cores or half:
+            os.sched_setaffinity(0, before if cores else both[:half])
         for _ in range(200):
             if self.process.poll() is None and subprocess.run([self.bin / "pg_isready", "-q", "-h", "127.0.0.1", "-p", str(self.port), "-U", "sg"]).returncode == 0:
                 break
@@ -211,13 +235,16 @@ class Postgres:
         if not word.startswith("{pg/"):
             return word
         name = word[4:-1]
-        return f"postgres://sg@127.0.0.1:{self.port}/{CHANGED if name == CHANGED else self.database(name)}?sslmode=disable"
+        return self.address(CHANGED if name == CHANGED else self.database(name))
 
-    def renew(self, name):
-        """The database `changed` made anew, a copy of NAME. PostgreSQL writes all it holds as it copies one, so each run finds an empty log."""
+    def address(self, database):
+        return f"postgres://sg@127.0.0.1:{self.port}/{database}?sslmode=disable"
+
+    def renew(self, name, copy=CHANGED):
+        """The database COPY, `changed`, made anew, a copy of NAME. PostgreSQL writes all it holds as it copies one, so each run finds an empty log."""
         source = self.database(name)
         self.quiet()
-        self.ask("postgres", f"drop database if exists {CHANGED} with (force);\ncreate database {CHANGED} template {source} strategy file_copy;")
+        self.ask("postgres", f"drop database if exists {copy} with (force);\ncreate database {copy} template {source} strategy file_copy;")
 
     def held(self, database=CHANGED):
         """What a database holds, a line for each of its tables."""
@@ -232,6 +259,13 @@ class Postgres:
         self.quiet()
         return int(self.ask("postgres", f"select sessions from pg_stat_database where datname = '{address.rpartition('/')[2].partition('?')[0]}'"))
 
+    def touched(self, database, table):
+        """How often a table was read, by its key or from its first row on, and how many of its rows were changed, since its database was made.
+        A connection may tell of what it did when it ends, so this waits until all to that database have."""
+        self.quiet(database)
+        read, changed = self.ask(database, f"select coalesce(idx_scan, 0) + seq_scan, n_tup_upd from pg_stat_user_tables where relname = '{table}'").split("|")
+        return int(read), int(changed)
+
     @staticmethod
     def stat(process):
         """The fields of `/proc/PID/stat` after the name; none for a process that has just ended."""
@@ -240,29 +274,35 @@ class Postgres:
         except OSError:
             return [0] * 15
 
-    def quiet(self):
-        """Waits until no one is connected: a connection's process ends a little after the program that opened it."""
+    def connected(self, database):
+        """How many connections there are to a database now."""
+        return int(self.ask("postgres", f"select count(*) from pg_stat_activity where datname = '{database}'"))
+
+    def quiet(self, database=None):
+        """Waits until no one is connected, to DATABASE where one is named: a connection's process ends a little after the program that opened it."""
+        there = f" and datname = '{database}'" if database else ""
         for _ in range(500):
-            if self.ask("postgres", "select count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid()") == "0":
+            if self.ask("postgres", f"select count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid(){there}") == "0":
                 return
             time.sleep(0.02)
         sys.exit("a connection to PostgreSQL is still open ten seconds after its program ended")
 
-    def spent(self):
+    def spent(self, quiet=True):
         """Seconds of the processor the server and all it started have taken so far, those that have ended among them; None on macOS, where no
-        one tells what a process that has ended took."""
+        one tells what a process that has ended took. With `quiet` no one is connected any more; without it who is goes on meanwhile."""
         here = self.process.pid
         if not Path(f"/proc/{here}").is_dir():
             return None
-        self.quiet()
+        if quiet:
+            self.quiet()
         running = Path(f"/proc/{here}/task/{here}/children").read_text().split()
         # Its own and those of what it has waited for, and the ones that still run: each in the program and in the system for it.
         return (sum(self.stat(here)[10:14]) + sum(sum(self.stat(one)[10:12]) for one in running)) / os.sysconf("SC_CLK_TCK")
 
     def said(self):
         """What the server had to complain of, which is nothing when all went well: a command that was cut or met another is none of it, nor is
-        a rollback after a commit the server had ended itself, which `sqlx` sends."""
-        meant = re.compile(r"canceling statement due to user request|could not serialize access|deadlock detected|does not exist|duplicate key value|the database system is starting up|there is no transaction in progress|^(?:STATEMENT|DETAIL|HINT|CONTEXT|QUERY):")
+        a rollback after a commit the server had ended itself, which `sqlx` sends, nor a program that was ended while its command ran."""
+        meant = re.compile(r"canceling statement due to user request|could not serialize access|deadlock detected|does not exist|duplicate key value|the database system is starting up|connection to client lost|there is no transaction in progress|^(?:STATEMENT|DETAIL|HINT|CONTEXT|QUERY):")
         lines = self.log.read_text(errors="replace").splitlines() if self.log.exists() else []
         return "\n".join(line for line in lines if re.search(r"(?:WARNING|ERROR|FATAL|PANIC):", line) and not meant.search(line))
 
