@@ -546,11 +546,7 @@ void mi_thread_done(void);
 void mi_thread_init(void);
 #define SG_SPARE_SLEEPS() mi_thread_done()
 #define SG_SPARE_WAKES() mi_thread_init()
-void* mi_theap_get_default(void);
-void _mi_theap_collect_retired(void* heap, bool force);
-#define SG_POOL_ROOM() _mi_theap_collect_retired(mi_theap_get_default(), true)
 #else
-#define SG_POOL_ROOM() ((void)0)
 #define SG_SPARE_SLEEPS() ((void)0)
 #define SG_SPARE_WAKES() ((void)0)
 #endif
@@ -1787,6 +1783,14 @@ static int64_t sg_pool_keen(bool may) {
     }
     return spent;
 }
+#endif
+#if defined(SG_MIMALLOC) && !defined(_WIN32)
+void* mi_theap_get_default(void);
+void _mi_theap_collect_retired(void* heap, bool force);
+#define SG_POOL_ROOM() _mi_theap_collect_retired(mi_theap_get_default(), true)
+#else
+/* On Windows mimalloc is compiled as C++, whose names for its inner functions are others. */
+#define SG_POOL_ROOM() ((void)0)
 #endif
 static void sg_pool_start(int i, const char* at) {
     /* What the program has done until now ran on one thread, and the places of the sizes it no longer

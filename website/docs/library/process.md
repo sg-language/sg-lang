@@ -50,8 +50,8 @@ gets the mode 0o666 less what the mask of this program takes away. A name is loo
 `PATH` that are absolute, never in the folder the program works in.
 
 To run several at once, start a task for each: an async function of your own that awaits `statusAsync`,
-`outputAsync` or `runAsync`, called without `await`. The programs then start side by side, on several threads,
-and the code that started the tasks goes on at once. So a program may not have started yet when the call
+`outputAsync` or `runAsync`, called without `await`. The programs then start side by side, two at a time, on other
+threads, and the code that started the tasks goes on at once. So a program may not have started yet when the call
 returns, and its files, its folder and the variables it gets are looked at as it starts. Where it has to have
 started before the next line, use `start`.
 
