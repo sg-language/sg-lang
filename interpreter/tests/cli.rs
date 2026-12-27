@@ -7014,6 +7014,62 @@ Result<void, ProcessError> main(List<string> args) {
     assert_eq!(ran(&out), (0, said.to_string(), String::new()));
 }
 
+/// Two tasks at a time start their programs beside their callers, and the others wait for one of them
+/// (choice 4416); but while both are held up, by named pipes that nobody has opened yet, the next
+/// goes on all the same: here it is the program of the third that writes to the pipes. Forty more, called
+/// at once, all get their turn. Each needs a thread of the pool, which has as many as there are processors.
+#[cfg(unix)]
+#[test]
+fn a_program_held_up_as_it_starts_does_not_hold_the_others() {
+    const SOURCE: &str = r#"async Result<string, ProcessError> sorted(string from) {
+    var sort = Command("sort")
+    sort.inputFrom(from)
+    return await sort.outputAsync()
+}
+
+async Result<string, ProcessError> said(string text) {
+    var command = Command("sh")
+    command.arg("-c")
+    command.arg(text)
+    return await command.outputAsync()
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    var first = sorted(args[0].clone())
+    var second = sorted(args[1].clone())
+    var third = said($"echo one > {args[0]}; echo two > {args[1]}; echo three".toString())
+    print($"{(try first.wait()).trim()} {(try second.wait()).trim()} {(try third.wait()).trim()}")
+    var many = List<Task<Result<string, ProcessError>>>()
+    for i in 0..40 {
+        many.add(said($"echo {i}".toString()))
+    }
+    var sum = 0
+    for said in read Task.whenAll(many).wait() {
+        match said {
+            Ok(number) => sum += int.parse(number.trim()) ?? 1000
+            Error(cause) => print($"{cause}")
+        }
+    }
+    print(sum)
+    return Ok()
+}
+"#;
+    if !has_compiler() || std::thread::available_parallelism().map_or(1, |n| n.get()) < 3 {
+        return;
+    }
+    let dir = work("a_program_held_up_as_it_starts_does_not_hold_the_others");
+    write(&dir, "held.sg", SOURCE);
+    let built = sg(&dir, &["build", "held.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let pipes = ["one", "two"].map(|name| dir.join(name));
+    for pipe in &pipes {
+        let _ = std::fs::remove_file(pipe);
+        assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
+    }
+    let out = Command::new(program(&dir, "held")).args(&pipes).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "one two three\n780\n".to_string(), String::new()));
+}
+
 /// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
 /// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
 /// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so
