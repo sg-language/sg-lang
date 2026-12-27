@@ -280,7 +280,7 @@ jobs:
   # with libpq from PostgreSQL's own repository. Its tests, interpreted and compiled, with the address of
   # each server in `SG_TEST_POSTGRES`; the golden tests do not run them, so no one needs libpq or a
   # server to run those. `sg` alone is built, in about two minutes; each run of the tests is held to
-  # ten minutes, where it takes under one.
+  # ten minutes, where it takes under one. The trial of PostgreSQL runs here too, in short.
   postgres:
     needs: changes
     if: needs.changes.outputs.test == 'true'
@@ -329,6 +329,17 @@ jobs:
             timeout 600 ./target/release/sg test examples/postgres
             timeout 600 ./target/release/sg test examples/postgres --compiled
           done
+      # The SG program of the trial `std/postgres` (choice 4505), which stands on that driver: its short
+      # cases on a server of PostgreSQL 18 the trial makes itself, the release build and the checked one
+      # held to each other and what they put in to what the server makes. Under a minute.
+      - name: The trial of PostgreSQL
+        working-directory: .
+        env:
+          SG_PG_CONFIG: /usr/lib/postgresql/18/bin/pg_config
+        run: |
+          echo "create_main_cluster = false" | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          timeout 600 python3 trials/measure.py std/postgres --check --short --only sg
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.
