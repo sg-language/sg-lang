@@ -1,0 +1,22 @@
+[package]
+name = "sql-axum"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# axum, the framework most services of Rust are written on, with `deadpool-postgres` around `tokio-postgres`: what the entry
+# `axum [postgresql - deadpool]` of TechEmpower's benchmarks stands on (commit 57d92fbe), with its allocator and its profile.
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+deadpool-postgres = "0.15.0"
+fastrand = "2.5.0"
+futures-util = "0.3"
+mimalloc = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-postgres = { version = "0.7.19", features = ["with-serde_json-1"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"

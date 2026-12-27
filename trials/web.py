@@ -100,6 +100,7 @@ SHOWN = {
     "whole99": ("99% of pages, all of them there, ms", "{:.3f}", 1000, False),
     "processor": ("Processor for an answer, µs", "{:.2f}", 1, False),
     "awake": ("Processor while all are silent, ms a second", "{:.1f}", 1, False),
+    "database": ("PostgreSQL's processor for an answer, µs", "{:.2f}", 1, False),
     "peak": ("The most memory, MB", "{:.1f}", MB, False),
     "each": ("Memory for each client, KB", "{:.1f}", 1024, False),
     "left": ("Memory once they are gone, MB", "{:.1f}", MB, False),
@@ -231,19 +232,28 @@ def builds_of(only=None):
     return [b for b in every if not only or b[0] in only]
 
 
-def build(only=None):
+def build_askers(*tools):
     OUT.mkdir(parents=True, exist_ok=True)
     cc = os.environ.get("CC") or "cc"
-    for tool in ("asks", "load"):
+    for tool in tools:
         measure.run([cc, "-O2", "-Wall", "-pthread", "-o", OUT / tool, LOAD / f"{tool}.c", "-lm"])
+    return cc
+
+
+def build(only=None):
+    cc = build_askers("asks", "load")
     source = OUT / "nghttp2-source"
     library = source / f"nghttp2-{NGHTTP2}" / "lib"
     if not library.exists():
         peers.unpack(f"https://github.com/nghttp2/nghttp2/releases/download/v{NGHTTP2}/nghttp2-{NGHTTP2}.tar.xz", NGHTTP2_SHA256, source)
     measure.run([cc, "-O2", "-pthread", "-DNGHTTP2_STATICLIB", "-DHAVE_ARPA_INET_H", "-DHAVE_NETINET_IN_H", "-DHAVE_CLOCK_GETTIME", "-DHAVE_DECL_CLOCK_MONOTONIC=1",
                  "-I", library / "includes", "-I", library, "-o", OUT / "streams", LOAD / "streams.c", *sorted(library.glob("*.c")), "-lm"])
-    every = builds_of(only)
-    # Go is not in the image, so its programs were built outside for it (`measure.on_linux`).
+    return build_servers(builds_of(only))
+
+
+def build_servers(every):
+    """Name -> program of `(name, how it is built, the folder it is built in, the program)`. Go is not in the image, so its programs were built outside
+    for it (`measure.on_linux`)."""
     missing = [(how, folder) for _, how, folder, program in every if how[0] != "go" or shutil.which("go") or not program.exists()]
     with concurrent.futures.ThreadPoolExecutor() as pool:
         list(pool.map(lambda one: measure.run(one[0], cwd=one[1]), missing))
@@ -343,9 +353,10 @@ class Server:
 class Desk:
     """What the cases share: where the tools are, the cores each side has, and how long is measured."""
 
-    def __init__(self, seconds=SECONDS, warm=WARM, small=False, with_tools=True):
+    def __init__(self, seconds=SECONDS, warm=WARM, small=False, with_tools=True, cores=None):
+        """`cores` are those of the server and those of what asks it, a half each where nothing is said."""
         self.seconds, self.warm, self.small = seconds, warm, small
-        self.servers, self.askers = halves()
+        self.servers, self.askers = cores or halves()
         self.tools = tools() if with_tools else None
         self.keys = OUT / "keys"
         peers.make_keys(self.keys, measure.run)
@@ -791,9 +802,10 @@ def rows_of(result, name):
         yield key, middle, over / under if under > 0 else None, best
 
 
-def report(result):
+def report(result, beside=""):
+    """`beside` is what else has cores of its own."""
     cores = result["cores"]
-    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, the server on {cores} cores and what asks it on as many, "
+    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, the server on {cores} cores and what asks it on as many{beside}, "
           f"{result['seconds']} s each, medians of {len(result['rounds'])}. In the last column more than 1 is SG behind.")
     if result.get("slowest"):
         print(f"The slowest answers {result['slowest']:,.0f} a second; the steady rates are shares of that.")
@@ -811,6 +823,9 @@ def report(result):
             print(f"| {what} | " + " | ".join(written.format(middle[b] / unit) + mark[b] for b in builds) + f" | {shown} |")
         if any(full.values()):
             print("\n† What asks had no time of its cores left: the server may do more.")
+        waited = [b for b in builds if statistics.median(r[name][b].get("database_share", 0) for r in result["rounds"]) > 0.9]
+        if waited:
+            print(f"\nPostgreSQL had no time of its cores left: {', '.join(waited)}. The server may do more.")
         behind = [b for b in builds if any(r[name][b].get("came", 1) < 0.98 * r[name][b].get("asked", 0) for r in result["rounds"])]
         if behind:
             print(f"\nNot every request that was due went out: {', '.join(behind)}.")

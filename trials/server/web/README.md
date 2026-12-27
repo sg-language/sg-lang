@@ -95,7 +95,7 @@ One connection carries many requests at once, each a stream of its own, and the 
   others offer first.
 - **No session of TLS is taken up again**, in any of the five: `h2load` does not ask for it.
 
-**Left out:** files, which have [a lane of their own](../files); compression, which [`bytes`](../../std/bytes.md) has; bodies and events over HTTP/2, which `--check` holds to their bytes and nothing times; and a router, since `std` has none.
+**Left out:** files, which have [a lane of their own](../files); a database behind the server, which has [a trial of its own](../sql/README.md); compression, which [`bytes`](../../std/bytes.md) has; bodies and events over HTTP/2, which `--check` holds to their bytes and nothing times; and a router, since `std` has none.
 
 ## Running
 

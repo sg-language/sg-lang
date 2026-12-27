@@ -3223,7 +3223,7 @@ GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
 GO_WITH_C = {"std/sql"}
 # The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
 SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"},
-              **dict.fromkeys(("std/postgres", "std/pool"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
+              **dict.fromkeys(("std/postgres", "std/pool", "server/sql"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
@@ -3383,6 +3383,16 @@ def on_linux(script, argv, programs, results, settings=(), files=None, share=Non
                            "localhost/sg-server", "bash", "-c", inner]).returncode
 
 
+def with_modules(source, into, modules):
+    """The folder of a program of SG copied to INTO, with the modules it takes beside it: name -> file."""
+    shutil.rmtree(into, ignore_errors=True)
+    shutil.copytree(source, into)
+    for module, file in modules.items():
+        (into / module).mkdir()
+        shutil.copy(file, into / module)
+    return into
+
+
 def build(trial, only_sg=False, tuned=False):
     """The programs of a trial: name of the build -> path of its executable; with `only_sg`, the
     builds of SG alone, without Go, Rust and the references (choice 2298); with `tuned`, each build
@@ -3402,12 +3412,7 @@ def build(trial, only_sg=False, tuned=False):
     if not sg_source.exists():
         sg_source = folder / "sg"
     if full in SG_MODULES:
-        sg_source = out / "sg"
-        shutil.rmtree(sg_source, ignore_errors=True)
-        shutil.copytree(folder / "sg", sg_source)
-        for module, file in SG_MODULES[full].items():
-            (sg_source / module).mkdir()
-            shutil.copy(file, sg_source / module)
+        sg_source = with_modules(folder / "sg", out / "sg", SG_MODULES[full])
     sg_flags, c_flags, variables = library_of(full)
     built = {}
     built["SG"] = out / f"{trial}-sg"

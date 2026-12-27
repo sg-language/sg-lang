@@ -88,6 +88,8 @@ updates:
       - /trials/server/http/rust
       - /trials/server/http/conformance/hyper
       - /trials/server/resp/rust
+      - /trials/server/sql/rust-actix
+      - /trials/server/sql/rust-axum
       - /trials/server/web/rust-actix
       - /trials/server/web/rust-hyper
       - /trials/std/backup/rust
@@ -153,6 +155,8 @@ updates:
   - package-ecosystem: gomod
     directories:
       - /trials/public/http-server/go
+      - /trials/server/sql/go
+      - /trials/server/sql/go-fasthttp
       - /trials/server/web/go
       - /trials/server/web/go-fasthttp
       - /trials/std/backup/go

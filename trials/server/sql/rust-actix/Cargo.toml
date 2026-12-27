@@ -1,0 +1,22 @@
+[package]
+name = "sql-actix"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# actix-web 4 with mimalloc and the profile of `frameworks/actix` of HttpArena (commit 3ac680cc), and as there `deadpool-postgres`
+# around `tokio-postgres`.
+[dependencies]
+actix-web = { version = "4.13", default-features = false, features = ["macros"] }
+deadpool-postgres = "0.15.0"
+fastrand = "2.5.0"
+futures-util = "0.3"
+mimalloc = { version = "0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.55.1", features = ["macros"] }
+tokio-postgres = { version = "0.7.19", features = ["with-serde_json-1"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

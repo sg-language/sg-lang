@@ -77,7 +77,8 @@ Servers are measured in [server](server) (choices 1698-1707): a store that speak
 an HTTP server, and an HTTP/1.1 file server with nginx beside it (choices 1861-1871), each in SG, Rust, Zig and
 C, under one load written in C, on Linux, with their tables in
 [Servers against Rust, Zig and C](../benchmarks/server.md). Beside them, [`server/web`](server/web/README.md) is a server of HTTP/1.1 and HTTP/2 as services use
-one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500).
+one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500), and
+[`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
@@ -161,6 +162,7 @@ SG_COMPILER=path python3 trials/measure.py --only sg grep   # another build of s
 python3 trials/memory.py                # what a service that lives long holds of memory (--linux: in podman)
 python3 trials/service.py               # how long a service asked at a steady rate lets its users wait (--linux too)
 python3 trials/web.py --linux           # a server of HTTP: what it answers, how long it lets its clients wait, what that costs
+python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
 

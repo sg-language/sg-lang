@@ -1,0 +1,211 @@
+// The server of HTTP with PostgreSQL behind it in SG, on `HttpServer` of `std.http` and `DbSource` of `std.sql`: what `../README.md`
+// says every server of this folder answers. The driver is that of `interpreter/examples/postgres`, which `web_sql.py` puts beside this
+// file as the module `postgres`.
+//
+//     sql PORT DB CONNECTIONS
+//
+// DB is the address of a database `trials/postgres.py` made, and CONNECTIONS how many connections to it the server may have.
+use postgres
+
+// How many rows `numbers` has.
+const int Numbers = 10000
+// The most rows a request may ask for, of `numbers` and of `items`.
+const int MostNumbers = 500
+const int MostItems = 50
+
+struct Number : IDecodable, IEncodable {
+    int id
+    int number
+}
+
+// The labels of an item: a `jsonb` at the server, read by its name, and a list in the answer.
+struct Labels : IDecodable, IEncodable {
+    List<string> names
+
+    public Result<Labels, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var text = try from.readNamed("jsonb")
+        match Json.decode<List<string>>(text) {
+            Ok(names) => return Ok(Labels { names = names })
+            Error(_) => return Error(from.fail(DecodeError.WrongKind))
+        }
+    }
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        this.names.encode(ref to)
+    }
+}
+
+// A row of `items`, and what the answer says of it.
+struct ItemRow : IDecodable {
+    int id
+    string name
+    string category
+    int price
+    int quantity
+    bool active
+    Labels tags
+    int ratingScore
+    int ratingCount
+}
+
+struct Rating : IEncodable {
+    int score
+    int count
+}
+
+struct Item : IEncodable {
+    int id
+    string name
+    string category
+    int price
+    int quantity
+    bool active
+    Labels tags
+    Rating rating
+}
+
+struct Page : IEncodable {
+    List<Item> items
+    nint count
+}
+
+Item itemOf(ItemRow row) {
+    return Item {
+        id = row.id, name = row.name, category = row.category, price = row.price, quantity = row.quantity, active = row.active, tags = row.tags,
+        rating = Rating { score = row.ratingScore, count = row.ratingCount }
+    }
+}
+
+struct Web : IHttpApplication {
+    DbSource db
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.method() is not Get {
+            _ = ctx.response.headers.set("allow", "GET")
+            return await ctx.response.respondAsync(405, "text/plain", "method not allowed".asBytes())
+        }
+        var path = ctx.request.path().clone()
+        if path == "/query" {
+            return await query(ref ctx, this.db)
+        }
+        if path == "/queries" {
+            var count = asked(ctx.request.query("count"), 1, 1, MostNumbers)
+            return await answer(ref ctx, await readAsync(this.db, count, ctx.aborted))
+        }
+        if path == "/updates" {
+            var count = asked(ctx.request.query("count"), 1, 1, MostNumbers)
+            return await answer(ref ctx, await updateAsync(this.db, count, ctx.aborted))
+        }
+        if path == "/page" {
+            var min = asked(ctx.request.query("min"), 10, 0, int.MaxValue)
+            var max = asked(ctx.request.query("max"), 50, 0, int.MaxValue)
+            var limit = asked(ctx.request.query("limit"), MostItems, 1, MostItems)
+            return await answer(ref ctx, await pageAsync(this.db, min, max, limit, ctx.aborted))
+        }
+        return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+    }
+}
+
+// The number a request gives, within its bounds; `otherwise` where it gives none.
+int asked(read string? text, int otherwise, int least, int most) {
+    if text is null || int.parse(text) is not Ok(number) {
+        return otherwise
+    }
+    return number.clamp(least, most)
+}
+
+// `found` as JSON, or 500 where the database refused.
+async Result<void, IoError> answer<T>(ref HttpContext ctx, Result<T, DbError> found) where T : IEncodable, ISendable {
+    match found {
+        Ok(value) => {
+            if Json.encode(value) is Ok(text) {
+                return await ctx.response.respondAsync(200, "application/json", text.asBytes())
+            }
+        }
+        Error(e) => printError($"sql: {e}".toString())
+    }
+    return await ctx.response.respondAsync(500, "text/plain", "the database did not answer".asBytes())
+}
+
+// One row by its key: the one the request names, or one drawn.
+async Result<void, IoError> query(ref HttpContext ctx, read DbSource db) {
+    var random = Random.fromSystem()
+    var id = asked(ctx.request.query("id"), random.nextInt(1, Numbers + 1), 0, int.MaxValue)
+    match await db.queryFirstAsync<Number>($"select id, number from numbers where id = {id}", ctx.aborted) {
+        Ok(found) => {
+            if found is null {
+                return await ctx.response.respondAsync(404, "text/plain", "no such row".asBytes())
+            }
+            return await answer<Number>(ref ctx, Ok(found))
+        }
+        Error(e) => return await answer<Number>(ref ctx, Error(e))
+    }
+}
+
+// So many rows drawn, each with a command of its own that waits for the answer to the one before.
+async Result<List<Number>, DbError> drawnAsync(ref DbConnection connection, int count, read CancellationToken token) {
+    var random = Random.fromSystem()
+    var rows = List<Number>()
+    for _ in 0..count {
+        var id = random.nextInt(1, Numbers + 1)
+        var row = try await connection.queryFirstAsync<Number>($"select id, number from numbers where id = {id}", token)
+        if row is not null {
+            rows.add(row)
+        }
+    }
+    return Ok(rows)
+}
+
+async Result<List<Number>, DbError> readAsync(read DbSource db, int count, read CancellationToken token) {
+    var connection = try await db.connectAsync(token)
+    return await drawnAsync(ref connection, count, token)
+}
+
+// The same rows with new numbers, which are written in one trip and one transaction, in the order of their keys, so that no two
+// requests wait for each other.
+async Result<List<Number>, DbError> updateAsync(read DbSource db, int count, read CancellationToken token) {
+    var connection = try await db.connectAsync(token)
+    var rows = try await drawnAsync(ref connection, count, token)
+    rows.sortBy((a, b) => a.id.compare(b.id))
+    var random = Random.fromSystem()
+    var commands = List<SqlText>()
+    for row in ref rows {
+        row.number = random.nextInt(1, Numbers + 1)
+        commands.add($"update numbers set number = {row.number} where id = {row.id}")
+    }
+    _ = try await connection.executeBatchAsync(commands, token)
+    return Ok(rows)
+}
+
+async Result<Page, DbError> pageAsync(read DbSource db, int min, int max, int limit, read CancellationToken token) {
+    var items = List<Item>()
+    for row in try await db.queryAsync<ItemRow>($"select id, name, category, price, quantity, active, tags, rating_score, rating_count from items where price between {min} and {max} limit {limit}", token) {
+        items.add(itemOf(row))
+    }
+    var count = items.length()
+    return Ok(Page { items = items, count = count })
+}
+
+async void main(List<string> args) {
+    if args.length() != 3 || int.parse(args[0]) is not Ok(port) || int.parse(args[2]) is not Ok(connections) {
+        printError("usage: sql PORT DB CONNECTIONS")
+        exit(2)
+    }
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    DbSource db = match await DbSource.openAsync(drivers, args[1], DbSourceOptions { max = connections }, CancellationToken.None) {
+        Ok(opened) => opened
+        Error(e) => {
+            printError($"sql: {e}".toString())
+            exit(1)
+        }
+    }
+    var server = HttpServer(Web { db = db }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString(), ListenOptions {}) is Error(e) {
+        printError($"sql: {e}".toString())
+        exit(1)
+    }
+    if await server.runAsync(CancellationToken.None) is Error(e) {
+        printError($"sql: {e}".toString())
+        exit(1)
+    }
+}

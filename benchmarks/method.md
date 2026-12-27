@@ -109,8 +109,8 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py` and `web.py` in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for `web.py`, whose servers may have 524,288 files open and
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py` and `web_sql.py` in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last two, whose servers may have more files open (524,288 and 65,536) and
 as many clients waiting to be taken as they ask for.
 
 - **Servers, where a page names them.** [The tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
@@ -143,6 +143,9 @@ says at which rates and why.
 processors, four at the most, and what asks it the other, on the same machine. `h2load` tells how much it answers, `oha` how long answers take at a steady rate, counted from
 when each request was due, and programs of ours in C do what neither can, each answer held to its bytes. A server is started anew for each case and has two seconds of the load before the ten that count; three
 rounds count, and the tables show the median. The processor and the memory are the server's alone. Where what asks had no time left, the number has a mark. Its [page](../trials/server/web/README.md) says what is asked and why, and whom each case favours.
+
+**What a server with a database behind it answers** is measured by `trials/web_sql.py` (choice 4509) in the same way, on Linux with four processors or more: PostgreSQL has half of them, the server a quarter and what asks it a quarter. What PostgreSQL took for an answer has a row of its own, a table whose database had no time left
+says so, and PostgreSQL counts what was read and changed, to which the answers are held. Its [page](../trials/server/sql/README.md) says what is asked and why, and whom each case favours.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
@@ -202,5 +205,6 @@ python3 trials/measure.py --tables FILE # the tables again, from the numbers of 
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
 python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
 python3 trials/web.py --linux           # what a server of HTTP answers, how late, and what that costs
+python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```

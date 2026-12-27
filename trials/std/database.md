@@ -1,6 +1,6 @@
 # std: a database
 
-`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507). Servers with a database behind them come next, with a trial of their own.
+`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507). [Servers with a database behind them](../server/sql/README.md) have a trial of their own (choice 4509).
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md), [cryptography and TLS](crypto.md) and [the network](network.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
