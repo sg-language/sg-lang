@@ -21,7 +21,7 @@ The types are seen from every file of a program, with no `require` line and no `
   reading of `traceparent`, and the reader of the lists of RFC 9110 and their weights behind `accepts` and
   `weighed`.
 - `client.sg`: the client's side of a connection.
-- `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects, the opening of a compressed body, and an answer over a stream of a handler (choices 4037 to 4039).
+- `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the second try of an address that says nothing (choice 4408), the policy of addresses, the handlers, HTTPS, redirects, the opening of a compressed body, and an answer over a stream of a handler (choices 4037 to 4039).
 - `url.sg`: `Url`.
 - `headers.sg`: `HttpHeaders` and `HttpMethod`.
 - `http2.sg`: the server of HTTP/2 (choices 3509 to 3518): a connection's task reads and writes its frames, and each
