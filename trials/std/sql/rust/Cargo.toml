@@ -1,0 +1,13 @@
+[package]
+name = "sql"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `rusqlite`, which nearly every Rust program with a file of SQLite takes, without the SQLite it can bring (`bundled`):
+# all three languages are linked with one, built from the source its crate `libsqlite3-sys` carries (choice 4503). `chrono`
+# is the feature its documentation names for days and moments.
+[dependencies]
+chrono = "0.4.45"
+rusqlite = { version = "0.44", features = ["chrono"] }
+uuid = "1.29.3"

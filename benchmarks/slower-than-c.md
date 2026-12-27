@@ -189,8 +189,8 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   row, which needs a text looked at where C keeps it. **Why:** partly how the contract is made (a call
   through a table for each value, a value that owns its text), partly a check (UTF-8), partly the lock that
   keeps two tasks safe. Since 20 December 2026 the contract is async, its rows read on the connection that one
-  task uses at a time, and the driver opens it without the lock (choices 3862 to 3870); it is measured again
-  before the preview.
+  task uses at a time, and the driver opens it without the lock (choices 3862 to 3870); it is to be measured against
+  Go and Rust ([the trial](../trials/std/database.md), choice 4503).
 
 - **The memory of watching on macOS** (`Directory.watchAll`, slice 199, choice 2064): 13.0 MB while 100,000
   files come, against `fswatch`'s 6.6 MB, and 13.3 MB with a tree of 110,000 names watched against 5.9 MB, whose

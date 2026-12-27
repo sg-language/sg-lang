@@ -1,0 +1,740 @@
+// `sql`: SQLite through `std.sql` (choice 4503), with the driver of `interpreter/examples/sql`, which `measure.py` puts
+// beside this file as the module `sqlite`. The tables and the sizes of the first inputs are those of go-sqlite-bench
+// (github.com/cvilsmeier/go-sqlite-bench, commit 81205009), the programs are ours.
+//
+//     sql library                                  which SQLite is linked, and how it was built
+//     sql insert OUT USERS                         USERS users put into the new file OUT in one transaction
+//     sql users DB TIMES                           all users read into a list, TIMES times
+//     sql insert-wide OUT ROWS                     ROWS rows of twelve columns, one of each kind, half of what may
+//                                                  be null is
+//     sql wide DB TIMES                            those rows read one after another, none kept
+//     sql insert-posts OUT USERS ARTICLES COMMENTS plain|other   each user in a transaction of its own, with ARTICLES
+//                                                  articles, each with COMMENTS comments
+//     sql posts DB USERS TIMES                     each user looked up by its email, with all that is its own
+//     sql insert-tree OUT USERS ARTICLES COMMENTS  users, articles and comments, each kind in one transaction
+//     sql tree DB TIMES                            all of them read by one join, into three lists
+//     sql typed DB TIMES                           the same join, each row read into one struct
+//     sql statements DB COUNT TIMES                COUNT texts of a command that differ, in turn, TIMES times
+//     sql blobs DB TIMES                           large runs of bytes read one after another, none kept
+//     sql together DB TASKS                        TASKS tasks, each with a connection of its own, read all users
+//     sql beside DB TASKS TIMES TRANSACTIONS       TASKS tasks read all users TIMES times each, while one more puts
+//                                                  ten users in with each of TRANSACTIONS transactions
+//
+// What is printed is counted from what came back. A failure ends the program with exit code 1, a wrong use with 2.
+
+use sqlite
+
+const string Usage = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS"
+
+// 2023-10-01T10:00:00Z and 2025-08-17T00:00:00Z, where the moments of the rows begin.
+const long Start = 1696154400000
+const long PostsStart = 1755388800000
+const long WideStart = 1700000000000
+
+const string PlainText = "text text text text text text text text text text text text"
+const string OtherText = "Dün akşam yağmur vardı, 東京は晴れ, а в Москве снег 🙂 çok şükür"
+
+// How many users one transaction of `beside` puts in.
+const long Together = 10
+
+struct User {
+    long id
+    DateTime created
+    string email
+    bool active
+}
+
+struct Article {
+    long id
+    DateTime created
+    long user
+    string text
+}
+
+struct Comment {
+    long id
+    DateTime created
+    long article
+    string text
+}
+
+// The user `id`, counted from 1, made a minute after the one before it.
+User userOf(long id) {
+    return User { id = id, created = DateTime.fromUnixMilliseconds(Start + (id - 1) * 60000), email = emailOf(id), active = true }
+}
+
+string emailOf(long id) {
+    return $"user{id:D8}@example.com".toString()
+}
+
+long secondsOf(DateTime moment) {
+    return (moment.unixMilliseconds() - Start) / 1000
+}
+
+// What was read, added up.
+struct Seen : ICopyable {
+    long rows
+    long ids
+    long seconds
+    long bytes
+    long active
+
+    void user(ref this, read User user) {
+        this.rows += 1
+        this.ids += user.id
+        this.seconds += secondsOf(user.created)
+        this.bytes += user.email.length()
+        this.active += user.active ? 1 : 0
+    }
+
+    void add(ref this, Seen other) {
+        this.rows += other.rows
+        this.ids += other.ids
+        this.seconds += other.seconds
+        this.bytes += other.bytes
+        this.active += other.active
+    }
+
+    void show(read this) {
+        print($"rows {this.rows}\nids {this.ids}\nseconds {this.seconds}\nbytes {this.bytes}\nactive {this.active}")
+    }
+}
+
+Seen nothing() {
+    return Seen { rows = 0, ids = 0, seconds = 0, bytes = 0, active = 0 }
+}
+
+// ---- the file
+
+// A connection that holds its foreign keys, waits five seconds for a lock and does not wait for the disk.
+async Result<DbConnection, DbError> openAsync(read string path) {
+    var drivers = List<IDriver*> { new SqliteDriver() }
+    var db = try await Sql.openAsync(drivers, $"sqlite:{path}".toString(), CancellationToken.None)
+    // The first of them: `synchronous` reads the file already, which another connection may be writing.
+    _ = try await db.queryValueAsync<long>($"pragma busy_timeout = 5000", CancellationToken.None)
+    _ = try await db.executeAsync($"pragma foreign_keys = 1", CancellationToken.None)
+    _ = try await db.executeAsync($"pragma synchronous = off", CancellationToken.None)
+    return Ok(db)
+}
+
+async Result<DbConnection, DbError> createAsync(read string path) {
+    var db = try await openAsync(path)
+    _ = try await db.executeAsync($"create table users (id integer primary key not null, created integer not null, email text not null, active integer not null)", CancellationToken.None)
+    _ = try await db.executeAsync($"create index users_created on users(created)", CancellationToken.None)
+    _ = try await db.executeAsync($"create table articles (id integer primary key not null, created integer not null, userId integer not null references users(id), text text not null)", CancellationToken.None)
+    _ = try await db.executeAsync($"create index articles_created on articles(created)", CancellationToken.None)
+    _ = try await db.executeAsync($"create index articles_userId on articles(userId)", CancellationToken.None)
+    _ = try await db.executeAsync($"create table comments (id integer primary key not null, created integer not null, articleId integer not null references articles(id), text text not null)", CancellationToken.None)
+    _ = try await db.executeAsync($"create index comments_created on comments(created)", CancellationToken.None)
+    _ = try await db.executeAsync($"create index comments_articleId on comments(articleId)", CancellationToken.None)
+    return Ok(db)
+}
+
+async Result<void, DbError> libraryAsync() {
+    var drivers = List<IDriver*> { new SqliteDriver() }
+    var db = try await Sql.openAsync(drivers, "sqlite::memory:", CancellationToken.None)
+    print(try await db.queryValueAsync<string>($"select sqlite_version() || ' ' || sqlite_source_id()", CancellationToken.None))
+    for option in try await db.queryAsync<string>($"pragma compile_options", CancellationToken.None) {
+        print(option)
+    }
+    return Ok()
+}
+
+// ---- users
+
+async Result<void, DbError> addUserAsync(ref DbTransaction tx, read User user) {
+    _ = try await tx.executeAsync($"insert into users (id, created, email, active) values ({user.id}, {user.created.unixMilliseconds()}, {user.email}, {user.active})", CancellationToken.None)
+    return Ok()
+}
+
+async Result<void, DbError> addArticleAsync(ref DbTransaction tx, read Article article) {
+    _ = try await tx.executeAsync($"insert into articles (id, created, userId, text) values ({article.id}, {article.created.unixMilliseconds()}, {article.user}, {article.text})", CancellationToken.None)
+    return Ok()
+}
+
+async Result<void, DbError> addCommentAsync(ref DbTransaction tx, read Comment comment) {
+    _ = try await tx.executeAsync($"insert into comments (id, created, articleId, text) values ({comment.id}, {comment.created.unixMilliseconds()}, {comment.article}, {comment.text})", CancellationToken.None)
+    return Ok()
+}
+
+async Result<void, DbError> insertAsync(string path, long users) {
+    var db = try await createAsync(path)
+    var tx = db.begin()
+    for id in 1..users + 1 {
+        try await addUserAsync(ref tx, userOf(id))
+    }
+    try await tx.commitAsync(CancellationToken.None)
+    print($"rows {users}")
+    return Ok()
+}
+
+async Result<List<User>, DbError> usersAsync(ref DbConnection db) {
+    var users = List<User>()
+    var rows = db.reader($"select id, created, email, active from users order by id")
+    while try await rows.nextAsync(CancellationToken.None) {
+        users.add(User {
+            id = try rows.get<long>(0), created = DateTime.fromUnixMilliseconds(try rows.get<long>(1)), email = try rows.get<string>(2),
+            active = try rows.get<bool>(3)
+        })
+    }
+    return Ok(users)
+}
+
+async Result<Seen, DbError> readUsersAsync(string path, long times) {
+    var db = try await openAsync(path)
+    var seen = nothing()
+    for _ in 0..times {
+        for user in try await usersAsync(ref db) {
+            seen.user(user)
+        }
+    }
+    return Ok(seen)
+}
+
+// ---- rows of many kinds
+
+struct Entry {
+    long id
+    long account
+    string name
+    string? note
+    double? price
+    double? rate
+    bool? paid
+    List<byte>? photo
+    DateTime? created
+    DateTime? shipped
+    Date? day
+    Uuid? token
+}
+
+// The entry `id`, counted from 1: a number that looks drawn says what it holds, and its bits which columns are null.
+Entry entryOf(long id) {
+    long drawn = (id - 1) * 2654435761 % 4294967296
+    var photo = List<byte>.withCapacity(64)
+    for k in 0..64 {
+        photo.add((byte)((drawn + k * 31) & 0xFF))
+    }
+    var token = byte[16]
+    for k in 0..16 {
+        token[k] = (byte)((drawn >> (int)(8 * (k % 4)) ^ k * 17) & 0xFF)
+    }
+    token[6] = (byte)(token[6] & 0x0F | 0x40)
+    token[8] = (byte)(token[8] & 0x3F | 0x80)
+    var created = DateTime.fromUnixMilliseconds(WideStart + drawn)
+    var epoch = DateTime.fromUnixSeconds(0).date()
+    return Entry {
+        id = id, account = drawn * 1000 + 7, name = $"Customer {id}".toString(),
+        note = isNull(drawn, 4) ? null : $"Çağrı {id}: ödeme bekliyor, 注文 {drawn % 1000}".toString(),
+        price = isNull(drawn, 5) ? null : (double)(drawn % 1000000) / 100.0,
+        rate = isNull(drawn, 6) ? null : (double)(drawn % 997) / 997.0,
+        paid = isNull(drawn, 7) ? null : drawn % 3 == 0,
+        photo = isNull(drawn, 8) ? null : photo,
+        created = isNull(drawn, 9) ? null : created,
+        shipped = isNull(drawn, 10) ? null : created.plus(Duration.fromSeconds(86400 * (drawn % 30))),
+        day = isNull(drawn, 11) ? null : epoch.plusDays((int)(19000 + drawn % 3000)),
+        token = isNull(drawn, 12) ? null : Uuid.fromBytes(token)
+    }
+}
+
+bool isNull(long drawn, int column) {
+    return (drawn >> column & 1) == 1
+}
+
+async Result<void, DbError> insertWideAsync(string path, long count) {
+    var db = try await openAsync(path)
+    _ = try await db.executeAsync($"create table entries (id integer primary key not null, account integer not null, name text not null, note text, price real, rate real, paid boolean, photo blob, created datetime, shipped datetime, day date, token text)", CancellationToken.None)
+    var tx = db.begin()
+    for id in 1..count + 1 {
+        var e = entryOf(id)
+        _ = try await tx.executeAsync($"insert into entries (id, account, name, note, price, rate, paid, photo, created, shipped, day, token) values ({e.id}, {e.account}, {e.name}, {e.note}, {e.price}, {e.rate}, {e.paid}, {e.photo}, {e.created}, {e.shipped}, {e.day}, {e.token})", CancellationToken.None)
+    }
+    try await tx.commitAsync(CancellationToken.None)
+    print($"rows {count}")
+    return Ok()
+}
+
+async Result<void, DbError> wideAsync(string path, long times) {
+    var db = try await openAsync(path)
+    var epoch = DateTime.fromUnixSeconds(0).date()
+    long count = 0
+    long nulls = 0
+    long ids = 0
+    long accounts = 0
+    long texts = 0
+    long cents = 0
+    long parts = 0
+    long paid = 0
+    long photos = 0
+    long created = 0
+    long shipped = 0
+    long days = 0
+    long tokens = 0
+    for _ in 0..times {
+        var rows = db.reader($"select id, account, name, note, price, rate, paid, photo, created, shipped, day, token from entries order by id")
+        while try await rows.nextAsync(CancellationToken.None) {
+            count += 1
+            ids += try rows.get<long>(0)
+            accounts += try rows.get<long>(1)
+            texts += (try rows.get<string>(2)).length()
+            match try rows.get<string?>(3) {
+                null => nulls += 1
+                var note => texts += note.length()
+            }
+            match try rows.get<double?>(4) {
+                null => nulls += 1
+                var price => cents += (long)(price * 100.0 + 0.5)
+            }
+            match try rows.get<double?>(5) {
+                null => nulls += 1
+                var rate => parts += (long)(rate * 997.0 + 0.5)
+            }
+            match try rows.get<bool?>(6) {
+                null => nulls += 1
+                var yes => paid += yes ? 1 : 0
+            }
+            match try rows.get<List<byte>?>(7) {
+                null => nulls += 1
+                var photo => photos += photo.length() + photo[0] + photo[photo.length() - 1]
+            }
+            match try rows.get<DateTime?>(8) {
+                null => nulls += 1
+                var moment => created += moment.unixMilliseconds() - WideStart
+            }
+            match try rows.get<DateTime?>(9) {
+                null => nulls += 1
+                var moment => shipped += moment.unixMilliseconds() - WideStart
+            }
+            match try rows.get<Date?>(10) {
+                null => nulls += 1
+                var day => days += day.daysSince(epoch)
+            }
+            match try rows.get<Uuid?>(11) {
+                null => nulls += 1
+                var token => {
+                    var bytes = token.bytes()
+                    tokens += (long)bytes[0] + bytes[15]
+                }
+            }
+        }
+    }
+    print($"rows {count}\nnulls {nulls}\nids {ids}\naccounts {accounts}\ntexts {texts}\ncents {cents}\nparts {parts}\npaid {paid}\nphotos {photos}\ncreated {created}\nshipped {shipped}\ndays {days}\ntokens {tokens}")
+    return Ok()
+}
+
+// ---- users with their articles and comments
+
+async Result<void, DbError> insertPostsAsync(string path, long users, long articles, long comments, string text) {
+    var db = try await createAsync(path)
+    long made = 0
+    long article = 0
+    long comment = 0
+    for user in 1..users + 1 {
+        var tx = db.begin()
+        try await addUserAsync(ref tx, User { id = user, created = postAt(ref made), email = emailOf(user), active = true })
+        for _ in 0..articles {
+            article += 1
+            try await addArticleAsync(ref tx, Article { id = article, created = postAt(ref made), user = user, text = text.clone() })
+            for _ in 0..comments {
+                comment += 1
+                try await addCommentAsync(ref tx, Comment { id = comment, created = postAt(ref made), article = article, text = text.clone() })
+            }
+        }
+        try await tx.commitAsync(CancellationToken.None)
+    }
+    print($"rows {made}")
+    return Ok()
+}
+
+// The moment of the next row, a second after the one before it.
+DateTime postAt(ref long made) {
+    var at = DateTime.fromUnixMilliseconds(PostsStart + made * 1000)
+    made += 1
+    return at
+}
+
+async Result<void, DbError> insertTreeAsync(string path, long users, long articles, long comments) {
+    var db = try await createAsync(path)
+    var tx = db.begin()
+    for id in 1..users + 1 {
+        try await addUserAsync(ref tx, User { id = id, created = minuteOf(id), email = emailOf(id), active = id % 2 == 0 })
+    }
+    try await tx.commitAsync(CancellationToken.None)
+    var second = db.begin()
+    for id in 1..users * articles + 1 {
+        try await addArticleAsync(ref second, Article { id = id, created = minuteOf(id), user = (id - 1) / articles + 1, text = "article text" })
+    }
+    try await second.commitAsync(CancellationToken.None)
+    var third = db.begin()
+    for id in 1..users * articles * comments + 1 {
+        try await addCommentAsync(ref third, Comment { id = id, created = minuteOf(id), article = (id - 1) / comments + 1, text = "comment text" })
+    }
+    try await third.commitAsync(CancellationToken.None)
+    print($"rows {users + users * articles + users * articles * comments}")
+    return Ok()
+}
+
+DateTime minuteOf(long id) {
+    return DateTime.fromUnixMilliseconds(Start + id * 60000)
+}
+
+// Users, articles and comments, each in the order they came.
+struct Tree {
+    List<User> users
+    List<Article> articles
+    List<Comment> comments
+}
+
+// The rows of a join, each a comment beside its article and its user, taken apart. They come in the order of their
+// users and articles, so a new one is one that is not the last.
+async Result<void, DbError> joinedAsync(ref DbConnection db, SqlText command, ref Tree tree) {
+    long lastUser = 0
+    long lastArticle = 0
+    var rows = db.reader(command)
+    while try await rows.nextAsync(CancellationToken.None) {
+        var user = User {
+            id = try rows.get<long>(0), created = DateTime.fromUnixMilliseconds(try rows.get<long>(1)), email = try rows.get<string>(2),
+            active = try rows.get<bool>(3)
+        }
+        var article = Article {
+            id = try rows.get<long>(4), created = DateTime.fromUnixMilliseconds(try rows.get<long>(5)), user = try rows.get<long>(6),
+            text = try rows.get<string>(7)
+        }
+        tree.comments.add(Comment {
+            id = try rows.get<long>(8), created = DateTime.fromUnixMilliseconds(try rows.get<long>(9)), article = try rows.get<long>(10),
+            text = try rows.get<string>(11)
+        })
+        if user.id != lastUser {
+            lastUser = user.id
+            tree.users.add(user)
+        }
+        if article.id != lastArticle {
+            lastArticle = article.id
+            tree.articles.add(article)
+        }
+    }
+    return Ok()
+}
+
+// What of a tree is printed.
+struct Grown : ICopyable {
+    long users
+    long articles
+    long comments
+    long ids
+    long seconds
+    long bytes
+
+    void tree(ref this, read Tree tree) {
+        this.users += tree.users.length()
+        this.articles += tree.articles.length()
+        this.comments += tree.comments.length()
+        for user in read tree.users {
+            this.ids += user.id
+            this.seconds += secondsOf(user.created)
+            this.bytes += user.email.length()
+        }
+        for article in read tree.articles {
+            this.ids += article.id + article.user
+            this.seconds += secondsOf(article.created)
+            this.bytes += article.text.length()
+        }
+        for comment in read tree.comments {
+            this.ids += comment.id + comment.article
+            this.seconds += secondsOf(comment.created)
+            this.bytes += comment.text.length()
+        }
+    }
+
+    void show(read this) {
+        print($"users {this.users}\narticles {this.articles}\ncomments {this.comments}\nids {this.ids}\nseconds {this.seconds}\nbytes {this.bytes}")
+    }
+}
+
+Grown bare() {
+    return Grown { users = 0, articles = 0, comments = 0, ids = 0, seconds = 0, bytes = 0 }
+}
+
+Tree emptyTree() {
+    return Tree { users = List<User>(), articles = List<Article>(), comments = List<Comment>() }
+}
+
+async Result<void, DbError> postsAsync(string path, long users, long times) {
+    var db = try await openAsync(path)
+    var grown = bare()
+    for _ in 0..times {
+        var tree = emptyTree()
+        for id in 1..users + 1 {
+            var email = emailOf(id)
+            try await joinedAsync(ref db, $"select users.id, users.created, users.email, users.active, articles.id, articles.created, articles.userId, articles.text, comments.id, comments.created, comments.articleId, comments.text from users left join articles on articles.userId = users.id left join comments on comments.articleId = articles.id where users.email = {email} order by users.created, articles.created, comments.created", ref tree)
+        }
+        grown.tree(tree)
+    }
+    grown.show()
+    return Ok()
+}
+
+async Result<void, DbError> treeAsync(string path, long times) {
+    var db = try await openAsync(path)
+    var grown = bare()
+    for _ in 0..times {
+        var tree = emptyTree()
+        try await joinedAsync(ref db, $"select users.id, users.created, users.email, users.active, articles.id, articles.created, articles.userId, articles.text, comments.id, comments.created, comments.articleId, comments.text from users left join articles on articles.userId = users.id left join comments on comments.articleId = articles.id order by users.created, articles.created, comments.created", ref tree)
+        grown.tree(tree)
+    }
+    grown.show()
+    return Ok()
+}
+
+// A row of the join as one struct, its fields found by the names of the columns.
+struct Line : IDecodable {
+    long userId
+    long userCreated
+    string userEmail
+    bool userActive
+    long articleId
+    long articleCreated
+    long articleUserId
+    string articleText
+    long commentId
+    long commentCreated
+    long commentArticleId
+    string commentText
+}
+
+async Result<void, DbError> typedAsync(string path, long times) {
+    var db = try await openAsync(path)
+    long count = 0
+    long ids = 0
+    long moments = 0
+    long bytes = 0
+    long active = 0
+    for _ in 0..times {
+        var lines = try await db.queryAsync<Line>($"select users.id as user_id, users.created as user_created, users.email as user_email, users.active as user_active, articles.id as article_id, articles.created as article_created, articles.userId as article_user_id, articles.text as article_text, comments.id as comment_id, comments.created as comment_created, comments.articleId as comment_article_id, comments.text as comment_text from users left join articles on articles.userId = users.id left join comments on comments.articleId = articles.id order by users.created, articles.created, comments.created", CancellationToken.None)
+        for line in read lines {
+            count += 1
+            ids += line.userId + line.articleId + line.articleUserId + line.commentId + line.commentArticleId
+            moments += (line.userCreated + line.articleCreated + line.commentCreated - 3 * Start) / 1000
+            bytes += line.userEmail.length() + line.articleText.length() + line.commentText.length()
+            active += line.userActive ? 1 : 0
+        }
+    }
+    print($"rows {count}\nids {ids}\nseconds {moments}\nbytes {bytes}\nactive {active}")
+    return Ok()
+}
+
+// ---- texts that differ
+
+async Result<void, DbError> statementsAsync(string path, long count, long times) {
+    var db = try await openAsync(path)
+    long users = try await db.queryValueAsync<long>($"select count(*) from users", CancellationToken.None)
+    // A program that writes a number into its text, as many do, has a text for each number.
+    var limits = List<SqlText>()
+    for n in 1..count + 1 {
+        limits.add(SqlText.trusted($"limit {n}".toString()))
+    }
+    var seen = nothing()
+    for _ in 0..times {
+        for n in 0..limits.length() {
+            long id = n % users + 1
+            var rows = db.reader($"select id, created, email, active from users where id = {id} {limits[n]}")
+            while try await rows.nextAsync(CancellationToken.None) {
+                seen.user(User {
+                    id = try rows.get<long>(0), created = DateTime.fromUnixMilliseconds(try rows.get<long>(1)), email = try rows.get<string>(2),
+                    active = try rows.get<bool>(3)
+                })
+            }
+        }
+    }
+    seen.show()
+    return Ok()
+}
+
+// ---- large bytes
+
+async Result<void, DbError> blobsAsync(string path, long times) {
+    var db = try await openAsync(path)
+    long count = 0
+    long bytes = 0
+    long sum = 0
+    for _ in 0..times {
+        var rows = db.reader($"select id, data from files order by id")
+        while try await rows.nextAsync(CancellationToken.None) {
+            var data = try rows.getBytes(1)
+            count += 1
+            bytes += data.length()
+            sum += (long)data[0] + data[data.length() / 2] + data[data.length() - 1]
+        }
+    }
+    print($"rows {count}\nbytes {bytes}\nsum {sum}")
+    return Ok()
+}
+
+// ---- many at once
+
+// A call of SQLite holds its thread and never waits, so each task has a thread of `Task.run`: a task called without
+// `await` would run to its end before the next one began.
+Result<Seen, DbError> reads(string path) {
+    return readUsersAsync(path, 1).wait()
+}
+
+async Result<void, DbError> togetherAsync(string path, int tasks) {
+    var reading = List<Task<Result<Seen, DbError>>>()
+    for _ in 0..tasks {
+        reading.add(Task.run(reads, path.clone()))
+    }
+    var all = nothing()
+    for one in await Task.whenAll(reading) {
+        all.add(try one)
+    }
+    all.show()
+    return Ok()
+}
+
+// All users read `times` times, those that were there before the writer began added up. Each reading sees the file as it
+// was at one moment: a whole number of transactions, and no fewer than the reading before it.
+async Result<Seen, DbError> readsBesideAsync(string path, long there, long times) {
+    var db = try await openAsync(path)
+    var seen = nothing()
+    long before = 0
+    for _ in 0..times {
+        long later = 0
+        var rows = db.reader($"select id, created, email, active from users order by id")
+        while try await rows.nextAsync(CancellationToken.None) {
+            var user = User {
+                id = try rows.get<long>(0), created = DateTime.fromUnixMilliseconds(try rows.get<long>(1)), email = try rows.get<string>(2),
+                active = try rows.get<bool>(3)
+            }
+            if user.id > there {
+                later += 1
+            } else {
+                seen.user(user)
+            }
+        }
+        if later % Together != 0 || later < before {
+            panic($"{later} users of the writer were seen after {before}, which is no moment of the file")
+        }
+        before = later
+    }
+    return Ok(seen)
+}
+
+Result<Seen, DbError> readsBeside(string path, long there, long times) {
+    return readsBesideAsync(path, there, times).wait()
+}
+
+async Result<Seen, DbError> writesBesideAsync(string path, long there, long transactions) {
+    var db = try await openAsync(path)
+    long id = there
+    for _ in 0..transactions {
+        var tx = db.begin()
+        for _ in 0..Together {
+            id += 1
+            try await addUserAsync(ref tx, userOf(id))
+        }
+        try await tx.commitAsync(CancellationToken.None)
+    }
+    return Ok(nothing())
+}
+
+Result<Seen, DbError> writesBeside(string path, long there, long transactions) {
+    return writesBesideAsync(path, there, transactions).wait()
+}
+
+async Result<void, DbError> besideAsync(string path, int tasks, long times, long transactions) {
+    var db = try await openAsync(path)
+    long there = try await db.queryValueAsync<long>($"select count(*) from users", CancellationToken.None)
+    var working = List<Task<Result<Seen, DbError>>>()
+    working.add(Task.run(writesBeside, path.clone(), there, transactions))
+    for _ in 0..tasks {
+        working.add(Task.run(readsBeside, path.clone(), there, times))
+    }
+    var all = nothing()
+    for one in await Task.whenAll(working) {
+        all.add(try one)
+    }
+    all.show()
+    print($"written {try await db.queryValueAsync<long>($"select count(*) from users", CancellationToken.None) - there}")
+    return Ok()
+}
+
+// ---- the command line
+
+void usage() {
+    printError(Usage)
+    exit(2)
+}
+
+long number(read List<string> args, nint at, long most) {
+    long value = long.parse(args[at]) ?? -1
+    if value < 1 || value > most {
+        usage()
+    }
+    return value
+}
+
+async Result<void, DbError> runAsync(List<string> args) {
+    var command = args[0].clone()
+    nint given = args.length()
+    if command == "library" && given == 1 {
+        return await libraryAsync()
+    }
+    if given < 3 {
+        usage()
+    }
+    var path = args[1].clone()
+    if command == "insert" && given == 3 {
+        return await insertAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "users" && given == 3 {
+        var seen = try await readUsersAsync(path, number(args, 2, 1000000000))
+        seen.show()
+        return Ok()
+    }
+    if command == "insert-wide" && given == 3 {
+        return await insertWideAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "wide" && given == 3 {
+        return await wideAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "insert-posts" && given == 6 && (args[5] == "plain" || args[5] == "other") {
+        string text = args[5] == "plain" ? PlainText : OtherText
+        return await insertPostsAsync(path, number(args, 2, 1000000), number(args, 3, 1000000), number(args, 4, 1000000), text)
+    }
+    if command == "posts" && given == 4 {
+        return await postsAsync(path, number(args, 2, 1000000), number(args, 3, 1000000000))
+    }
+    if command == "insert-tree" && given == 5 {
+        return await insertTreeAsync(path, number(args, 2, 1000000), number(args, 3, 1000000), number(args, 4, 1000000))
+    }
+    if command == "tree" && given == 3 {
+        return await treeAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "typed" && given == 3 {
+        return await typedAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "statements" && given == 4 {
+        return await statementsAsync(path, number(args, 2, 1000000), number(args, 3, 1000000000))
+    }
+    if command == "blobs" && given == 3 {
+        return await blobsAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "together" && given == 3 {
+        return await togetherAsync(path, (int)number(args, 2, 1000))
+    }
+    if command == "beside" && given == 5 {
+        return await besideAsync(path, (int)number(args, 2, 1000), number(args, 3, 1000000000), number(args, 4, 1000000000))
+    }
+    usage()
+    return Ok()
+}
+
+void main(List<string> args) {
+    if args.length() < 1 {
+        usage()
+    }
+    if runAsync(args).wait() is Error(cause) {
+        printError($"sql: {cause}")
+        exit(1)
+    }
+}

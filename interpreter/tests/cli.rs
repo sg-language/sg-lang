@@ -4793,6 +4793,76 @@ fn check_of_peer(bytes: &[u8]) -> u64 {
     (a ^ b.rotate_left(1)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33
 }
 
+/// The trial of a database (choice 4503), run small: the SG program with the driver of SQLite of the examples beside it,
+/// interpreted and compiled, puts in and reads back what Python worked out, on a file in use by several tasks too, and
+/// ends with 1 on a file it cannot use and with 2 on a wrong use.
+#[test]
+fn the_trial_of_sql() {
+    // The golden tests run the driver on Windows.
+    if !has_compiler() || cfg!(windows) {
+        return;
+    }
+    let dir = work("the_trial_of_sql");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = dir.join("sql");
+    std::fs::create_dir_all(source.join("sqlite")).unwrap();
+    std::fs::copy(root.parent().unwrap().join("trials/std/sql/sg/main.sg"), source.join("main.sg")).unwrap();
+    std::fs::copy(root.join("examples/sql/sqlite/sqlite.sg"), source.join("sqlite/sqlite.sg")).unwrap();
+    assert_eq!(ran(&sg(&dir, &["build", "sql", "--release", "-o", "built"])), (0, String::new(), String::new()));
+    std::fs::write(dir.join("text.db"), "this is a text and no database, however long it may be\n".repeat(20)).unwrap();
+    std::fs::write(dir.join("empty.db"), "").unwrap();
+    const TREE: &str = "users 2\narticles 6\ncomments 24\nids 417\nseconds 19440\nbytes 408\n";
+    // The arguments, the exit code, what is printed, and what the error holds. A file made by one is read by those after it.
+    let cases: [(&[&str], i32, &str, &str); 22] = [
+        (&["insert", "users.db", "10"], 0, "rows 10\n", ""),
+        (&["users", "users.db", "2"], 0, "rows 20\nids 110\nseconds 5400\nbytes 480\nactive 20\n", ""),
+        // More texts than the driver keeps prepared.
+        (&["statements", "users.db", "300", "2"], 0, "rows 600\nids 3300\nseconds 162000\nbytes 14400\nactive 600\n", ""),
+        (&["together", "users.db", "4"], 0, "rows 40\nids 220\nseconds 10800\nbytes 960\nactive 40\n", ""),
+        // So many that some open the file while the writer has it: they wait, and none is told that it is locked.
+        (&["beside", "users.db", "16", "20", "30"], 0, "rows 3200\nids 17600\nseconds 864000\nbytes 76800\nactive 3200\nwritten 300\n", ""),
+        (&["insert-wide", "wide.db", "20"], 0, "rows 20\n", ""),
+        (
+            &["wide", "wide.db", "1"],
+            0,
+            "rows 20\nnulls 84\nids 210\naccounts 40486326622140\ntexts 603\ncents 5226381\nparts 4067\npaid 3\nphotos 3030\ncreated 20003812919\nshipped 32101790620\ndays 225015\ntokens 3234\n",
+            "",
+        ),
+        (&["insert-posts", "posts.db", "2", "3", "4", "other"], 0, "rows 32\n", ""),
+        (&["posts", "posts.db", "2", "1"], 0, "users 2\narticles 6\ncomments 24\nids 417\nseconds 1895501296\nbytes 2778\n", ""),
+        (&["insert-tree", "tree.db", "2", "3", "4"], 0, "rows 32\n", ""),
+        (&["tree", "tree.db", "1"], 0, TREE, ""),
+        (&["typed", "tree.db", "1"], 0, "rows 24\nids 540\nseconds 25200\nbytes 1152\nactive 12\n", ""),
+        // The tables are there already.
+        (&["insert", "users.db", "10"], 1, "", "sql: "),
+        (&["users", "empty.db", "1"], 1, "", "no such table: users"),
+        (&["users", "text.db", "1"], 1, "", "file is not a database"),
+        (&["insert", "missing/folder/out.db", "10"], 1, "", "unable to open database file"),
+        (&["blobs", "users.db", "1"], 1, "", "no such table: files"),
+        (&["users", "users.db", "0"], 2, "", "usage: "),
+        (&["users", "users.db", "often"], 2, "", "usage: "),
+        (&["users", "users.db"], 2, "", "usage: "),
+        (&["insert-posts", "more.db", "2", "3", "4", "long"], 2, "", "usage: "),
+        (&["drop", "users.db", "1"], 2, "", "usage: "),
+    ];
+    for way in ["interpreted", "compiled"] {
+        for made in ["users.db", "wide.db", "posts.db", "tree.db"] {
+            let _ = std::fs::remove_file(dir.join(made));
+        }
+        for (args, code, expected, why) in cases {
+            let (exit, printed, error) = if way == "compiled" {
+                ran(&Command::new(dir.join("built")).args(args).current_dir(&dir).stdin(Stdio::null()).finished())
+            } else {
+                let mut words = vec!["sql"];
+                words.extend_from_slice(args);
+                ran(&sg(&dir, &words))
+            };
+            assert_eq!((exit, printed.as_str()), (code, expected), "{args:?}, {way}: {error}");
+            assert!(error.contains(why) && error.is_empty() == why.is_empty(), "{args:?}, {way}: {error}");
+        }
+    }
+}
+
 /// The trial of the client of HTTP (choice 4402), run small, interpreted and compiled, against `trials/peer.c`, which
 /// says what came to it and over how many connections, and against a server of SG for the orders and for HTTP/2: every answer comes whole, what is sent arrives byte for
 /// byte, no more connections are opened than are allowed, and a call past its limit of time is cut off.
