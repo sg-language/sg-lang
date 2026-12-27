@@ -1086,11 +1086,12 @@ static int sg_open_temp(sg_str template, sg_writer* out) {
 static const char* sg_env_variable(sg_str name, int64_t* len) {
     if (name.len == 0 || memchr(name.ptr, 0, (size_t)name.len) || memchr(name.ptr, '=', (size_t)name.len)) return NULL;
     /* The name as the system writes it (choice 1950). */
-    char* key = malloc((size_t)name.len + 1);
+    char few[128];
+    char* key = name.len < (int64_t)sizeof few ? few : malloc((size_t)name.len + 1);
     if (!key) abort();
     key[sg_name_unescape(name.ptr, name.len, (uint8_t*)key)] = 0;
     const char* value = getenv(key);
-    free(key);
+    if (key != few) free(key);
     if (value) *len = (int64_t)strlen(value);
     return value;
 }

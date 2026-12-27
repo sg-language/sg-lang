@@ -4100,6 +4100,8 @@ static uint8_t* sg_name_escape(const uint8_t* p, int64_t n, int64_t* len) {
 /* The bytes the system is given for a name, into `out`, which holds `n`: each character from
    U+10FF80 to U+10FFFF is the byte it stands for, the rest is as it is. */
 static int64_t sg_name_unescape(const uint8_t* p, int64_t n, uint8_t* out) {
+    if (n <= 0) return 0;
+    if (!memchr(p, 0xF4, (size_t)n)) { memmove(out, p, (size_t)n); return n; }
     int64_t o = 0;
     for (int64_t at = 0; at < n;) {
         if (p[at] == 0xF4 && at + 3 < n && p[at + 1] == 0x8F && (p[at + 2] & 0xFE) == 0xBE) {
