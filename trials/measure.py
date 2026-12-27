@@ -23,6 +23,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py std/mirror std/runner
+    python3 trials/measure.py std/sql
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
@@ -49,7 +50,8 @@ build (1845); `backup` is given a folder that is not there yet, and what it writ
 the input, with its manifest and its log (4320); what `std/files` writes, names, modes and bytes, is held to be the same in every build, in a
 folder of the system's own for what need not stay, where its inputs lie too (4321); there also lies what `std/mirror` keeps the same as
 another folder, from run to run as such a program finds it, held by Python to that folder and to a manifest of its own, and what `std/runner` has
-its jobs write (4325); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+its jobs write (4325); a file of SQLite `std/sql` wrote is opened by Python and held, table by table and row by row, to one Python made, one it changes is a
+copy made anew before each run, and a case marked `within N MB` is one whose memory may not grow with what is read (4503); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -79,7 +81,8 @@ the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` 
 `-O0`, for a debugger); Rust with `cargo build --release`; Go with `go build`. A trial is built in
 the languages it has a folder for, `go/` and `rust/`; a program in Zig that some still have is of the dated tables and is
 not built (choice 4301). A trial may build Rust once more with a
-feature people turn on (`flate2` with `zlib-rs`, 1632). When measured, each build of Rust is built once more tuned,
+feature people turn on (`flate2` with `zlib-rs`, 1632). `std/sql` is linked with one library of SQLite in all three languages, built here from the source
+the lock file of its Rust program names (4503). When measured, each build of Rust is built once more tuned,
 with fat LTO and one codegen unit, which people turn on for speed (choice 4054); SG has no such build. Everything built and every input goes to
 `trials/target`. The measurements follow the rules of fairness in `benchmarks/method.md` (1554): every case
 is reported, also those SG loses. A run that has not ended after `HUNG_SECONDS` stops the measuring:
@@ -90,6 +93,7 @@ than 0 stops it too, so that a program that gave up early is never counted fast 
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import functools
 import hashlib
@@ -521,6 +525,176 @@ def files_input(name):
 def system_input(name):
     """A folder the trials of the system read, made the first time it is needed."""
     return mirror_input(name) if name in MIRROR_FOLDERS else files_input(name) if name in FILES_FOLDERS else jobs_input(name)
+
+
+# Where the databases of `std/sql` lie, each made by Python's own SQLite the first time it is needed.
+DATABASES = OUT / "sql"
+# The tables and the first sizes are those of go-sqlite-bench, commit 81205009; `entries` and `files` are ours (choice 4503).
+USERS_TABLE = ("create table users (id integer primary key not null, created integer not null, email text not null, active integer not null)",
+               "create index users_created on users(created)")
+POSTS_TABLES = (*USERS_TABLE,
+                "create table articles (id integer primary key not null, created integer not null, userId integer not null references users(id), text text not null)",
+                "create index articles_created on articles(created)", "create index articles_userId on articles(userId)",
+                "create table comments (id integer primary key not null, created integer not null, articleId integer not null references articles(id), text text not null)",
+                "create index comments_created on comments(created)", "create index comments_articleId on comments(articleId)")
+ENTRIES_TABLE = ("create table entries (id integer primary key not null, account integer not null, name text not null, note text, price real, rate real, "
+                 "paid boolean, photo blob, created datetime, shipped datetime, day date, token text)",)
+# Where the moments of the rows begin, in milliseconds: 2023-10-01T10:00:00Z and 2025-08-17T00:00:00Z.
+USERS_START, POSTS_START, ENTRIES_START = 1696154400000, 1755388800000, 1700000000000
+POSTS_TEXTS = {"plain": "text text text text text text text text text text text text",
+               "other": "Dün akşam yağmur vardı, 東京は晴れ, а в Москве снег 🙂 çok şükür"}
+
+
+def user_rows(count):
+    return ((i + 1, USERS_START + i * 60000, f"user{i + 1:08d}@example.com", 1) for i in range(count))
+
+
+def entry_row(number):
+    """The row `number` of `entries`, counted from 1, as the programs of `std/sql` make it: a number that looks drawn says what it holds, and its
+    bits which columns are null. A moment is written as SQLite's own functions write one, which is none of the three languages' own way."""
+    import uuid
+    drawn = (number - 1) * 2654435761 % 4294967296
+    epoch = datetime.datetime(1970, 1, 1)
+    token = bytearray((drawn >> 8 * (k % 4) ^ k * 17) & 0xFF for k in range(16))
+    token[6] = token[6] & 0x0F | 0x40
+    token[8] = token[8] & 0x3F | 0x80
+
+    def moment(milliseconds):
+        return (epoch + datetime.timedelta(milliseconds=milliseconds)).isoformat(" ", "milliseconds")
+
+    values = [f"Çağrı {number}: ödeme bekliyor, 注文 {drawn % 1000}", drawn % 1000000 / 100, drawn % 997 / 997, int(drawn % 3 == 0),
+              bytes((drawn + k * 31) & 0xFF for k in range(64)), moment(ENTRIES_START + drawn), moment(ENTRIES_START + drawn + drawn % 30 * 86400000),
+              (epoch + datetime.timedelta(days=19000 + drawn % 3000)).date().isoformat(), str(uuid.UUID(bytes=bytes(token)))]
+    return (number, drawn * 1000 + 7, f"Customer {number}", *(None if drawn >> column & 1 else value for column, value in enumerate(values, 4)))
+
+
+def post_rows(users, articles, comments, text):
+    """Users with their articles and comments, in the order they are put in, each made a second after the one before it: (table, row)."""
+    made = article = comment = 0
+    for user in range(1, users + 1):
+        yield "users", (user, POSTS_START + made * 1000, f"user{user:08d}@example.com", 1)
+        made += 1
+        for _ in range(articles):
+            article += 1
+            yield "articles", (article, POSTS_START + made * 1000, user, text)
+            made += 1
+            for _ in range(comments):
+                comment += 1
+                yield "comments", (comment, POSTS_START + made * 1000, article, text)
+                made += 1
+
+
+def database(name):
+    """The database `name`: `db-users-COUNT`, `db-wal-COUNT` (the same with a log written ahead), `db-large-COUNT-BYTES` (an address of so many letters),
+    `db-wide-COUNT`, `db-posts-USERS-ARTICLES-COMMENTS-TEXT`, `db-tree-USERS-ARTICLES-COMMENTS` or `db-blobs-COUNT-BYTES`."""
+    import sqlite3
+    path = DATABASES / f"{name}.db"
+    if path.exists():
+        return path
+    DATABASES.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(".part")
+    remove_database(partial)
+    _, kind, *words = name.split("-")
+    sizes = [int(word) for word in words if word.isdigit()]
+    minute = lambda number: USERS_START + number * 60000
+    with contextlib.closing(sqlite3.connect(partial, isolation_level=None)) as db:
+        db.execute("pragma synchronous = off")
+        for text in {"wide": ENTRIES_TABLE, "blobs": ("create table files (id integer primary key not null, data blob not null)",)}.get(kind, POSTS_TABLES):
+            db.execute(text)
+        db.execute("begin")
+        put = {table: f"insert into {table} values (?, ?, ?, ?)" for table in ("users", "articles", "comments")}
+        if kind in ("users", "wal"):
+            db.executemany(put["users"], user_rows(*sizes))
+        elif kind == "large":
+            db.executemany(put["users"], ((i + 1, USERS_START + i * 1000, "a" * sizes[1], 1) for i in range(sizes[0])))
+        elif kind == "wide":
+            db.executemany(f"insert into entries values ({', '.join('?' * 12)})", (entry_row(i + 1) for i in range(*sizes)))
+        elif kind == "posts":
+            for table, row in post_rows(*sizes, POSTS_TEXTS[words[-1]]):
+                db.execute(put[table], row)
+        elif kind == "tree":
+            users, articles, comments = sizes
+            db.executemany(put["users"], ((i, minute(i), f"user{i:08d}@example.com", int(i % 2 == 0)) for i in range(1, users + 1)))
+            db.executemany(put["articles"], ((i, minute(i), (i - 1) // articles + 1, "article text") for i in range(1, users * articles + 1)))
+            db.executemany(put["comments"], ((i, minute(i), (i - 1) // comments + 1, "comment text") for i in range(1, users * articles * comments + 1)))
+        elif kind == "blobs":
+            drawn = random.Random(SECOND_SEED)
+            db.executemany("insert into files values (?, ?)", ((i + 1, drawn.randbytes(sizes[1])) for i in range(sizes[0])))
+        else:
+            sys.exit(f"no database is called {name}")
+        db.execute("commit")
+        if kind == "wal":
+            db.execute("pragma journal_mode = wal")
+    partial.rename(path)
+    return path
+
+
+def remove_database(path):
+    """Takes a file of SQLite away, with what SQLite keeps beside one while it is written."""
+    for end in ("", "-journal", "-wal", "-shm"):
+        path.with_name(path.name + end).unlink(missing_ok=True)
+
+
+def database_holds(path):
+    """What a file of SQLite holds, as one SHA-256: its tables with the names and the types of their columns, its indexes, and every row in the order of
+    its `id`; a moment by when it is, since each language writes one its own way. What SQLite itself finds wrong with the file is told in its place."""
+    import sqlite3
+    held = hashlib.sha256()
+    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        wrong = [text for text, in db.execute("pragma integrity_check") if text != "ok"] + db.execute("pragma foreign_key_check").fetchall()
+        if wrong:
+            return f"damaged: {wrong[:3]}"
+        for name, kind in db.execute("select name, type from sqlite_master order by name").fetchall():
+            columns = db.execute(f"pragma {'table' if kind == 'table' else 'index'}_info({name})").fetchall()
+            held.update(repr((name, kind, columns)).encode())
+            if kind == "table":
+                moments = [place for place, _, declared, *_ in columns if declared.lower() == "datetime"]
+                for row in db.execute(f"select * from {name} order by id"):
+                    if moments:
+                        row = [moment_of(value) if place in moments and value is not None else value for place, value in enumerate(row)]
+                    held.update(repr(tuple(row)).encode())
+    return held.hexdigest()
+
+
+def moment_of(text):
+    moment = datetime.datetime.fromisoformat(text)
+    return (moment if moment.tzinfo else moment.replace(tzinfo=datetime.timezone.utc)).astimezone(datetime.timezone.utc).isoformat()
+
+
+@functools.cache
+def expected_database(name):
+    return database_holds(database(name))
+
+
+@functools.cache
+def sqlite_library():
+    """The one SQLite the three programs of `std/sql` are linked with, so that no language is measured with a newer or a better built one (choice 4503): the source
+    that comes with `libsqlite3-sys`, whose version and checksum the lock file of the Rust program holds, compiled as SQLite says it is compiled when nothing is
+    asked for, but for `HAVE_USLEEP`, without which it waits for a lock in whole seconds. A program of each language prints what it is linked with, and the
+    three must say the same."""
+    metadata = run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=TRIALS / "std" / "sql" / "rust", env=UTF8_ENVIRONMENT()).stdout
+    crate = next(one for one in json.loads(metadata)["packages"] if one["name"] == "libsqlite3-sys")
+    source = Path(crate["manifest_path"]).parent / "sqlite3"
+    folder = OUT / "sqlite"
+    folder.mkdir(parents=True, exist_ok=True)
+    # `sg build -L` takes no library from a folder others may write into.
+    folder.chmod(0o755)
+    shutil.copyfile(source / "sqlite3.h", folder / "sqlite3.h")
+    compiler = os.environ.get("CC") or "cc"
+    run([compiler, "-O2", "-fPIC", "-w", "-DHAVE_USLEEP=1", "-c", source / "sqlite3.c", "-o", folder / "sqlite3.o"])
+    (folder / "libsqlite3.a").unlink(missing_ok=True)
+    run(["ar", "rcs", folder / "libsqlite3.a", folder / "sqlite3.o"])
+    return folder
+
+
+def library_of(trial):
+    """What the builds of a trial that links a library of C are given: (the flags of `sg build`, those of the C compiler, the variables Go and Rust read)."""
+    if trial != "std/sql":
+        return [], [], {}
+    folder = sqlite_library()
+    return (["-L", folder], ["-L", folder, "-lsqlite3"],
+            {"CGO_ENABLED": "1", "CGO_CFLAGS": f"-O2 -I{folder}", "CGO_LDFLAGS": f"-L{folder}", "SQLITE3_LIB_DIR": str(folder),
+             "SQLITE3_INCLUDE_DIR": str(folder), "SQLITE3_STATIC": "1", "SQLITE3_NO_PKG_CONFIG": "1"})
 
 
 def mirror_files(folder, excluded, below=""):
@@ -2779,6 +2953,65 @@ TRIALS_CASES = {
             ("10,000,000 lines, one in four no address", ["address", "{rough-addresses}"], None),
         ],
     },
+    # The first inputs have the tables and the sizes of go-sqlite-bench, asked more often where that is over in milliseconds; each second one has another
+    # shape. Why each is what it is is in `trials/std/database.md` (choice 4503).
+    "std/sql": {
+        "check": [
+            ("the SQLite each is linked with", ["library"], None),
+            ("1,000 users put in", ["insert", "{files-out}", "1000"], None, "database db-users-1000"),
+            ("1,000 users read 3 times", ["users", "{db-users-1000}", "3"], None),
+            ("one user read 100 times", ["users", "{db-users-1}", "100"], None),
+            ("1,000 rows of 12 columns put in", ["insert-wide", "{files-out}", "1000"], None, "database db-wide-1000"),
+            ("1,000 rows of 12 columns read twice", ["wide", "{db-wide-1000}", "2"], None),
+            ("5 users put in, each with its articles and comments", ["insert-posts", "{files-out}", "5", "3", "4", "plain"], None, "database db-posts-5-3-4-plain"),
+            ("the same with text past ASCII", ["insert-posts", "{files-out}", "5", "3", "4", "other"], None, "database db-posts-5-3-4-other"),
+            ("5 users looked up with all that is theirs", ["posts", "{db-posts-5-3-4-other}", "5", "3"], None),
+            ("a tree put in", ["insert-tree", "{files-out}", "4", "3", "5"], None, "database db-tree-4-3-5"),
+            ("a tree read twice", ["tree", "{db-tree-4-3-5}", "2"], None),
+            ("a tree read twice into one struct a row", ["typed", "{db-tree-4-3-5}", "2"], None),
+            ("300 texts that differ, 3 times", ["statements", "{db-users-1000}", "300", "3"], None),
+            ("10 users with addresses of 50 KB", ["users", "{db-large-10-50000}", "2"], None),
+            ("40 runs of 2 MB, none kept", ["blobs", "{db-blobs-40-2000000}", "1"], None, "within 40 MB"),
+            ("4 tasks read at once", ["together", "{db-users-1000}", "4"], None),
+            ("4 tasks read beside one that writes", ["beside", "{files-out}", "4", "20", "100"], None, "copied db-wal-1000"),
+            ("a file with nothing in it", ["users", "{empty}", "1"], None),
+            ("a file that is no database", ["users", "{small}", "1"], None),
+            ("a file that has the tables", ["insert", "{db-users-1000}", "10"], None),
+            ("a folder that is not there", ["insert", "missing/folder/out.db", "10"], None),
+            ("a wrong use", ["users", "{db-users-1000}", "often"], None),
+            ("a wrong way", ["insert-posts", "{files-out}", "5", "3", "4", "long"], None),
+        ],
+        "measure": [
+            ("1,000,000 users put in", ["insert", "{files-out}", "1000000"], None, "database db-users-1000000"),
+            ("1,000,000 users read into a list, 5 times", ["users", "{db-users-1000000}", "5"], None),
+            ("2,000 users put in one by one, each with 20 articles of 20 comments", ["insert-posts", "{files-out}", "2000", "20", "20", "plain"], None,
+             "database db-posts-2000-20-20-plain"),
+            ("100 users looked up with all that is theirs, 20 times", ["posts", "{db-posts-100-20-20-plain}", "100", "20"], None),
+            ("200 users, 20,000 articles and 400,000 comments put in", ["insert-tree", "{files-out}", "200", "100", "20"], None, "database db-tree-200-100-20"),
+            ("all of them read by one join, 5 times", ["tree", "{db-tree-200-100-20}", "5"], None),
+            ("10 users read 200,000 times", ["users", "{db-users-10}", "200000"], None),
+            ("100 users read 20,000 times", ["users", "{db-users-100}", "20000"], None),
+            ("1,000 users read 2,000 times", ["users", "{db-users-1000}", "2000"], None),
+            ("10,000 users with addresses of 50 KB, 8 times", ["users", "{db-large-10000-50000}", "8"], None),
+            ("10,000 users with addresses of 100 KB, 4 times", ["users", "{db-large-10000-100000}", "4"], None),
+            ("10,000 users with addresses of 200 KB, twice", ["users", "{db-large-10000-200000}", "2"], None),
+            ("1,000,000 users read by each of 2 tasks", ["together", "{db-users-1000000}", "2"], None),
+            ("1,000,000 users read by each of 4 tasks", ["together", "{db-users-1000000}", "4"], None),
+            ("1,000,000 users read by each of 8 tasks", ["together", "{db-users-1000000}", "8"], None),
+        ],
+        "closing": [
+            ("200,000 rows of 12 columns put in, half of what may be null", ["insert-wide", "{files-out}", "200000"], None, "database db-wide-200000"),
+            ("those rows read one after another, 5 times", ["wide", "{db-wide-200000}", "5"], None, "within 40 MB"),
+            ("5,000 users put in one by one, each with 5 articles of 20 comments, past ASCII", ["insert-posts", "{files-out}", "5000", "5", "20", "other"], None,
+             "database db-posts-5000-5-20-other"),
+            ("1,000 users looked up with all that is theirs, 10 times", ["posts", "{db-posts-1000-5-20-other}", "1000", "10"], None),
+            ("the join of 400,000 rows, each into one struct, 5 times", ["typed", "{db-tree-200-100-20}", "5"], None),
+            ("one user read 1,000,000 times", ["users", "{db-users-1}", "1000000"], None),
+            ("300 texts that differ, 1,000 times", ["statements", "{db-users-1000}", "300", "1000"], None),
+            ("100 runs of 10 MB, 4 times, none kept", ["blobs", "{db-blobs-100-10000000}", "4"], None, "within 128 MB"),
+            ("8 tasks read 200,000 users 5 times beside one that writes 5,000 times", ["beside", "{files-out}", "8", "5", "5000"], None, "copied db-wal-200000"),
+        ],
+    },
     "std/command_line": {
         "check": [
             ("flags, options and words", ["-vf", "zip", "src"], None),
@@ -2876,6 +3109,14 @@ RUST_FEATURES = {
     "std/unicode": [("Rust unicode-normalization", ["--features", "unicode-normalization"])],
     "std/command_line": [("Rust lexopt", ["--no-default-features", "--features", "lexopt"])],
 }
+
+# The flags of the plain build of Go, where its program is not built without any: the SQLite the other two are linked with, and not the one its
+# driver brings (choice 4503).
+GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
+# The trials whose Go is part C, which Go does not build for another system than its own.
+GO_WITH_C = {"std/sql"}
+# The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
+SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"}}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
@@ -2998,7 +3239,7 @@ def go_builds(trial):
     """The builds of Go of a trial: (its name, where its program lies in `trials/target`, the flags it is built with)."""
     plain = Path(trial).name
     return [(name, f"{trial}/{plain}-{name.lower().replace(' ', '-').replace('/', '-')}", flags)
-            for name, flags in [("Go", []), *GO_FLAGS.get(trial, [])]]
+            for name, flags in [("Go", GO_PLAIN.get(trial, [])), *GO_FLAGS.get(trial, [])]]
 
 
 def on_linux(script, argv, programs, results, settings=(), files=None, share=None):
@@ -3048,9 +3289,17 @@ def build(trial, only_sg=False, tuned=False):
     # A trial written in several files is the folder `sg/`.
     if not sg_source.exists():
         sg_source = folder / "sg"
+    if full in SG_MODULES:
+        sg_source = out / "sg"
+        shutil.rmtree(sg_source, ignore_errors=True)
+        shutil.copytree(folder / "sg", sg_source)
+        for module, file in SG_MODULES[full].items():
+            (sg_source / module).mkdir()
+            shutil.copy(file, sg_source / module)
+    sg_flags, c_flags, variables = library_of(full)
     built = {}
     built["SG"] = out / f"{trial}-sg"
-    run([SG, "build", sg_source, "--release", "-o", built["SG"]])
+    run([SG, "build", sg_source, "--release", *sg_flags, "-o", built["SG"]])
     HOW["SG"] = "sg build --release"
     built["SG checked"] = out / f"{trial}-sg-checked"
     c_file = out / f"{trial}-checked.c"
@@ -3064,7 +3313,7 @@ def build(trial, only_sg=False, tuned=False):
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
     allocator = allocator_flags()
     run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
-         "-o", built["SG checked"], "-lm", "-pthread", *allocator])
+         "-o", built["SG checked"], *c_flags, "-lm", "-pthread", *allocator])
     HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening, "with mimalloc"])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
@@ -3077,12 +3326,14 @@ def build(trial, only_sg=False, tuned=False):
         if full in REFERENCES:
             built.update(REFERENCES[full]())
         return built
-    if (folder / "go").exists():
+    if full in GO_WITH_C and not shutil.which("go"):
+        print(f"  {full}: its Go is part C and is built where it runs, and Go is not here; left out")
+    elif (folder / "go").exists():
         for name, path, flags in go_builds(full):
             built[name] = OUT / path
             # Go is not in the image, so its programs were built outside for it (`on_linux`).
             if shutil.which("go") or not built[name].exists():
-                run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go")
+                run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go", env={**os.environ, **variables})
             HOW[name] = " ".join(["go build", *flags])
     # A script that builds a crate may read every variable of the environment as text, as `aws-lc-sys`'s
     # does, and stop at `SG_TRIAL_BYTES`.
@@ -3090,7 +3341,7 @@ def build(trial, only_sg=False, tuned=False):
         for name, features in [(name, features), (f"{name} tuned", [*features, *TUNED])][:2 if tuned else 1]:
             tag = "" if name == "Rust" else "-" + name.removeprefix("Rust ").lower().replace(" ", "-")
             target = out / f"cargo{tag}"
-            run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
+            run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env={**UTF8_ENVIRONMENT(), **variables})
             built[name] = out / f"{trial}-rust{tag}"
             fresh_copy(target / "release" / (features[features.index("--bin") + 1] if "--bin" in features else trial), built[name])
             HOW[name] = " ".join(["cargo build --release", *features])
@@ -3191,6 +3442,7 @@ def expand(words, trial):
     words = [str(system_input(w[1:w.index("}")])) + w[w.index("}") + 1:] if w.startswith("{") and w[1:].split("}")[0] in folders else w
              for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
+    words = [str(database(w.strip("{}"))) if w.startswith("{db-") else w for w in words]
     words = [PEERS[0].word(w) if PEERS else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
@@ -3316,12 +3568,18 @@ def kv_prepare(kind):
 
 def prepare(kind, args):
     """What a case needs before each run: the folder of `kv`, or nothing at all where `backup`, `std/files` and the jobs of `std/runner` will write
-    their own, and `std/mirror` where it does not keep one it was given."""
+    their own, and `std/mirror` where it does not keep one it was given; no database where `std/sql` makes one (`database NAME`), and a new copy where it changes one
+    (`copied NAME`)."""
     if kind and kind[0] == "kv":
         kv_prepare(kind)
     elif kind == ["backup"] or "written" in kind:
         FILES_DIR.mkdir(exist_ok=True)
         remove(Path(args[-1]))
+    elif kind and str(kind[0]).startswith(("database ", "copied ")):
+        FILES_DIR.mkdir(exist_ok=True)
+        remove_database(Path(args[1]))
+        if kind[0].startswith("copied "):
+            shutil.copyfile(database(kind[0].split()[1]), args[1])
     elif kind == ["mirror"] and args[0] == str(FILES_DIR / "out"):
         remove(FILES_DIR / "out")
         remove(FILES_DIR / "out.sha256")
@@ -3530,6 +3788,7 @@ def verify(kind, args, error):
     `backup`: `{out}` is a folder with the parts of the file, the manifest Python makes of them, and a line of the log for each;
     `mirror`: the first folder is what the last one is, and its manifest says so;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
+    `database NAME`: the second word is a file of SQLite that holds what the database `NAME` does, and its size is told;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
     import gzip
@@ -3545,6 +3804,12 @@ def verify(kind, args, error):
         # Every call of the run was timed: so many a second for so many seconds.
         same = len(times_of(Path(args[5]))) == int(args[2]) * int(args[3])
         return f"what it wrote opens to its input: {same}".encode(), None
+    if kind.startswith("database "):
+        path = Path(args[1])
+        held, wanted = database_holds(path) if path.exists() else "nothing written", expected_database(kind.split()[1])
+        size = path.stat().st_size if path.exists() else 0
+        remove_database(path)
+        return f"what it wrote opens to its input: {held == wanted or held}".encode(), f"{size:,} bytes"
     if kind == "stderr":
         words = error.split()
         return b"", words[-1].decode() if words else "?"
@@ -3601,6 +3866,11 @@ def shares(times):
 def connections_of(kind):
     """How many connections are enough for a case, `connections N`; None where it does not say."""
     return next((int(word.split()[1]) for word in kind if str(word).startswith("connections ")), None)
+
+
+def within_of(kind):
+    """How many bytes of memory a case may take at most, `within N MB`; None where it does not say."""
+    return next((int(word.split()[1]) * 1048576 for word in kind if str(word).startswith("within ")), None)
 
 
 def same_json(one, other):
@@ -3667,15 +3937,18 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
     """Whether every build gives the output and the exit code of the first in one case."""
     ok = True
     results = {}
-    marks, most = kind, connections_of(kind)
-    kind = [word for word in kind if word != "opened" and not str(word).startswith("connections ")]
+    marks, most, room = kind, connections_of(kind), within_of(kind)
+    kind = [word for word in kind if word != "opened" and not str(word).startswith(("connections ", "within "))]
     for build, path in built.items():
         errors = []
         prepare(kind, args)
         if left_out(marks, build, trial):
             continue
         before = PEERS[0].accepted() if PEERS else 0
-        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))[:2]
+        code, output, used = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))
+        if room is not None and used["peak"] > room:
+            ok = False
+            print(f"  WRONG {trial} / {name}: {build} took {used['peak'] / 1048576:.0f} MB, and {room // 1048576} are enough")
         if PEERS:
             opened = PEERS[0].accepted() - before
             notes.setdefault(name, {})[build] = f"{opened:,}"
@@ -3689,6 +3962,8 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
             output += left_behind(Path(args[-1]))
         elif kind == ["own"]:
             output = b""
+        elif kind and str(kind[0]).startswith("copied "):
+            remove_database(Path(args[1]))
         elif kind in (["pool"], ["no Go"]) or surroundings(kind) or starts_of(kind) > 1:
             pass
         elif kind == ["quirk"]:
@@ -3764,6 +4039,8 @@ def measure(trial, built, cases, runs, seed):
                     case["runs"].append({"round": turn, "build": build, **used, **(shares(times_of(Path(args[5]))) if "rate" in kind else {})})
         if kind == ["backup"] or "written" in kind:
             remove(Path(args[-1]))
+        if kind and str(kind[0]).startswith(("database ", "copied ")):
+            remove_database(Path(args[1]))
         case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
         for build in built:
             taken = middle(case, build)
@@ -4029,7 +4306,7 @@ def main():
         codes = []
         for group, settings in (([t for t in trials if t not in apart], ()), (apart, (PORTS_OF_CONNECTIONS,))):
             if group:
-                crossed = [t for t in group if (TRIALS / t / "go").exists() and not a.self_test]
+                crossed = [t for t in group if (TRIALS / t / "go").exists() and t not in GO_WITH_C and not a.self_test]
                 programs = [(path, TRIALS / t / "go", flags) for t in crossed for _, path, flags in go_builds(t)]
                 codes.append(on_linux("trials/measure.py", [*options, *([] if a.self_test else group)], programs, "results", settings))
         sys.exit(max(codes))

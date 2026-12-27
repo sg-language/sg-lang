@@ -823,8 +823,9 @@ directly reads slower than the driver because it copies a text byte by byte, whi
 These are the contracts of 6 December 2026, which waited on the thread. Since 20 December 2026 `std.sql` is
 async alone, its rows read on the connection, and the driver opens its connection without SQLite's lock, since
 one task uses it at a time ([choices 3862 to
-3870](../design/decisions/2026-12-20.md#the-doors-of-a-database)); `trials/std/sql` runs that contract now, and
-it is measured again with the other modules before the preview.
+3870](../design/decisions/2026-12-20.md#the-doors-of-a-database)). `sh trials/std/sql/run.sh` runs that contract now. The module is
+measured against Go and Rust in place of C from here on, with other programs in the same folder, on SQLite in six
+operations ([the page of the trial](../trials/std/database.md), choice 4503); nothing of that is measured yet.
 
 ## decimal
 
