@@ -6816,6 +6816,89 @@ Result<void, IoError> main(List<string> args) {{
     }
 }
 
+/// `await File.readTextAsync` and `readBytesAsync` read a small file on the task's own thread where the
+/// kernel promises not to wait, and all else on a thread of input and output (choice 4397): a file of any
+/// length, one that is not there, a folder, a file of `/proc`, whose length nobody knows, and a FIFO whose
+/// writer waits, writes in two pieces or comes only later, and is never let go with nobody to read it.
+/// `File.copy` of a file of `/proc`, which the kernel copies as if it were empty (4399). Interpreted and
+/// compiled alike.
+#[cfg(unix)]
+#[test]
+fn whole_files_read_by_tasks() {
+    const SOURCE: &str = r#"async void show(string name, string path) {
+    match await File.readTextAsync(path) {
+        Ok(text) => print($"{name}: {text.length()} {(text.length() < 40 ? text.trim() : "long")}")
+        Error(cause) => print($"{name}: {cause}")
+    }
+    match await File.readBytesAsync(path) {
+        Ok(bytes) => print($"{name}: {bytes.length()} bytes")
+        Error(cause) => print($"{name}: {cause}")
+    }
+}
+
+async Result<string, IoError> textOf(string path) {
+    return Ok(try await File.readTextAsync(path))
+}
+
+async Result<void, IoError> all(string folder) {
+    for name in "small empty long missing folder".split(" ") {
+        await show(name.clone(), Path.join(folder, name))
+    }
+    // Two tasks at once, one of them waiting for what is written into a pipe.
+    var waiting = textOf(Path.join(folder, "waits"))
+    print($"small beside it: {(try await File.readTextAsync(Path.join(folder, "small"))).length()}")
+    print($"waits: {(try await waiting).trim()}")
+    print($"later: {(try await File.readTextAsync(Path.join(folder, "later"))).trim()}")
+    if await File.existsAsync("/proc/version") {
+        var version = try await File.readTextAsync("/proc/version")
+        var copied = Path.join(folder, "version")
+        try await File.copyAsync("/proc/version", copied)
+        print($"proc: {version.length() > 0} {try await File.readTextAsync(copied) == version}")
+    }
+    return Ok()
+}
+
+Result<void, IoError> main(List<string> args) {
+    return all(args[0].clone()).wait()
+}
+"#;
+    let dir = work("whole_files_read_by_tasks");
+    let mut said = Vec::new();
+    for (mut command, way) in both_ways(&dir, &[("whole", SOURCE)]) {
+        let files = dir.join("files");
+        let _ = std::fs::remove_dir_all(&files);
+        std::fs::create_dir_all(files.join("folder")).unwrap();
+        std::fs::write(files.join("small"), "a few words\n").unwrap();
+        std::fs::write(files.join("empty"), "").unwrap();
+        std::fs::write(files.join("long"), "0123456789".repeat(100_000)).unwrap();
+        let mut writers = Vec::new();
+        for (name, script) in [("waits", "{ echo one; sleep 0.3; echo two; } > \"$0\""), ("later", "sleep 0.7; echo three > \"$0\"")] {
+            let fifo = files.join(name);
+            assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+            writers.push(Command::new("sh").arg("-c").arg(script).arg(&fifo).stdin(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
+        }
+        // The first writer waits for a reader by the time the program begins.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (code, out, err) = ran(&command.arg(&files).stdin(Stdio::null()).finished());
+        assert_eq!((code, err.as_str()), (0, ""), "{way}: {out}");
+        for writer in writers {
+            let ended = ended(writer, &format!("{way}: a writer of a pipe"), PROGRAM_LIMIT);
+            assert!(ended.status.success(), "{way}: {}", text(&ended.stderr));
+        }
+        said.push(out.replace(&files.to_string_lossy().into_owned(), "{dir}"));
+    }
+    let mut want = "small: 12 a few words\nsmall: 12 bytes\nempty: 0 \nempty: 0 bytes\nlong: 1000000 long\nlong: 1000000 bytes\n\
+        missing: {dir}/missing: not found\nmissing: {dir}/missing: not found\nfolder: {dir}/folder: is a folder\nfolder: {dir}/folder: is a folder\n\
+        small beside it: 12\nwaits: one\ntwo\nlater: three\n"
+        .to_string();
+    if cfg!(target_os = "linux") {
+        want.push_str("proc: true true\n");
+    }
+    for out in said {
+        assert_eq!(out, want);
+    }
+}
+
 /// The trial of `hashsum` (choices 1854-1859): the SHA-256 of files from a pool of workers, built and
 /// run interpreted and compiled, with one worker and with several: the lines of GNU's `sha256sum` in
 /// the order of the files, a name with a `\` escaped (not on Windows, where it is a separator), a

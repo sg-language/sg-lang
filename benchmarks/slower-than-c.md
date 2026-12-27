@@ -572,11 +572,9 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   `OPENAT2_REGULAR` where the kernel has it; what is left of SG's own code is small steps, not one.
 - **A range read through a reader** (the server lane, the 177th slice): 4 KB at random places of a file of 1 GB
   get 216,000 answers a second from SG against C's 511,000 and Zig's 393,000. SG's server seeks its reader and
-  reads; a reader fills its block of 64 KB after a seek, as Rust's `BufReader` does, so each range reads 64 KB
-  where the others read the 4 KB they send. The reader keeps its rule (a block read ahead is what a reader is
-  for). Candidates: a read larger than what a reader has left, or than its block, going straight into the
-  caller's buffer after a seek (a read of the size asked), or a read at a place of the file with no block at all
-  (`pread`).
+  reads, and each range then read 64 KB where the others read the 4 KB they send. Since choice 4398 a reader
+  that was moved far reads what is asked for and no more; the server has not been measured since, and is with
+  the servers of module 7.
 
 - **Eight tasks that spin on one queue** (`queue`, 1.39 times on macOS and 1.42 on Linux, choice 859): four producers and four
   consumers of `examples/queue`'s queue take 0.475 s against 0.341 s for the same queue in C. The loop of a

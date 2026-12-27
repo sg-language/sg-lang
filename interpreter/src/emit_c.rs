@@ -16986,7 +16986,7 @@ impl<'a> Emitter<'a> {
                 ),
                 None => String::new(),
             };
-            // On Linux the stat, the open and the read of a file are first tried on the task's own
+            // On Linux the stat, the open and the read of a file, or all of a small one (4397), are first tried on the task's own
             // thread in the forms the kernel keeps from waiting, and go to a thread of input and
             // output only when it would wait (1872; `sg_nowait` in `IO_RUNTIME`). Not the input,
             // which a thread of its own may be filling, nor a connection, read on the loop.
@@ -16994,7 +16994,8 @@ impl<'a> Emitter<'a> {
             // have waited names the path it was given (2443).
             let dropped = if self.droppable(&expr.ty) { self.drop_of(&expr.ty, "x->r") } else { String::new() };
             let tried = match (fname, &reader) {
-                ("sg_system_status" | "sg_file_open" | "sg_file_open_regular" | "sg_system_root_status" | "sg_system_root_reader", _) => format!(
+                ("sg_system_status" | "sg_file_open" | "sg_file_open_regular" | "sg_system_root_status" | "sg_system_root_reader"
+                | "sg_file_read_text" | "sg_file_read_bytes", _) => format!(
                     "\n#if defined(__linux__)\n {{ sg_nowait = true; sg_would_wait = false; x->r = {fname}({gets}); sg_nowait = false; \
                      if (!sg_would_wait) {{ x->io.done = 1; return; }} {dropped} }}\n#endif\n"
                 ),

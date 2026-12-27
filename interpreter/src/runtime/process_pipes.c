@@ -4,7 +4,7 @@
 static sg_reader sg_proc_reader(int64_t fd) {
     uint8_t* block = malloc(65536);
     if (!block) abort();
-    return (sg_reader){ .block = block, .cap = 65536, .limit = INT64_MAX, .fd = (int)fd };
+    return (sg_reader){ .block = block, .cap = 65536, .fd = (int)fd };
 }
 #else
 static sg_reader sg_proc_reader(int64_t fd) {
