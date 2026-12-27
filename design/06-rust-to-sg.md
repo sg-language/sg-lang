@@ -643,7 +643,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | a `Child` forgotten on purpose (`std::mem::forget`, or a daemon) | `process.detach()` | built | The runtime takes it away once it ends (a `pidfd` or a kqueue watched by a thread), so no zombie stays |
 | `std::process::id()`, `std::os::unix::process::parent_id()` | `Process.currentId()`, `Process.parentId()` | built | |
 | `nix::sys::signal::kill(Pid::from_raw(n), SIGTERM)` | `Process.signalId(n, Signal.Terminate)`, `Process.killId(n)` | built | To a program this one need not have started; 0 or less is `InvalidInput`, none of that number `NotFound` |
-| `tokio::process::Command::status().await` | `await git.statusAsync()`, `runAsync()`, `outputAsync()` | built | A token may come last; a cancel stops the program, as Go's `CommandContext` |
+| `tokio::process::Command::status().await` | `await git.statusAsync()`, `runAsync()`, `outputAsync()` | built | A token may come last; a cancel stops the program, as Go's `CommandContext`. In a task called without `await` the program starts beside the caller, as in `tokio::spawn` (4416) |
 | `child.wait().await` | `await process.waitAsync()` | built | Waits on the loop, as tokio does: the pidfd on Linux, `EVFILT_PROC` on macOS; a cancel stops the program |
 | `nix::sys::signal::kill(pid, Signal::SIGINT)` | `process.signal(Signal.Interrupt)` | built | Only to a program started with `Command`, by the signal's name; it gives nothing, as `kill()` |
 | `command.process_group(0)` | `command.newGroup()` | built | Its `Process` stops the whole group when it is not waited for; Windows `CREATE_NEW_PROCESS_GROUP` |

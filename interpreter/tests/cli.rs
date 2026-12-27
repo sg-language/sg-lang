@@ -6996,6 +6996,118 @@ Result<void, IoError> main(List<string> args) {{
     }
 }
 
+/// A program started by an async function called without `await` does not hold the code that called it
+/// (choice 4416): its input is a named pipe, whose opening waits until someone writes to it, and only
+/// the caller does, after the call. Each async call that runs a program, of a `Command` and of a
+/// `Pipeline`. Compiled alone: the interpreter runs its tasks in turn on one thread, which that
+/// opening would hold.
+#[cfg(unix)]
+#[test]
+fn a_program_starts_beside_the_caller_of_its_task() {
+    const SOURCE: &str = r#"Command sort(read string from) {
+    var sort = Command("sort")
+    sort.inputFrom(from)
+    return sort
+}
+
+Pipeline sortThenCat(read string from) {
+    var pipeline = Pipeline()
+    pipeline.add(sort(from))
+    pipeline.add(Command("cat"))
+    return pipeline
+}
+
+async Result<string, ProcessError> sorted(string way, string from) {
+    match way {
+        "status" => print(try await sort(from).statusAsync())
+        "run" => try await sort(from).runAsync()
+        "output" => return await sort(from).outputAsync()
+        "pipeline status" => print((try await sortThenCat(from).statusAsync()).length())
+        "pipeline run" => try await sortThenCat(from).runAsync()
+        _ => return await sortThenCat(from).outputAsync()
+    }
+    return Ok("")
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    for way in (List<string> { "status", "run", "output", "pipeline status", "pipeline run", "pipeline output" }) {
+        var sorting = sorted(way.clone(), args[0].clone())
+        try File.writeText(args[0], "b\na\n")
+        print($"{way}: {(try sorting.wait()).trim().replaceAll("\n", " ")}")
+    }
+    return Ok()
+}
+"#;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_starts_beside_the_caller_of_its_task");
+    write(&dir, "beside.sg", SOURCE);
+    assert_eq!(sg(&dir, &["build", "beside.sg"]).status.code(), Some(0));
+    let fifo = dir.join("fifo");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let out = Command::new(program(&dir, "beside")).arg(&fifo).finished_within(std::time::Duration::from_secs(60));
+    let said = "a\nb\nexited with code 0\nstatus: \na\nb\nrun: \noutput: a b\na\nb\n2\npipeline status: \na\nb\npipeline run: \npipeline output: a b\n";
+    assert_eq!(ran(&out), (0, said.to_string(), String::new()));
+}
+
+/// Two tasks at a time start their programs beside their callers, and the others wait for one of them
+/// (choice 4416); but while both are held up, by named pipes that nobody has opened yet, the next
+/// goes on all the same: here it is the program of the third that writes to the pipes. Forty more, called
+/// at once, all get their turn. Each needs a thread of the pool, which has as many as there are processors.
+#[cfg(unix)]
+#[test]
+fn a_program_held_up_as_it_starts_does_not_hold_the_others() {
+    const SOURCE: &str = r#"async Result<string, ProcessError> sorted(string from) {
+    var sort = Command("sort")
+    sort.inputFrom(from)
+    return await sort.outputAsync()
+}
+
+async Result<string, ProcessError> said(string text) {
+    var command = Command("sh")
+    command.arg("-c")
+    command.arg(text)
+    return await command.outputAsync()
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    var first = sorted(args[0].clone())
+    var second = sorted(args[1].clone())
+    var third = said($"echo one > {args[0]}; echo two > {args[1]}; echo three".toString())
+    print($"{(try first.wait()).trim()} {(try second.wait()).trim()} {(try third.wait()).trim()}")
+    var many = List<Task<Result<string, ProcessError>>>()
+    for i in 0..40 {
+        many.add(said($"echo {i}".toString()))
+    }
+    var sum = 0
+    for said in read Task.whenAll(many).wait() {
+        match said {
+            Ok(number) => sum += int.parse(number.trim()) ?? 1000
+            Error(cause) => print($"{cause}")
+        }
+    }
+    print(sum)
+    return Ok()
+}
+"#;
+    if !has_compiler() || std::thread::available_parallelism().map_or(1, |n| n.get()) < 3 {
+        return;
+    }
+    let dir = work("a_program_held_up_as_it_starts_does_not_hold_the_others");
+    write(&dir, "held.sg", SOURCE);
+    let built = sg(&dir, &["build", "held.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let pipes = ["one", "two"].map(|name| dir.join(name));
+    for pipe in &pipes {
+        let _ = std::fs::remove_file(pipe);
+        assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
+    }
+    let out = Command::new(program(&dir, "held")).args(&pipes).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "one two three\n780\n".to_string(), String::new()));
+}
+
 /// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
 /// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
 /// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so
@@ -8195,12 +8307,38 @@ async void main() {
     }
 }
 
+/// The KB a program holds, while it waits for a line, in the memory that asks for huge pages (`hg`) in such pages, and in the
+/// memory that asks for none (`nh`). It is given `count` and has to say it when it has done its work.
+#[cfg(target_os = "linux")]
+fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
+    use std::io::{BufRead, Write};
+    let mut child = Command::new(program).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let maps = std::fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
+    child.stdin.take().unwrap().write_all(b"\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(said.trim(), count);
+    let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
+    for line in maps.lines() {
+        let mut words = line.split_whitespace();
+        let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        match name {
+            "Rss:" => rss = first.parse::<u64>().unwrap(),
+            "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
+            "VmFlags:" if line.contains(" hg") => in_huge += huge,
+            "VmFlags:" if line.contains(" nh") => in_small += rss,
+            _ => {}
+        }
+    }
+    (in_huge, in_small)
+}
+
 /// Choice 4128: on Linux a program that needs little memory takes none of it in the huge pages its allocator asks for, and
 /// one that needs much does. Where the system gives nobody huge pages, there is nothing to tell apart.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_small_program_takes_no_huge_page() {
-    use std::io::{BufRead, Write};
     let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
     if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
         return;
@@ -8221,33 +8359,61 @@ fn a_small_program_takes_no_huge_page() {
     write(&dir, "names.sg", program);
     let (code, _, err) = ran(&sg(&dir, &["build", "names.sg", "--release", "-o", "names"]));
     assert_eq!((code, err.as_str()), (0, ""));
-    // The KB held in the memory that asks for huge pages (`hg`) in such pages, and in the memory that asks for none (`nh`).
-    let held = |count: &str| {
-        let mut child = Command::new(dir.join("names")).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut said = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
-        let maps = std::fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
-        child.stdin.take().unwrap().write_all(b"\n").unwrap();
-        assert!(child.wait().unwrap().success());
-        assert_eq!(said.trim(), count);
-        let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
-        for line in maps.lines() {
-            let mut words = line.split_whitespace();
-            let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-            match name {
-                "Rss:" => rss = first.parse::<u64>().unwrap(),
-                "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
-                "VmFlags:" if line.contains(" hg") => in_huge += huge,
-                "VmFlags:" if line.contains(" nh") => in_small += rss,
-                _ => {}
-            }
-        }
-        (in_huge, in_small)
-    };
+    let held = |count: &str| held_in_pages(&dir.join("names"), count);
     let (in_huge, in_small) = held("1000");
     assert!(in_huge == 0 && in_small > 0, "a small program holds {in_huge} KB in huge pages, {in_small} KB in small ones");
     let (in_huge, _) = held("2000000");
     assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
+}
+
+/// Choice 4417: on Linux a program whose tasks start other programs takes none of its memory in huge pages either, though each
+/// thread that starts one has places of its own in the allocator. The list that grows first leaves half a megabyte
+/// of addresses for each size it had.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_of_tasks_that_start_others_takes_no_huge_page() {
+    let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
+        return;
+    }
+    let dir = work("a_program_of_tasks_that_start_others_takes_no_huge_page");
+    let program = "async Result<string, ProcessError> said(nint number) {
+    var echo = Command(\"echo\")
+    echo.arg($\"{number}\".toString())
+    return await echo.outputAsync()
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    var count = nint.parse(args[0]) ?? 0
+    var numbers = List<nint>()
+    for i in 0..count * 250 {
+        numbers.add(i)
+    }
+    var sum = 0
+    for first in 0..count / 8 {
+        var running = List<Task<Result<string, ProcessError>>>()
+        for i in 0..8 {
+            running.add(said(numbers[first * 8 + i]))
+        }
+        for text in read Task.whenAll(running).wait() {
+            match text {
+                Ok(_) => sum += 1
+                Error(cause) => print($\"{cause}\")
+            }
+        }
+    }
+    print(sum)
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+    return Ok()
+}
+";
+    write(&dir, "starts.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "starts.sg", "--release", "-o", "starts"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let (in_huge, in_small) = held_in_pages(&dir.join("starts"), "80");
+    assert!(in_huge == 0 && in_small > 0, "a program that starts others holds {in_huge} KB in huge pages, {in_small} KB in small ones");
 }
 
 /// Choice 4394: a program whose bytes the C compiler knows the number of is built with no word of it. GCC 13 warned, with
