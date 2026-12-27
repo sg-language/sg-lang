@@ -21,6 +21,7 @@
      --keys K         the keys, key:000000000000 and on, 16 bytes each (10000)
      --sets PERCENT   the share of SET among GET and SET (10)
      --close          HTTP: a connection for each request, `Connection: close`
+     --get PATH,BYTES HTTP: what is asked for, and the size of its answer (/ping,4)
      --idle N         also N connections that are opened first, each asked once, then left silent
      --sources K      the connections come from 127.0.0.1 to 127.0.0.K, for more than one range of ports
      --fill           RESP: SET every key once, then end
@@ -81,6 +82,7 @@
 #else
 #include <sys/event.h>
 #endif
+#include "histogram.h"
 
 /* ---- options */
 
@@ -90,6 +92,8 @@ static struct sockaddr_in target;
 static int conns = 50, threads = 4, pipeline = 1, value_size = 64, keys = 10000, sets = 10;
 static double rate = 0, duration = 10, warmup = 2;
 static bool close_each, fill, check;
+static const char* path = "/ping";
+static int64_t answer_size = 4;
 static int idle = 0, sources = 1, reconnect = 0;
 static double trickle = 0;
 static double report = 0;
@@ -99,59 +103,6 @@ static int files_count = 1000;
 static int64_t file_size = 4096, range_len = 0;
 static bool since_mode, missing_mode;
 #define MOST_STAGES 400
-
-/* ---- time */
-
-static int64_t now_ns(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
-
-/* ---- the histogram: below 512 ns each nanosecond, above it 256 steps for each power of two, so a
-   value is kept to 0.4% at worst, up to 2^40 ns. */
-
-#define SUB 512
-#define STEPS 256
-#define BUCKETS (SUB + 40 * STEPS)
-typedef struct {
-    uint64_t counts[BUCKETS];
-    uint64_t total, max;
-    double sum;
-} histogram;
-
-static int bucket(uint64_t v) {
-    if (v < SUB) return (int)v;
-    int e = 63 - __builtin_clzll(v) - 8; /* v >> e lies in [256, 512) */
-    int i = SUB + (e - 1) * STEPS + (int)(v >> e) - STEPS;
-    return i < BUCKETS ? i : BUCKETS - 1;
-}
-
-static uint64_t bucket_value(int i) {
-    if (i < SUB) return (uint64_t)i;
-    int e = (i - SUB) / STEPS + 1;
-    uint64_t m = (uint64_t)((i - SUB) % STEPS + STEPS);
-    return m << e;
-}
-
-static void record(histogram* h, uint64_t ns) {
-    h->counts[bucket(ns)]++;
-    h->total++;
-    h->sum += (double)ns;
-    if (ns > h->max) h->max = ns;
-}
-
-static double percentile(const histogram* h, double p) {
-    if (h->total == 0) return 0;
-    uint64_t want = (uint64_t)ceil(p / 100.0 * (double)h->total);
-    if (want == 0) want = 1;
-    uint64_t seen = 0;
-    for (int i = 0; i < BUCKETS; i++) {
-        seen += h->counts[i];
-        if (seen >= want) return (double)bucket_value(i) / 1000.0;
-    }
-    return (double)h->max / 1000.0;
-}
 
 /* ---- connections */
 
@@ -465,15 +416,7 @@ static size_t make_request(worker* w, uint8_t op, int key, int64_t at) {
         return (size_t)n + 2;
     }
     default:
-        if (close_each) {
-            static const char r[] = "GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-            memcpy(s, r, sizeof r - 1);
-            return sizeof r - 1;
-        } else {
-            static const char r[] = "GET /ping HTTP/1.1\r\nHost: localhost\r\n\r\n";
-            memcpy(s, r, sizeof r - 1);
-            return sizeof r - 1;
-        }
+        return (size_t)sprintf(s, "GET %s HTTP/1.1\r\nHost: localhost\r\n%s\r\n", path, close_each ? "Connection: close\r\n" : "");
     }
 }
 
@@ -730,7 +673,7 @@ static void take(worker* w, conn* c, const char* p, const char* end) {
                             if (memcmp(p + i, pattern + (7 * (int64_t)want->key + o + i) % 251, (size_t)m) != 0) c->bad = true;
                         }
                     }
-                } else if (c->body_at + n <= 4 && memcmp(p, &"pong"[c->body_at], (size_t)n) != 0) {
+                } else if (answer_size == 4 && c->body_at + n <= 4 && memcmp(p, &"pong"[c->body_at], (size_t)n) != 0) {
                     c->status = -1;
                 }
             }
@@ -753,7 +696,7 @@ static void take(worker* w, conn* c, const char* p, const char* end) {
             c->line_len = 0;
             answered(w, c, ok);
         } else {
-            bool ok = c->status == 200 && c->body_len == 4;
+            bool ok = c->status == 200 && c->body_len == answer_size;
             c->line_len = 0;
             answered(w, c, ok);
         }
@@ -1125,6 +1068,13 @@ int main(int argc, char** argv) {
         else if (TAKES("--report")) report = number(v, a);
         else if (TAKES("--reconnect")) reconnect = (int)number(v, a);
         else if (TAKES("--trickle")) trickle = number(v, a);
+        else if (TAKES("--get")) {
+            char* comma = strchr(argv[i], ',');
+            if (!comma || argv[i][0] != '/' || comma - argv[i] > 160) usage("--get PATH,BYTES");
+            *comma = 0;
+            path = argv[i];
+            answer_size = (int64_t)number(comma + 1, a);
+        }
         else if (TAKES("--ramp")) {
             if (sscanf(v, "%lf,%lf,%lf", &ramp_from, &ramp_step, &ramp_seconds) != 3 || ramp_from <= 0 || ramp_step <= 0 || ramp_seconds <= 0)
                 usage("--ramp takes FROM,STEP,SECONDS, each above 0");

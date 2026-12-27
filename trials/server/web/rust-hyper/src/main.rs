@@ -1,0 +1,322 @@
+//! The server of HTTP/1.1 in Rust, on hyper: what `../README.md` says every server of this folder
+//! answers.
+//!
+//!     web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
+//!
+//! How the server is made (a thread for each processor, each with a runtime of one thread, a `LocalSet` and a
+//! listener of its own, `SO_REUSEPORT`, and `pipeline_flush`) is that of `frameworks/hyper` of HttpArena
+//! (https://github.com/http-arena/HttpArena, commit 3ac680cc, MIT, (c) 2026 Diogo Martins). What each path
+//! answers is ours.
+
+use futures_util::stream;
+use http::header::{CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue, USER_AGENT};
+use http::{Method, Request, Response, StatusCode};
+use http_body_util::combinators::UnsyncBoxBody;
+use http_body_util::{BodyDataStream, BodyExt, Empty, Full, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use rustls::ServerConfig;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use socket2::{Domain, SockAddr, Socket};
+use std::convert::Infallible;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{io, thread};
+use tokio::net::TcpListener;
+use tokio::runtime;
+use tokio::time::{Instant, sleep_until};
+use tokio_rustls::TlsAcceptor;
+use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+
+type Body = UnsyncBoxBody<Bytes, Infallible>;
+
+const PIECE: usize = 65536;
+const DOWNLOAD: usize = 10_485_760;
+const CHUNKS: usize = 100;
+const EVERY: Duration = Duration::from_millis(100);
+
+/// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
+static PATTERN: LazyLock<Bytes> = LazyLock::new(|| (0..102_400).map(|i| 32 + (i % 64) as u8).collect::<Vec<u8>>().into());
+
+#[derive(Deserialize, Serialize)]
+struct OrderLine {
+    sku: String,
+    name: String,
+    quantity: i64,
+    cents: i64,
+}
+
+#[derive(Deserialize)]
+#[allow(dead_code)]
+struct Order {
+    id: i64,
+    customer: String,
+    email: String,
+    currency: String,
+    paid: bool,
+    lines: Vec<OrderLine>,
+}
+
+#[derive(Serialize)]
+struct Receipt {
+    id: i64,
+    customer: String,
+    currency: String,
+    lines: Vec<OrderLine>,
+    total: i64,
+}
+
+fn respond(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Response<Body> {
+    let mut response = Response::new(Full::new(body.into()).boxed_unsync());
+    *response.status_mut() = status;
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    response
+}
+
+fn nothing(status: StatusCode) -> Response<Body> {
+    let mut response = Response::new(Empty::new().boxed_unsync());
+    *response.status_mut() = status;
+    response
+}
+
+fn closing(mut response: Response<Body>) -> Response<Body> {
+    response.headers_mut().insert(CONNECTION, HeaderValue::from_static("close"));
+    response
+}
+
+async fn order(request: Request<Incoming>) -> Response<Body> {
+    let bad = || respond(StatusCode::BAD_REQUEST, "text/plain", "not an order");
+    let Ok(body) = request.into_body().collect().await else { return bad() };
+    let Ok(order) = serde_json::from_slice::<Order>(&body.to_bytes()) else { return bad() };
+    let mut receipt = Receipt { id: order.id, customer: order.customer, currency: order.currency, lines: order.lines, total: 0 };
+    for line in &mut receipt.lines {
+        line.cents *= line.quantity;
+        receipt.total += line.cents;
+    }
+    respond(StatusCode::OK, "application/json", serde_json::to_vec(&receipt).unwrap())
+}
+
+async fn upload(request: Request<Incoming>) -> Response<Body> {
+    let mut body = request.into_body();
+    let mut hash = Sha256::new();
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if let Some(data) = frame.data_ref() {
+                    hash.update(data);
+                }
+            }
+            Err(_) => return nothing(StatusCode::BAD_REQUEST),
+        }
+    }
+    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    respond(StatusCode::OK, "text/plain", hex)
+}
+
+/// What a form brought: its fields and the bytes of their names and values, its files and theirs.
+async fn form(request: Request<Incoming>) -> Response<Body> {
+    let (mut fields, mut bytes, mut files, mut size) = (0, 0, 0, 0);
+    let kind = request.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if let Ok(boundary) = multer::parse_boundary(&kind) {
+        let mut parts = multer::Multipart::new(BodyDataStream::new(request.into_body()), boundary);
+        loop {
+            let mut part = match parts.next_field().await {
+                Ok(Some(part)) => part,
+                Ok(None) => break,
+                Err(_) => return nothing(StatusCode::BAD_REQUEST),
+            };
+            let mut n = 0;
+            loop {
+                match part.chunk().await {
+                    Ok(Some(chunk)) => n += chunk.len(),
+                    Ok(None) => break,
+                    Err(_) => return nothing(StatusCode::BAD_REQUEST),
+                }
+            }
+            if part.file_name().is_none() {
+                fields += 1;
+                bytes += part.name().unwrap_or("").len() + n;
+            } else {
+                files += 1;
+                size += n;
+            }
+        }
+    } else {
+        let Ok(body) = request.into_body().collect().await else { return nothing(StatusCode::BAD_REQUEST) };
+        for (name, value) in form_urlencoded::parse(&body.to_bytes()) {
+            fields += 1;
+            bytes += name.len() + value.len();
+        }
+    }
+    respond(StatusCode::OK, "text/plain", format!("fields={fields} bytes={bytes} files={files} size={size}\n"))
+}
+
+/// `count` pieces of `size` bytes, each handed over by itself.
+fn pieces(kind: &'static str, count: usize, size: usize) -> Response<Body> {
+    let piece = PATTERN.slice(..size);
+    let body = StreamBody::new(stream::iter((0..count).map(move |_| Ok::<_, Infallible>(Frame::data(piece.clone())))));
+    let mut response = Response::new(body.boxed_unsync());
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    response
+}
+
+/// An event each 100 ms until the client is gone, each with the moment it was due, so that one that is
+/// late is seen to be.
+fn events(more: &'static str) -> Response<Body> {
+    let wall = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let body = StreamBody::new(stream::unfold((Instant::now(), wall), move |(due, wall)| async move {
+        let (due, wall) = (due + EVERY, wall + EVERY);
+        sleep_until(due).await;
+        let event = format!("data: {}{more}\n\n", wall.as_micros());
+        Some((Ok::<_, Infallible>(Frame::data(Bytes::from(event))), (due, wall)))
+    }));
+    let mut response = Response::new(body.boxed_unsync());
+    response.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
+}
+
+static LONG: LazyLock<String> = LazyLock::new(|| format!(" {}", std::str::from_utf8(&PATTERN[..1024]).unwrap()));
+
+async fn answer(request: Request<Incoming>, logged: bool) -> Result<Response<Body>, Infallible> {
+    let ok = StatusCode::OK;
+    Ok(match (request.method(), request.uri().path()) {
+        (&Method::GET, "/ping") => {
+            if logged {
+                let agent = String::from_utf8_lossy(request.headers().get(USER_AGENT).map_or(b"", |v| v.as_bytes()));
+                tracing::info!(method = "GET", path = "/ping", status = 200, agent = &*agent, "request served");
+            }
+            respond(ok, "text/plain", "pong")
+        }
+        (&Method::GET, "/page") => respond(ok, "text/html", PATTERN.slice(..1024)),
+        (&Method::GET, "/large") => respond(ok, "application/octet-stream", PATTERN.clone()),
+        (&Method::GET, "/last") => closing(respond(ok, "application/octet-stream", PATTERN.clone())),
+        (&Method::GET, "/download") => {
+            let mut response = pieces("application/octet-stream", DOWNLOAD / PIECE, PIECE);
+            response.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(DOWNLOAD));
+            response
+        }
+        (&Method::GET, "/chunks") => pieces("text/csv", CHUNKS, 1024),
+        (&Method::GET, "/events") => events(""),
+        (&Method::GET, "/events/long") => events(LONG.as_str()),
+        (&Method::POST, "/json") => order(request).await,
+        (&Method::POST, "/upload") => upload(request).await,
+        (&Method::POST, "/form") => form(request).await,
+        (&Method::GET | &Method::POST, _) => nothing(StatusCode::NOT_FOUND),
+        _ => nothing(StatusCode::METHOD_NOT_ALLOWED),
+    })
+}
+
+fn create_socket(addr: SocketAddr) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::IPV4, socket2::Type::STREAM, None)?;
+    #[cfg(unix)]
+    socket.set_reuse_port(true)?;
+    socket.set_reuse_address(true)?;
+    socket.set_nodelay(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&SockAddr::from(addr))?;
+    socket.listen(4096)?;
+    Ok(socket)
+}
+
+fn load_tls(chain: &str, key: &str) -> Arc<ServerConfig> {
+    let open = |path: &str| io::BufReader::new(std::fs::File::open(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))));
+    let certs = rustls_pemfile::certs(&mut open(chain)).filter_map(|r| r.ok()).collect();
+    let key = rustls_pemfile::private_key(&mut open(key)).ok().flatten().unwrap_or_else(|| fail("the key does not read"));
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap_or_else(|e| fail(&e.to_string()))
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .unwrap_or_else(|e| fail(&e.to_string()));
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Arc::new(config)
+}
+
+async fn serve(port: u16, tls: Option<Arc<ServerConfig>>, logged: bool) -> io::Result<()> {
+    let socket = create_socket(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
+    let listener = TcpListener::from_std(socket.into())?;
+    let mut http = http1::Builder::new();
+    http.pipeline_flush(true);
+    let acceptor = tls.map(TlsAcceptor::from);
+    loop {
+        // Too many open files, say: try again soon.
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            continue;
+        };
+        let _ = stream.set_nodelay(true);
+        let http = http.clone();
+        let acceptor = acceptor.clone();
+        tokio::task::spawn_local(async move {
+            let service = service_fn(move |request| answer(request, logged));
+            if let Some(acceptor) = acceptor {
+                if let Ok(stream) = acceptor.accept(stream).await {
+                    let _ = http.serve_connection(TokioIo::new(stream), service).await;
+                }
+            } else {
+                let _ = http.serve_connection(TokioIo::new(stream), service).await;
+            }
+        });
+    }
+}
+
+fn fail(why: &str) -> ! {
+    eprintln!("web: {why}");
+    std::process::exit(1);
+}
+
+fn usage() -> ! {
+    eprintln!("usage: web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]");
+    std::process::exit(2);
+}
+
+/// Lines of JSON written by a thread of their own, none of them dropped.
+fn log_to(to: impl io::Write + Send + 'static) -> WorkerGuard {
+    let (writer, guard) = NonBlockingBuilder::default().lossy(false).finish(to);
+    tracing_subscriber::fmt().json().with_writer(writer).init();
+    guard
+}
+
+fn main() -> io::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(port) = args.first().and_then(|p| p.parse::<u16>().ok()) else { usage() };
+    let mut tls = None;
+    let mut guard = None;
+    let mut i = 1;
+    while i < args.len() {
+        match (args[i].as_str(), args.len() - i) {
+            ("--tls", 3..) => {
+                tls = Some(load_tls(&args[i + 1], &args[i + 2]));
+                i += 3;
+            }
+            ("--log-file", 2..) => {
+                let file = std::fs::File::options().append(true).create(true).open(&args[i + 1]);
+                guard = Some(log_to(file.unwrap_or_else(|e| fail(&format!("{}: {e}", args[i + 1])))));
+                i += 2;
+            }
+            ("--log-net", 2..) => {
+                let stream = std::net::TcpStream::connect(&args[i + 1]);
+                guard = Some(log_to(stream.unwrap_or_else(|e| fail(&format!("{}: {e}", args[i + 1])))));
+                i += 2;
+            }
+            _ => usage(),
+        }
+    }
+    let logged = guard.is_some();
+    let run = move |tls| {
+        let rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        tokio::task::LocalSet::new().block_on(&rt, serve(port, tls, logged))
+    };
+    for _ in 1..num_cpus::get() {
+        let tls = tls.clone();
+        thread::spawn(move || run(tls).unwrap_or_else(|e| fail(&e.to_string())));
+    }
+    run(tls).unwrap_or_else(|e| fail(&e.to_string()));
+    Ok(())
+}

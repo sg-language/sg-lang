@@ -1,0 +1,282 @@
+// The server of HTTP/1.1 in SG, on `HttpServer` of `std.http`: what `../README.md` says every
+// server of this folder answers.
+//
+//     web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
+//
+// `--tls` serves HTTPS on the port in place of HTTP. With `--log-file` or `--log-net` each `GET /ping`
+// writes one line of JSON with four fields, into the file or over a connection.
+
+const int PieceBytes = 65536
+const long DownloadBytes = 10485760
+const int ChunkCount = 100
+const int EventMs = 100
+
+// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
+List<byte> pattern(int bytes) {
+    var made = List<byte>()
+    for i in 0..bytes {
+        made.add((byte)(32 + i % 64))
+    }
+    return made
+}
+
+struct OrderLine : IDecodable, IEncodable {
+    string sku
+    string name
+    long quantity
+    long cents
+}
+
+struct Order : IDecodable {
+    long id
+    string customer
+    string email
+    string currency
+    bool paid
+    List<OrderLine> lines
+}
+
+struct Receipt : IEncodable {
+    long id
+    string customer
+    string currency
+    List<OrderLine> lines
+    long total
+}
+
+struct Web : IHttpApplication {
+    List<byte> piece
+    bool logged
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if ctx.request.method() is Post {
+            if path == "/json" {
+                return await order(ref ctx)
+            }
+            if path == "/upload" {
+                return await upload(ref ctx)
+            }
+            if path == "/form" {
+                return await form(ref ctx)
+            }
+            return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+        }
+        if ctx.request.method() is not Get {
+            _ = ctx.response.headers.set("allow", "GET, POST")
+            return await ctx.response.respondAsync(405, "text/plain", "method not allowed".asBytes())
+        }
+        if path == "/ping" {
+            if this.logged {
+                var agent = string.fromUtf8(ctx.request.header("user-agent") ?? "".asBytes()) ?? ""
+                Log.of("web").with("method", "GET").with("path", path).with("status", 200).with("agent", agent).info($"request served")
+            }
+            return await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
+        }
+        if path == "/page" {
+            return await ctx.response.respondAsync(200, "text/html", this.piece[0..1024])
+        }
+        if path == "/large" {
+            return await large(ref ctx, this.piece)
+        }
+        if path == "/last" {
+            ctx.response.closeAfterAnswer()
+            return await large(ref ctx, this.piece)
+        }
+        if path == "/download" {
+            try await ctx.response.beginAsync(200, "application/octet-stream", DownloadBytes)
+            for _ in 0..DownloadBytes / PieceBytes {
+                try await ctx.response.writeAsync(this.piece)
+            }
+            return await ctx.response.endAsync()
+        }
+        if path == "/chunks" {
+            try await ctx.response.beginAsync(200, "text/csv")
+            for _ in 0..ChunkCount {
+                try await ctx.response.writeAsync(this.piece[0..1024])
+                try await ctx.response.flushAsync()
+            }
+            return await ctx.response.endAsync()
+        }
+        if path == "/events" {
+            return await events(ref ctx, "")
+        }
+        if path == "/events/long" {
+            return await events(ref ctx, $" {string.fromUtf8(this.piece[0..1024]) ?? ""}".toString())
+        }
+        return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+    }
+}
+
+// 100 KB, which the pieces of the server do not hold in one.
+async Result<void, IoError> large(ref HttpContext ctx, read List<byte> piece) {
+    var body = List<byte>()
+    body.addAll(piece)
+    body.addAll(piece[0..102400 - PieceBytes])
+    return await ctx.response.respondAsync(200, "application/octet-stream", body)
+}
+
+async Result<void, IoError> order(ref HttpContext ctx) {
+    Order order = match await ctx.request.readJsonAsync<Order>() {
+        Ok(made) => made
+        Error(_) => return await ctx.response.respondAsync(400, "text/plain", "not an order".asBytes())
+    }
+    var receipt = Receipt { id = order.id, customer = order.customer, currency = order.currency, lines = order.lines, total = 0 }
+    for line in ref receipt.lines {
+        line.cents *= line.quantity
+        receipt.total += line.cents
+    }
+    if Json.encode(receipt) is not Ok(text) {
+        return await ctx.response.respondAsync(500, "text/plain", "no receipt".asBytes())
+    }
+    return await ctx.response.respondAsync(200, "application/json", text.asBytes())
+}
+
+async Result<void, IoError> upload(ref HttpContext ctx) {
+    var hash = Sha256()
+    var body = ctx.request.bodyReader()
+    var buffer = byte[PieceBytes](0)
+    while true {
+        var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+        if n == 0 {
+            break
+        }
+        hash.update(buffer[0..n])
+    }
+    return await ctx.response.respondAsync(200, "text/plain", Hex.encode(hash.finish()).asBytes())
+}
+
+// What a form brought: its fields and the bytes of their names and values, its files and theirs.
+async Result<void, IoError> form(ref HttpContext ctx) {
+    long fields = 0
+    long bytes = 0
+    long files = 0
+    long size = 0
+    if (ctx.request.contentType() ?? "").startsWith("multipart/form-data") {
+        var parts = ctx.request.multipartReader()
+        var buffer = byte[PieceBytes](0)
+        while try await parts.nextAsync(ctx.aborted) {
+            if parts.fileName() is null {
+                fields += 1
+                bytes += parts.name().length()
+                bytes += (try await parts.readTextAsync(ctx.aborted)).length()
+                continue
+            }
+            files += 1
+            while true {
+                var n = try await parts.readBytesAsync(ref buffer[..], ctx.aborted)
+                if n == 0 {
+                    break
+                }
+                size += n
+            }
+        }
+    } else {
+        _ = try await ctx.request.receiveFormAsync()
+        var given = ctx.request.form()
+        fields = given.count()
+        for i in 0..given.count() {
+            bytes += given.name(i).length() + given.valueAt(i).length()
+        }
+    }
+    var said = $"fields={fields} bytes={bytes} files={files} size={size}\n".toString()
+    return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+}
+
+// Microseconds since 1970.
+long wall() {
+    var now = DateTime.now()
+    return now.unixSeconds() * 1_000_000 + now.nanosecond() / 1000
+}
+
+// An event each 100 ms until the client is gone, each with the moment it was due, so that one that is
+// late is seen to be.
+async Result<void, IoError> events(ref HttpContext ctx, read string more) {
+    var stream = ctx.response.events()
+    var due = wall()
+    while true {
+        due += EventMs * 1000
+        var early = due - wall()
+        if early > 0 && (await Task.delay((int)((early + 999) / 1000), ctx.aborted)) is Error(_) {
+            return Ok()
+        }
+        try await stream.sendTextAsync("", $"{due}{more}".toString())
+    }
+}
+
+// The lines of the log sent over a connection, a batch in one write.
+struct Collector : ILogOutput {
+    string address
+    TcpStream? stream
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        if this.stream is null {
+            this.stream = try await TcpStream.connectAsync(this.address, token)
+        }
+        var lines = ""
+        for record in read batch {
+            record.writeJson(ref lines)
+            lines.write("\n")
+        }
+        var stream = ref this.stream
+        if stream is not null {
+            try await stream.writeBytesAsync(lines.asBytes(), token)
+        }
+        return Ok()
+    }
+}
+
+const string Usage = "usage: web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]"
+
+void usage() {
+    printError(Usage)
+    exit(2)
+}
+
+async void main(List<string> args) {
+    if args.length() == 0 || int.parse(args[0]) is not Ok(port) {
+        usage()
+        return
+    }
+    TlsServerOptions? tls = null
+    LogFeed? feed = null
+    var logged = false
+    nint i = 1
+    while i < args.length() {
+        if args[i] == "--tls" && i + 2 < args.length() {
+            TlsCertificate certificate = match await TlsCertificate.fromPemFilesAsync(args[i + 1], args[i + 2]) {
+                Ok(made) => made
+                Error(e) => {
+                    printError($"web: the certificate does not read: {e}".toString())
+                    exit(1)
+                }
+            }
+            tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate }, protocols = List<string> { "http/1.1" } }
+            i += 3
+        } else if args[i] == "--log-file" && i + 1 < args.length() {
+            if await Log.toFileAsync(args[i + 1]) is Error(e) {
+                printError($"web: {args[i + 1]}: {e}".toString())
+                exit(1)
+            }
+            logged = true
+            i += 2
+        } else if args[i] == "--log-net" && i + 1 < args.length() {
+            Log.setConsoleLevel(LogLevel.Off)
+            feed = Log.sendTo(Collector { address = args[i + 1].clone(), stream = null }, LogOutputOptions { capacity = 1_000_000, capacityBytes = 1_000_000_000 })
+            logged = true
+            i += 2
+        } else {
+            usage()
+        }
+    }
+    Log.setFormat(LogFormat.Json)
+    var server = HttpServer(Web { piece = pattern(PieceBytes), logged = logged }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString(), ListenOptions { tls = tls, protocols = HttpProtocols.Http1 }) is Error(e) {
+        printError($"web: {e}".toString())
+        exit(1)
+    }
+    if await server.runAsync(CancellationToken.None) is Error(e) {
+        printError($"web: {e}".toString())
+        exit(1)
+    }
+}
