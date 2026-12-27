@@ -1,0 +1,45 @@
+// `Directory.list` gives the names in the order of their bytes, whatever they have in common: the
+// runtime orders them by the eight bytes after what all begin with, and looks further where those are
+// the same.
+
+Result<bool, IoError> ordered(read string folder, read List<string> names) {
+    try Directory.create(folder)
+    for name in names {
+        try File.writeText(Path.join(folder, name), "")
+    }
+    var sorted = names.clone()
+    sorted.sort()
+    var at = 0
+    for entry in try Directory.list(folder) {
+        if at >= sorted.length() || entry.name != sorted[at] {
+            print($"{entry.name} at {at}")
+            return Ok(false)
+        }
+        at += 1
+    }
+    return Ok(at == sorted.length())
+}
+
+Result<void, IoError> main(List<string> args) {
+    var folder = args[0].clone()
+
+    // All begin alike, some are the beginning of others, and more than eight bytes are the same after that.
+    var reports = List<string> { "report-2026", "report-2026-", "report-2026-12-27", "report-2026-12-27-0" }
+    for i in 0..400 {
+        reports.add($"report-2026-12-27-{i * 7919 % 1000 + 1000}.txt".toString())
+    }
+    print($"alike: {try ordered(Path.join(folder, "alike"), reports)}")
+
+    // Nothing in common, and bytes above 127, which come after all of ASCII.
+    var mixed = List<string> { "a", "ab", "aaaaaaaa", "aaaaaaaaa", "aaaaaaaab", "aaaaaaa", "Z", "~", "şeker", "ığdır", "日本", "日", "é" }
+    for i in 0..60 {
+        mixed.add($"{i * 37 % 61}".toString())
+    }
+    print($"mixed: {try ordered(Path.join(folder, "mixed"), mixed)}")
+
+    print($"two: {try ordered(Path.join(folder, "two"), List<string> { "ab", "a" })}")
+    print($"one: {try ordered(Path.join(folder, "one"), List<string> { "only" })}")
+    print($"none: {try ordered(Path.join(folder, "none"), List<string>())}")
+    try Directory.deleteAll(folder)
+    return Ok()
+}

@@ -430,8 +430,11 @@ static __thread uintptr_t sg_stack_low;
 #include <sys/mman.h>
 #define SG_ALT_STACK ((size_t)64 << 10)
 static __thread void* sg_alt_stack;
-/* The lowest address of this thread's stack, and its stack for signals. */
+/* The lowest address of this thread's stack, and its stack for signals. What is known already is not asked for
+   again: the C library of GNU reads all of `/proc/self/maps` to tell the first thread its stack, and gives any other
+   thread a heap of its own, of 128 MB of addresses, for the few bytes it tells it with (4412). */
 static void sg_guard_thread(void) {
+    if (sg_alt_stack) return;
 #if defined(__APPLE__)
     pthread_t self = pthread_self();
     size_t size = pthread_get_stacksize_np(self);
@@ -439,7 +442,7 @@ static void sg_guard_thread(void) {
     sg_stack_mark = sg_stack_low + size / 8;
 #else
     pthread_attr_t attr;
-    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+    if (sg_stack_low == 0 && pthread_getattr_np(pthread_self(), &attr) == 0) {
         void* base;
         size_t size;
         if (pthread_attr_getstack(&attr, &base, &size) == 0) {
@@ -524,8 +527,8 @@ static inline bool sg_stack_short(void) {
 #endif
 }
 #if !SG_FREESTANDING
-/* The program's `main` runs on a thread whose stack is 1 GB less 1 MB (choices 1821, 2401), as the
-   interpreter runs it: the system takes a page of it when it is first touched, so a stack that is
+/* The program's `main` runs on a stack of 1 GB less 1 MB (choices 1821, 2401), as the interpreter
+   runs it, on a thread of its own or, on Linux, on the first (`sg_main_switch`): the system takes a page of it when it is first touched, so a stack that is
    not used costs nothing. Where the system gives no such thread, `main` runs where it is. Not a
    whole 1 GB: macOS puts the first such stack at 0x7000000000, so its top was 0x7040000000, an odd
    multiple of 1 GB, and on Apple's M3 two arrays on either side of such an address are read and
@@ -533,7 +536,7 @@ static inline bool sg_stack_short(void) {
 #ifndef SG_MAIN_STACK
 #define SG_MAIN_STACK (((size_t)1 << 30) - ((size_t)1 << 20))
 #endif
-/* That thread never ends by itself: once `main` is done it ends the process (choice 4119). What it has of its own
+/* The thread `main` runs on never ends by itself: once `main` is done it ends the process (choice 4119). What it has of its own
    lies in lists that other threads read, as those of the runtime do until the process is gone, and the system frees it
    as soon as a thread ends. */
 typedef int (*sg_main_fn)(int, char**);
@@ -577,13 +580,54 @@ static void* sg_main_thread(void* given) {
     sg_leave(code);
     return NULL;
 }
+/* On Linux with the C library of GNU no thread is made for it: the first thread goes over to a stack of that size and
+   runs `main` there (4412), which takes a seventh off the start of a program and leaves it with one thread. The
+   sanitizers know the stacks of threads and not this one, so with them `main` has its thread. */
+#if defined(__linux__) && defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#define SG_MAIN_FIRST 1
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+#undef SG_MAIN_FIRST
+#endif
+#endif
+#endif
+#if SG_MAIN_FIRST
+#include <ucontext.h>
+static sg_main_call* sg_main_first;
+static uintptr_t sg_main_low;
+static size_t sg_main_size;
+static void sg_main_switched(void) { sg_main_thread(sg_main_first); }
+/* Gives control back only where the system has no such stack to give. */
+static void sg_main_switch(sg_main_call* c, size_t size) {
+    char* low = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (low == MAP_FAILED) return;
+    static ucontext_t to;
+    if (getcontext(&to) == 0) {
+        to.uc_stack.ss_sp = low;
+        to.uc_stack.ss_size = size;
+        to.uc_link = NULL;
+        sg_main_first = c;
+        /* Told here, for the thread itself would be told of the stack it began on. */
+        sg_stack_low = sg_main_low = (uintptr_t)low;
+        sg_stack_mark = sg_stack_low + size / 8;
+        sg_main_size = size;
+        makecontext(&to, sg_main_switched, 0);
+        setcontext(&to);
+        sg_stack_low = sg_stack_mark = sg_main_low = 0;
+    }
+    munmap(low, size);
+}
+#endif
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
     sg_main_call c = { f, argc, argv };
+    size_t few = sg_few_addresses(), size = few ? few / 4 & ~(size_t)0xffff : SG_MAIN_STACK;
+#if SG_MAIN_FIRST
+    if (size > 0) sg_main_switch(&c, size);
+#endif
     pthread_attr_t attr;
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0) return f(argc, argv);
-    size_t few = sg_few_addresses();
-    int code = pthread_attr_setstacksize(&attr, few ? few / 4 & ~(size_t)0xffff : SG_MAIN_STACK);
+    int code = pthread_attr_setstacksize(&attr, size);
     if (code == 0) code = pthread_create(&thread, &attr, sg_main_thread, &c);
     pthread_attr_destroy(&attr);
     if (code != 0) return f(argc, argv);
@@ -1021,6 +1065,9 @@ static char* sg_left_stack_end(void) {
     static _Thread_local bool asked;
     if (asked) return end;
     asked = true;
+#if SG_MAIN_FIRST
+    if (sg_main_low && sg_stack_low == sg_main_low) return end = (char*)sg_main_low + sg_main_size;
+#endif
 #if defined(__APPLE__)
     end = pthread_get_stackaddr_np(pthread_self());
 #elif defined(__linux__)
@@ -3947,6 +3994,8 @@ static inline int sg_utf8_step(const uint8_t* p, int64_t n, int64_t at, uint32_t
    `sg_name_unescape` gives back. NULL when the name is text as it is; otherwise a block of its
    own, ended by a zero byte, and its length in `*len`. */
 static uint8_t* sg_name_escape(const uint8_t* p, int64_t n, int64_t* len) {
+    /* Of text, only a character from U+10FF80 is written otherwise, and each such begins with F4. */
+    if (sg_utf8_valid(p, n) == n && (n == 0 || !memchr(p, 0xF4, (size_t)n))) return NULL;
     int64_t extra = 0;
     bool any = false;
     for (int64_t at = 0; at < n;) {

@@ -1,3 +1,38 @@
+/* A name in a folder: its bytes, ended by a zero, and its kind (0 a file, 1 a folder, 2 a link,
+   3 anything else). `key`: what the names are put in order by first (`sg_fs_sort`). */
+typedef struct { char* name; int64_t len; uint64_t key; uint8_t kind; } sg_fs_entry;
+/* In the order of the bytes, a name before a longer one it starts. */
+static inline int sg_fs_order(const void* x, const void* y, const void* by) {
+    (void)by;
+    const sg_fs_entry* a = x;
+    const sg_fs_entry* b = y;
+    if (a->key != b->key) return a->key < b->key ? -1 : 1;
+    int64_t n = a->len < b->len ? a->len : b->len;
+    int c = memcmp(a->name, b->name, (size_t)n);
+    return c ? c : (a->len > b->len) - (a->len < b->len);
+}
+/* Puts the names in that order. The names of a folder are often alike at their beginning
+   (`report-2026-...`), so the key of each is the eight bytes that follow what all of them begin with,
+   the first the highest, and zeros where the name ends: no name holds a zero, so one that ends there
+   goes first, as it should. Most are told apart by it, without a look at where the names lie (4411). */
+static void sg_fs_sort(sg_fs_entry* entries, int64_t n) {
+    if (n < 2) return;
+    int64_t same = entries[0].len;
+    for (int64_t i = 1; i < n && same > 0; i++) {
+        int64_t k = 0;
+        while (k < same && k < entries[i].len && entries[i].name[k] == entries[0].name[k]) k++;
+        same = k;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        uint64_t key = 0;
+        int64_t left = entries[i].len - same;
+        for (int64_t k = 0; k < 8; k++) key = key << 8 | (k < left ? (uint8_t)entries[i].name[same + k] : 0);
+        entries[i].key = key;
+    }
+    /* No two names in a folder are the same, so none keeps its place before its like. */
+    sg_fs_entry few[SG_SORT_KEPT(sizeof(sg_fs_entry), true)], pivot;
+    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_order, NULL);
+}
 #if defined(_WIN32)
 #include <sddl.h>
 #include <winioctl.h>
@@ -218,17 +253,6 @@ static int sg_fs_remove_all(sg_str path) {
     free(written);
     return code;
 }
-/* A name in a folder: its bytes, ended by a zero, and its kind (0 a file, 1 a folder, 2 a link,
-   3 anything else). */
-typedef struct { char* name; int64_t len; uint8_t kind; } sg_fs_entry;
-/* In the order of the bytes, a name before a longer one it starts. */
-static int sg_fs_order(const void* x, const void* y) {
-    const sg_fs_entry* a = x;
-    const sg_fs_entry* b = y;
-    int64_t n = a->len < b->len ? a->len : b->len;
-    int c = memcmp(a->name, b->name, (size_t)n);
-    return c ? c : (a->len > b->len) - (a->len < b->len);
-}
 /* The names in the folder, without `.` and `..`, in the order of their bytes of UTF-8. A
    symbolic link and a junction are links. */
 static int sg_fs_list(sg_str path, sg_fs_entry** out, int64_t* count) {
@@ -263,7 +287,7 @@ static int sg_fs_list(sg_str path, sg_fs_entry** out, int64_t* count) {
         if (k == cap) entries = sg_grow(entries, &cap, sizeof *entries, _Alignof(__typeof__(*entries)));
         int64_t len = 0;
         char* copy = sg_owned_from_wide(d, (int64_t)wcslen(d), &len);
-        entries[k++] = (sg_fs_entry){ copy, len, (uint8_t)kind };
+        entries[k++] = (sg_fs_entry){ copy, len, 0, (uint8_t)kind };
     } while (FindNextFileW(search, &found));
     if (GetLastError() != ERROR_NO_MORE_FILES) code = sg_win_error();
     FindClose(search);
@@ -272,7 +296,7 @@ static int sg_fs_list(sg_str path, sg_fs_entry** out, int64_t* count) {
         free(entries);
         return code;
     }
-    if (k > 1) qsort(entries, (size_t)k, sizeof *entries, sg_fs_order);
+    sg_fs_sort(entries, k);
     *out = entries;
     *count = k;
     return 0;
@@ -816,19 +840,8 @@ static int sg_fs_remove_all(sg_str path) {
     free(name);
     return code;
 }
-/* A name in a folder: its bytes, ended by a zero, and its kind (0 a file, 1 a folder, 2 a link,
-   3 anything else). */
-typedef struct { char* name; int64_t len; uint8_t kind; } sg_fs_entry;
 static int sg_fs_kind(mode_t mode) {
     return S_ISREG(mode) ? 0 : S_ISDIR(mode) ? 1 : S_ISLNK(mode) ? 2 : 3;
-}
-/* In the order of the bytes, a name before a longer one it starts. */
-static int sg_fs_order(const void* x, const void* y) {
-    const sg_fs_entry* a = x;
-    const sg_fs_entry* b = y;
-    int64_t n = a->len < b->len ? a->len : b->len;
-    int c = memcmp(a->name, b->name, (size_t)n);
-    return c ? c : (a->len > b->len) - (a->len < b->len);
 }
 /* The names in the open folder, without `.` and `..`, in the order of their bytes; the folder is
    closed. */
@@ -852,7 +865,7 @@ static int sg_fs_list_of(DIR* folder, sg_fs_entry** out, int64_t* count) {
         char* copy = malloc((size_t)len + 1);
         if (!copy) abort();
         memcpy(copy, d, (size_t)len + 1);
-        entries[n++] = (sg_fs_entry){ copy, len, (uint8_t)kind };
+        entries[n++] = (sg_fs_entry){ copy, len, 0, (uint8_t)kind };
     }
     closedir(folder);
     if (code) {
@@ -860,7 +873,7 @@ static int sg_fs_list_of(DIR* folder, sg_fs_entry** out, int64_t* count) {
         free(entries);
         return code;
     }
-    if (n > 1) qsort(entries, (size_t)n, sizeof *entries, sg_fs_order);
+    sg_fs_sort(entries, n);
     *out = entries;
     *count = n;
     return 0;
