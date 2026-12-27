@@ -402,8 +402,8 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   check is still some 0.01 s of the 0.09 s. The output a program keeps of another (`capture`,
   1.49 times reading the pipe in C, 1.02 without the check, choice 612) has the same check, 0.1 s for 626
   MB. Since choices 2421 to 2426 (29 November 2026) the check is
-  one with vector instructions, as `simdutf` does: NEON on ARM64, SSSE3 on x86-64, which the program asks
-  for once with `cpuid`; a loop of `string.fromUtf8` checks such a log at 12.4 GB/s on macOS where it took
+  one with vector instructions, as `simdutf` does: NEON on ARM64, SSSE3 or, since choice 4413, AVX2 on x86-64, which the
+  program asks for once with `cpuid`; a loop of `string.fromUtf8` checks such a log at 12.4 GB/s on macOS where it took
   6.8, and Chinese at 12.4 where it took 1.0 (Zig's `std.unicode.utf8ValidateSlice` 3.1 on both;
   [the table](library.md#utf-8)). `netlines` and `capture` were not measured again. **Why**: a check safety
   needs, which Zig built ReleaseFast does not run on a line.

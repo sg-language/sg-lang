@@ -3799,7 +3799,7 @@ static int64_t sg_utf8_from(const uint8_t* b, int64_t len, int64_t at) {
    one, two and three before it, is looked up by its halves of four bits in three tables of
    sixteen, whose bits name the errors the pair may make. On ARM64 every processor has the
    instructions; on x86-64 the lookup needs SSSE3, which the processor is asked for once with
-   `cpuid`. The vectors are those of the compiler, so no header of the processor's instructions
+   `cpuid`, and AVX2 for the longer texts (`sg_utf8_wide`). The vectors are those of the compiler, so no header of the processor's instructions
    is read (one costs a C compile some 40 ms); only the lookup is the processor's own. Programs
    without an operating system, or built with `-DSG_UTF8_SCALAR`, read the bytes one by one
    (choice 2424). */
@@ -3809,11 +3809,11 @@ static int64_t sg_utf8_from(const uint8_t* b, int64_t len, int64_t at) {
 #define SG_UTF8_TARGET
 #elif !SG_FREESTANDING && !defined(SG_UTF8_SCALAR) && (defined(__x86_64__) || defined(_M_X64))
 #define SG_UTF8_VECTOR 1
+#define SG_UTF8_ASK 1
 #if defined(__SSSE3__)
 #define SG_UTF8_TARGET
 #else
 #define SG_UTF8_TARGET __attribute__((target("ssse3")))
-#define SG_UTF8_ASK 1
 #endif
 #endif
 
@@ -3913,28 +3913,93 @@ static SG_UTF8_TARGET int64_t sg_utf8_vector(const uint8_t* b, int64_t len, int6
     return start;
 }
 #ifdef SG_UTF8_ASK
+/* The same in vectors of thirty-two bytes, where the processor has AVX2 (choice 4413): twice as quick. Whether
+   sixty-four bytes are all ASCII is asked only while they are: in text that mixes letters of both kinds the
+   answer changes all the time, and the processor, which goes on before it knows, lost more by that than the
+   check takes. So from the first that are not, five hundred and twelve are checked before it is asked again. */
+typedef uint8_t sg_u8x32 __attribute__((vector_size(32)));
+typedef uint64_t sg_u64x4 __attribute__((vector_size(32)));
+typedef char sg_i8x32 __attribute__((vector_size(32)));
+#define SG_WIDE static inline __attribute__((target("avx2"), always_inline))
+#define SG_TWICE(...) { __VA_ARGS__, __VA_ARGS__ }
+#if defined(__clang__) || __GNUC__ >= 12
+#define SG_W_SHUFFLE(prev, cur, ...) __builtin_shufflevector((prev), (cur), __VA_ARGS__)
+#else
+#define SG_W_SHUFFLE(prev, cur, ...) __builtin_shuffle((prev), (cur), (sg_u8x32){ __VA_ARGS__ })
+#endif
+/* The thirty-two bytes that end `n` bytes before the end of `cur`. */
+#define SG_W_PREV(prev, cur, n) SG_W_SHUFFLE(prev, cur, 32 - (n), 33 - (n), 34 - (n), 35 - (n), 36 - (n), 37 - (n), 38 - (n), 39 - (n), \
+    40 - (n), 41 - (n), 42 - (n), 43 - (n), 44 - (n), 45 - (n), 46 - (n), 47 - (n), 48 - (n), 49 - (n), 50 - (n), 51 - (n), \
+    52 - (n), 53 - (n), 54 - (n), 55 - (n), 56 - (n), 57 - (n), 58 - (n), 59 - (n), 60 - (n), 61 - (n), 62 - (n), 63 - (n))
+SG_WIDE sg_u8x32 sg_w_load(const uint8_t* p) { sg_u8x32 v; memcpy(&v, p, 32); return v; }
+SG_WIDE sg_u8x32 sg_w_lookup(sg_u8x32 table, sg_u8x32 index) { return (sg_u8x32)__builtin_ia32_pshufb256((sg_i8x32)table, (sg_i8x32)index); }
+SG_WIDE sg_u8x32 sg_w_subs(sg_u8x32 a, sg_u8x32 b) { return (a - b) & (sg_u8x32)(a > b); }
+SG_WIDE bool sg_w_any(sg_u8x32 a) { sg_u64x4 w = (sg_u64x4)a; return (w[0] | w[1] | w[2] | w[3]) != 0; }
+SG_WIDE bool sg_w_ascii(sg_u8x32 a) { return __builtin_ia32_pmovmskb256((sg_i8x32)a) == 0; }
+/* How far the bytes from `at` are whole characters, or the start of a character no more than 512 bytes before
+   the first that is not; `at` is where one begins. What is left at the end, under sixty-four bytes, is not looked at. */
+__attribute__((target("avx2"), noinline)) static int64_t sg_utf8_wide(const uint8_t* b, int64_t len, int64_t at) {
+    static const uint8_t first_high[32] = SG_TWICE(2, 2, 2, 2, 2, 2, 2, 2, 128, 128, 128, 128, 33, 1, 21, 73);
+    static const uint8_t first_low[32] = SG_TWICE(231, 163, 131, 131, 139, 203, 203, 203, 203, 203, 203, 203, 203, 219, 203, 203);
+    static const uint8_t second_high[32] = SG_TWICE(1, 1, 1, 1, 1, 1, 1, 1, 230, 174, 186, 186, 1, 1, 1, 1);
+    const sg_u8x32 t1h = sg_w_load(first_high), t1l = sg_w_load(first_low), t2h = sg_w_load(second_high), none = { 0 };
+    sg_u8x32 prev = none;
+    bool wanting = false;
+    while (at + 64 <= len) {
+        if (!wanting && sg_w_ascii(sg_w_load(b + at) | sg_w_load(b + at + 32))) {
+            prev = none;
+            at += 64;
+            continue;
+        }
+        int64_t end = len - at >= 512 ? at + 512 : at + ((len - at) & ~(int64_t)63);
+        sg_u8x32 errors = none;
+        for (int64_t i = at; i < end; i += 32) {
+            sg_u8x32 cur = sg_w_load(b + i), prev1 = SG_W_PREV(prev, cur, 1);
+            sg_u8x32 found = sg_w_lookup(t1h, prev1 >> 4) & sg_w_lookup(t1l, prev1 & (none + 0x0F)) & sg_w_lookup(t2h, cur >> 4);
+            sg_u8x32 third = sg_w_subs(SG_W_PREV(prev, cur, 2), none + (0xE0 - 0x80));
+            sg_u8x32 fourth = sg_w_subs(SG_W_PREV(prev, cur, 3), none + (0xF0 - 0x80));
+            errors |= ((third | fourth) & (none + 0x80)) ^ found;
+            prev = cur;
+        }
+        if (sg_w_any(errors)) break;
+        at = end;
+        wanting = b[at - 1] >= 0xC0 || b[at - 2] >= 0xE0 || b[at - 3] >= 0xF0;
+    }
+    int64_t start = at;
+    for (int k = 0; k < 3 && start > 0 && (b[start - 1] & 0xC0) == 0x80; k++) start--;
+    if (start > 0 && b[start - 1] >= 0xC0) start--;
+    return start;
+}
 #include <cpuid.h>
-/* 1 when the processor has SSSE3, 2 when it has not, 0 before it is asked. */
-static int sg_utf8_ssse3 = 0;
+/* What the processor has: 1 SSSE3, 3 AVX2 too, which the system must keep the registers of, 2 neither; 0 before
+   it is asked. */
+static int sg_utf8_has = 0;
 static int sg_utf8_ask(void) {
     unsigned a = 0, b = 0, c = 0, d = 0;
     int found = __get_cpuid(1, &a, &b, &c, &d) && ((c >> 9) & 1) ? 1 : 2;
-    __atomic_store_n(&sg_utf8_ssse3, found, __ATOMIC_RELAXED);
+    if (found == 1 && ((c >> 27) & 1) && ((c >> 28) & 1)) {
+        unsigned kept, above;
+        __asm__("xgetbv" : "=a"(kept), "=d"(above) : "c"(0));
+        (void)above;
+        if ((kept & 6) == 6 && __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 5) & 1)) found = 3;
+    }
+    __atomic_store_n(&sg_utf8_has, found, __ATOMIC_RELAXED);
     return found;
 }
 #endif
 #endif
 
-/* `sg_utf8_valid` from `at`, before which the bytes are ASCII: in vectors when at least sixteen
+/* `sg_utf8_valid` from `at`, where a character begins, all before it being whole: in vectors when at least sixteen
    bytes are left and the processor has the instructions, otherwise one by one. Kept out of line,
    so that the short way of `sg_utf8_valid` stays small where it is called. */
 __attribute__((noinline)) static int64_t sg_utf8_rest(const uint8_t* b, int64_t len, int64_t at) {
 #ifdef SG_UTF8_VECTOR
     if (len - at >= 16) {
 #ifdef SG_UTF8_ASK
-        int ssse3 = __atomic_load_n(&sg_utf8_ssse3, __ATOMIC_RELAXED);
-        if (!ssse3) ssse3 = sg_utf8_ask();
-        if (ssse3 == 1)
+        int has = __atomic_load_n(&sg_utf8_has, __ATOMIC_RELAXED);
+        if (!has) has = sg_utf8_ask();
+        if (has == 3 && len - at >= 128) at = sg_utf8_wide(b, len, at);
+        if (has != 2 && len - at >= 16)
 #endif
         {
             int64_t start = sg_utf8_vector(b, len, at);
