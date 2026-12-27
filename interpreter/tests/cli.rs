@@ -6855,6 +6855,104 @@ Result<void, IoError> main(List<string> args) {{
     }
 }
 
+/// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
+/// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
+/// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so
+/// that a copy of a locked file can be deleted. A target that is there stays as it is. The clone is told by where
+/// its first byte lies on the disk, and a small or a locked file is no clone. Interpreted, which copies the bytes, and
+/// compiled alike.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_on_macos_is_a_clone_and_new() {
+    use std::os::fd::AsRawFd;
+    use std::os::macos::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
+    const SOURCE: &str = r#"async Result<void, IoError> beside(string from, string to) {
+    return await File.copyAsync(from, to)
+}
+
+Result<void, IoError> main(List<string> args) {
+    for name in "plain noted readonly odd locked small empty".split(" ") {
+        try File.copy(Path.join(args[0], name), Path.join(args[0], $"{name}.copy".toString()))
+    }
+    try beside(Path.join(args[0], "plain"), Path.join(args[0], "plain.async")).wait()
+    match File.copy(Path.join(args[0], "plain"), Path.join(args[0], "small.copy")) {
+        Ok => print("copied over another")
+        Error(cause) => print($"{cause}")
+    }
+    return Ok()
+}
+"#;
+    /// Where the first byte of the file lies on the disk (`F_LOG2PHYS_EXT`).
+    fn place(path: &Path) -> i64 {
+        #[repr(C, packed(4))]
+        struct Place {
+            flags: u32,
+            length: i64,
+            offset: i64,
+        }
+        unsafe extern "C" {
+            fn fcntl(fd: i32, command: i32, ...) -> i32;
+        }
+        let file = std::fs::File::open(path).unwrap();
+        file.sync_all().unwrap();
+        let mut asked = Place { flags: 0, length: 4096, offset: 0 };
+        assert_eq!(unsafe { fcntl(file.as_raw_fd(), 65, &mut asked as *mut Place) }, 0, "{}", std::io::Error::last_os_error());
+        asked.offset
+    }
+    let tool = |name: &str, args: &[&str], file: &Path| {
+        let done = Command::new(name).args(args).arg(file).output().unwrap();
+        assert!(done.status.success(), "{name} {args:?}: {}", String::from_utf8_lossy(&done.stderr));
+        String::from_utf8(done.stdout).unwrap()
+    };
+    let dir = work("a_copy_on_macos_is_a_clone_and_new");
+    for (mut command, way) in both_ways(&dir, &[("copies", SOURCE)]) {
+        let files = dir.join("files");
+        if files.exists() {
+            tool("/usr/bin/chflags", &["-R", "nouchg"], &files);
+            std::fs::remove_dir_all(&files).unwrap();
+        }
+        std::fs::create_dir_all(&files).unwrap();
+        let large = "0123456789abcdef".repeat(20_000);
+        let modes = [("plain", 0o644), ("noted", 0o640), ("readonly", 0o444), ("odd", 0o5751), ("locked", 0o600), ("small", 0o644), ("empty", 0o600)];
+        for (name, mode) in modes {
+            let file = files.join(name);
+            std::fs::write(&file, match name { "small" => "a few words", "empty" => "", _ => large.as_str() }).unwrap();
+            if name != "plain" {
+                tool("/usr/bin/xattr", &["-w", "org.sg-lang.note", "kept"], &file);
+                tool("/usr/bin/xattr", &["-w", "com.apple.quarantine", "0081;00000000;Test;"], &file);
+            }
+            tool("/usr/bin/touch", &["-t", "200109090146.40"], &file);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        tool("/usr/bin/chflags", &["uchg"], &files.join("locked"));
+        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(2);
+        let (code, out, err) = ran(&command.arg(&files).stdin(Stdio::null()).finished());
+        assert_eq!((code, err.as_str()), (0, ""), "{way}: {out}");
+        assert!(out.ends_with("small.copy: already exists\n") && out.lines().count() == 1, "{way}: {out}");
+        for (name, mode) in modes {
+            let (from, to) = (files.join(name), files.join(format!("{name}.copy")));
+            assert_eq!(std::fs::read(&from).unwrap(), std::fs::read(&to).unwrap(), "{way}: {name}");
+            let info = std::fs::metadata(&to).unwrap();
+            assert_eq!(info.permissions().mode() & 0o7777, mode & 0o777, "{way}: {name}");
+            assert!(info.modified().unwrap() >= before && info.created().unwrap() >= before, "{way}: {name} is as old as what it was copied from");
+            assert!(std::fs::metadata(&from).unwrap().modified().unwrap() < before, "{way}: {name} was changed");
+            assert_eq!(info.st_flags(), 0, "{way}: {name}");
+            let noted = tool("/usr/bin/xattr", &[], &to);
+            assert_eq!(noted.lines().filter(|line| *line != "com.apple.provenance").count(), 0, "{way}: {name} has {noted}");
+        }
+        if way.ends_with("compiled") {
+            for (name, shared) in [("plain", true), ("noted", true), ("readonly", true), ("odd", true), ("locked", false), ("small", false)] {
+                assert_eq!(place(&files.join(name)) == place(&files.join(format!("{name}.copy"))), shared, "{name}");
+            }
+            assert_eq!(place(&files.join("plain")), place(&files.join("plain.async")));
+        }
+        std::fs::write(files.join("plain.copy"), "other").unwrap();
+        assert_eq!(std::fs::read_to_string(files.join("plain")).unwrap(), large, "{way}");
+        tool("/usr/bin/chflags", &["nouchg"], &files.join("locked"));
+    }
+}
+
 /// `await File.readTextAsync` and `readBytesAsync` read a small file on the task's own thread where the
 /// kernel promises not to wait, and all else on a thread of input and output (choice 4397): a file of any
 /// length, one that is not there, a folder, a file of `/proc`, whose length nobody knows, and a FIFO whose

@@ -62,8 +62,8 @@ about 2 GB, and may be deleted at any time.
   system for each line, and would lose by that alone.
 - **`random` favours Go and Rust, on purpose of theirs**: they have a call that takes the place and the piece at once (`ReadAt`, `read_exact_at`) and reads that and no more. SG has `seek` and then a read, and its reader fills
   its 64 KB. The second input is where that pays.
-- **`copy` is one call in SG and in Rust**, and Go has none, so its program is the one people write, around `io.Copy`. On Linux Go and Rust have the system copy the bytes. On macOS, where the disk is APFS, Rust's call makes
-  a clone, which copies nothing until one of the two is written to.
+- **`copy` is one call in SG and in Rust**, and Go has none, so its program is the one people write, around `io.Copy`. On Linux all three have the system copy the bytes. On macOS, where the disk is APFS, the call of SG, for a
+  file of 128 KB or more, and that of Rust make a clone, which copies nothing until one of the two is written to; `io.Copy` copies the bytes there.
 - **`list` asks for the names in order**, which SG's and Go's calls give. Rust's gives them as they come, and its program sorts them, as its documentation says to. **`walk` favours Rust a little**: it needs no order, and
   `walkdir` makes none, where SG and Go have put each folder in order before they give it.
 - **`walk` is a loop in SG and Rust and a function given to a call in Go**: `Directory.walk`, `walkdir`, `filepath.WalkDir`. The size of each file is asked for by its path in all three.

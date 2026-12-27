@@ -714,6 +714,41 @@ static bool sg_fs_copy_inside(int in, int out, int* code) {
     }
 }
 #endif
+#if defined(__APPLE__)
+#include <sys/attr.h>
+#include <sys/clonefile.h>
+#include <sys/xattr.h>
+/* The new file `to` as a clone of `in` (choice 4415): both share what they hold until one is written to.
+   A clone takes along the times of the file and its extended attributes, which a copy does not have, so
+   it is given the time it is and loses them. False with nothing left at `to` where the bytes are to be
+   copied: another kind of disk, two disks, a file of less than 128 KB, whose bytes are there sooner, one
+   with flags, which would hold for the clone as well (`uchg` lets nobody delete it), or more attributes
+   than have room here. */
+static bool sg_fs_clone(int in, const char* to, const struct stat* info) {
+    if (!S_ISREG(info->st_mode) || info->st_flags != 0 || info->st_size < 131072) return false;
+    char names[2048];
+    ssize_t held = flistxattr(in, names, sizeof names, 0);
+    if (held < 0) return false;
+    /* The system gives `com.apple.provenance` to each file by itself and lets nobody take it away. */
+    bool others = false;
+    for (ssize_t i = 0; i < held; i += (ssize_t)strlen(names + i) + 1) others |= strcmp(names + i, "com.apple.provenance") != 0;
+    if (fclonefileat(in, AT_FDCWD, to, CLONE_NOOWNERCOPY) != 0) return false;
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    mode_t mode = info->st_mode & 0777;
+    struct attrlist which = { .bitmapcount = ATTR_BIT_MAP_COUNT,
+        .commonattr = ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_ACCTIME | ATTR_CMN_ACCESSMASK };
+    /* In the order of the bits. Attributes are taken from a file that may be written. */
+    struct __attribute__((packed, aligned(4))) { struct timespec made, written, read; uint32_t mode; } as = { now, now, now, others ? 0600 : mode };
+    bool done = setattrlist(to, &which, &as, sizeof as, FSOPT_NOFOLLOW) == 0;
+    for (ssize_t i = 0; done && others && i < held; i += (ssize_t)strlen(names + i) + 1) {
+        done = removexattr(to, names + i, XATTR_NOFOLLOW) == 0 || errno == ENOATTR || strcmp(names + i, "com.apple.provenance") == 0;
+    }
+    if (done && others) done = fchmodat(AT_FDCWD, to, mode, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!done) unlink(to);
+    return done;
+}
+#endif
 /* What the file holds into a new file, which gets its permissions without the bits of setuid,
    setgid and sticky. A target that is there is EEXIST; one that could not be written whole is
    removed. */
@@ -729,7 +764,11 @@ static int sg_fs_copy(sg_str from, sg_str to) {
     else if (fstat(in, &info) != 0) code = sg_os_error();
     else if (S_ISDIR(info.st_mode)) code = EISDIR;
     int out = -1;
-    if (!code) {
+    bool cloned = false;
+#if defined(__APPLE__)
+    cloned = !code && sg_fs_clone(in, b, &info);
+#endif
+    if (!code && !cloned) {
         out = open(b, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (out < 0) code = sg_os_error();
     }
