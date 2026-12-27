@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md) and [text and data](data.md) are closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md) and [bytes](bytes.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -14,6 +14,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; and what a service that lives long holds of memory, on macOS and Linux |
 | [Tasks against Go and Rust](tasks.md) | Tasks, channels, the clock and values shared between tasks, a log summed up on every core, the sieve of a public benchmark, and how long a service lets its users wait: time, time of the processor and memory, with two inputs each, on four servers with Linux and on macOS; [every number](tasks-numbers.md) has a page of its own |
 | [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
+| [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -84,6 +85,29 @@ second input, which nothing was mended for, it is so in 44 or 45 in time, 41 to 
 | Moments written in ISO 8601 | 0.83 to 1.02 | 0.83 to 1.01 | 1.09 to 1.35 |
 | 1 GB of orders read, checked and summed up | 0.67 to 0.93 | 0.67 to 0.93 | 1.35 to 1.52 |
 | 150,000 orders answered in memory | 0.70 to 0.85 | 0.70 to 0.85 | 0.83 to 0.89 |
+
+## At a glance: bytes against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, the lowest and the highest on four servers with Linux, with the input SG was mended by; below 1 SG is faster.
+Of 36 cases SG is within 5% or faster in 18 to 24 of them, by the server, in 14 to 22 in time of the processor and in 5 to 8 in memory, where most of the others are 0.1 to 1 MB away and those that compress 2 to 6. With a
+second input, which nothing was mended for, it is so in 13 to 16 in time, 12 to 16 in time of the processor and 4 or 5 in memory ([all of them, and why the others are not](bytes.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| 100 MB of a log compressed at level 6, 3% smaller than that build of Go | 1.23 to 1.33 | 1.23 to 1.33 | 2.07 to 2.37 |
+| The same opened again | 0.88 to 1.15 | 0.88 to 1.14 | 1.38 to 1.53 |
+| 10,001 entries written into a zip archive | 1.02 to 1.13 | 1.00 to 1.12 | 1.04 to 1.05 |
+| Zip archives of a document opened for its text | 0.91 to 0.98 | 0.91 to 0.98 | 0.85 to 0.93 |
+| The SHA-256 of 100 MB | 1.02 to 1.04 | 1.01 to 1.04 | 1.09 to 1.23 |
+| 921,952 lines, each signed | 0.90 to 1.05 | 0.90 to 1.05 | 1.08 to 1.27 |
+| The same, each with a CRC-32 | 1.19 to 1.44 | 1.19 to 1.44 | 1.22 to 1.32 |
+| A file copied 16 bytes at a time | 1.00 to 1.07 | 0.99 to 1.29 | 1.12 to 1.19 |
+| Random numbers up to 1,000 | 1.04 to 1.27 | 1.04 to 1.27 | 1.08 to 1.40 |
+| Tokens nobody can guess (that build of Rust keeps a generator in the program) | 2.49 to 5.03 | 2.49 to 5.04 | 1.13 to 1.39 |
+| A million lines of a log | 0.43 to 0.53 | 0.57 to 0.86 | 1.39 to 1.56 |
+| Lines of JSON of a logger with ten fields | 0.42 to 1.27 | 1.37 to 1.89 | 1.37 to 1.49 |
+| 1 GB cut up, compressed, summed and opened again, a backup | 1.10 to 1.14 | 1.10 to 1.14 | 2.96 to 3.31 |
+| 5,000 uploads answered in memory | 1.04 to 1.10 | 1.08 to 1.17 | 2.08 to 2.37 |
 
 ## At a glance: against C
 

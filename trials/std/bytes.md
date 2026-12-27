@@ -4,7 +4,7 @@ The modules of `std` that take bytes and make other bytes of them, whatever they
 `compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317), `streams`, which hand bytes on, and `random`, which makes
 them (choice 4318). With them stands `log`, whose lines leave a program from all of its tasks at once (choice 4319). [Two programs](#two-programs) then have
 many of them at once (choice 4320). The modules of text and data have [a page of their own](README.md), and so have [those of the system](system.md), and how anything here is
-measured is in [How it is measured](../../benchmarks/method.md).
+measured is in [How it is measured](../../benchmarks/method.md). The numbers are in [Bytes against Go and Rust](../../benchmarks/bytes.md).
 
 ## Why these
 
@@ -24,7 +24,7 @@ measured is in [How it is measured](../../benchmarks/method.md).
 
 **What had been seen before.** Twenty-four of the thirty-four cases were run between 21 November and 6 December 2026, in SG and Rust; what they told is in
 [the library](../../benchmarks/library.md). So their first inputs are not new to us. New are the operations marked so below and **all
-of the second inputs**, which are not run while SG is mended (choice 4057).
+of the second inputs**, which were not run while SG was mended (choice 4057), but for two that [the page of the numbers](../../benchmarks/bytes.md#what-was-mended) names; they were run once it was done, on 26 and 27 December 2026.
 
 ## compression
 
