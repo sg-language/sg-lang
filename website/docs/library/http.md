@@ -1317,7 +1317,7 @@ still be sending (414, 431, 413); were the connection closed on bytes it has not
 can take the answer away from the client, so the module closes its sending side after the answer (`closeSending`
 of [`IStream`](./files.md#the-contracts-of-a-stream)), which tells the client the answer has ended, reads what
 comes and lets it go until the client stops for 100 ms (2 s and 1 MB at most), and then closes, as nginx does and
-RFC 9112 asks. A connection closed after an answer to a request whose body was not read to its end, a multipart's
+RFC 9112 asks. After a 408 a pause does not end it, only the client's close or the 2 s ([`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
 epilogue or the last chunk among it, is let go of the same way. A client that reads the answer only once it has sent
 its whole body may still lose it to the reset when it sends more than that, as such a client does with any server.
 
@@ -1349,7 +1349,8 @@ program that wants it whole gathers it in a list of its own, and an endpoint tha
 
 When a head takes longer than `headTimeout` from its first byte, or a body comes slower than `minBodyRate`, the
 request is answered `408 Request Timeout` with `connection: close` when no answer has begun, as Kestrel answers
-both, and the connection is closed. When another time limit runs out (`idleTimeout`, with no byte of a request), or
+both, and the connection is closed. A client that slow may pause between two writes, so what it still sends is read
+and let go of until it closes, for 2 s at most, and it reads the answer whenever it stops within them. When another time limit runs out (`idleTimeout`, with no byte of a request), or
 a client takes an answer in slower than `minAnswerRate`, the connection is closed with no answer. Then the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
 call gives `IoError.Cancelled`, so the program can tell the server being stopped from a slow client.
