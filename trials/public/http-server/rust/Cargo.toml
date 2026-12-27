@@ -1,0 +1,18 @@
+[package]
+name = "http-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The versions of `axum`, `hyper` and `warp`, and the features of `axum`, `hyper`, `serde_json` and `tokio`, are those the site builds them
+# with. Its `tls` of `warp` is left out: these programs speak none.
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.6.20", features = ["http1", "http2"] }
+hyper = { version = "0.14.32", default-features = false, features = ["client", "http1", "http2"] }
+lazy_static = "1.5.0"
+rand = "0.10.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "rt-multi-thread", "sync"] }
+warp = "0.3.7"

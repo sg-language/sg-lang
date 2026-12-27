@@ -1,9 +1,9 @@
 # public
 
-Twelve programs of a public benchmark, [Programming Language Benchmarks](https://programming-language-benchmarks.vercel.app/)
+Thirteen programs of a public benchmark, [Programming Language Benchmarks](https://programming-language-benchmarks.vercel.app/)
 ([repository](https://github.com/hanabi1224/Programming-Language-Benchmarks), commit `ad18b203dd1769724f4eea94fc3ac1e99f6593e0`),
 most of which come from [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/)
-(choices 4060, 4096, 4313).
+(choices 4060, 4096, 4313, 4403).
 
 **Why:** we chose neither the problems nor the programs we are measured against. The Go and Rust programs are the site's,
 not a character changed; only those of SG are ours, and [one line left out](#what-to-know-before-reading-the-tables) of a second
@@ -15,6 +15,7 @@ build of Rust's `json-serde`.
 | [coro-prime-sieve](coro-prime-sieve) | Sifts the first 4,000 primes through a chain of 4,000 tasks: channels | `1.go` | `5.rs` |
 | [fannkuch-redux](fannkuch-redux) | Flips the front of every order of ten numbers: small arrays | `3.go` | `1.rs` |
 | [fasta](fasta) | Writes 25 MB of made-up DNA: numbers and output | `3.go` | `6.rs` |
+| [http-server](http-server) | Answers 3,000 calls made at once, a number in JSON each: a server and a client of HTTP in one program | `1.go`, `2.go` | `1.rs`, `2.rs` |
 | [json-serde](json-serde) | Reads a map of Canada in JSON sixteen times and writes it as one list: numbers with a fraction | `1.go` | `2.rs` |
 | [knucleotide](knucleotide) | Counts short pieces in that DNA: maps | `7.go` | `8.rs` |
 | [lru](lru) | A cache that lets go of what was not used longest: a map and a linked list | `3.go` | `1.rs` |
@@ -28,7 +29,7 @@ build of Rust's `json-serde`.
 
 - **The problems** are those of the site that use what the [core](../core/README.md) is about, and its one of
   [tasks](../tasks/README.md), measured with that module, as are its two of [text and data](../std/README.md), `json-serde` and
-  `regex-redux`. Its problem with HTTP is measured with the module it belongs to. Those that need numbers of any size or a
+  `regex-redux`, and its one of [the network](../std/network.md), `http-server`. Those that need numbers of any size or a
   curve SG has no library for are left out.
 - **The programs** are the ones the site itself runs (`bench_go.yaml`, `bench_rust.yaml`) that are in safe code for the
   stable compiler, with no processor's own instructions and, where the site has such a one, on one core. Where that leaves
@@ -38,7 +39,9 @@ build of Rust's `json-serde`.
   `coro-prime-sieve` joined on 23 December 2026 with the module of tasks: 5 in 0.27 s, 3-m in 0.42 s, 3 in 0.56 s, 4 in
   1.64 s, 1 in 2.92 s (Rust; medians of five). `json-serde` joined on 24 December 2026 with those of text and data: 2 and 3
   in 0.178 s, 1 in 0.256 s (Rust; medians of twenty). 3 keeps each text once in a pool, which changes nothing here, so 2,
-  the plainer one, was taken; 4 and 5 read JSON with one processor's own instructions.
+  the plainer one, was taken; 4 and 5 read JSON with one processor's own instructions. Of `http-server` nothing was chosen: all
+  four programs the site runs over HTTP/1.1 are here, Go's `1.go` on the server of its library and `2.go` on `fasthttp`, Rust's
+  `1.rs` on axum and `2.rs` on warp, and SG is held to each.
 - **The inputs** are the site's: its largest where that runs for no more than a few seconds. The second inputs are
   others of its own, but for `coro-prime-sieve`, which has 8000 (see [Changed since](#changed-since)). `canada.json` and
   `sample.json` are the site's files; the DNA is what `fasta` writes.
@@ -73,6 +76,20 @@ build of Rust's `json-serde`.
 - `mandelbrot` tells its picture by MD5. The library of SG has none, since nothing new should use it, so 60 of the
   program's lines are MD5. On Arm, Go rounds a multiplication and the addition after it once, as its language allows, and a
   few points of its picture differ: there its answer is not held to the others.
+- `http-server`: **SG opens 4 to 14 connections where Go and Rust open some 3,000**, counted on Linux (Go with `fasthttp` had a run of 350).
+  Each of the 3,000 tasks asks once, and SG's client opens a connection only where none is free. It opens so few because so few calls are
+  under way at once: most are answered before the next tasks have begun. The work asked for is the same, and SG's client, which stops at
+  100 for a server when nothing is said, is told 3,000 so that it is held back no more than theirs. But it **favours SG** in all
+  three numbers, and says little of a server with thousands of connections. `echo` and `idle` of [the network](../std/network.md) do.
+- `http-server`: Go's programs and Rust's `2.rs` ask at `localhost`, which is `::1` first and refused there, so they try some 6,000 times for
+  their 3,000. Rust's library lets 128 connections wait at a listener, and 500 to 2,800 times in a run one finds that full; what the
+  system then sends again, up to some 180 times in a run, goes after a time of its own, which is on the clock and not in the **time of the
+  processor**. They are the site's programs as they are.
+- `http-server`: axum 0.6, warp 0.3 and hyper 0.14 are what the site's programs are written for. Newer ones are out, so this says nothing of
+  what Rust's servers can do today.
+- `http-server`: Go and Rust draw the port they listen at and begin to ask at once, again and again until the server is there. SG lets
+  the system choose one and asks when it listens. When all is answered Go and Rust end over the heads of their connections;
+  SG stops its server in order, which is in its time, as in `coro-prime-sieve`.
 - The builds are ours, not the site's: each program is built as [everything here](../../benchmarks/method.md) is, and
   Rust's once more tuned as the site builds it, with full LTO and one codegen unit. The site's own numbers are of another
   machine and cannot be set beside ours.
@@ -86,9 +103,15 @@ name the program and the crates it uses.
 ## Running
 
 ```sh
-python3 trials/measure.py public           # all twelve, checked, then measured
+python3 trials/measure.py public           # all thirteen, checked, then measured
 python3 trials/measure.py public/nbody     # one
+python3 trials/measure.py --linux public/http-server   # in the image `sg-server`, from any system
 ```
+
+`http-server` is measured on Linux alone. The ports its programs draw lie among those Linux gives to connections, and a run leaves
+3,000 of these taken for a minute: Go's then ends in a panic, and Rust's asks for ever. `--linux` moves the ports of connections out of the
+way in a container of its own; on Linux itself it is run by itself, and `measure.py` says how to set the system for it. macOS has 16,384 ports for connections, which a few runs use
+up, so there it is only checked.
 
 ## Changed since
 
@@ -97,3 +120,4 @@ python3 trials/measure.py public/nbody     # one
 - Its second input is 8000 since 24 December 2026 (choice 4115). The 1000 it had was run while SG was being mended, which a
   second input never is.
 - **`json-serde` and `regex-redux`** were added on 24 December 2026 (choice 4313), before SG's programs had been measured.
+- **`http-server`** was added on 27 December 2026 (choice 4403), before any of its programs had been measured.

@@ -130,8 +130,24 @@ updates:
     groups:
       all:
         patterns: ["*"]
+  # The programs of the public benchmark are not changed, and these two are written for the versions named here (choice 4403).
+  - package-ecosystem: cargo
+    directory: /trials/public/http-server/rust
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: axum
+        versions: [">=0.7"]
+      - dependency-name: hyper
+        versions: [">=1"]
+      - dependency-name: warp
+        versions: [">=0.4"]
+    groups:
+      all:
+        patterns: ["*"]
   - package-ecosystem: gomod
     directories:
+      - /trials/public/http-server/go
       - /trials/std/backup/go
       - /trials/std/command_line/go
       - /trials/std/compression/go
