@@ -6,8 +6,10 @@
 // the text, each a result of its own; a text of several is not kept. A batch runs each command
 // when its result is reached, out of a transaction in one of its own. A transaction is begun
 // `deferred`, as SQLite begins one, and is `serializable` at every level asked; one that only reads
-// sets `query_only` until it ends. A call of SQLite holds its thread while it runs, as every call of C
-// does: its calls are async for the contract, and never wait.
+// sets `query_only` until it ends. A command that needs a file another connection writes waits for it, for
+// five seconds unless `pragma busy_timeout` says otherwise, and is a `Conflict` after that (choice 4504).
+// A call of SQLite holds its thread while it runs and while it waits so, as every call of C does: its calls
+// are async for the contract, and never wait.
 
 extern "sqlite3" {
     struct sqlite3
@@ -16,6 +18,7 @@ extern "sqlite3" {
     int sqlite3_open_v2(read CString filename, ref raw sqlite3 db, int flags, raw byte vfs)
     int sqlite3_close_v2(raw sqlite3 db)
     int sqlite3_extended_result_codes(raw sqlite3 db, int on)
+    int sqlite3_busy_timeout(raw sqlite3 db, int milliseconds)
     raw byte sqlite3_errmsg(raw sqlite3 db)
     raw byte sqlite3_errstr(int code)
     int sqlite3_system_errno(raw sqlite3 db)
@@ -89,6 +92,9 @@ public struct SqliteDriver : IDriver {
         }
         // Each error with the code that says the most: SQLITE_CONSTRAINT_UNIQUE, 2067, and not 19.
         _ = unsafe sqlite3_extended_result_codes(db, 1)
+        // Before anything reads the file, which another connection may be writing. SQLite itself waits for
+        // nothing; five seconds are what `mattn/go-sqlite3` and `rusqlite` begin with.
+        _ = unsafe sqlite3_busy_timeout(db, 5000)
         // 1010: SQLITE_DBCONFIG_DEFENSIVE, which takes an `int` and an `int*` after `...`: SQL cannot
         // write what SQLite keeps for itself.
         raw int unused = null

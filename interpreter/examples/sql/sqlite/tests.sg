@@ -168,7 +168,8 @@ async Result<void, DbError> busy(string address) {
     var first = try await open(address)
     var second = try await open(address)
     _ = try await first.executeAsync($"create table t (n)", token)
-    // The first holds the lock that writes, and SQLite does not wait for it.
+    // The first holds the lock that writes, and the second is told not to wait for it.
+    assert(try await second.queryValueAsync<int>($"pragma busy_timeout = 0", token) == 0)
     _ = try await first.executeAsync($"begin immediate", token)
     _ = try await first.executeAsync($"insert into t values (1)", token)
     match await second.executeAsync($"insert into t values (2)", token) {
@@ -189,6 +190,39 @@ async Result<void, DbError> busy(string address) {
 test "a database another connection holds is a Conflict that may work again" {
     var folder = try Directory.createTemp()
     try busy($"sqlite:{Path.join(folder, "busy.db")}".toString()).wait()
+    try Directory.deleteAll(folder)
+}
+
+// A connection of its own that writes one row, on the thread of its task: SQLite holds it while it waits.
+Result<long, DbError> writeOne(string address) {
+    return writeOneAsync(address).wait()
+}
+
+async Result<long, DbError> writeOneAsync(string address) {
+    var db = try await open(address)
+    return await db.executeAsync($"insert into t values (2)", CancellationToken.None)
+}
+
+async Result<void, DbError> waited(string address) {
+    var token = CancellationToken.None
+    var first = try await open(address)
+    assert(try await first.queryValueAsync<int>($"pragma busy_timeout", token) == 5000)
+    _ = try await first.executeAsync($"create table t (n)", token)
+    // The lock that keeps readers out as well, held while the other opens the file and writes.
+    _ = try await first.executeAsync($"begin exclusive", token)
+    _ = try await first.executeAsync($"insert into t values (1)", token)
+    var writing = Task.run(writeOne, address.clone())
+    await Task.delay(200)
+    _ = try await first.executeAsync($"commit", token)
+    assert(try await writing == 1)
+    assert(try await first.queryValueAsync<long>($"select sum(n) from t", token) == 3)
+    try await first.closeAsync()
+    return Ok()
+}
+
+test "a command waits for a file another connection writes, five seconds unless it is told otherwise" {
+    var folder = try Directory.createTemp()
+    try waited($"sqlite:{Path.join(folder, "waited.db")}".toString()).wait()
     try Directory.deleteAll(folder)
 }
 
@@ -577,7 +611,8 @@ async Result<void, DbError> commitRefused(string address) {
     _ = try await first.executeAsync($"insert into t values ({1})", token)
     var tx = first.begin()
     _ = try await tx.executeAsync($"insert into t values ({2})", token)
-    // A reader of the other connection holds the file, which a commit has to write.
+    // A reader of the other connection holds the file, which a commit has to write and here does not wait for.
+    assert(try await tx.queryValueAsync<int>($"pragma busy_timeout = 0", token) == 0)
     var rows = second.reader($"select n from t")
     assert(try await rows.nextAsync(token))
     match await tx.commitAsync(token) {
