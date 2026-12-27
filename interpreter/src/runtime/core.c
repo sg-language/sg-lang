@@ -5198,8 +5198,9 @@ static _Thread_local bool sg_scratch_kept = false;
 static bool sg_scratch_kept = false;
 #endif
 #endif
-/* `main` runs on a thread of its own (choice 1821), whose block for printing is let go when it ends,
-   as a task's is (`sg_task_main`); on the first thread it was kept until the process ended. */
+/* What the thread `main` runs on (choice 1821, on Linux the first one: choice 4412) keeps for
+   itself, such as its block for printing, is let go when `main` ends, as a task's is
+   (`sg_task_main`). */
 #if !SG_FREESTANDING
 static void sg_thread_let_go(void) {
 #if SG_LOG

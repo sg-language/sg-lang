@@ -57,25 +57,27 @@ In gdb, stopped on the line of `total += x`:
 ```text
 $ sg build main.sg && gdb -q ./main
 (gdb) break main.sg:4
-Breakpoint 1 at 0xab48: file /home/me/sums/main.sg, line 4.
+Breakpoint 1 at 0xf8c4: file /home/me/sums/main.sg, line 4.
 (gdb) run
-Thread 2 "main" hit Breakpoint 1, f_sum (v_xs=0xfffff7d4e808) at /home/me/sums/main.sg:4
+Breakpoint 1, f_sum (v_xs=0xfffff7d4ff68) at /home/me/sums/main.sg:4
 4	        total += x
 (gdb) bt
-#0  f_sum (v_xs=0xfffff7d4e808) at /home/me/sums/main.sg:4
-#1  0x0000aaaaaaaaabf0 in f_main () at /home/me/sums/main.sg:13
-#2  0x0000aaaaaaaaac50 in sg_main (argc=1, argv=0xfffffffffc88) at /home/me/sums/main.c:3190
-#3  0x0000aaaaaaaa1b8c in sg_main_thread (given=0xfffffffffac8) at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:476
+#0  f_sum (v_xs=0xfffff7d4ff68) at /home/me/sums/main.sg:4
+#1  0x0000aaaaaaaaf96c in f_main () at /home/me/sums/main.sg:13
+#2  0x0000aaaaaaaaf9cc in sg_main (argc=1, argv=0xfffffffffc88) at /home/me/sums/main.c:5937
+#3  0x0000aaaaaaaa1dec in sg_main_thread (given=0xfffffffffac0) at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:595
+#4  0x0000aaaaaaaa1e14 in sg_main_switched () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:616
 (gdb) info locals
-v_x_4 = 0xffffb0000c70
-sg_t2 = 0xfffff7d4e808
+v_x_4 = 0xaaaaaaae22a0
+sg_t2 = 0xfffff7d4ff68
 sg_t3 = 0
 v_total_1 = 0
 ```
 
 lldb says the same with its own words (`breakpoint set --file main.sg --line 4`, `thread backtrace`,
-`frame variable`). The program runs on a thread of its own, the second, which has the stack of 1 GB that
-`main` gets.
+`frame variable`). On Linux, with the C library of GNU, `main` runs on the first thread, which goes over to
+the stack of 1 GB that `main` gets (`sg_main_switched`). On macOS and Windows it runs on a thread of its own,
+the second, which has that stack.
 
 ## What the names are
 
@@ -192,7 +194,7 @@ $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) break main.sg:28
 Breakpoint 1 at 0xd34c: file /home/me/shapes/main.sg, line 28.
 (gdb) run
-Thread 2 "main" hit Breakpoint 1, f_main () at /home/me/shapes/main.sg:28
+Breakpoint 1, f_main () at /home/me/shapes/main.sg:28
 28	    print(word)
 (gdb) info locals
 v_word_1 = "dünya"
@@ -308,17 +310,18 @@ panic: index 5 is out of range: the length is 2
 $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) run
 A panic of SG: `bt` shows where, `sg-panic-stop off` takes this stop away.
-Thread 2 "main" hit Breakpoint -2, sg_panic_stop () at /tmp/sg-ffi-44-18ecd91f6697f72d-0/main.c:13
+Breakpoint -2, sg_panic_stop () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:17
 (gdb) bt
-#0  sg_panic_stop () at /tmp/sg-ffi-44-18ecd91f6697f72d-0/main.c:13
-#1  0x0000aaaaaaaa4940 in sg_item_fail (at=5, len=2, loc=0xaaaaaaaacf40 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-44-18ecd91f6697f72d-0/main.c:2109
-#2  0x0000aaaaaaaabe5c in sg_at_L_int (v=len=2 cap=4 = {...}, at=5, loc=0xaaaaaaaacf40 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-44-18ecd91f6697f72d-0/main.c:3732
-#3  0x0000aaaaaaaabe9c in pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
-#4  0x0000aaaaaaaabf0c in main () at /home/me/pick/main.sg:7
-#5  0x0000aaaaaaaabf6c in sg_main (argc=1, argv=0xfffffffffc68) at /home/me/pick/main.c:3763
-#6  0x0000aaaaaaaa1b94 in sg_main_thread (given=0xfffffffffaa8) at /tmp/sg-ffi-44-18ecd91f6697f72d-0/main.c:486
+#0  sg_panic_stop () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:17
+#1  0x0000aaaaaaaa57cc in sg_item_fail (at=5, len=2, loc=0xaaaaaaab0d90 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:3655
+#2  0x0000aaaaaaaaf844 in sg_at_L_int (v=len=2 cap=4 = {...}, at=5, loc=0xaaaaaaab0d90 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:5886
+#3  0x0000aaaaaaaaf884 in pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
+#4  0x0000aaaaaaaaf8f4 in main () at /home/me/pick/main.sg:7
+#5  0x0000aaaaaaaaf954 in sg_main (argc=1, argv=0xfffffffffc88) at /home/me/pick/main.c:5917
+#6  0x0000aaaaaaaa1dec in sg_main_thread (given=0xfffffffffac0) at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:595
+#7  0x0000aaaaaaaa1e14 in sg_main_switched () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:616
 (gdb) frame 3
-#3  0x0000aaaaaaaabe9c in f_pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
+#3  0x0000aaaaaaaaf884 in f_pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
 2	    return xs[at]
 (gdb) sg-locals
 v_xs = len=2 cap=4 = {3, 4}
@@ -377,19 +380,19 @@ It prints:
 $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) break main.sg:4
 (gdb) run
-Thread 4 "main" hit Breakpoint 1, a_poll_worker (sg_f=0xffffb0000cf8) at /home/me/tasks/main.sg:4
+Thread 3 "main" hit Breakpoint 1, a_poll_worker (sg_f=0xaaaaaaaf4318) at /home/me/tasks/main.sg:4
 4	    var total = count + (int)name.length()
 (gdb) bt 3
-#0  worker (sg_f=0xffffb0000cf8) at /home/me/tasks/main.sg:4
-#1  0x0000aaaaaaab2d68 in main (sg_f=0xffffb0000ce0) at /home/me/tasks/main.sg:9
-#2  0x0000aaaaaaab2c28 in a_run_main (t=0xffffb0000c70) at /home/me/tasks/main.c:5674
+#0  worker (sg_f=0xaaaaaaaf4318) at /home/me/tasks/main.sg:4
+#1  0x0000aaaaaaabb8b0 in main (sg_f=0xaaaaaaaf4310) at /home/me/tasks/main.sg:9
+#2  0x0000aaaaaaabb788 in a_run_main (t=0xaaaaaaaf42a0) at /home/me/tasks/main.c:9582
 (gdb) sg-locals
 sg_f->v_name = "fast"
 v_ms = 10
 v_count_1 = 20
 v_total_3 = 0
 (gdb) up
-#1  0x0000aaaaaaab2d68 in a_poll_main (sg_f=0xffffb0000ce0) at /home/me/tasks/main.sg:9
+#1  0x0000aaaaaaabb8b0 in a_poll_main (sg_f=0xaaaaaaaf4310) at /home/me/tasks/main.sg:9
 9	    var first = await worker("fast", 10)
 (gdb) sg-locals
 sg_f->sg_u.sg_t1 = {name = "fast", ms = 10, count = 20}
