@@ -27,19 +27,6 @@
 const int Limit = 30000
 const int ShortLimit = 100
 
-// What ends a run: a call, or a file that is sent or written.
-union Failure : IFormattable {
-    Http(HttpClientError cause)
-    File(IoError cause)
-
-    public void format(read this, ref Formatter f) {
-        match this {
-            Http(cause) => f.write($"{cause}")
-            File(cause) => f.write($"{cause}")
-        }
-    }
-}
-
 struct Counted : ICopyable {
     long answers
     long bytes
@@ -193,11 +180,11 @@ async Result<Traded, HttpClientError> tradeAll(string from, Url to, int tasks, i
 
 // ---- download, upload and parts
 
-async Result<long, Failure> download(Url url, string? out) {
+async Result<long, HttpClientError> download(Url url, string? out) {
     var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
     var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
     if answer.status() != 200 {
-        return Error(Failure.Http(HttpClientError.Status(answer.status())))
+        return Error(HttpClientError.Status(answer.status()))
     }
     StreamWriter? file = null
     if out is not null {
@@ -231,7 +218,7 @@ struct Upload : IHttpBodyStream {
     }
 }
 
-async Result<Receipt, Failure> upload(Url url, string path) {
+async Result<Receipt, HttpClientError> upload(Url url, string path) {
     var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
     var size = (try await File.infoAsync(path)).size
     var request = HttpRequestMessage(HttpMethod.Post, url)
@@ -246,7 +233,7 @@ struct PartsReceipt : IDecodable {
     long parts
 }
 
-async Result<PartsReceipt, Failure> uploadParts(Url url, string folder, int times) {
+async Result<PartsReceipt, HttpClientError> uploadParts(Url url, string folder, int times) {
     var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
     var names = List<string>()
     for entry in try await Directory.listAsync(folder) {
@@ -323,7 +310,7 @@ async Result<List<long>, HttpClientError> askInTime(shared HttpClient api, Url u
     return Ok(took)
 }
 
-async Result<long, Failure> rate(HttpClientOptions options, Url url, long aSecond, long seconds, int tasks, string out) {
+async Result<long, HttpClientError> rate(HttpClientOptions options, Url url, long aSecond, long seconds, int tasks, string out) {
     var api = clientOf(options)
     // The first call opens the connection, or the first of them, and is not counted.
     _ = try await get(api, url, CancellationToken.None)

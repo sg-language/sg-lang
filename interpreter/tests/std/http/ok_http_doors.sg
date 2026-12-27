@@ -168,7 +168,7 @@ async Result<void, HttpClientError> ask<S>(ref HttpClientConnection<S> conn, rea
 async Result<TcpStream, HttpClientError> connect(int port) {
     match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
         Ok(stream) => return Ok(stream)
-        Error(e) => return Error(HttpClientError.Connect(e))
+        Error(e) => return Error(HttpClientError.Connect(HttpConnectError { cause = e }))
     }
 }
 
@@ -180,7 +180,7 @@ async Result<UnixStream, HttpClientError> connectUnix() {
             Error(_) => await Task.delay(10)
         }
     }
-    return Error(HttpClientError.Connect(IoError.ConnectionRefused))
+    return Error(HttpClientError.Connect(HttpConnectError { cause = IoError.ConnectionRefused }))
 }
 
 // The doors, the chain of links an application of the test is.

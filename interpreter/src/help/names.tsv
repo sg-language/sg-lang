@@ -194,6 +194,7 @@ HttpClientConnection	library type	Types of the library	a type of the library, in
 HttpClientConnectionOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclientconnectionoptions
 HttpClientError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclienterror
 HttpClientOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclientoptions
+HttpConnectError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnecterror
 HttpConnection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnection
 HttpConnectionBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectionbodyreader
 HttpConnectionInfo	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectioninfo

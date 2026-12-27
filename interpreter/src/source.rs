@@ -200,7 +200,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/http2.sg", include_str!("std/http/http2.sg"), HTTP_SERVER),
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpConnectError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents"],
     },
     StdModule {
         name: "encoding",
@@ -308,7 +308,7 @@ const JSON: &[&str] = &["Json", "JsonValue", "JsonObject", "JsonOptions", "JsonE
 const REGEX: &[&str] = &["Regex", "RegexError", "RegexErrorKind", "RegexMatch", "RegexCaptures"];
 const HTTP: &[&str] = &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpClientConnection", "HttpClient", "HttpServer"];
 /// The client's side of a connection (choice 3410), which reads with the helpers of `http.sg`.
-const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError"];
+const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpConnectError"];
 /// The client over a pool of connections (choices 3414 to 3418), over the connection of `client.sg`;
 /// the forms and the parts it sends (choices 3483 to 3485) are in `content.sg`.
 const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
