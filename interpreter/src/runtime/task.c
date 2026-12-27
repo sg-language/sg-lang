@@ -1784,7 +1784,19 @@ static int64_t sg_pool_keen(bool may) {
     return spent;
 }
 #endif
+#if defined(SG_MIMALLOC) && !defined(_WIN32)
+void* mi_theap_get_default(void);
+void _mi_theap_collect_retired(void* heap, bool force);
+#define SG_POOL_ROOM() _mi_theap_collect_retired(mi_theap_get_default(), true)
+#else
+/* On Windows mimalloc is compiled as C++, whose names for its inner functions are others. */
+#define SG_POOL_ROOM() ((void)0)
+#endif
 static void sg_pool_start(int i, const char* at) {
+    /* What the program has done until now ran on one thread, and the places of the sizes it no longer
+       uses are given back for those of the pool's threads: mimalloc would keep each for a while, and a list
+       that grew has left half a megabyte for every size it had. */
+    if (i == 0) SG_POOL_ROOM();
     __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
     sg_thread thread;
 #if defined(__APPLE__)
@@ -2017,12 +2029,82 @@ static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
     if (!job) job = sg_pool_take_shared(w, true);
     return job;
 }
+#if SG_LEAVES
+/* The tasks that leave their caller (`sg_turn_leave`) go on two at a time; the others wait here, and the thread
+   that is through with one takes the next. Each thread that starts programs holds pages of the allocator for
+   every size it asks for, and with one more thread for each program started a program held half as much again; two are as quick as one
+   for each processor, since the system starts the programs of one process nearly one after the other. One may be
+   held up (a named pipe that nobody has opened yet): if none has got through for a look of the watch
+   (`sg_pool_watch`), one more goes on. */
+#define SG_LEAVERS 2
+static struct {
+    sg_mtx lock;
+    sg_task* first;
+    sg_task* last;
+    /* Those that go on now, and how often one has got through: ever, and at the last look of the watch. */
+    int going;
+    uint32_t through, seen;
+} sg_leavers = { .lock = SG_MTX_INIT };
+/* Under the lock: the one that has waited longest, if any waits. */
+static sg_task* sg_leavers_take(void) {
+    sg_task* job = sg_leavers.first;
+    if (job) sg_leavers.first = job->next;
+    return job;
+}
+/* Whether the task goes on at once; if not it waits, and belongs to whoever takes it. */
+static bool sg_leaver_goes(sg_task* job) {
+    sg_mtx_lock(&sg_leavers.lock);
+    bool goes = sg_leavers.going < SG_LEAVERS;
+    if (goes) {
+        sg_leavers.going++;
+    } else {
+        job->next = NULL;
+        if (sg_leavers.first) sg_leavers.last->next = job;
+        else sg_leavers.first = job;
+        sg_leavers.last = job;
+    }
+    sg_mtx_unlock(&sg_leavers.lock);
+    if (!goes) sg_watch_wake();
+    return goes;
+}
+/* One is through, on this thread of the pool: it takes the next, or the watch has another thread take it. */
+static void sg_leaver_through(sg_worker* w) {
+    sg_mtx_lock(&sg_leavers.lock);
+    sg_leavers.through++;
+    sg_task* next = sg_leavers.going > SG_LEAVERS ? NULL : sg_leavers_take();
+    if (!next) sg_leavers.going--;
+    sg_mtx_unlock(&sg_leavers.lock);
+    if (!next) return;
+    sg_ring_push(w, next);
+    sg_watch_slot(w);
+}
+static void sg_pool_put(sg_task* job);
+/* A look of the watch: whether any waits. */
+static bool sg_leavers_watch(void) {
+    sg_mtx_lock(&sg_leavers.lock);
+    bool waits = sg_leavers.first != NULL;
+    sg_task* next = waits && sg_leavers.through == sg_leavers.seen ? sg_leavers_take() : NULL;
+    if (next) sg_leavers.going++;
+    sg_leavers.seen = sg_leavers.through;
+    sg_mtx_unlock(&sg_leavers.lock);
+    if (next) sg_pool_put(next);
+    return waits;
+}
+#endif
 /* Runs a task, and after it the tasks it woke into the slot, three in a row at most. */
 static void sg_pool_run(sg_worker* w, sg_task* job) {
     for (int polls = 0;;) {
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
         __atomic_store_n(&w->ran, w->ran + 1, __ATOMIC_RELAXED);
+#if SG_LEAVES
+        job->on_caller = false;
+        bool leaves = job->leaves;
+        job->leaves = false;
+#endif
         const char* waits = sg_job_run(job);
+#if SG_LEAVES
+        if (leaves) sg_leaver_through(w);
+#endif
         if (waits) w->wait_at = waits;
         job = __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE) ? __atomic_exchange_n(&w->slot, NULL, __ATOMIC_ACQ_REL) : NULL;
         if (!job) break;
@@ -2177,7 +2259,11 @@ static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_pool.workers[i].sock
 static bool sg_pool_watch(void) {
     bool driven = __atomic_load_n(&sg_pool_poll, __ATOMIC_SEQ_CST) != NULL;
     int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
+#if SG_LEAVES
+    bool awake = sg_leavers_watch();
+#else
     bool awake = false;
+#endif
     for (int i = 0; i < n; i++) {
         sg_worker* w = &sg_pool.workers[i];
         uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED);
@@ -2297,7 +2383,19 @@ static inline bool sg_turn_ready(sg_turn* y) {
     sg_turn_now = true;
     return false;
 }
+#if SG_LEAVES
+/* `await System.leaveCallerAsync()` (choice 4416): the same for a task that still runs on the thread of the
+   code that called it without `await`, before work that would hold that code; one that a thread of the
+   pool runs goes on. */
+static inline void sg_turn_leave(sg_turn* y) {
+    y->gone = !sg_job_now->on_caller;
+    sg_job_now->leaves = !y->gone;
+}
+#endif
 static void sg_pool_queue(sg_task* job) {
+#if SG_LEAVES
+    if (job->leaves && !sg_leaver_goes(job)) return;
+#endif
     sg_worker* w = sg_worker_now;
     if (w && !sg_driving_now) {
         const char* at = job->at;
@@ -2369,6 +2467,10 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->next = NULL;
     job->wait_at = NULL;
     job->frames = NULL;
+#if SG_LEAVES
+    job->on_caller = true;
+    job->leaves = false;
+#endif
     job->state = SG_RUNNING;
     const char* waits = sg_job_run(job);
     if (waits) sg_me.at = waits;

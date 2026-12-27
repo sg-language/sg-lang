@@ -209,7 +209,7 @@ programs print, the copy and its manifest, and the logs are held to be the same 
 - **A name that leads out of the folder is refused by all three**, and SG refuses also what Windows would take for something else (`a:b`), on every system. No input has one.
 - **What a job writes does not go through `runner`.** The file is opened before the job starts and handed to it, for the output and the errors both, in all three, so 1 MB costs the runner no more than a line does.
 - **Each job gets all the variables of the runner and one more**, by the call each library has for it: `setVariable`, `Environ` with one put behind it, `env`. Each makes them anew for each job.
-- **`runner` starts a task for each job**, which waits for its program and its limit: an async function in SG, a goroutine in Go, a task of a `JoinSet` in Rust. The rest of the program is on one thread.
+- **`runner` starts a task for each job**, which waits for its program and its limit: an async function in SG, a goroutine in Go, a task of a `JoinSet` in Rust. The programs are started on several threads in all three; the rest of the program is on one.
 
 **Left out:** a comparison by time and size, which reads no file and stands in `info` of [`files`](#files); waiting until the disk has the bytes; links, which `mirror` passes over; what a runner shows on a terminal while it works; and
 jobs that are run again when they fail.

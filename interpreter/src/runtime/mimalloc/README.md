@@ -31,7 +31,8 @@ build does there. Microsoft's headers are told to take a clang older than the on
 On Linux `src/runtime/mimalloc_pages.h`, which is SG's own, is compiled in front of the files (`-include`), and changes which
 pages they ask the system for ([choice
 4128](../../../../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)): huge ones for all but the first 4 MB of
-what mimalloc reserves.
+what mimalloc reserves, or 12 MB in a program whose tasks start others ([choice
+4417](../../../../design/decisions/2026-12-27.md#a-program-that-starts-others-takes-small-pages)).
 
 On Linux a block that grows to 256 KB goes on in the C library's memory (`sg_grown` in `core.c`, [choice
 4079](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build-on-linux)): its `realloc` makes a
