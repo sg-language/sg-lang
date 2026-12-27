@@ -12,7 +12,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/hash std/checksum
     python3 trials/measure.py std/encoding std/unicode
     python3 trials/measure.py std/time std/random std/log
-    python3 trials/measure.py std/net
+    python3 trials/measure.py std/net std/http_client
     python3 trials/measure.py std/streams
     python3 trials/measure.py std/command_line std/environment std/path
     python3 trials/measure.py std/uuid std/url std/decimal std/regex
@@ -68,7 +68,10 @@ together) and the most memory held (the peak resident set, all three from `wait4
 once stripped, and its lines that are neither blank nor only a comment. A round runs each build once, in an order drawn anew for each
 round from a seed the run prints; one round warms up, ten count, and the median is shown with the lowest and
 the highest beside it (choices 4045, 4053). Every run's numbers, the machine, the tools and how each program
-was built go into `trials/target/results/`, and the tables are made from that file alone. The last table
+was built go into `trials/target/results/`, and the tables are made from that file alone. A trial that needs
+another program to talk to is given those of `trials/peers.py`, which run beside it and are not measured, and the connections each build
+opened there are counted and may be no more than twice what the case says is enough, `connections N`; in a case marked `rate` the program writes how long
+each of its calls took into `{out}`, and the middle one, the 99th of a hundred and the 999th of a thousand have a table (4402). The last table
 holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
 behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
 the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` alone compiles with
@@ -104,6 +107,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+import peers
 
 ROOT = Path(__file__).resolve().parent.parent
 TRIALS = ROOT / "trials"
@@ -250,6 +255,8 @@ OTHER_INPUTS = {
     "small-rough-addresses": "addresses-rough-1000.txt",
     "tiny": "unicode-tiny-100.txt",
     "small-tiny": "unicode-tiny-2.txt",
+    # What the second download of `std/http_client` opens: a log of 200 MB (choice 4402).
+    "long-text-gz": "text-200.log.gz",
     # The hostile inputs of `jq` (1808), made here by Python.
     "jq-string": "jq-string-100.json",
     "jq-object": "jq-object-10000000.json",
@@ -1238,6 +1245,9 @@ def other_input(placeholder):
         import unicodedata
         source = other_input(placeholder.removesuffix("-nfd"))
         path.write_bytes(unicodedata.normalize("NFD", source.read_text(encoding="utf-8")).encode())
+    elif placeholder == "long-text-gz":
+        text = subprocess.run([OUT / "text", "200", str(SECOND_SEED)], capture_output=True, check=True).stdout
+        path.write_bytes(gzip.compress(text, compresslevel=6, mtime=0))
     elif placeholder in ("text-gz", "small-gz"):
         source = text_input() if placeholder == "text-gz" else small_input()
         path.write_bytes(gzip.compress(source.read_bytes(), compresslevel=6, mtime=0))
@@ -2634,6 +2644,51 @@ TRIALS_CASES = {
             ("1,000,000 lines of JSON of a logger with two fields", ["context", "1000000", "two"], None, "log"),
         ],
     },
+    "std/http_client": {
+        "check": [
+            ("100 calls", ["calls", "{http/small}", "100"], None, "connections 1"),
+            ("100 calls, each with a new connection", ["calls", "{once/small}", "100"], None, "connections 100"),
+            ("100 tasks over 10 connections", ["many", "{http/small}", "100", "20", "10"], None, "connections 10"),
+            ("16 tasks over as many as they need", ["many", "{http/small}", "16", "50", "0"], None, "connections 16"),
+            ("100 orders read and sent on", ["json", "{http/orders}", "{peer/orders}", "4", "25"], None, "connections 8"),
+            ("100 large orders, one in four refused", ["json", "{http/rough}", "{peer/orders}", "4", "25"], None),
+            ("a body written into a file", ["download", "{http/two-megabytes}", "{out}"], None, "download"),
+            ("a compressed body written into a file", ["download", "{http/small-log}", "{out}"], None, "download", "opened"),
+            ("2 MB sent", ["upload", "{peer/sink}", "{small}"], None, "connections 1"),
+            ("20 files sent as a form", ["parts", "{peer/parts}", "{sent/pictures}", "1"], None, "connections 1"),
+            ("20 tasks on one connection of HTTP/2", ["h2", "{http/small}", "20", "50"], None, "connections 1"),
+            ("1 MB answers of HTTP/2", ["h2", "{http/megabyte}", "4", "5"], None, "connections 1"),
+            ("calls within a limit of time", ["limit", "{http/small}", "-", "8", "50"], None, "connections 8"),
+            ("calls, every other past its limit", ["limit", "{peer/quick}", "{peer/slow?ms=5000}", "8", "6"], None, "connections 32"),
+            ("500 calls a second", ["rate", "{http/small}", "500", "1", "8", "{out}"], None, "rate", "connections 8"),
+            ("500 calls a second over TLS", ["rate", "{https/small}", "500", "1", "8", "{out}", "{ca}"], None, "rate"),
+            ("an order that is not there", ["calls", "{http/missing.txt}", "1"], None),
+            ("a server that is not there", ["calls", "http://127.0.0.1:9/", "1"], None),
+            ("an address that is none", ["calls", "nowhere", "1"], None),
+            ("a wrong use", ["many", "{http/small}", "0", "1", "1"], None),
+        ],
+        "measure": [
+            ("calls one after another", ["calls", "{http/small}", "100000"], None, "connections 1"),
+            ("1,000 tasks over 100 connections", ["many", "{http/small}", "1000", "200", "100"], None, "connections 100"),
+            ("orders of 1 KB read and sent on by 16 tasks", ["json", "{http/orders}", "{peer/orders}", "16", "4000"], None, "connections 32"),
+            ("1 GB received", ["download", "{http/gigabyte}"], None, "connections 1"),
+            ("a file of 1 GB sent", ["upload", "{peer/sink}", "{core-log}"], None, "connections 1"),
+            ("100 tasks on one connection of HTTP/2", ["h2", "{http/small}", "100", "2000"], None, "connections 1"),
+            ("64 tasks, each call within 30 s", ["limit", "{http/small}", "-", "64", "3000"], None, "connections 64"),
+            ("5,000 calls a second", ["rate", "{http/small}", "5000", "4", "64", "{out}"], None, "rate", "connections 64"),
+        ],
+        # Of each operation another size or shape; why each is what it is is in `trials/std/network.md` (choice 4402).
+        "closing": [
+            ("calls, each with a new connection", ["calls", "{once/small}", "20000"], None, "connections 20000"),
+            ("64 tasks over as many connections as they need", ["many", "{http/small}", "64", "3000", "0"], None, "connections 64"),
+            ("orders of 20 KB read and sent on by 16 tasks, one in four refused", ["json", "{http/rough}", "{peer/orders}", "16", "2000"], None),
+            ("200 MB of a log received compressed", ["download", "{http/log}"], None, "connections 1", "opened"),
+            ("20 files sent as a form, 10 times", ["parts", "{peer/parts}", "{sent/pictures}", "10"], None, "connections 1"),
+            ("answers of 1 MB to 10 tasks over HTTP/2", ["h2", "{http/megabyte}", "10", "100"], None, "connections 1"),
+            ("64 tasks, every other call cut off after 100 ms", ["limit", "{peer/quick}", "{peer/slow?ms=5000}", "64", "40"], None),
+            ("5,000 calls a second over TLS", ["rate", "{https/small}", "5000", "4", "64", "{out}", "{ca}"], None, "rate"),
+        ],
+    },
     "std/net": {
         "check": [
             ("echo, 64 bytes, async", ["echo", "async", "64", "8", "100"], None),
@@ -2791,6 +2846,8 @@ TRIALS_CASES = {
 # Rust built once more with a feature, or another program of the same crate (`--bin`): trial -> (name of the build,
 # arguments of `cargo build`).
 RUST_FEATURES = {
+    # The port of zlib-ng behind the gzip reqwest opens (choices 1632, 4402).
+    "std/http_client": [("Rust zlib-rs", ["--features", "zlib-rs"])],
     # The hash of `hashbrown` and Microsoft's allocator, which people take together for speed (choice 4061).
     "core": [("Rust fast", ["--features", "fast"])],
     # The same, and the locks of `parking_lot` (choice 4094).
@@ -2817,7 +2874,9 @@ RUST_FEATURES = {
 }
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
-GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
+GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
+            "std/http_client": [("Go klauspost", ["-tags", "klauspost"])],
+            "std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
             "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])],
             # The library people take in place of Go's for speed, with the same calls (choice 4316).
             "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])],
@@ -2826,8 +2885,13 @@ GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("
             # Both together (choice 4320).
             "std/backup": [("Go fast", ["-tags", "fast"])], "std/upload": [("Go fast", ["-tags", "fast"])]}
 
+# The builds that differ from the plain ones in what they open a compressed body with, and in nothing else: they take part in the cases
+# marked `opened` alone (choice 4402).
+OPENERS = {"std/http_client": {"Go klauspost", "Rust zlib-rs"}}
+
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
+    "std/http_client": {"Go": {"with_klauspost.go"}, "Go klauspost": {"with_std.go"}},
     "public/json-serde": {"Rust": {"json-serde-direct.rs"}, "Rust direct": {"main.rs"}},
     "std/json": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
@@ -3065,6 +3129,13 @@ LOOSE = {"jaq", "sha256sum", "gifsicle"}
 REFERENCE_NAMES = {"jq 1.8.2", "jaq", "sha256sum", "gifsicle"}
 
 
+# The programs a trial talks to, while they run (`trials/peers.py`).
+PEERS = []
+# What `{http/NAME}` gives for the names that are large (choice 4402).
+PEER_FILES = {"gigabyte": lambda: core_input("core-log"), "two-megabytes": small_input, "log": lambda: other_input("long-text-gz"),
+              "small-log": lambda: other_input("small-gz")}
+
+
 def expand(words, trial):
     values = {
         "text": str(text_input()),
@@ -3084,6 +3155,7 @@ def expand(words, trial):
     words = [str(system_input(w[1:w.index("}")])) + w[w.index("}") + 1:] if w.startswith("{") and w[1:].split("}")[0] in folders else w
              for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
+    words = [PEERS[0].word(w) if PEERS else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
     words = [x for w in words for x in (lox_words(w) if w.startswith("{lox") else [w])]
@@ -3428,6 +3500,15 @@ def verify(kind, args, error):
     import zipfile
     if kind == "log":
         return log_lines(error), f"{len(error):,} bytes"
+    if kind == "download":
+        # The small ones of nginx, which are one text, with gzip and without.
+        same = Path(args[2]).read_bytes() == small_input().read_bytes()
+        Path(args[2]).unlink()
+        return f"what it wrote opens to its input: {same}".encode(), None
+    if kind == "rate":
+        # Every call of the run was timed: so many a second for so many seconds.
+        same = len(times_of(Path(args[5]))) == int(args[2]) * int(args[3])
+        return f"what it wrote opens to its input: {same}".encode(), None
     if kind == "stderr":
         words = error.split()
         return b"", words[-1].decode() if words else "?"
@@ -3467,6 +3548,25 @@ def verify(kind, args, error):
     return f"what it wrote opens to its input: {same}".encode(), f"{size:,} bytes"
 
 
+def times_of(path):
+    """How long each call of a run at a steady rate took, in seconds, the shortest first; the file is deleted."""
+    times = sorted(int(line) / 1e9 for line in path.read_text().split())
+    path.unlink()
+    if not times or times[0] <= 0:
+        sys.exit(f"{path} says that a call took no time")
+    return times
+
+
+def shares(times):
+    """What so many of a thousand stay within: the middle, 990 and 999."""
+    return {f"within {share}": times[min(len(times) - 1, math.ceil(len(times) * share / 1000) - 1)] for share in WITHIN}
+
+
+def connections_of(kind):
+    """How many connections are enough for a case, `connections N`; None where it does not say."""
+    return next((int(word.split()[1]) for word in kind if str(word).startswith("connections ")), None)
+
+
 def same_json(one, other):
     """Whether two documents say the same, whatever the order of the members of their objects."""
     try:
@@ -3489,10 +3589,11 @@ def check(trial, built, cases, notes):
     return ok
 
 
-def left_out(kind, build):
-    """Whether a build takes no part in a case: a reference that has no `-j`, or Go where its library has no call
-    for what is asked (choice 4305)."""
-    return "pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
+def left_out(kind, build, trial=None):
+    """Whether a build takes no part in a case: a reference that has no `-j`, Go where its library has no call
+    for what is asked (choice 4305), or a build that differs in what it opens a compressed body with where there is none (choice 4402)."""
+    return ("pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
+            or "opened" not in kind and build.removesuffix(" tuned") in OPENERS.get(trial, ()))
 
 
 def surroundings(kind):
@@ -3530,12 +3631,22 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
     """Whether every build gives the output and the exit code of the first in one case."""
     ok = True
     results = {}
+    marks, most = kind, connections_of(kind)
+    kind = [word for word in kind if word != "opened" and not str(word).startswith("connections ")]
     for build, path in built.items():
         errors = []
         prepare(kind, args)
-        if left_out(kind, build):
+        if left_out(marks, build, trial):
             continue
+        before = PEERS[0].accepted() if PEERS else 0
         code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))[:2]
+        if PEERS:
+            opened = PEERS[0].accepted() - before
+            notes.setdefault(name, {})[build] = f"{opened:,}"
+            # A library may begin a connection while another comes free, and take the one that is there first; twice as many is no such thing.
+            if most is not None and opened > 2 * most:
+                ok = False
+                print(f"  WRONG {trial} / {name}: {build} opened {opened:,} connections, and {most:,} are enough")
         if kind and kind[0] == "kv":
             output += kv_log()
         elif "written" in kind:
@@ -3593,7 +3704,7 @@ def measure(trial, built, cases, runs, seed):
         # A log writes into a file, as it would, not into `/dev/null`.
         errors = [] if kind == ["log"] else None
         case = {"name": name, "load": round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None,
-                "left_out": [b for b in built if left_out(kind, b)], "fails": [], "runs": []}
+                "left_out": [b for b in built if left_out(kind, b, trial)], "fails": [], "runs": []}
         builds = [b for b in built if b not in case["left_out"]]
         # One round to warm up, then `runs`, each build once in each (choice 4045), in an order drawn anew, so
         # that no build always runs after the same other one (choice 4053); a run that fails stops the
@@ -3614,7 +3725,7 @@ def measure(trial, built, cases, runs, seed):
                 if errors:
                     errors.clear()
                 if turn > 0:
-                    case["runs"].append({"round": turn, "build": build, **used})
+                    case["runs"].append({"round": turn, "build": build, **used, **(shares(times_of(Path(args[5]))) if "rate" in kind else {})})
         if kind == ["backup"] or "written" in kind:
             remove(Path(args[-1]))
         case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
@@ -3627,13 +3738,19 @@ def measure(trial, built, cases, runs, seed):
     return measured
 
 
+# Of a thousand calls at a steady rate, how many stay within the times that are shown (choice 4402).
+WITHIN = (500, 990, 999)
+
+
 def middle(case, build):
     """The medians of a build's runs of a case, with the lowest and the highest time; None when it has none."""
     runs = [r for r in case["runs"] if r["build"] == build]
     if not runs:
         return None
     seconds = [r["seconds"] for r in runs]
+    within = {f"within {share}" for share in WITHIN} & runs[0].keys()
     return {"seconds": statistics.median(seconds), "lowest": min(seconds), "highest": max(seconds),
+            **{key: statistics.median(r[key] for r in runs) for key in within},
             "processor": statistics.median(r["user"] + r["system"] for r in runs),
             "peak": statistics.median(r["peak"] for r in runs)}
 
@@ -3744,6 +3861,15 @@ def report(result):
           [(c["name"], [cell(c, b, shown) for b in builds]) for c in cases] + sizes)
     table("The lowest and the highest time.", builds,
           [(c["name"], [cell(c, b, lambda t: f"{t['lowest']:.3f} to {t['highest']:.3f} s") for b in builds]) for c in cases])
+    timed = [c for c in cases if any("within 500" in r for r in c["runs"])]
+    if timed:
+        def ratios(case):
+            found = [behind(case, builds, f"within {share}") for share in WITHIN]
+            return "—" if None in found else ", ".join(f"{ratio:.2f} ({name})" for ratio, name in found)
+        table("Calls at a steady rate, in milliseconds: the middle one, what 99 of 100 stay within and what 999 of 1000 do; medians of the rounds.",
+              [*builds, "SG over the best of Go or Rust"],
+              [(c["name"], [cell(c, b, lambda t: ", ".join(f"{t[f'within {share}'] * 1000:.3f}" for share in WITHIN)) for b in builds] + [ratios(c)])
+               for c in timed])
     held = {"seconds": "Time", "processor": "Processor", "peak": "Memory"}
     rows, lost = [], 0
     for c in cases:
@@ -3762,7 +3888,8 @@ def report(result):
         print(f"\n{build} writes another output or exit code in: " + ", ".join(names))
     for c in cases:
         if c["name"] in notes:
-            print(f"\n{c['name']}, the size written: " + ", ".join(f"{b} {notes[c['name']][b]}" for b in builds))
+            what = "the connections opened" if trial in peers.USED_BY else "the size written"
+            print(f"\n{c['name']}, {what}: " + ", ".join(f"{b} {notes[c['name']][b]}" for b in builds if b in notes[c["name"]]))
 
 
 def keep(result):
@@ -3874,6 +4001,8 @@ def main():
         if trial in ("std/net", "std/tls"):
             allow_open_files()
         built = build(trial, a.only == "sg", tuned=not a.check)
+        if trial in peers.USED_BY:
+            PEERS.append(peers.Peers(OUT, run, PEER_FILES))
         notes = {}
         measured_cases = cases["closing" if a.closing else "measure"]
         all_ok &= check(trial, built, cases["check"] + measured_cases, notes)
@@ -3886,6 +4015,12 @@ def main():
                 for b, path in built.items()}, "notes": notes, "cases": measured}
             keep(result)
             report(result)
+        if PEERS:
+            running = PEERS.pop()
+            running.stop()
+            if running.said():
+                all_ok = False
+                print(f"  WRONG {trial}: nginx complained:\n{running.said()[:2000]}")
     sys.exit(0 if all_ok else 1)
 
 

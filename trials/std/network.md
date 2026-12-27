@@ -1,6 +1,6 @@
 # std: the network
 
-`net`, the connections and the datagrams every server and client stands on, alone, in SG, Go and Rust (choices 1678-1682, 4400).
+`net`, the connections and the datagrams every server and client stands on, alone, and [`http_client`](#http_client), a client of HTTP, in SG, Go and Rust (choices 1678-1682, 4400, 4402).
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md) and [cryptography and TLS](crypto.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -10,9 +10,9 @@ The modules of [text and data](README.md), those of [bytes](bytes.md), those of 
 - **The operations are what protocols are made of**: a question and its answer, a connection opened and closed, bytes sent one way, bytes sent both ways, lines, datagrams, an address read from a list.
 - **What a server lives with is part of the work**: a limit of time on each read, thousands of connections that say nothing, and clients that are gone after one question.
 - **Each stands beside the plainest one.** `limit` is `echo` with a limit of time and nothing else, so the difference between the two is what the limit costs. `both` is `stream` in both directions.
-- They are in [`measure.py`](../measure.py), `std/net`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/net` and `std/http_client`, with their inputs.
 
-**What had been seen before.** The first inputs of `echo`, `connect`, `stream`, `lines`, `udp` and `address` were run in SG, Rust and Zig on 22 November 2026, and [the library](../../benchmarks/library.md#net) has their numbers. Go had not been run in any of them.
+**What had been seen before, of `net`.** The first inputs of `echo`, `connect`, `stream`, `lines`, `udp` and `address` were run in SG, Rust and Zig on 22 November 2026, and [the library](../../benchmarks/library.md#net) has their numbers. Go had not been run in any of them.
 In the case of 1,000 connections the first had done their rounds before the last was open, so it said little of so many at once. `both`, `limit`, `idle` and **all of the second inputs** are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. The second ones are not run while SG is mended (choice 4057).
 
 ## net
@@ -59,10 +59,51 @@ In the case of 1,000 connections the first had done their rounds before the last
 
 **Left out:** names looked up, whose time is the system's and the network's; multicast and the options of a socket, which are a call each when a program starts; the sockets of Unix, which go the same way as those of TCP; and TLS, which has [its own page](crypto.md#tls).
 
+## http_client
+
+`HttpClient` of `std.http`; `http.Client` of Go's library; `reqwest` in Rust, which nearly every program takes and which stands on `hyper` and `tokio` (choice 4402). One client for the whole run, shared by its tasks, as the documentation of each asks for.
+
+**Why it is here.** Most services spend their day calling others: a store, a payment, a login, another service of the same house. A client differs from a server in what it has to do well: keep connections and hand them out, wait for many answers with little, and
+give all of it back when a call is cut off. Nothing of it had been measured before, but how long the runs take, by which their sizes were chosen.
+
+**The other side is the same for every language, and is not measured.** [`peers.py`](../peers.py) starts nginx, built from its source of one version, and [`peer.c`](../peer.c), a small server in C for what nginx has no answer to: a check of what it was sent, and an
+answer that comes late. The time, the processor and the memory are the client's alone. On Linux the client has one half of the processors and the two servers the other; macOS has no call for that, and there they share them.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `calls` | One task asks, one call after another | A service calls another. What a call costs when nothing else goes on: the head written, the head read, the body handed over | 100,000 answers of 1 KB on one connection | 20,000, each on a new connection, since the server closes after each answer: what a service meets behind some proxies |
+| `many` | Many tasks ask at once | A page that needs answers from many places, a worker with many jobs. The pool of connections hands out and takes back | 1,000 tasks over 100 connections at most, 200 calls each: nine in ten wait for a place | 64 tasks, as many connections as they need, 3,000 calls each: nobody waits, so the pool is only passed through |
+| `json` | An order read, summed up and sent on in JSON, and the receipt read | What services say to each other | 16 tasks, 64,000 orders of 1 KB | 16 tasks, 32,000 orders of 20 KB, of which one in four is refused with 404 or 500: the program counts them by their status and goes on |
+| `download` | A body read in pieces of 64 KB, and only counted | A package, a backup, a film. **The memory tells whether the body is held whole** | 1 GB | A log of 200 MB sent in gzip and opened by the client, which every one of the three asks for by itself |
+| `upload`, `parts` | Files sent as a body, read as they go | A backup stored, pictures of a form | A file of 1 GB | 20 files from 100 KB to 10 MB as the parts of one form, 71 MB, ten times |
+| `h2` | Many tasks on one connection of HTTP/2 | How services behind a gateway speak, and gRPC | 100 tasks, 200,000 answers of 1 KB | 10 tasks, 1,000 answers of 1 MB: the windows that hold a sender back have to be opened in time |
+| `limit` | Each call has a limit of time of its own | No service may wait for ever for another | 64 tasks, 192,000 calls within 30 s, which nobody needs: what the clock costs | 64 tasks, every other call to a server that says nothing, cut off after 100 ms: whether its connection and its memory are given back |
+| `rate` | 5,000 calls a second for 4 s, each at its own moment, and how long each took | What the client **adds** to an answer, which a user waits for, and not how much it can do at most. The middle call, the 99th of a hundred and the 999th of a thousand have a table of their own | Over HTTP/1.1 | Over TLS and HTTP/2, on a connection that is open |
+
+**The builds.** Go has two and Rust has two, the same but for what opens a compressed body: their library's own way, and the one people take for speed, `gzhttp` of `klauspost/compress` and `flate2` with `zlib-rs`. The second takes part in the case with gzip alone.
+Rust is built once more [tuned](../../benchmarks/method.md). All of them count.
+
+**Whom it favours, and what to know.**
+
+- **How many connections a build opened is counted at the servers, and is under the table.** More than twice what a case needs is an error. A library may begin a connection while another comes free and take the one that is there first, so a few more are right.
+- **Go keeps two idle connections for a server unless told otherwise**, and closes the others after their answer. With that it would open a connection for most calls of `many`. A program that asks one server much sets `MaxIdleConnsPerHost`, and so does this one.
+- **reqwest has no limit on the connections to a server.** Its program has a `Semaphore` around each call, the usual way to hold them down. Go and SG have one in the pool (`MaxConnsPerHost`, `maxConnectionsPerOrigin`).
+- **SG holds every call to a limit of 30 s, which the others do not have** unless they are told: `http.Client` and reqwest wait for ever. That is left as it comes, in every operation, and is against SG. In `limit` all three have one, and SG its own beside it.
+- **`upload` favours Go.** It hands a file to the system, which sends it with no copy through the program (`sendfile`); SG and Rust read it and write it. Rust reads 64 KB at a time here, where reqwest given a file reads 4 KB, which would be slower.
+- **The first call of `h2` and of `rate` is made alone**, and opens the connection. Asked by many at once, Go opens one for each of those who find none, and in `h2` that would be another case than the one meant.
+- **`json` reads and writes as the people of each do**: `getJsonAsync` and `postJsonAsync`, `encoding/json/v2`, `serde`. An answer that is refused has a body too. Go's program reads it to its end, so that the connection is used again; reqwest and SG see to that by themselves.
+- **In `rate`, a call that is due while its task is still in the one before counts from when it was due.** One that its task slept until counts from when the task is awake: how late a sleep ends is the clock's doing, and Go, Tokio and SG round it differently.
+- **The clock on the wall says nothing in `rate`, and little in the second input of `limit`**, where 20 waits of 100 ms are two seconds in every language. The processor, the memory and the table of the calls are what is to be read.
+- **The network is the loopback**, so a call takes some tens of microseconds, of which most are the system's and the server's. Across a real network the same client is a smaller part of a longer wait.
+
+**Left out:** proxies, cookies and redirects, which are a few steps beside a call; names looked up, whose time is the system's; and calls that hold a thread (`send` in place of `sendAsync`), which nobody makes by the thousand.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/net            # checked, then measured
-python3 trials/measure.py std/net --closing  # the second inputs
-python3 trials/measure.py std/net --check    # only that every build says the same
+python3 trials/measure.py std/net std/http_client            # checked, then measured
+python3 trials/measure.py std/net std/http_client --closing  # the second inputs
+python3 trials/measure.py std/net std/http_client --check    # only that every build says the same
 ```
+
+The first run of `std/http_client` fetches the source of nginx, held to its SHA-256, and builds it into `trials/target/peers`; it needs PCRE2 and OpenSSL with their headers. Nothing is installed.

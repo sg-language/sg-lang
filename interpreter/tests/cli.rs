@@ -4716,6 +4716,181 @@ fn the_trial_of_net() {
     assert_eq!(compiled(&["limit", "64", "8", "21", "often"]).0, 2, "a wrong way");
 }
 
+/// A server that a test started, ended with the test, also with one that fails.
+struct Served(std::process::Child);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Served {
+    /// Starts `program`, which writes the ports it listens on, a line each, before it takes a connection.
+    fn start<const N: usize>(program: &mut Command) -> (Served, [u16; N]) {
+        use std::io::BufRead;
+        let mut child = program.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let served = Served(child);
+        (served, std::array::from_fn(|_| lines.next().unwrap().unwrap().parse().unwrap()))
+    }
+}
+
+/// What `trials/peer.c` says of the bytes it was sent: Fletcher's sum over words of eight bytes, the length added.
+fn check_of_peer(bytes: &[u8]) -> u64 {
+    let (mut a, mut b) = (0u64, 0u64);
+    let (words, rest) = bytes.as_chunks::<8>();
+    for &word in words {
+        a = a.wrapping_add(u64::from_le_bytes(word));
+        b = b.wrapping_add(a);
+    }
+    let rest = rest.iter().rev().fold(0u64, |word, &byte| word << 8 | u64::from(byte));
+    a = a.wrapping_add(rest).wrapping_add(bytes.len() as u64);
+    b = b.wrapping_add(a);
+    (a ^ b.rotate_left(1)).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33
+}
+
+/// The trial of the client of HTTP (choice 4402), run small, interpreted and compiled, against `trials/peer.c`, which
+/// says what came to it and over how many connections, and against a server of SG for the orders and for HTTP/2: every answer comes whole, what is sent arrives byte for
+/// byte, no more connections are opened than are allowed, and a call past its limit of time is cut off.
+#[test]
+fn the_trial_of_http_client() {
+    // `peer.c` is written for Linux and macOS.
+    if !has_compiler() || cfg!(windows) {
+        return;
+    }
+    const ORDER: &str = r#"{"id":7,"customer":"Zoë \"Z\" Weiß","email":"z@example.com","currency":"EUR","paid":true,"lines":[{"sku":"A1","name":"a lamp","quantity":2,"cents":150},{"sku":"B2","name":"şemsiye","quantity":1,"cents":99}]}"#;
+    const SITE: &str = r#"
+        struct Site : IHttpApplication {
+            string order
+
+            public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+                var path = ctx.request.path().clone()
+                if path == "/small" {
+                    return await ctx.response.respondAsync(200, "text/plain", "what is small".asBytes())
+                }
+                var number = path.startsWith("/orders/") ? int.parse(path[8..]) ?? 3 : 3
+                if number % 8 == 3 {
+                    return await ctx.response.respondAsync(404, "text/plain", "there is none".asBytes())
+                }
+                if number % 8 == 7 {
+                    return await ctx.response.respondAsync(500, "text/plain", "it failed".asBytes())
+                }
+                return await ctx.response.respondAsync(200, "application/json", this.order.asBytes())
+            }
+        }
+
+        async Result<void, IoError> main() {
+            var server = HttpServer(Site { order = try await File.readTextAsync("order.json") }, HttpServerOptions { stopOnSignals = false })
+            try server.listen("127.0.0.1:0")
+            try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+            for port in server.ports() {
+                print(port)
+            }
+            try Stdout.flush()
+            return await server.runAsync(CancellationToken.None)
+        }
+    "#;
+    let dir = work("the_trial_of_http_client");
+    std::fs::write(dir.join("order.json"), ORDER).unwrap();
+    std::fs::write(dir.join("site.sg"), SITE).unwrap();
+    let ((source, built), site) = std::thread::scope(|s| {
+        let site = s.spawn(|| ran(&sg(&dir, &["build", "site.sg", "-o", "site"])));
+        (std_trial(&dir, "http_client"), site.join().unwrap())
+    });
+    assert_eq!(site, (0, String::new(), String::new()), "the site");
+    let peer = dir.join("peer");
+    let code = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("peer.c");
+    let made = Command::new(sg::cc::compiler().unwrap()).args(["-O2", "-Wall", "-Werror", "-pthread", "-o"]).arg(&peer).arg(code).finished();
+    assert_eq!(ran(&made), (0, String::new(), String::new()), "the peer");
+    let (_site, [site, site2]) = Served::start(Command::new(dir.join("site")).current_dir(&dir));
+    // How many connections the peer has taken, this one not counted.
+    let accepted = |peer: u16| {
+        use std::io::{Read, Write};
+        let mut asked = std::net::TcpStream::connect(("127.0.0.1", peer)).unwrap();
+        asked.write_all(b"GET /accepted HTTP/1.1\r\n\r\n").unwrap();
+        asked.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut said = String::new();
+        asked.read_to_string(&mut said).unwrap();
+        said.rsplit("\r\n").next().unwrap().parse::<u64>().unwrap()
+    };
+    let bytes: Vec<u8> = (0..300_001u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(dir.join("sent.bin"), &bytes).unwrap();
+    // In the order of their names, one with nothing in it and one with what looks like the start of a boundary.
+    std::fs::create_dir_all(dir.join("files")).unwrap();
+    let files: [(&str, &[u8]); 3] = [("a.jpg", &bytes[..100_000]), ("b.jpg", b""), ("c.jpg", b"\r\n--\r\n\r\n--x")];
+    for (name, held) in files {
+        std::fs::write(dir.join("files").join(name), held).unwrap();
+    }
+    let form = files.map(|(_, held)| held).concat();
+    // Each part of the cases has a peer of its own, which counts what is opened, and so the parts of both ways run beside one another.
+    const PARTS: usize = 3;
+    let try_part = |way: &str, first: &[&str], part: usize| {
+        let (_peer, [port]) = Served::start(&mut Command::new(&peer));
+        let (peer, site, site2) = (format!("http://127.0.0.1:{port}"), format!("http://127.0.0.1:{site}"), format!("http://127.0.0.1:{site2}"));
+        // The arguments, what is printed, and the most connections to the peer that may take.
+        let cases: [(String, String, u64); 11] = [
+            (format!("calls {peer}/quick 50"), "answers 50\nbytes 51200\nsum 500\n".to_string(), 1),
+            (format!("many {peer}/quick 20 10 5"), "answers 200\nbytes 204800\nsum 2000\n".to_string(), 5),
+            (format!("many {peer}/quick 4 10 0"), "answers 40\nbytes 40960\nsum 400\n".to_string(), 4),
+            (format!("h2 {site2}/small 5 10"), format!("answers 50\nbytes 650\nsum {}\n", 50 * u64::from(b'l')), 0),
+            (
+                format!("json {site}/orders {peer}/orders 4 25"),
+                format!("orders 75\nlines 150\ncents 29925\nmissing 13\nfailed 12\nsent {}\ncheck {}\n", 75 * ORDER.len(), 75 * check_of_peer(ORDER.as_bytes())),
+                4,
+            ),
+            (format!("download {peer}/quick"), "bytes 1024\n".to_string(), 1),
+            (format!("download {peer}/quick {way}-received.txt"), "bytes 1024\n".to_string(), 1),
+            (format!("upload {peer}/sink sent.bin"), format!("bytes 300001\ncheck {}\n", check_of_peer(&bytes)), 1),
+            (format!("parts {peer}/parts files 2"), format!("parts 6\nbytes {}\ncheck {}\n", form.len() * 2, check_of_peer(&form) * 2), 1),
+            (format!("limit {peer}/quick - 4 10"), "answers 40\nbytes 40960\nsum 400\ncut 0\n".to_string(), 4),
+            // Each call that is cut off takes its connection with it.
+            (format!("limit {peer}/quick {peer}/slow?ms=60000 4 4"), "answers 8\nbytes 8192\nsum 80\ncut 8\n".to_string(), 12),
+        ];
+        let run = |line: &str| ran(&Command::new(first[0]).args(&first[1..]).args(line.split(' ')).current_dir(&dir).stdin(Stdio::null()).finished());
+        for (line, expected, most) in cases.iter().skip(part).step_by(PARTS) {
+            let before = accepted(port);
+            assert_eq!(run(line), (0, expected.clone(), String::new()), "{line}, {way}");
+            let opened = accepted(port) - before;
+            assert!(opened <= *most, "{line}, {way}: {opened} connections");
+            if line.ends_with("-received.txt") {
+                let received = std::fs::read_to_string(dir.join(format!("{way}-received.txt"))).unwrap();
+                assert_eq!(received, "What a service answers that has it at hand, 64 bytes to a line.\n".repeat(16), "{way}");
+            }
+        }
+        if part == 0 {
+            assert_eq!(run(&format!("rate {peer}/quick 200 1 4 {way}-took.txt")), (0, "calls 200\n".to_string(), String::new()), "{way}");
+            let took = std::fs::read_to_string(dir.join(format!("{way}-took.txt"))).unwrap();
+            assert_eq!(took.lines().filter(|line| line.parse::<u64>().unwrap() > 0).count(), 200, "{way}");
+        }
+        // What fails: an answer of another status, a connection that ends without one, a file and a root that are not there.
+        let failing = [
+            (format!("calls {site}/missing 1"), "404"),
+            (format!("calls {peer}/missing 1"), ""),
+            (format!("upload {peer}/sink missing.bin"), "missing.bin"),
+            (format!("rate {peer}/quick 200 1 4 missing.txt missing.pem"), "missing.pem"),
+        ];
+        for (line, why) in failing.iter().skip(part).step_by(PARTS) {
+            let (code, printed, error) = run(line);
+            assert_eq!((code, printed.as_str()), (1, ""), "{line}, {way}: {error}");
+            assert!(error.starts_with("http_client: ") && error.contains(why), "{line}, {way}: {error}");
+        }
+        let wrong = [format!("calls {peer}/quick"), "calls nowhere 1".to_string(), format!("many {peer}/quick 0 1 1"), format!("ask {peer}/quick 1")];
+        for line in wrong.iter().skip(part).step_by(PARTS) {
+            assert_eq!(run(line).0, 2, "a wrong use: {line}, {way}");
+        }
+    };
+    std::thread::scope(|s| {
+        for part in 0..PARTS {
+            let try_part = &try_part;
+            let (interpreted, compiled) = ([env!("CARGO_BIN_EXE_sg"), &source], [built.as_str()]);
+            s.spawn(move || try_part("interpreted", &interpreted, part));
+            s.spawn(move || try_part("compiled", &compiled, part));
+        }
+    });
+}
+
 /// The trials of `depot` run one at a time. Each starts servers and clients that hold one another
 /// to limits of time (10 s to connect, 2 s under `--brief`), and one floods its server; four at once,
 /// on the four processors of a runner of Windows on Arm, left a request of the soak to its client's

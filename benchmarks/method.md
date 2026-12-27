@@ -11,10 +11,11 @@ No measurement is made, chosen or reported so that it favours SG. In particular:
   unbuffered or written the long way. When a faster ordinary way is shown for one of them, it is taken and
   everything is measured again, also when SG loses by it.
 - **Taken from their people where they wrote it** (choices 3634, 4401): a server or a client of HTTP that SG is held to
-  comes from a source its own people wrote, so that no result can be put down to a rival written badly. It is the entry
+  comes from a source its own people wrote, so that no result can be put down to a rival written badly. For a server it is the entry
   of [HttpArena](https://github.com/http-arena/HttpArena), at a fixed commit and with its licence, and where that has none
   the example of the library itself, its source and commit written beside it, and what is added kept small
-  and marked. Load is given by known tools, not by a client of SG's own: [`oha`](https://github.com/hatoo/oha) at a fixed rate, over HTTP/1.1 and HTTP/2, which counts an answer
+  and marked. The client is on the library each has for it, used as its documentation says (choice 4402): there is no program of
+  others that does these calls. Load is given by known tools, not by a client of SG's own: [`oha`](https://github.com/hatoo/oha) at a fixed rate, over HTTP/1.1 and HTTP/2, which counts an answer
   from when its request was due, and `h2load` for the most a server answers. Only what neither does, such as
   thousands of connections that say nothing, is done by a program of ours in C, the same for every language.
 - **The same work.** The same algorithm where one is named, the same input, the same output byte for byte,
@@ -103,6 +104,8 @@ was run).
   more tuned, with fat LTO and one codegen unit (choice 4054). Where people turn on a feature for speed (`flate2`
   with `zlib-rs`, `json/v2` in Go, another hash and another allocator in Rust for the core), that is a build of its own. No
   build is made for the one processor it runs on.
+- **A client is measured against another program**, the same for every language: nginx, built from its source of one version, and a small server in C ([`trials/peers.py`](../trials/peers.py), choice 4402). What they take is not counted. On Linux they have one half of
+  the processors and the client the other. The connections each build opens are counted there and stand under the table.
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
