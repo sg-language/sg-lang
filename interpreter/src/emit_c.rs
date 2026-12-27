@@ -516,7 +516,7 @@ _Static_assert(sizeof(sg_result_tag) == 1, \"the tag of a Result is one byte\");
 /// What the `test` blocks of a program call: it stands before them.
 const TEST_SUPPORT: &str = concat!("\n", include_str!("runtime/test_support.c"));
 
-/// The program's `main` runs on a thread of a stack of 1 GB, taken as it is used (choice 1821).
+/// The program's `main` runs on a stack of 1 GB, taken as it is used (choices 1821, 4412).
 const MAIN_ON_STACK: &str = "int main(int argc, char** argv) {\n    return sg_main_on_stack(sg_main, argc, argv);\n}\n";
 
 /// What a program with `shared` values needs. The value lies on the heap, and in front of it
@@ -14887,7 +14887,8 @@ impl<'a> Emitter<'a> {
                 | SystemCall::WriteWord
         );
         if !hardware {
-            self.made.insert("files".to_string());
+            // `sg_fs_sort` puts the names of a folder in order with the sort of a list.
+            self.made.extend(["files", "sort"].map(str::to_string));
             self.io_error(span)?;
         }
         let gives = self.ctype(result, span)?;
@@ -15232,7 +15233,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             SystemCall::WatchNext | SystemCall::WatchStop => {
-                self.made.extend(["watch", "io", "files"].map(str::to_string));
+                self.made.extend(["watch", "io", "files", "sort"].map(str::to_string));
                 let long = Ty::Int(IntTy::Long);
                 match call {
                     SystemCall::WatchStop => ("sg_system_watch_stop", vec![long], "sg_fw_stop(a0);".to_string()),
@@ -16366,7 +16367,7 @@ impl<'a> Emitter<'a> {
             // `await System.watchWaitAsync(watcher, token)`: the task waits until the watcher
             // keeps a change or its folder is gone, or the token is cancelled.
             ExprKind::Method { args, callee: Callee::System(SystemCall::WatchWaitAsync), .. } => {
-                self.made.extend(["watch", "watch async", "io", "files", "async io", "tasks"].map(str::to_string));
+                self.made.extend(["watch", "watch async", "io", "files", "sort", "async io", "tasks"].map(str::to_string));
                 let id = self.value_as(&args[0], &Ty::Int(IntTy::Long))?;
                 let token = format!("(*{})", self.value(&args[1])?);
                 let wait = self.temp();

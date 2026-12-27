@@ -47757,6 +47757,7 @@ bit_PGE
 bit_PKU
 bit_POPCNT
 bit_PREFETCHI
+bit_PREFETCHWT1
 bit_PREFTCHWT1
 bit_PRFCHW
 bit_PSE
@@ -48717,6 +48718,7 @@ getc
 getc_unlocked
 getchar
 getchar_unlocked
+getcontext
 getcpu
 getcwd
 getdate
@@ -49477,6 +49479,7 @@ mach_vm_size_t
 mach_voucher_deallocate
 madvise
 major
+makecontext
 makedev
 malloc
 malloc_type_aligned_alloc
@@ -50356,6 +50359,7 @@ setauid
 setbit
 setbuf
 setbuffer
+setcontext
 setdomainname
 setegid
 setenv
@@ -50794,6 +50798,7 @@ sve_vl_from_vq
 sve_vl_valid
 sve_vq_from_vl
 swab
+swapcontext
 swapon
 swblk_t
 swprintf

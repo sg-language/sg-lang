@@ -551,10 +551,11 @@ static int sg_read_file(sg_str path, uint8_t** bytes, int64_t* len) {
     size_t n = 0;
     for (;;) {
         if (n == cap) { cap *= 2; block = realloc(block, cap); if (!block) abort(); }
-        int64_t got = 0;
-        code = sg_sys_read(fd, block + n, (int64_t)(cap - n), &got);
+        int64_t got = 0, room = (int64_t)(cap - n);
+        code = sg_sys_read(fd, block + n, room, &got);
         if (code || got == 0) break;
         n += (size_t)got;
+        if (got < room && (int64_t)n == size) break; /* its end, as below (4410) */
     }
     sg_sys_close(fd);
     if (code) { free(block); return code; }
@@ -623,23 +624,29 @@ static int sg_read_file(sg_str path, uint8_t** bytes, int64_t* len) {
     free(name);
     if (fd < 0) return sg_os_error();
     struct stat info;
+    bool plain = fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
 #if defined(__linux__)
-    if (sg_nowait && (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size > SG_PLACE_MOST)) {
+    if (sg_nowait && (!plain || info.st_size > SG_PLACE_MOST)) {
         sg_would_wait = true;
         sg_handed = fd;
         return EAGAIN;
     }
 #endif
-    size_t cap = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
+    int64_t size = plain ? (int64_t)info.st_size : 0;
+    size_t cap = size > 0 ? (size_t)size + 1 : 4096;
     uint8_t* block = malloc(cap);
     if (!block) abort();
     size_t n = 0;
     for (;;) {
         if (n == cap) { cap *= 2; block = realloc(block, cap); if (!block) abort(); }
-        int64_t got = 0;
-        code = sg_sys_read(fd, block + n, (int64_t)(cap - n), &got);
+        int64_t got = 0, room = (int64_t)(cap - n);
+        code = sg_sys_read(fd, block + n, room, &got);
         if (code || got == 0) break;
         n += (size_t)got;
+        /* A read that was given less than it asked for, just where the system said the file ends: that is its
+           end, and no read of nothing is needed to see it (4410). A file that has grown since fills the
+           byte more that was asked for, and one that says 0 and holds more (`/proc`) is read to its end. */
+        if (got < room && (int64_t)n == size) break;
     }
 #if defined(__linux__)
     /* The cache does not hold it, and nothing of it was read yet: the thread reads from where it stands. */

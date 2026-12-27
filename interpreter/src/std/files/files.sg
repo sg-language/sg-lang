@@ -345,13 +345,7 @@ public struct Directory {
         var names = List<string>()
         var kinds = List<byte>()
         try System.list(path, ref names, ref kinds)
-        var entries = List<DirectoryEntry>()
-        var at = 0
-        for name in names {
-            entries.add(DirectoryEntry { name = name, kind = kindOf(kinds[at]) })
-            at += 1
-        }
-        return Ok(entries)
+        return Ok(entriesOf(names, kinds))
     }
 
     // Goes through what the folder holds and what the folders in it hold, however deep, a name at a
@@ -464,13 +458,7 @@ public struct Directory {
         var names = List<string>()
         var kinds = List<byte>()
         try await System.listAsync(path, ref names, ref kinds, token)
-        var entries = List<DirectoryEntry>()
-        var at = 0
-        for name in names {
-            entries.add(DirectoryEntry { name = name, kind = kindOf(kinds[at]) })
-            at += 1
-        }
-        return Ok(entries)
+        return Ok(entriesOf(names, kinds))
     }
 
     public async bool existsAsync(read string path, read CancellationToken token = CancellationToken.None) {
@@ -799,11 +787,11 @@ public struct DirectoryRoot : IDisposable {
 }
 
 // The entries of a listing, as `System.list` and `System.rootList` give them.
-List<DirectoryEntry> entriesOf(read List<string> names, read List<byte> kinds) {
-    var entries = List<DirectoryEntry>()
+List<DirectoryEntry> entriesOf(List<string> names, read List<byte> kinds) {
+    var entries = List<DirectoryEntry>.withCapacity(names.length())
     var at = 0
     for name in names {
-        entries.add(DirectoryEntry { name = name.clone(), kind = kindOf(kinds[at]) })
+        entries.add(DirectoryEntry { name = name, kind = kindOf(kinds[at]) })
         at += 1
     }
     return entries

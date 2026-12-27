@@ -374,8 +374,9 @@ is a virtual machine of ARM64 on the same Mac, with GCC 14:
 
 SG checks sixteen bytes at a time in the processor's vectors, the way of Keiser and Lemire that `simdutf` uses:
 NEON on ARM64, SSSE3 on x86-64, which the program asks the processor for once; up to 128 bytes of ASCII are looked
-at as words of eight with no call. Zig passes the ASCII at the start sixteen bytes at a time and reads the rest a
-byte at a time through a table. x86-64 was not measured.
+at as words of eight with no call. Since choice 4413 a processor of x86-64 with AVX2 checks thirty-two at a time in
+longer texts: 12.7 GB/s on a log on an EPYC 7763 where it was 5.6, and 14.4 on Japanese where it was 5.4. Zig passes the ASCII at the start sixteen bytes at a time and reads the rest a
+byte at a time through a table. The table above is of macOS; on x86-64 Zig was not measured.
 
 Before choices 2421 to 2426 SG checked Chinese at 1.0 GB/s on macOS and a log at 6.8.
 ## unicode

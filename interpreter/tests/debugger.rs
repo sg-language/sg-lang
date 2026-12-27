@@ -252,7 +252,9 @@ fn a_line_is_stopped_on_once() {
     let stops = if cfg!(target_os = "macos") {
         said.matches("stop reason = breakpoint").count()
     } else {
-        said.lines().filter(|line| line.starts_with("Breakpoint ") && line.contains(", ")).count()
+        // `Breakpoint 1, f_main (...) at ...`, after `Thread 2 "prog" hit ` on a thread of its own;
+        // `Breakpoint 1 at 0x...: file ..., line 15.` is where one is set, not a stop.
+        said.lines().filter_map(|line| line.split_once("Breakpoint ")).filter(|(_, rest)| rest.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(", ")).count()
     };
     assert_eq!(stops, 2, "each line is not stopped on once:\n{said}");
     assert!(said.contains("exited"), "the program did not run to its end:\n{said}");

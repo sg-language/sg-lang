@@ -1,12 +1,14 @@
 // Where bytes stop being UTF-8, now that compiled code checks them in vectors (choices 2421-2426):
-// up to 128 bytes are looked at as words without a loop, then vectors of sixteen take the rest,
-// four at a time, with the last sixteen over bytes already checked, and the bytes after an error
-// are read one by one from the start of the character before it. So every length up to past 128
-// is checked, and longer ones up to past 400, of three kinds of text: Turkish among ASCII,
-// Japanese, and emoji with ASCII. In each, bytes that break the text are put at every place (every
-// third past 70 bytes): a lone continuation, an overlong lead, a lead of three or four bytes with
-// what follows it, the lead of a surrogate, a byte past U+10FFFF, and 0xFF. The end of each cuts
-// a character where the length falls inside one. Each answer is held to a check byte by byte.
+// up to 128 bytes are looked at as words without a loop, then vectors of sixteen take the rest, four
+// at a time (or, on x86-64 with AVX2, of thirty-two, sixteen at a time from the first letter that is
+// not ASCII, choice 4413), with the last sixteen over bytes already checked, and the bytes after an
+// error are read one by one from the start of the character before it. So every length up to past 128
+// is checked, and longer ones up to past 1,100, of four kinds of text: Turkish among ASCII, Japanese,
+// emoji with ASCII, and long runs of ASCII with a few letters that are not between them. In each,
+// bytes that break the text are put at every place (every third past 70 bytes, every twenty-third past
+// 500): a lone continuation, an overlong lead, a lead of three or four bytes with what follows it, the
+// lead of a surrogate, a byte past U+10FFFF, and 0xFF. The end of each cuts a character where the
+// length falls inside one. Each answer is held to a check byte by byte.
 
 // The place of the first byte that is not part of a character, or the length when there is none.
 nint slowValid(read List<byte> b) {
@@ -78,7 +80,7 @@ List<byte> first(read string text, nint n) {
 }
 
 void main() {
-    var texts = List<string> { "city=İzmir path=/menü/items status=200 ok\n", "日本語のテキストを検証する。速い", "go 😀 ok 🚀\t" }
+    var texts = List<string> { "city=İzmir path=/menü/items status=200 ok\n", "日本語のテキストを検証する。速い", "go 😀 ok 🚀\t", $"{"a line of plain letters, ".repeat(9)}日本{"and more of them, ".repeat(7)}ğ".toString() }
     var breaking = List<byte> { 0x80, 0xC0, 0xE0, 0xED, 0xF4, 0xF5, 0xFF }
     var lengths = List<nint>()
     for n in 0..141 {
@@ -86,6 +88,9 @@ void main() {
     }
     for n in 0..8 {
         lengths.add(150 + n * 37)
+    }
+    for n in 0..6 {
+        lengths.add(510 + n * 130)
     }
     long checks = 0
     long text = 0
@@ -104,6 +109,9 @@ void main() {
             nint step = 1
             if n > 70 {
                 step = 3
+            }
+            if n > 500 {
+                step = 23
             }
             nint at = 0
             while at < n {
