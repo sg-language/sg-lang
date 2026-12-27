@@ -1,0 +1,64 @@
+// N calls at once (10), each from a task of its own, to a server in this program: a call sends a number as JSON,
+// the server reads it and answers with it, and the answers are added up.
+
+const string Host = "127.0.0.1"
+
+struct Payload : IDecodable, IEncodable {
+    long value
+}
+
+struct Api : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() != "/api" {
+            return await ctx.response.respondAsync(404, "text/plain", "".asBytes())
+        }
+        if ctx.request.method() != HttpMethod.Post {
+            return await ctx.response.respondAsync(405, "text/plain", "".asBytes())
+        }
+        match await ctx.request.readJsonAsync<Payload>() {
+            Ok(payload) => return await ctx.response.respondAsync(200, "text/plain", $"{payload.value}".toString().asBytes())
+            Error(cause) => return await ctx.response.respondAsync(500, "text/plain", $"{cause}".toString().asBytes())
+        }
+    }
+}
+
+async void serve(HttpServer<Api> server, CancellationToken stop) {
+    if await server.runAsync(stop) is Error(cause) {
+        panic($"the server ended: {cause}")
+    }
+}
+
+// Asks until it is answered.
+async void send(shared HttpClient client, Url api, long value, Sender<long> out) {
+    while true {
+        if await client.postJsonAsync<Payload, long>(api.clone(), Payload { value = value }, CancellationToken.None) is Ok(answer) {
+            _ = await out.sendAsync(answer)
+            return
+        }
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    int n = args.length() > 0 ? int.parse(args[0]) ?? 10 : 10
+    var server = HttpServer(Api {})
+    try server.listen($"{Host}:0".toString())
+    var api = Url.parse($"http://{Host}:{server.ports()[0]}/api".toString()) ?? panic("not an address")
+    var tasks = TaskGroup()
+    var stop = CancellationSource()
+    tasks.add(serve(server, stop.token()))
+
+    // As many connections as there are calls, as the clients of Go and Rust open; 100 where nothing is said.
+    var client = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = n.max(1) })
+    var answers = Channel<long>((nint)n)
+    for i in 1..n + 1 {
+        tasks.add(send(share client, api.clone(), i, answers.sender()))
+    }
+    long sum = 0
+    for _ in 0..n {
+        sum += await answers.receiveAsync() ?? 0
+    }
+    print(sum)
+    stop.cancel()
+    await tasks.whenAll()
+    return Ok()
+}

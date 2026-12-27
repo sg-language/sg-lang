@@ -7,6 +7,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py grep          only this one
     python3 trials/measure.py core          the operations of lists, maps, texts, sorting and shared values
     python3 trials/measure.py public/nbody  a program of a public benchmark; `public` alone runs all of them
+    python3 trials/measure.py --linux public/http-server   the one of them that is measured on Linux alone
     python3 trials/measure.py std/json      only the module of `std`
     python3 trials/measure.py std/compression std/zip
     python3 trials/measure.py std/hash std/checksum
@@ -1440,6 +1441,7 @@ PUBLIC_PROGRAMS = {
     "coro-prime-sieve": (["1", "100"], ["4000"], ["8000"]),
     "fannkuch-redux": (["7", "9"], ["10"], ["11"]),
     "fasta": (["1000", "25000"], ["2500000"], ["250000"]),
+    "http-server": (["10", "50"], ["3000"], ["500"]),
     "knucleotide": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),
     "json-serde": (["sample 10", "canada 3"], ["canada 15"], ["sample 5000"]),
     "lru": (["10 1000", "77 7777", "100 10000"], ["1000 3000000"], ["100 500000"]),
@@ -2854,6 +2856,8 @@ RUST_FEATURES = {
     "tasks": [("Rust fast", ["--features", "fast"])],
     # The site's program without the tree it makes of the whole list before it writes it (choice 4313).
     "public/json-serde": [("Rust direct", ["--bin", "json-serde-direct"])],
+    # The site's second program, whose server is warp in place of axum (choice 4403).
+    "public/http-server": [("Rust warp", ["--bin", "http-server-warp"])],
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
     # The Adler-32 `flate2` brings along when nothing is said (choice 4317).
     "std/checksum": [("Rust simd-adler32", ["--features", "simd-adler32"])],
@@ -2876,6 +2880,8 @@ RUST_FEATURES = {
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
             "std/http_client": [("Go klauspost", ["-tags", "klauspost"])],
+            # The site's second program, whose server is fasthttp in place of Go's own (choice 4403).
+            "public/http-server": [("Go fasthttp", ["-C", "fasthttp"])],
             "std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
             "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])],
             # The library people take in place of Go's for speed, with the same calls (choice 4316).
@@ -2893,6 +2899,7 @@ OPENERS = {"std/http_client": {"Go klauspost", "Rust zlib-rs"}}
 LEFT_OUT = {
     "std/http_client": {"Go": {"with_klauspost.go"}, "Go klauspost": {"with_std.go"}},
     "public/json-serde": {"Rust": {"json-serde-direct.rs"}, "Rust direct": {"main.rs"}},
+    "public/http-server": {"Go": {"fasthttp.go"}, "Go fasthttp": {"main.go"}, "Rust": {"http-server-warp.rs"}, "Rust warp": {"main.rs"}},
     "std/json": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/import": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
@@ -2906,6 +2913,30 @@ LEFT_OUT = {
     "std/upload": {"Rust": {"with_fast.rs"}, "Rust fast": {"with_plain.rs"}, "Go": {"with_fast.go"}, "Go fast": {"with_std.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
+
+# The trials whose programs in Go and Rust listen at a port they draw, from 20,000 to 49,999, and end in a panic (Go) or ask for ever
+# (Rust) where it is taken. A connection has its own port from the system, on Linux from 32,768 on, which is taken for a minute after the
+# connection has ended, and a run leaves 3,000 of them; so there the ports of connections are to begin past those that are drawn. macOS
+# has 16,384 for connections and keeps them for half a minute, which a few runs use up, so there such a trial is only checked (choice 4403).
+DRAWS_ITS_PORT = {"public/http-server"}
+CONNECTIONS_FROM = 50000
+PORTS_OF_CONNECTIONS = f"net.ipv4.ip_local_port_range={CONNECTIONS_FROM} 65535"
+
+
+def without_drawn_ports(trials, named):
+    """`trials` without those of `DRAWS_ITS_PORT` where the port a program draws may be one a connection still has; one that was named
+    itself ends the run instead, which is told how to set the system."""
+    setting = Path("/proc/sys/net/ipv4/ip_local_port_range")
+    drawn = [t for t in trials if t in DRAWS_ITS_PORT]
+    if not drawn or not setting.exists() or int(setting.read_text().split()[0]) >= CONNECTIONS_FROM:
+        return trials
+    said = (f"  {', '.join(drawn)}: its programs draw the port they listen at, and the system gives connections the same ones; run it by itself, "
+            f"after `sudo sysctl -w '{PORTS_OF_CONNECTIONS}'`, or with `--linux`")
+    if named & DRAWS_ITS_PORT:
+        sys.exit(said)
+    print(f"{said}; left out")
+    return [t for t in trials if t not in DRAWS_ITS_PORT]
+
 
 # The folder a trial's programs run in, where it is not the one `measure.py` runs in.
 TRIAL_CWD = {"hashsum": OUT / "hashsum-inputs", "giftool": GIFTOOL_DIR, "public/json-serde": TRIALS / "public" / "json-serde"}
@@ -2970,11 +3001,11 @@ def go_builds(trial):
             for name, flags in [("Go", []), *GO_FLAGS.get(trial, [])]]
 
 
-def on_linux(script, argv, programs, results):
+def on_linux(script, argv, programs, results, settings=()):
     """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
     repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
     same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
-    `trials/target`, the folder of its source and its flags."""
+    `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`)."""
     crossed = OUT / "linux-go"
     shutil.rmtree(crossed, ignore_errors=True)
     crossed.mkdir(parents=True)
@@ -2988,7 +3019,8 @@ def on_linux(script, argv, programs, results):
     inner = (f"cd /src && tar --warning=no-file-changed {left} -cf - . | tar -xf - -C ~/work && cd ~/work && mkdir -p trials/target/{results} && "
              f"cp -r /go/. trials/target/ && python3 {script} {' '.join(argv)}; code=$?; "
              f"cp trials/target/{results}/*.json /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
-    return subprocess.run(["podman", "run", "--rm", "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
+    network = [word for one in settings for word in ("--sysctl", one)]
+    return subprocess.run(["podman", "run", "--rm", *network, "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
                            "-v", f"{crossed}:/go:ro", "-v", f"{OUT / results}:/results",
                            "-v", "sg-linux-target:/home/sg/work/interpreter/target", "-v", "sg-server-cargo:/home/sg/.cargo/registry",
                            "localhost/sg-server", "bash", "-c", inner]).returncode
@@ -3953,8 +3985,9 @@ def self_test():
 
 
 def allow_open_files():
-    """10,000 connections of `std/net`, both sides in one program, are 20,000 open files, 5,000 of `std/tls` half of that, and many a
-    shell allows 1,024. Go raises that by itself as far as the system lets it, so the others get it raised too (choices 4334, 4400)."""
+    """10,000 connections of `std/net`, both sides in one program, are 20,000 open files, 5,000 of `std/tls` half of that, 3,000 of
+    `public/http-server` 6,000, and many a shell allows 1,024. Go raises that by itself as far as the system lets it, so the others get it
+    raised too (choices 4334, 4400, 4403)."""
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     wanted = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
     if soft != resource.RLIM_INFINITY and soft < wanted:
@@ -3980,14 +4013,23 @@ def main():
             report(json.loads(Path(path).read_text(encoding="utf-8")))
         return
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
+    named = set(a.trials)
     a.trials = [t for word in a.trials for t in (TRIALS_CASES if word == "public" else [word]) if word != "public" or t.startswith("public/")]
     trials = a.trials or [t for t in TRIALS_CASES if not a.closing or "closing" in TRIALS_CASES[t]]
     if a.closing and any("closing" not in TRIALS_CASES[t] for t in trials):
         sys.exit("only these have a second input: " + ", ".join(t for t in TRIALS_CASES if "closing" in TRIALS_CASES[t]))
     if a.linux:
-        crossed = [t for t in trials if (TRIALS / t / "go").exists() and not a.self_test]
-        programs = [(path, TRIALS / t / "go", flags) for t in crossed for _, path, flags in go_builds(t)]
-        sys.exit(on_linux("trials/measure.py", [w for w in sys.argv[1:] if w != "--linux"], programs, "results"))
+        options = [w for w in sys.argv[1:] if w != "--linux" and w not in named]
+        # Those that need the network set up otherwise have a container of their own.
+        apart = [t for t in trials if t in DRAWS_ITS_PORT and not a.self_test]
+        codes = []
+        for group, settings in (([t for t in trials if t not in apart], ()), (apart, (PORTS_OF_CONNECTIONS,))):
+            if group:
+                crossed = [t for t in group if (TRIALS / t / "go").exists() and not a.self_test]
+                programs = [(path, TRIALS / t / "go", flags) for t in crossed for _, path, flags in go_builds(t)]
+                codes.append(on_linux("trials/measure.py", [*options, *([] if a.self_test else group)], programs, "results", settings))
+        sys.exit(max(codes))
+    trials = without_drawn_ports(trials, named)
     os.environ["TZ"] = "Europe/Istanbul"
     for name in ("SG_LOG", "RUST_LOG", "SG_TRIAL_MISSING"):
         os.environ.pop(name, None)
@@ -3998,7 +4040,7 @@ def main():
     all_ok = True
     for trial in trials:
         cases = TRIALS_CASES[trial]
-        if trial in ("std/net", "std/tls"):
+        if trial in ("std/net", "std/tls", "public/http-server"):
             allow_open_files()
         built = build(trial, a.only == "sg", tuned=not a.check)
         if trial in peers.USED_BY:
@@ -4006,7 +4048,9 @@ def main():
         notes = {}
         measured_cases = cases["closing" if a.closing else "measure"]
         all_ok &= check(trial, built, cases["check"] + measured_cases, notes)
-        if all_ok and not a.check:
+        if MACOS and trial in DRAWS_ITS_PORT and not a.check:
+            print(f"  {trial}: measured on Linux alone (`--linux`)")
+        elif all_ok and not a.check:
             taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             measured = measure(trial, built, measured_cases, a.runs, seed)
             counts = source_lines(trial, built)
