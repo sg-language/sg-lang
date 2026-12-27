@@ -1,10 +1,10 @@
-// The server of HTTP/1.1 in Go, on `net/http` of its library: what `../README.md` says every server
+// The server of HTTP in Go, on `net/http` of its library: what `../README.md` says every server
 // of this folder answers.
 //
-//	web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
+//	web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
 //
-// How the server is made (a `ServeMux` with the method in its patterns, `http.Server` as it comes) is
-// that of `frameworks/go-stdlib` of HttpArena (https://github.com/http-arena/HttpArena, commit 3ac680cc, MIT, (c)
+// How the server is made (a `ServeMux` with the method in its patterns, `http.Server` as it comes, HTTP/2 without
+// TLS by its `Protocols`) is that of `frameworks/go-stdlib` of HttpArena (https://github.com/http-arena/HttpArena, commit 3ac680cc, MIT, (c)
 // 2026 Diogo Martins). What each path answers is ours, written with the library as its documentation shows.
 package main
 
@@ -24,6 +24,9 @@ import (
 )
 
 const (
+	pageBytes     = 1024
+	largeBytes    = 102400
+	megabyteBytes = 1048576
 	pieceBytes    = 65536
 	downloadBytes = 10485760
 	chunkCount    = 100
@@ -32,7 +35,7 @@ const (
 
 // Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
 var pattern = func() []byte {
-	made := make([]byte, 102400)
+	made := make([]byte, megabyteBytes)
 	for i := range made {
 		made[i] = byte(32 + i%64)
 	}
@@ -80,15 +83,29 @@ func ping(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, "text/plain", []byte("pong"))
 }
 
-func page(w http.ResponseWriter, r *http.Request) { respond(w, 200, "text/html", pattern[:1024]) }
+func page(w http.ResponseWriter, r *http.Request) { respond(w, 200, "text/html", pattern[:pageBytes]) }
 
 func large(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, "application/octet-stream", pattern[:largeBytes])
+}
+
+func megabyte(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, "application/octet-stream", pattern)
 }
 
 func last(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "close")
 	large(w, r)
+}
+
+// One service calling another: who calls is asked, and the number of the request goes back with the answer.
+func call(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") == "" {
+		respond(w, 401, "text/plain", []byte("who is it"))
+		return
+	}
+	w.Header().Set("X-Request-Id", r.Header.Get("X-Request-Id"))
+	respond(w, 200, "text/plain", []byte("pong"))
 }
 
 func takeOrder(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +193,7 @@ func chunks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv")
 	flusher := http.NewResponseController(w)
 	for range chunkCount {
-		if _, err := w.Write(pattern[:1024]); err != nil {
+		if _, err := w.Write(pattern[:pageBytes]); err != nil {
 			return
 		}
 		flusher.Flush()
@@ -217,7 +234,7 @@ func fail(err error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]")
+	fmt.Fprintln(os.Stderr, "usage: web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]")
 	os.Exit(2)
 }
 
@@ -226,9 +243,12 @@ func main() {
 	if len(args) == 0 {
 		usage()
 	}
-	port, chain, key := args[0], "", ""
+	port, chain, key, http2 := args[0], "", "", false
 	for i := 1; i < len(args); {
 		switch {
+		case args[i] == "--http2":
+			http2 = true
+			i++
 		case args[i] == "--tls" && i+2 < len(args):
 			chain, key = args[i+1], args[i+2]
 			i += 3
@@ -256,16 +276,20 @@ func main() {
 	mux.HandleFunc("GET /page", page)
 	mux.HandleFunc("GET /large", large)
 	mux.HandleFunc("GET /last", last)
+	mux.HandleFunc("GET /megabyte", megabyte)
+	mux.HandleFunc("GET /call", call)
 	mux.HandleFunc("GET /download", download)
 	mux.HandleFunc("GET /chunks", chunks)
 	mux.HandleFunc("GET /events", events(""))
-	mux.HandleFunc("GET /events/long", events(" "+string(pattern[:1024])))
+	mux.HandleFunc("GET /events/long", events(" "+string(pattern[:pageBytes])))
 	mux.HandleFunc("POST /json", takeOrder)
 	mux.HandleFunc("POST /upload", upload)
 	mux.HandleFunc("POST /form", form)
 
 	var protocols http.Protocols
-	protocols.SetHTTP1(true)
+	protocols.SetHTTP1(!http2)
+	protocols.SetHTTP2(http2)
+	protocols.SetUnencryptedHTTP2(http2)
 	server := &http.Server{Addr: ":" + port, Handler: mux, Protocols: &protocols}
 	if chain != "" {
 		fail(server.ListenAndServeTLS(chain, key))

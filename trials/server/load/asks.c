@@ -33,53 +33,16 @@
    Linux (epoll) and macOS (kqueue). */
 
 #define _GNU_SOURCE
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
+#define PROGRAM "asks"
 #include <inttypes.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <pthread.h>
 #include <signal.h>
-#include <stdatomic.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <strings.h>
-#include <sys/resource.h>
-#include <sys/socket.h>
-#include <time.h>
-#include <unistd.h>
-#ifdef __linux__
-#include <sys/epoll.h>
-#else
-#include <sys/event.h>
-#endif
-#include "histogram.h"
+#include "client.h"
 
-#define MOST_ASKS 1024
 #define MOST_LINE 16384
-/* so many connections of a thread open at a time, that the queue of the server does not overflow */
-#define MOST_OPENING 64
-#define MOST_ERRORS 1000
-#define SECOND 1000000000ll
 
-typedef struct {
-    const char* name;
-    char* bytes;
-    size_t size;
-    int status;
-    char* body;
-    size_t body_size;
-    bool held; /* to its body too */
-} ask;
-
-static ask asks[MOST_ASKS];
-static int asks_n;
-static struct sockaddr_in target;
-static int conns_n = 50, threads_n = 4, sources = 1, slow_bytes;
+static int conns_n = 50, threads_n = 4, slow_bytes;
 static double duration = 10, warmup = 2, slow_ms;
 static int64_t events_us;
 static bool silent;
@@ -119,15 +82,10 @@ typedef struct {
 } worker;
 
 static atomic_int answered_n;
-static atomic_int errors_all, said;
+static atomic_int errors_all;
 /* the measured time, known once every connection has had an answer: by the clock that does not jump, and by the
    one the servers write in their events */
 static _Atomic int64_t from_ns = INT64_MAX, to_ns = INT64_MAX, from_us = INT64_MAX, to_us = INT64_MAX;
-
-static void die(const char* what) {
-    fprintf(stderr, "asks: %s: %s\n", what, strerror(errno));
-    exit(1);
-}
 
 static void usage(const char* why) {
     fprintf(stderr, "asks: %s\nusage: asks HOST:PORT --ask REQUEST:ANSWER [--ask ...] [--conns N] [--threads T] [--duration S]\n"
@@ -135,51 +93,16 @@ static void usage(const char* why) {
     exit(2);
 }
 
-/* The first few of what went wrong, in words. */
-#define SAY(...) do { if (atomic_fetch_add(&said, 1) < 5) fprintf(stderr, "asks: " __VA_ARGS__); } while (0)
-
 static int64_t wall_us(void) {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
-/* ---- the poller */
-
-static int poll_new(void) {
-#ifdef __linux__
-    int p = epoll_create1(0);
-#else
-    int p = kqueue();
-#endif
-    if (p < 0) die("poll");
-    return p;
-}
-
-static void poll_add(int p, conn* c) {
-#ifdef __linux__
-    struct epoll_event ev = {.events = EPOLLIN | EPOLLRDHUP | EPOLLOUT, .data.ptr = c};
-    if (epoll_ctl(p, EPOLL_CTL_ADD, c->fd, &ev) != 0) die("epoll_ctl");
-#else
-    struct kevent ev[2];
-    EV_SET(&ev[0], c->fd, EVFILT_READ, EV_ADD, 0, 0, c);
-    EV_SET(&ev[1], c->fd, EVFILT_WRITE, EV_ADD, 0, 0, c);
-    if (kevent(p, ev, 2, NULL, 0, NULL) != 0) die("kevent");
-#endif
-    c->wants_out = true;
-}
-
 static void poll_out(int p, conn* c, bool want) {
     if (c->wants_out == want) return;
     c->wants_out = want;
-#ifdef __linux__
-    struct epoll_event ev = {.events = EPOLLIN | EPOLLRDHUP | (want ? EPOLLOUT : 0), .data.ptr = c};
-    if (epoll_ctl(p, EPOLL_CTL_MOD, c->fd, &ev) != 0) die("epoll_ctl");
-#else
-    struct kevent ev;
-    EV_SET(&ev, c->fd, EVFILT_WRITE, want ? EV_ENABLE : EV_DISABLE, 0, 0, c);
-    if (kevent(p, &ev, 1, NULL, 0, NULL) != 0) die("kevent");
-#endif
+    poll_room(p, c->fd, c, want);
 }
 
 /* ---- a connection opened and closed. One that is to be opened again is, once what the poller gave has been
@@ -212,25 +135,15 @@ static void wrong(worker* w, conn* c, const char* why) {
 }
 
 static void open_one(worker* w, conn* c) {
-    c->fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (c->fd < 0) die("socket");
-    if (fcntl(c->fd, F_SETFL, O_NONBLOCK) != 0) die("fcntl");
-    int one = 1;
-    setsockopt(c->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-    if (sources > 1) {
-#ifdef IP_BIND_ADDRESS_NO_PORT
-        setsockopt(c->fd, IPPROTO_IP, IP_BIND_ADDRESS_NO_PORT, &one, sizeof one);
-#endif
-        struct sockaddr_in from = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK + (uint32_t)(c->index % sources))};
-        if (bind(c->fd, (struct sockaddr*)&from, sizeof from) != 0) die("bind");
-    }
+    c->fd = start_connecting(c->index);
     c->connecting = true;
     w->opening++;
-    if (connect(c->fd, (struct sockaddr*)&target, sizeof target) != 0 && errno != EINPROGRESS) {
+    if (errno) {
         failed(w, c, "connect", errno);
         return;
     }
-    poll_add(w->poll, c);
+    poll_add(w->poll, c->fd, c);
+    c->wants_out = true;
 }
 
 /* A connection has had its first answer, or never will; with the last of them the measured time is known. */
@@ -507,13 +420,13 @@ static void readable(worker* w, conn* c) {
     }
 }
 
-static void on_event(worker* w, conn* c, bool in, bool out) {
+static void on_event(void* worker_, void* conn_, bool in, bool out) {
+    worker* w = worker_;
+    conn* c = conn_;
     if (c->fd < 0) return;
     if (c->connecting) {
         if (!out && !in) return;
-        int error = 0;
-        socklen_t len = sizeof error;
-        if (getsockopt(c->fd, SOL_SOCKET, SO_ERROR, &error, &len) != 0) error = errno;
+        int error = connect_error(c->fd);
         if (error) {
             failed(w, c, "connect", error);
             return;
@@ -558,23 +471,7 @@ static void* run(void* arg) {
             int64_t next = slow_due(w) - now;
             if (next < wait) wait = next < 0 ? 0 : next;
         }
-#ifdef __linux__
-        struct epoll_event evs[256];
-        int n = epoll_wait(w->poll, evs, 256, (int)((wait + 999999) / 1000000));
-#else
-        struct kevent evs[256];
-        struct timespec ts = {(time_t)(wait / SECOND), (long)(wait % SECOND)};
-        int n = kevent(w->poll, NULL, 0, evs, 256, &ts);
-#endif
-        if (n < 0 && errno != EINTR) die("poll");
-        for (int i = 0; i < n; i++) {
-#ifdef __linux__
-            uint32_t e = evs[i].events;
-            on_event(w, evs[i].data.ptr, e & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR), e & (EPOLLOUT | EPOLLHUP | EPOLLERR));
-#else
-            on_event(w, evs[i].udata, evs[i].filter == EVFILT_READ, evs[i].filter == EVFILT_WRITE);
-#endif
-        }
+        poll_wait(w->poll, wait, w, on_event);
         if (slow_ms > 0) slow_tick(w);
     }
     if (events_us && atomic_load(&to_us) != INT64_MAX) {
@@ -588,54 +485,9 @@ static void* run(void* arg) {
 
 /* ---- the start */
 
-static char* read_file(const char* path, size_t* size) {
-    FILE* f = fopen(path, "rb");
-    if (!f) die(path);
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    rewind(f);
-    char* bytes = malloc((size_t)n + 1);
-    if (n < 0 || !bytes || fread(bytes, 1, (size_t)n, f) != (size_t)n) die(path);
-    fclose(f);
-    bytes[n] = 0;
-    *size = (size_t)n;
-    return bytes;
-}
-
-static void add_ask(char* pair) {
-    char* colon = strrchr(pair, ':');
-    if (!colon) usage("--ask REQUEST:ANSWER");
-    if (asks_n == MOST_ASKS) usage("too many requests");
-    *colon = 0;
-    ask* a = &asks[asks_n++];
-    const char* slash = strrchr(pair, '/');
-    a->name = slash ? slash + 1 : pair;
-    a->bytes = read_file(pair, &a->size);
-    size_t size;
-    char* answer = read_file(colon + 1, &size);
-    a->status = atoi(answer);
-    char* line = memchr(answer, '\n', size);
-    a->held = line != NULL;
-    a->body = line ? line + 1 : answer + size;
-    a->body_size = size - (size_t)(a->body - answer);
-    if (a->size == 0 || a->status < 200) usage("a request with no bytes, or an answer with no status");
-}
-
-static double number(const char* s, const char* name) {
-    char* end;
-    double v = s ? strtod(s, &end) : -1;
-    if (!s || end == s || v < 0) usage(name);
-    return v;
-}
-
 int main(int argc, char** argv) {
     if (argc < 2) usage("no server");
-    char* colon = strrchr(argv[1], ':');
-    if (!colon) usage("HOST:PORT");
-    *colon = 0;
-    target.sin_family = AF_INET;
-    target.sin_port = htons((uint16_t)atoi(colon + 1));
-    if (inet_pton(AF_INET, argv[1], &target.sin_addr) != 1) usage("the host is an address of IPv4");
+    find_target(argv[1]);
     for (int i = 2; i < argc; i++) {
         const char* a = argv[i];
         if (strcmp(a, "--silent") == 0) {
@@ -665,12 +517,7 @@ int main(int argc, char** argv) {
             if (asks[i].body_size == 0) usage("--events holds the events to the answer's body");
     if (threads_n > conns_n) threads_n = conns_n;
     signal(SIGPIPE, SIG_IGN);
-    struct rlimit files;
-    getrlimit(RLIMIT_NOFILE, &files);
-    if (files.rlim_cur < (rlim_t)conns_n + 64) {
-        files.rlim_cur = (rlim_t)conns_n + 64;
-        if (files.rlim_cur > files.rlim_max || setrlimit(RLIMIT_NOFILE, &files) != 0) usage("more connections than files may be open");
-    }
+    allow_files(conns_n);
 
     conn* all = calloc((size_t)conns_n, sizeof *all);
     worker* ws = calloc((size_t)threads_n, sizeof *ws);
@@ -710,9 +557,7 @@ int main(int argc, char** argv) {
         sum.missing += w->missing;
         sum.bytes += w->bytes;
         sum.reopened += w->reopened;
-        for (int b = 0; b < BUCKETS; b++) sum.h->counts[b] += w->h->counts[b];
-        sum.h->total += w->h->total;
-        if (w->h->max > sum.h->max) sum.h->max = w->h->max;
+        add_histogram(sum.h, w->h);
     }
     printf("{\"answers\":%" PRIu64 ",\"seconds\":%.3f,\"per_second\":%.1f,\"wrong\":%" PRIu64 ",\"errors\":%" PRIu64 ",\"cut\":%" PRIu64
            ",\"missing\":%" PRIu64 ",\"reopened\":%" PRIu64 ",\"bytes_in\":%" PRIu64

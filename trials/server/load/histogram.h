@@ -45,6 +45,13 @@ static void record(histogram* h, uint64_t ns) {
     if (ns > h->max) h->max = ns;
 }
 
+static void add_histogram(histogram* to, const histogram* h) {
+    for (int b = 0; b < BUCKETS; b++) to->counts[b] += h->counts[b];
+    to->total += h->total;
+    to->sum += h->sum;
+    if (h->max > to->max) to->max = h->max;
+}
+
 static double percentile(const histogram* h, double p) {
     if (h->total == 0) return 0;
     uint64_t want = (uint64_t)ceil(p / 100.0 * (double)h->total);
