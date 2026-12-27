@@ -3001,11 +3001,12 @@ def go_builds(trial):
             for name, flags in [("Go", []), *GO_FLAGS.get(trial, [])]]
 
 
-def on_linux(script, argv, programs, results, settings=(), files=None):
+def on_linux(script, argv, programs, results, settings=(), files=None, share=None):
     """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
     repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
     same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
-    `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`), and `files` how many a program may have open."""
+    `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`), `files` how many a program may have open, and `share`
+    the part of the memory of the machine it may take: past it a program of ours is ended, and no other container's."""
     crossed = OUT / "linux-go"
     shutil.rmtree(crossed, ignore_errors=True)
     crossed.mkdir(parents=True)
@@ -3020,6 +3021,9 @@ def on_linux(script, argv, programs, results, settings=(), files=None):
              f"cp -r /go/. trials/target/ && python3 {script} {' '.join(argv)}; code=$?; "
              f"cp trials/target/{results}/*.json /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
     network = [word for one in settings for word in ("--sysctl", one)] + (["--ulimit", f"nofile={files}:{files}"] if files else [])
+    if share:
+        there = int(subprocess.run(["podman", "info", "--format", "{{.Host.MemTotal}}"], capture_output=True, text=True, check=True).stdout)
+        network += ["--memory", str(int(there * share)), "--memory-swap", str(int(there * share))]
     return subprocess.run(["podman", "run", "--rm", *network, "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
                            "-v", f"{crossed}:/go:ro", "-v", f"{OUT / results}:/results",
                            "-v", "sg-linux-target:/home/sg/work/interpreter/target", "-v", "sg-server-cargo:/home/sg/.cargo/registry",

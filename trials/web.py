@@ -6,7 +6,7 @@ Go's `net/http` and `fasthttp`, Rust's hyper and actix-web. Run from the reposit
     python3 trials/web.py                 measured, three rounds; on Linux alone, since the server and its load each need
                                           cores of their own
     python3 trials/web.py --linux         the same in the image `sg-server` (podman)
-    python3 trials/web.py ping json       only the cases whose names begin so
+    python3 trials/web.py ping json       only the cases whose names begin so; a whole name is that case alone
     python3 trials/web.py --closing       the second input of each case, when the module is closed
     python3 trials/web.py --check         only that every server answers what it must, byte for byte; on macOS too
     python3 trials/web.py --self-test     only the reading of what the tools tell and the arithmetic of the tables
@@ -738,7 +738,7 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("names", nargs="*", metavar="CASE", help="only the cases whose names begin so")
+    parser.add_argument("names", nargs="*", metavar="CASE", help="only the cases whose names begin so; a whole name is that case alone")
     parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
     parser.add_argument("--closing", action="store_true", help="the second input in place of the first")
     parser.add_argument("--check", action="store_true", help="only that every server answers what it must")
@@ -766,7 +766,7 @@ def main():
     if a.linux:
         programs = [(f"web/{path.name}", folder, []) for _, how, folder, path in builds_of() if how[0] == "go"]
         settings = ("net.core.somaxconn=65535", "net.ipv4.tcp_max_syn_backlog=65535")
-        sys.exit(measure.on_linux("trials/web.py", [w for w in sys.argv[1:] if w != "--linux"], programs, "web-runs", settings, files=524288))
+        sys.exit(measure.on_linux("trials/web.py", [w for w in sys.argv[1:] if w != "--linux"], programs, "web-runs", settings, files=524288, share=0.8))
     if MACOS and not a.check:
         sys.exit("measured on Linux alone, where the server and what asks it each have cores of their own: --linux")
     # Every server may have as many clients as the system lets it.
@@ -779,7 +779,9 @@ def main():
         check(built, Desk(1, 0.3, small=True, with_tools=not MACOS))
         print("every server answers what it must")
         return
-    chosen = [case for case in cases(a.closing) if not a.names or any(case[0].startswith(n) for n in a.names)]
+    known = cases(a.closing)
+    whole = {case[0] for case in known}
+    chosen = [case for case in known if not a.names or any(case[0] == n if n in whole else case[0].startswith(n) for n in a.names)]
     if not chosen:
         sys.exit("no case has such a name; --list tells them")
     desk = Desk()

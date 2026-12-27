@@ -87,4 +87,7 @@ python3 trials/web.py --list              # the cases
 python3 trials/web.py --check             # only that every server answers what it must, on macOS too
 ```
 
+The container may take four fifths of the memory of the machine: a server that needs more with 100,000 silent clients is
+ended there, and not some other program of the machine.
+
 On Linux itself the two tools are built into `trials/target/web/tools` at the first run, which needs cmake, pkg-config and the headers of libev, OpenSSL and zlib. Nothing is installed.
