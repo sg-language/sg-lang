@@ -34,7 +34,7 @@ Result<void, ZipError> readAll(read string path) {
     var zip = try ZipReader.open(path)
     long entries = 0
     long bytes = 0
-    // The reader keeps the entries and changes as it reads, so each is copied out first (1650).
+    // The reader keeps its entries, and lends them while it reads (1650, 4358).
     for entry in zip.entries() {
         var data = try zip.readBytes(entry, (nint)entry.size)
         entries += 1

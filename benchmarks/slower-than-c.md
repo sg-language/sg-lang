@@ -116,6 +116,41 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 - **Memory of a megabyte or more** (orders of 20 KB as JSON 10.3 to 10.7 MB against 3.5 to 3.9; a stream of records of a megabyte 7.0 to 7.4 against 3.3 to 3.8; coordinates in a tree 528 against Go's 383, Rust 1042; `regex-redux` 107 against 77; a
   text of 10 MB held to a pattern 22 to 23 against 12 to 13). **Why**: not looked into, none of them. The orders come first when it is.
 
+## Bytes against Go and Rust
+
+Measured on 26 December 2026 on servers with Linux, of 4 processors each, and on 27 December 2026 on an M3 Max, ten rounds ([all the numbers](bytes.md)); each figure is
+SG over the best build of either, on the servers unless it says otherwise, for the first input / the second where both are given.
+
+- **Compressing DEFLATE** (`compression` at level 6, 1.23 to 1.33 / 1.09 to 1.21 times Go's `klauspost/compress`, 1.19 / 1.06 on the Mac, and 0.46 to 0.52 / 0.71 to 0.75 of `zlib-rs`; at level 1
+  1.12 to 1.29 / 1.26 to 1.63, 1.07 / 1.05 on the Mac; an archive written 1.02 to 1.13 / 1.04 to 1.13; choice 4393). **Why**: our library, by choice: level 6 looks at 8 places where a match may begin, which is
+  what makes its output smaller than Go's. With 3 it took 1.13 to 1.24 times and wrote as much. A single call on 50 bytes takes 5.6 µs, as its tables are made for it. Candidates: smaller tables for a short input; at level 1 one place in place of two.
+- **Zeros compressed** (3.16 to 3.79 times `zlib-rs`, 1.22 to 1.58 times `klauspost/compress`, 2.52 on the Mac). **Why**: our library: every place inside a match goes into two tables. Candidate: a long match leaves out some of its places.
+  **Noise** (1.07 to 1.25, 1.05 on the Mac). **Why**: not looked into since 4393.
+- **Opening DEFLATE on x86-64** (1.13 and 1.15 / 1.07 and 1.05 times `zlib-rs`; 0.88 and 0.93 / 0.94 and 0.97 on Arm, 0.83 / 0.88 on the Mac; choices 4391, 4368). **Why: a check safety needs**, for much of it: each entry read from a table, each byte written
+  and each piece copied is checked against the end of its slice, where `zlib-rs` copies in `unsafe` code. Candidate: slices of a known width whose two ends are checked once for a loop.
+- **Names of an archive listed** (100,000 deep in folders, 1.56 to 1.86 times Go with the second input, 2.04 on the Mac, and 0.26 to 0.39 of Rust; ahead of both with short names). **Why: a check safety needs**: a name that leads out of the folder and two names of one file are refused
+  (choices 1503, 1652). Candidate: an entry that keeps its name and its numbers in one block, the size of a record of the directory.
+- **SHA-256 one call at a time** (`hash chain`, 32 bytes, 1.09 to 1.14, 4 to 6 ns a hash, 0.98 on the Mac; with 64 bytes 0.81 to 0.91). **Why**: what one call costs around its only block, of which choice 4388 took a part. And **SHA-512 on Arm** (1.07 and 1.05 / 1.06). **Why**: not looked into.
+- **Texts signed and summed line by line** (`hash hmac` 0.90 to 1.05 / 1.15 to 1.21, 1.45 / 1.16 on the Mac; `checksum lines` 1.19 to 1.44 / 1.08 to 1.47, 1.26 / 1.31 on the Mac). **Why: a check safety needs**: SG reads its lines as text and checks that they are UTF-8,
+  13 to 14 ms for 100 MB. On macOS an HMAC also sets and puts back the bit that keeps the time of the processor's instructions from what they work on (choice 3363), more than a quarter of the call. Candidate: a quicker check of short lines.
+- **CRC-32 and Adler-32 of much at once** (CRC-32 1.09 to 1.22 / 1.08 to 1.16, Adler-32 1.04 to 1.27 / 1.04 to 1.23, 1 to 3 ms for 100 MB; choices 1656, 4387). **Why**: `crc32fast` folds sixteen streams from 4 KB on, which in SG's C took twice the time, the streams no longer kept in registers,
+  and 64 bytes in a register where the processor has AVX-512. Adler-32 was not looked into. Candidate: sixteen streams written out by hand rather than as a loop.
+- **A few bytes at a time through a contract** (`streams`, a byte 1.24 to 1.37 times Rust and 0.90 to 0.95 of Go, 1.45 on the Mac; 16 bytes 1.00 to 1.07 for 0.99 to 1.29 times the processor; four readers in one another 1.01 to 1.19 for 1.10 to 1.41; 64 bytes from memory 1.19 on the Mac alone;
+  awaited 4 KB at a time 0.92 to 1.26, 64 bytes 0.98 to 1.15; choice 4389). **Why**: not looked into, for what is left.
+- **A draw counted under an `if`** (`random mixed`, a die, a chance and a coin, 3.48 and 2.24 on x86-64 and 1.43 on Arm, 0.98 on the Mac; `random pi` 2.04 and 2.03 on Arm, 0.93 and 0.84 on x86-64, 1.00 on the Mac). **Why: our code**: `if x < 0.25 { hits += 1 }` is a jump in what GCC 13 makes of SG's C, which no processor can
+  foresee; GCC 15 makes none on x86-64. What the jumps cost was not measured apart. Candidate: where a branch does nothing but add a constant to a number, C that adds it or 0.
+- **Numbers of a range** (`random range`, up to 1,000 1.27 on Arm and 1.04 and 1.07 on x86-64; just past 2^62 1.55 to 2.53, and 0.65 to 0.98 of Go). **Why**: our library: Rust draws them in another way, and past 2^62 every second draw of SG is thrown away. Candidate: a multiplication of 128 bits; the numbers a seed gives
+  would change, so before the preview or not at all. **Decks shuffled** (1.26 on Arm, 0.90 and 0.86 on x86-64): Rust takes several places out of one number; the order a seed gives is a promise of `shuffle` (choice 4315). **Bytes filled in, 16 at a time** (1.38 to 1.76, about 1 ns a call). **Why**: not looked into.
+- **A token from the random bytes of the system** (`random tokens` 2.49 to 5.03 / 3.92 to 6.60 times Rust with `rand::rng()`, `codes` 6.11 to 7.21 / 4.91 to 6.67; 0.52 to 0.96 / 0.35 to 0.68 of Rust that asks the system). **Why**: our library, by choice (1676): a generator in the process has to see a `fork` and keep its key out
+  of a dump of memory. Candidate, if it is ever wanted: the bytes of one call of the system shared by several small requests, under the same rules.
+- **Lines of a log that are off** (1.25 to 1.33 / 1.39 to 1.55, 0.2 to 0.8 ns a line; 1.01 / 1.12 on the Mac). **Why**: not looked into.
+- **Lines from 64 tasks, on the Mac** (2.19 times Rust with `tracing-appender` with the second input; 0.92 to 1.00 on the servers, and 0.84 from four tasks on the Mac). **Why**: not looked into; little more than one core was at work, so the threads waited.
+- **The fields of a logger in a line of JSON** (`log`, ten fields, 1.37 to 1.89 times the processor of Go's `zap` for 0.42 to 1.27 times the time, 1.58 for 0.97 on the Mac; choice 4363). **Why**: our library. `zap` makes the text of the fields once, when the logger is given them; SG puts each field into each line, and the
+  thread that writes makes its text each time. Candidate: a logger that keeps its fields as the bytes a line holds.
+- **The two programs** (`backup` 1.10 to 1.14 / 1.11 to 1.16 times Go with `klauspost/compress`, 0.76 to 0.79 / 0.11 to 0.12 of Rust; `upload` 1.04 to 1.10 / 1.19 to 1.24). **Why**: for `backup` the compressor; `upload` was not looked into.
+- **Memory of 2 MB or more** (what compresses 4.6 to 5.0 MB against 2.0 to 2.4, `backup` 7.8 to 8.0 against 2.3 to 2.7). **Why**: our library, a trade: the first block past 64 KB lies in a page of 2 MB, which maps gain by ([the page](bytes.md#two-megabytes-more-on-linux), choice 4128). Lines from 64 tasks (6.4 to 10.7 against 2.6 to 3.0),
+  entries of up to 1 MB read (12.9 to 13.3 against 4.3 to 5.1), workbooks (9.6 to 10.0 against 5.1 to 5.9) and uploads of 2 MB (46.3 to 46.8 against 34.3 to 34.9). **Why**: not looked into, none of them.
+
 ## The library
 
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
@@ -135,14 +170,6 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   keeps two tasks safe. Since 20 December 2026 the contract is async, its rows read on the connection that one
   task uses at a time, and the driver opens it without the lock (choices 3862 to 3870); it is measured again
   before the preview.
-
-- **Two calls through a contract over memory** (the same measurement): a reader of the program over 100 MB
-  in memory copied into a writer of the program that adds the bytes up, 64 bytes at a time, takes 23.8 ms in
-  SG against 21.5 ms in Rust, of which both take about 10 ms to read the file: about 1.5 ns more for each
-  round of two calls through a table, 64 bytes copied and 64 added up. Not found yet: the sum kept in a local variable
-  changes nothing; what is left to look at is the `Result` with an `IoError` in it that comes back in memory
-  where Rust's comes back in two registers, the three windows cut with their checks, and whether the C
-  compiler sees through the table where Rust's does. **Why:** not known yet.
 
 - **The memory of watching on macOS** (`Directory.watchAll`, slice 199, choice 2064): 13.0 MB while 100,000
   files come, against `fswatch`'s 6.6 MB, and 13.3 MB with a tree of 110,000 names watched against 5.9 MB, whose
@@ -192,72 +219,6 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   but the checked build checked each sum of the index and lost its vector code. The candidate is a form that
   needs neither: one slice whose two places the compiler can see. `grep -c -i` of a word found nowhere is
   not slower (0.038 s against 0.044 s before; Zig 0.034 s, Rust 0.055 s).
-
-- **CRC-32 of short pieces, and of much at once** (`std/checksum`, 1.37 times Go on servers of ARM64 on the
-  921,952 lines of the log, 0.065 s against 0.048 s, and 1.13 to 1.15 times `crc32fast` on x86-64; on 100 MB
-  1.08 to 1.14 times, 2 ms; choices 1415, 1656, 4387): the processor's carry-less product folds what is 64
-  bytes or longer, on x86-64 16 bytes or longer with its last bytes. What is left of the lines is not the sum:
-  on ARM64 a sum in half of the time left the whole as it was. They are read as text, which SG checks is
-  UTF-8. Of the 100 MB: `crc32fast` folds sixteen streams from 4 KB, which in SG's C took twice the time, the
-  streams no longer kept in registers, and 64 bytes in a register where the processor has AVX-512.
-  Candidates: the reading of a line; sixteen streams written out by hand rather than as a loop.
-
-- **A file read a few bytes at a time** (`std/streams`, 100 MB copied, on four servers 1.13 to 1.51 times Rust and
-  0.88 to 0.91 of Go one byte at a time, 1.05 to 1.30 times and 0.91 to 0.99 with 16; reading a piece and writing it
-  takes 1 to 3.4 ns more than Rust's; choice 4389). What a call does besides the copy is in functions apart since 4389, and its
-  `Result` is made where the caller wants it, which took 40 to 60% off the time of one byte at a time. **Why**: what
-  is left was not looked into.
-
-- **Opening DEFLATE** (`std/compression`, 100 MB of a log, 1.01 to 1.14 times the processor time of Rust's `flate2`
-  with `zlib-rs` on two Xeons 6975P and three EPYCs; `std/zip`, a document of 40 KB opened 17,000 times, 0.93 to
-  1.06 times; choices 1486, 1647, 4391, 4368). On Arm servers and the Mac it takes 0.80 to 0.97 of Rust's time for either. Since
-  4368 a code goes with its extra bits in one step, and a piece that is copied is asked about in two comparisons.
-  **Why**: for much of it a check safety needs. Each entry read from a table, each byte written and each piece
-  copied is checked against the end of its slice, where `zlib-rs` copies in `unsafe` code. Candidate: slices of a
-  known width whose two ends are checked once for a loop.
-
-- **Compressing DEFLATE** (`std/compression` at level 6, 100 MB of a log, 1.23 to 1.35 times Go's
-  `klauspost/compress` on nine servers since 4368, for 3 per cent fewer bytes; before it, at level 1
-  1.35 to 1.47 times, for 7 per cent fewer, and 1.4 to 1.8 times `zlib-rs`, which writes 37 per cent more
-  there; noise 1.2 to 1.5 times, records 1.07 to 1.10, 10,001 entries of a zip archive 1.11 to 1.18; choice
-  4393). At level 6 it takes about half the time of `zlib-rs`. **Why**: level 6 looks at more places than
-  `klauspost/compress` does, which is what makes its output smaller: with 3 places instead of 8 it took 1.13 to
-  1.24 times and wrote as much. **Memory**: a compressor holds about 335 KB, and the program that compresses
-  the log 5.1 MB, where Go's holds 3.4 and Rust's 2.6. A single call on 50 bytes takes 5.6 µs, as its tables
-  are made for it. Candidate: smaller tables for a short input.
-
-- **Listing a zip archive** (`std/zip`, 3.4 times Zig's `std.zip` on 100,000 entries, 0.027 s against
-  0.008 s, and 19.6 MB against 2.2 MB; choices 1503, 1652): Zig reads each record of the central directory
-  as the program asks for the next and keeps nothing, and checks no name against another. SG reads the
-  directory once and checks every name before anything is given (a name that could lead out of a folder,
-  two names of one key in any case and normal form, data that lie over each other), so it keeps the
-  entries; it takes a tenth of the time of Rust's `zip` (0.251 s) in less memory (22.7 MB). Candidate: an
-  entry that keeps its name and its numbers in one block, the size of a record of the directory.
-
-- **SHA-256 one call at a time** (`std/hash`, 1.16 times Zig on ten million hashes of 32 bytes, 0.331 s
-  against 0.284 s, as Rust's `sha2` takes; 1.22 times Zig on an HMAC of each line of the log, 0.138 s
-  against 0.113 s, faster than Rust's 0.144 s; 1.20 times Zig on 100 MB, 0.049 s against 0.041 s; `sha256`
-  1.17 times OpenSSL on macOS; in `hashsum` 1.14 times Zig on a file of 1 GB, 0.527 s against 0.463 s, and 1.02 times
-  Rust's 0.515 s; choices 1422, 1657): since 1657 the blocks go through the SHA instructions
-  of the processor, 8.93 times OpenSSL before. Since 4388 what is left of a hash and its 32 bytes are made in
-  one call of those instructions, not in a slice lent, a call for each run of blocks and the checks of the last
-  block's slices: ten million hashes of 32 bytes take 0.323 s where they took 0.393 on the same day, five
-  million on four servers 0.23 to 0.33 s, 1.02 to 1.23 times Rust and 0.64 to 0.79 of Go. The HMAC of a line reads
-  it as text, checked to be UTF-8, and on macOS sets and puts back the bit that keeps the time of the
-  instructions from what they work on (choice 3363), more than a quarter of the call. Candidates: 100 MB on ARM64, 1.20 times Go.
-
-- **A token from the random bytes of the system** (`std/random`, 4.7 times Zig on a million tokens of 32
-  bytes, 0.242 s against 0.051, four times as fast as Rust's `SysRng`, 0.957; choice 1676): `SecureRandom`
-  asks the system for each token (`arc4random_buf` on macOS, `getrandom` on Linux), where Zig's `Io.random`
-  is a ChaCha kept in the process and seeded by the system. Kept so on purpose: a generator in the process has
-  to see a `fork` and keep its key out of a dump of memory. Candidate, if it is ever wanted: the bytes of one
-  call of the system shared by several small requests, under the same rules.
-
-- **The fields of a logger in a line of JSON** (`std/log`, `context ten`, the time of the processor 1.36 to 1.83
-  times Go's `zap` on four servers and 1.62 on the Mac, though the time on the clock is 0.42 to 0.45 of the best
-  on the servers and 0.95 on the Mac; 26 December 2026, choice 4363). **Why**: our library. `zap` makes the text
-  of the fields once, when the logger is given them; SG puts each field into each line, and the thread that
-  writes makes its text each time. Candidate: a logger that keeps its fields as the bytes a line holds.
 
 - **Reading RFC 3339, and lines of a log** (`std/time` and `std/log`, 1.09 times Zig's hand-written reader on
   3,407,285 moments, 0.136 s against 0.125, and 1.09 times Zig on a million lines, 1.864 s against 1.708;

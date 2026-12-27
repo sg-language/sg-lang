@@ -7,10 +7,11 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `files`, `form`, `frames`, `headers`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `files`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
+So were those of bytes, `compression`, `zip`, `hash` with `hmac`, `checksum`, `streams`, `random` and `log`, on 26 and 27 December 2026: [Bytes against Go and Rust](bytes.md). What is below of them is older too.
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
@@ -302,8 +303,8 @@ without its end, `\n` or `\r\n`, by each. `Bytes.equalInConstantTime` is not mea
 little time to tell. Before 1657, SG took 0.303 s, 2.018 s and 1.001 s, six to nine times the others.
 
 Since 11 December 2026 `Hmac.sha256` wipes what it makes from the key before it returns, and `Sha384`, `Sha512`,
-`Hmac.sha384`, `Hmac.sha512` and `Hkdf` are in the module. The table is from before that: the line of HMAC is
-measured again, and the new ones for the first time, when the module is measured before the preview.
+`Hmac.sha384`, `Hmac.sha512` and `Hkdf` are in the module. The table is from before that: the line of HMAC was
+measured again, and SHA-512 and SHA-384 for the first time, with [the module of bytes](bytes.md#hash).
 
 ## checksum
 
@@ -792,8 +793,8 @@ such copy. A reader and a writer of the program that keep a block of their own o
 nothing, held as themselves or behind the contracts. With 64 KB at a time the three are the disk's time. Over
 memory SG loses to Rust by 1.1 times (23.8 ms against 21.5 ms, the best of twenty), about 1.5 ns for each
 round of two calls through a table, 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in
-a local variable, the first thing looked at, changes nothing ([slower than C](slower-than-c.md)). The reader
-that wraps another is fastest in SG.
+a local variable, the first thing looked at, changes nothing; on servers with Linux SG is the quicker of the two since
+([Bytes against Go and Rust](bytes.md#streams)). The reader that wraps another is fastest in SG.
 
 ## sql
 
@@ -831,6 +832,10 @@ it is measured again with the other modules before the preview.
 ## decode
 
 The decoder of JSON into the types of a program, `trials/std/json_typed`, against `encoding/json`, `json/v2` and `serde_json`: [its cases](data.md#json-into-types).
+
+## hmac
+
+`trials/std/hash`, its case of texts signed, against `crypto/hmac` and the crate `hmac`: [its cases](bytes.md#hash).
 
 ## inplace
 
