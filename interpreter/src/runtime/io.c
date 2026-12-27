@@ -364,6 +364,8 @@ static bool sg_sys_colour(void) {
    to a thread of its own. */
 static _Thread_local bool sg_nowait = false;
 static _Thread_local bool sg_would_wait = false;
+/* A file the try opened and hands to the thread that goes on with the call (4397), or -1. */
+static _Thread_local int sg_handed = -1;
 #ifndef RWF_NOWAIT
 #define RWF_NOWAIT 0x00000008
 #endif
@@ -586,25 +588,63 @@ static int sg_write_file(sg_str path, const uint8_t* bytes, int64_t len, bool ap
 }
 #else
 /* The whole file into a block of its own: 0, or the code the system gave. */
+#if defined(__linux__)
+/* A whole read tried on the task's own thread (choices 1872, 4397): only of a file the cache finds, and
+   only of a plain one of no more than this, since a longer one holds the thread for longer than the way
+   to another takes. */
+#define SG_PLACE_MOST ((int64_t)256 << 10)
+/* A file opened so that is to be read on a thread of input and output after all is not closed and opened
+   again there but handed on (`sg_io_put`): of a FIFO the writer has been let go by the opening, and may have
+   written and gone. Opened with `O_NONBLOCK`, which a plain file does not heed and which keeps a FIFO from
+   waiting there for its writer; the thread waits for it here, as `open` would have. */
+static int sg_handed_ready(int fd) {
+    struct stat info;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) != 0 || fstat(fd, &info) != 0) return sg_os_error();
+    if (!S_ISFIFO(info.st_mode)) return 0;
+    struct pollfd p = { .fd = fd, .events = POLLIN };
+    while (poll(&p, 1, -1) < 0) if (errno != EINTR) return sg_os_error();
+    return 0;
+}
+#endif
 static int sg_read_file(sg_str path, uint8_t** bytes, int64_t* len) {
     int code = 0;
     char* name = sg_path(path, &code);
     if (!name) return code;
+#if defined(__linux__)
+    int fd = sg_handed;
+    sg_handed = -1;
+    if (sg_nowait) fd = sg_open_cached(name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY);
+    else if (fd < 0) fd = open(name, O_RDONLY | O_CLOEXEC);
+    else if ((code = sg_handed_ready(fd))) { close(fd); free(name); return code; }
+#else
     int fd = open(name, O_RDONLY | O_CLOEXEC);
+#endif
     free(name);
     if (fd < 0) return sg_os_error();
     struct stat info;
+#if defined(__linux__)
+    if (sg_nowait && (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size > SG_PLACE_MOST)) {
+        sg_would_wait = true;
+        sg_handed = fd;
+        return EAGAIN;
+    }
+#endif
     size_t cap = fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 ? (size_t)info.st_size + 1 : 4096;
     uint8_t* block = malloc(cap);
     if (!block) abort();
     size_t n = 0;
     for (;;) {
         if (n == cap) { cap *= 2; block = realloc(block, cap); if (!block) abort(); }
-        ssize_t got = read(fd, block + n, sg_call_most((int64_t)(cap - n)));
-        if (got < 0) { if (errno == EINTR) continue; code = sg_os_error(); break; }
-        if (got == 0) break;
+        int64_t got = 0;
+        code = sg_sys_read(fd, block + n, (int64_t)(cap - n), &got);
+        if (code || got == 0) break;
         n += (size_t)got;
     }
+#if defined(__linux__)
+    /* The cache does not hold it, and nothing of it was read yet: the thread reads from where it stands. */
+    if (code && sg_would_wait && sg_nowait && n == 0) { sg_handed = fd; free(block); return code; }
+#endif
     close(fd);
     if (code) { free(block); return code; }
     *bytes = block;
@@ -658,7 +698,13 @@ typedef struct sg_lap_got { int code; int64_t got; int over; int stop; } sg_lap_
 #endif
 /* The fields lie so that none leaves room after it: a reader of a connection is in the frame of
    every task that serves one. */
-typedef struct { uint8_t* block; struct sg_socket_s* sock; int64_t at, len, done, cap, limit, checked; int fd; bool ended, too_long, own, placed;
+/* `placed`: the reader reads at a place of its own (`pread`) and not where the file stands. SG_SHARED:
+   the file is that of a writer (2074), so the block is let go at each `seek`. SG_SOUGHT: the file is the
+   reader's alone, and it has been told to `seek` (4398): the system is asked for the bytes and no longer
+   for the place first. `limit` is the longest line of a connection; of a file, what the next fill of the
+   block asks for, or 0 for all it holds (`sg_reader_ask`). */
+enum { SG_SHARED = 1, SG_SOUGHT = 2 };
+typedef struct { uint8_t* block; struct sg_socket_s* sock; int64_t at, len, done, cap, limit, checked; int fd; bool ended, too_long, own; uint8_t placed;
 #if defined(_WIN32)
     sg_lap_got* fill;
 #endif
@@ -864,6 +910,21 @@ static inline int sg_reader_read(sg_reader* r, uint8_t* to, int64_t n, int64_t* 
     if (r->placed) return sg_sys_read_at(r->fd, to, n, r->done + (r->len - r->at), got);
     return sg_sys_read(r->fd, to, n, got);
 }
+/* How much a fill of the block asks for (choice 4398). A `seek` far from what was read says that the file
+   is read in pieces, here and there, and 64 KB read for each would be thrown away: the first fill after
+   it asks for a page, or for what the call wants where that is more, and each after that for twice as
+   much, so whoever reads on from there soon has the whole block again. */
+#define SG_SOUGHT_ASK 4096
+static inline int64_t sg_reader_ask(sg_reader* r) {
+    int64_t ask = r->limit;
+    if (ask == 0) return r->cap;
+    r->limit = ask < r->cap / 2 ? ask * 2 : 0;
+    return ask;
+}
+/* The call wants `n` bytes more than the block holds: the next fill asks for no less. */
+static inline void sg_reader_want(sg_reader* r, int64_t n) {
+    if (r->limit != 0 && r->limit < n) r->limit = n < r->cap ? n : 0;
+}
 static int sg_reader_fill(sg_reader* r) {
     if (sg_in_after_fill(r)) return 0;
 #if defined(_WIN32)
@@ -874,7 +935,7 @@ static int sg_reader_fill(sg_reader* r) {
         if (sg_in_terminal) sg_out_flush();
     }
     int64_t got = 0;
-    int code = sg_reader_read(r, r->block, r->cap, &got);
+    int code = sg_reader_read(r, r->block, sg_reader_ask(r), &got);
     if (code) return code;
     r->at = 0;
     r->len = got;
@@ -953,7 +1014,8 @@ static int sg_read_rest(sg_reader* r, sg_string* text) {
     }
 }
 /* Bytes into `to`, as many as `len` unless the end comes first; `*got` says how many. What the
-   block holds goes first, and a rest of 64 KB or more is read straight into `to`. */
+   block holds goes first, and a rest of 64 KB or more, or after a `seek` of what a fill would ask
+   for (4398), is read straight into `to`. */
 static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* got) {
     int64_t n = 0;
     int code = 0;
@@ -989,7 +1051,7 @@ static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* g
         if (r->ended) break;
         /* `n < 0` never holds; it tells GCC so, which otherwise takes the read straight into `to`
            below to overflow a small buffer (`-Wstringop-overflow`). */
-        if (n < 0 || len - n < 65536 || sg_in_after_fill(r) || SG_FILL_OUT(r)) {
+        if (n < 0 || len - n < (r->limit ? r->limit : 65536) || sg_in_after_fill(r) || SG_FILL_OUT(r)) {
             code = sg_reader_fill(r);
             if (code) break;
             continue;
@@ -999,8 +1061,12 @@ static int sg_read_bytes_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* g
             if (sg_in_terminal) sg_out_flush();
         }
         int64_t put = 0;
+        (void)sg_reader_ask(r);
         if ((code = sg_reader_read(r, to + n, len - n, &put))) break;
         if (put == 0) { r->ended = true; break; }
+        /* The block, all given out, no longer holds what lies before `done`, where a `seek` back would
+           look for it (4398). */
+        r->at = r->len = 0;
         r->done += put;
         n += put;
     }
@@ -1059,11 +1125,13 @@ static int sg_read_some_more(sg_reader* r, uint8_t* to, int64_t len, int64_t* go
         int code = sg_reader_read(r, to, len > 0x40000000 ? 0x40000000 : len, &n);
         if (code) return code;
         if (n == 0) r->ended = true;
+        r->at = r->len = 0;
         r->done += n;
         *got = n;
         return 0;
     }
     if (r->at == r->len && !r->ended) {
+        sg_reader_want(r, len);
         int code = sg_reader_fill(r);
         if (code) return code;
     }
@@ -1725,7 +1793,7 @@ static int sg_writer_reader(sg_writer* w, sg_reader* out) {
 #endif
     uint8_t* block = malloc(65536);
     if (!block) abort();
-    *out = (sg_reader){ .block = block, .cap = 65536, .fd = fd, .placed = true };
+    *out = (sg_reader){ .block = block, .cap = 65536, .fd = fd, .placed = SG_SHARED };
     return 0;
 }
 /* Where `seek` goes: `kind` is the variant of `SeekFrom` (0 `Start`, 1 `End`, 2 `Current`), and
@@ -1738,7 +1806,9 @@ static int sg_seek_place(int64_t base, int64_t offset, int64_t* to) {
 /* `reader.seek(from)`. Only a file `File.open` opened seeks: not the input of the program,
    nor the reader of a connection or of a pipe (`sock`). The block holds the bytes of the file
    from `done - at` on, so a place inside it is reached without the system; elsewhere the block
-   is let go. What is known to be UTF-8 starts again from the place. */
+   is let go, and what is read next is asked for by its place (`SG_SOUGHT`), a page at first unless
+   the place lies a little further on, as that of a record behind the one before does (4398). What
+   is known to be UTF-8 starts again from the place. */
 static int sg_reader_seek(sg_reader* r, int kind, int64_t offset, int64_t* at) {
     if (r == &sg_stdin || r->sock) return SG_NOT_SEEKABLE;
     int64_t base = kind == 2 ? r->done : 0;
@@ -1750,11 +1820,16 @@ static int sg_reader_seek(sg_reader* r, int kind, int64_t offset, int64_t* at) {
     int code = sg_seek_place(base, offset, &to);
     if (code) return code;
     int64_t first = r->done - r->at;
-    if (!r->placed && to >= first && to - first <= r->len) {
+    if (r->placed != SG_SHARED && to >= first && to - first <= r->len) {
         r->at = to - first;
     } else {
-        code = r->placed ? 0 : sg_sys_seek(r->fd, to);
-        if (code) return code;
+        if (!r->placed) {
+            /* The system says here whether the file can seek at all. */
+            code = sg_sys_seek(r->fd, to);
+            if (code) return code;
+            r->placed = SG_SOUGHT;
+        }
+        if (to < first || to - first > r->len + r->cap) r->limit = SG_SOUGHT_ASK;
         r->at = r->len = 0;
     }
     r->ended = false;

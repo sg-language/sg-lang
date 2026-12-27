@@ -7,6 +7,10 @@ typedef struct sg_io {
     sg_task* job;
     void (*work)(struct sg_io*);
     int done;
+#if defined(__linux__)
+    /* A file the try in place opened, for the thread to go on with (`sg_handed`), or -1. */
+    int handed;
+#endif
 } sg_io;
 #define SG_IO_MOST 512
 #define SG_IO_KEEP_NS ((int64_t)10 * 1000000000)
@@ -37,6 +41,9 @@ static SG_THREAD_MAIN(sg_io_main, unused) {
         /* Once it is marked done, the task may go on and its frame be gone: the task to wake is
            read first. */
         sg_task* job = io->job;
+#if defined(__linux__)
+        sg_handed = io->handed;
+#endif
         io->work(io);
         /* Work without a task (`sg_far`) has told whoever waits, and may be gone. A task that
            sees its work done may go on, end and be freed: while it is being woken, `done` is 2,
@@ -63,6 +70,10 @@ static void sg_io_put(sg_io* io, void (*work)(sg_io*), sg_task* job, const char*
     io->work = work;
     io->next = NULL;
     io->done = 0;
+#if defined(__linux__)
+    io->handed = sg_handed;
+    sg_handed = -1;
+#endif
     sg_outside_hold();
     sg_mtx_lock(&sg_io_lock);
     if (!sg_io_started) {
