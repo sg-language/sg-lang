@@ -36,13 +36,8 @@ _Static_assert(sizeof(sg_uring_ask) == 64 && sizeof(sg_uring_answer) == 16 && si
 #define SG_URING_SETUP 425
 #define SG_URING_ENTER 426
 #define SG_URING_REGISTER 427
-#define SG_URING_POLL 6
 #define SG_URING_SEND 26
 #define SG_URING_RECEIVE 27
-/* `what` is `len`'s: a poll that goes on answering. */
-#define SG_URING_POLL_ON 1u
-/* `flags` of an answer: the poll goes on. */
-#define SG_URING_MORE 2u
 /* How many may be asked for before the kernel is told, and answered before they are read: what is
    more, the kernel keeps until there is room. */
 #define SG_URING_ASKS 256u
@@ -129,18 +124,19 @@ static bool sg_uring_open(sg_uring* r) {
 static inline uint32_t sg_uring_owed(sg_uring* r) {
     return __atomic_load_n(r->asked, __ATOMIC_ACQUIRE) - __atomic_load_n(r->asked_to, __ATOMIC_ACQUIRE);
 }
-/* The kernel is told of `owed`, and waits with `wait` until something is answered. On any thread;
-   `mine`: on that of the ring. Little memory or a signal is no error: the caller goes on, and what
-   is owed still is told of later. */
-static void sg_uring_enter(sg_uring* r, bool mine, uint32_t owed, bool wait) {
-    if (syscall(SG_URING_ENTER, mine ? r->own_fd : r->fd, owed, wait ? 1 : 0, 1u /* GETEVENTS */ | (mine ? r->own_flags : 0), NULL, 0) >= 0) return;
-    if (errno != EINTR && errno != EAGAIN && errno != EBUSY && errno != ENOMEM) abort();
+/* The kernel is told of `owed`, and brings in what it has answered. On any thread; `mine`: on that of
+   the ring. Little memory or a signal is no error: the caller goes on, and what is owed still is told of
+   later. Nobody sleeps here: the kernels from 6.5 to 6.14 count a thread that does as one that waits for
+   a disk, and a server with nothing to do was shown with 73% of the machine in `iowait` (choice 4419). */
+static void sg_uring_enter(sg_uring* r, bool mine, uint32_t owed) {
+    long n = syscall(SG_URING_ENTER, mine ? r->own_fd : r->fd, owed, 0, 1u /* GETEVENTS */ | (mine ? r->own_flags : 0), NULL, 0);
+    if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EBUSY && errno != ENOMEM) abort();
 }
 /* On the thread of the ring: room to ask for one thing more, or NULL. What is written there is asked
    for by `sg_uring_put`. */
 static inline sg_uring_ask* sg_uring_room(sg_uring* r) {
     if (r->tail - __atomic_load_n(r->asked_to, __ATOMIC_ACQUIRE) >= SG_URING_ASKS) {
-        sg_uring_enter(r, true, SG_URING_ASKS, false);
+        sg_uring_enter(r, true, SG_URING_ASKS);
         if (r->tail - __atomic_load_n(r->asked_to, __ATOMIC_ACQUIRE) >= SG_URING_ASKS) return NULL;
     }
     return &r->asks[r->tail & (SG_URING_ASKS - 1)];
