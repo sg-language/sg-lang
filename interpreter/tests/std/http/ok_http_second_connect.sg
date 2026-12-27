@@ -1,0 +1,196 @@
+// The second try of an address that says nothing (choice 4408), through an `IConnector` that does
+// for each of its calls what a case tells it: an address silent for a second is tried once more
+// beside the first try, and the first of the two to connect is taken; one that connects or fails
+// before is not tried again; the time to connect and the token of the caller end both; a second
+// try that fails leaves the first to go on, and a first that fails ends the second; a connection
+// that comes when another was taken is closed. Of a name with two addresses each has a second try
+// of its own.
+
+union Step {
+    // Says nothing until its token is cancelled.
+    Silent
+    Connects(int after)
+    // Connects after its time whether its token is cancelled or not.
+    ConnectsAnyway(int after)
+    Fails(int after)
+}
+
+struct Calls {
+    int made
+    int cancelled
+    // Milliseconds from the first call for an address to the last.
+    long between
+    Instant first
+    // The addresses asked for, in their order.
+    List<SocketAddress> addresses
+}
+
+struct Planned : IConnector {
+    // Where it connects, whatever address it is asked for.
+    string server
+    List<Step> steps
+    shared locked Calls calls
+
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        _ = origin
+        nint number = 0
+        lock this.calls as c {
+            number = c.made
+            if number == 0 {
+                c.first = Instant.now()
+            } else if to == c.addresses[0] {
+                c.between = c.first.elapsed().milliseconds()
+            }
+            c.addresses.add(to)
+            c.made += 1
+        }
+        if number >= this.steps.length() {
+            return Error(IoError.InvalidInput)
+        }
+        match this.steps[number] {
+            Silent => _ = await Task.delay(60000, token)
+            Connects(after) => _ = await Task.delay(after, token)
+            ConnectsAnyway(after) => {
+                await Task.delay(after)
+                var late = try await TcpStream.connectAsync(this.server)
+                return Ok(new late)
+            }
+            Fails(after) => {
+                _ = await Task.delay(after, token)
+                if !token.isCancelled() {
+                    return Error(IoError.ConnectionRefused)
+                }
+            }
+        }
+        if token.isCancelled() {
+            lock this.calls as c {
+                c.cancelled += 1
+            }
+        }
+        var tcp = try await TcpStream.connectAsync(this.server, token)
+        return Ok(new tcp)
+    }
+}
+
+struct Served {
+    int answered
+    // Connections that ended with no request on them.
+    int unused
+}
+
+async Result<void, IoError> serve(TcpStream stream, shared locked Served served) {
+    var conn = HttpConnection(stream)
+    var asked = 0
+    while try await conn.receiveHeadAsync() {
+        asked += 1
+        try await conn.respondAsync(200, "text/plain", "tea".asBytes())
+    }
+    lock served as s {
+        s.answered += asked
+        if asked == 0 {
+            s.unused += 1
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async void serveAll(TcpListener listener, shared locked Served served, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => tasks.add(serve(stream, share served))
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+}
+
+// One call of a client whose connector takes `steps`: what the call gave, and what was asked of
+// the connector. The token of the call is cancelled after `cancelAfter`, never when it is 0.
+async string call(string name, string server, Url base, List<Step> steps, int connectTimeout, int cancelAfter) {
+    var calls = new shared locked Calls { made = 0, cancelled = 0, between = 0, first = Instant.now(), addresses = List<SocketAddress>() }
+    var options = HttpClientOptions { base = base, addresses = AddressPolicy.Any, connectTimeout = connectTimeout }
+    options.connector = new Planned { server = server, steps = steps, calls = share calls }
+    var api = new shared HttpClient(options)
+    var source = CancellationSource()
+    if cancelAfter > 0 {
+        source.cancelAfter(cancelAfter)
+    }
+    var began = Instant.now()
+    var gave = ""
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"tea"), source.token()) {
+        Ok(answer) => gave.write($"{answer.status()} \"{(await answer.readAllTextAsync(source.token())) ?? "-"}\"")
+        Error(e) => gave.write($"{e}")
+    }
+    // The silent calls would take a minute, and the time to connect is 20 s where it is not less.
+    if began.elapsed().milliseconds() > 15000 {
+        gave.write(", too late")
+    }
+    lock calls as c {
+        gave.write($"; {c.made} asked, {c.cancelled} cancelled")
+        if c.between > 0 && c.between < 990 {
+            gave.write($", again after {c.between} ms")
+        }
+        if c.addresses.length() == 4 && (c.addresses[1] == c.addresses[0] || c.addresses[2] != c.addresses[0] || c.addresses[3] != c.addresses[1]) {
+            gave.write(", out of turn")
+        }
+    }
+    return $"{name}: {gave}".toString()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var port = listener.port()
+    var server = $"127.0.0.1:{port}".toString()
+    var base = Url.parse($"http://{server}/".toString()) ?? panic("not an address")
+    var served = new shared locked Served { answered = 0, unused = 0 }
+    var stop = CancellationSource()
+    var serving = serveAll(listener, share served, stop.token())
+    var tasks = List<Task<string>> {
+        call("silent, then one that connects", server.clone(), base.clone(), List<Step> { Step.Silent, Step.Connects(0) }, 20000, 0),
+        call("connects in half a second", server.clone(), base.clone(), List<Step> { Step.Connects(500) }, 20000, 0),
+        call("fails at once", server.clone(), base.clone(), List<Step> { Step.Fails(0) }, 20000, 0),
+        call("the time to connect ends before a second", server.clone(), base.clone(), List<Step> { Step.Silent }, 300, 0),
+        call("the time to connect ends with both silent", server.clone(), base.clone(), List<Step> { Step.Silent, Step.Silent }, 2000, 0),
+        call("the token is cancelled before a second", server.clone(), base.clone(), List<Step> { Step.Silent }, 20000, 300),
+        call("the token is cancelled with both silent", server.clone(), base.clone(), List<Step> { Step.Silent, Step.Silent }, 20000, 2000),
+        call("slow, and the second fails", server.clone(), base.clone(), List<Step> { Step.Connects(2000), Step.Fails(0) }, 20000, 0),
+        call("fails late, and the second is silent", server.clone(), base.clone(), List<Step> { Step.Fails(2000), Step.Silent }, 20000, 0),
+        call("connects when the second was taken", server.clone(), base.clone(), List<Step> { Step.ConnectsAnyway(2000), Step.Connects(0) }, 20000, 0),
+    }
+    for line in await Task.whenAll(tasks) {
+        print(line)
+    }
+    // `localhost` has an address of v6 and one of v4 where the machine gives it both.
+    var name = $"localhost:{port}".toString()
+    if (try await SocketAddress.lookupAsync(name)).length() == 2 {
+        var two = Url.parse($"http://{name}/".toString()) ?? panic("not an address")
+        var both = await Task.whenAll(List<Task<string>> {
+            call("both addresses silent", server.clone(), two.clone(), List<Step> { Step.Silent, Step.Silent, Step.Silent, Step.Silent }, 3000, 0),
+            call("the second address connects", server.clone(), two.clone(), List<Step> { Step.Silent, Step.Connects(0) }, 20000, 0),
+            call("the second address fails, and the first is asked again", server.clone(), two.clone(), List<Step> { Step.Silent, Step.Fails(0), Step.Connects(0) }, 20000, 0),
+        })
+        var expected = List<string> {
+            "both addresses silent: the remote was silent past the time limit; 4 asked, 4 cancelled",
+            "the second address connects: 200 \"tea\"; 2 asked, 1 cancelled",
+            "the second address fails, and the first is asked again: 200 \"tea\"; 3 asked, 1 cancelled",
+        }
+        for i in 0..both.length() {
+            if both[i] != expected[i] {
+                print($"{both[i]}, not {expected[i]}")
+            }
+        }
+        lock served as s {
+            s.answered -= 2
+        }
+    }
+    stop.cancel()
+    await serving
+    lock served as s {
+        print($"{s.answered} answered, {s.unused} connection closed unused")
+    }
+    return Ok()
+}

@@ -1,0 +1,11 @@
+silent, then one that connects: 200 "tea"; 2 asked, 1 cancelled
+connects in half a second: 200 "tea"; 1 asked, 0 cancelled
+fails at once: could not connect: connection refused; 1 asked, 0 cancelled
+the time to connect ends before a second: the remote was silent past the time limit; 1 asked, 1 cancelled
+the time to connect ends with both silent: the remote was silent past the time limit; 2 asked, 2 cancelled
+the token is cancelled before a second: the call was cancelled; 1 asked, 1 cancelled
+the token is cancelled with both silent: the call was cancelled; 2 asked, 2 cancelled
+slow, and the second fails: 200 "tea"; 2 asked, 0 cancelled
+fails late, and the second is silent: could not connect: connection refused; 2 asked, 1 cancelled
+connects when the second was taken: 200 "tea"; 2 asked, 0 cancelled
+4 answered, 1 connection closed unused
