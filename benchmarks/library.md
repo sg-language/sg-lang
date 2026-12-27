@@ -7,11 +7,12 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `files`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
 So were those of bytes, `compression`, `zip`, `hash` with `hmac`, `checksum`, `streams`, `random` and `log`, on 26 and 27 December 2026: [Bytes against Go and Rust](bytes.md). What is below of them is older too.
+And so were those of files and the system, `files`, `path`, `environment`, `commandline` and `process`, on 27 December 2026: [Files and the system against Go and Rust](system.md). What is below of `path`, `environment` and `commandline` is older too.
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
@@ -40,7 +41,7 @@ A `DirectoryRoot` was measured against SG without one, a file opened by its join
 of the server lane ([200](../design/decisions/2026-11-27.md#slice-200)).
 
 The trial `grep` measures `Regex.isMatch` already ([Programs against Rust and Zig](programs.md#grep)); `regex` gets a table of its own,
-with `findAll`, captures and replacing, in a later slice, as do `atomic`, `files`, `process` and `signals`,
+with `findAll`, captures and replacing, in a later slice, as do `atomic` and `signals`,
 which 1637 does not name. The tables of the command line and the environment show their memory and size alone,
 since the work of each takes microseconds (1553, 1801); their trials take the time too, of many reads and of many starts (choice 4322),
 and why each case is there is on [the page of the system](../trials/std/system.md).
@@ -796,6 +797,14 @@ memory SG loses to Rust by 1.1 times (23.8 ms against 21.5 ms, the best of twent
 round of two calls through a table, 64 bytes copied and 64 added up. Why is not found yet: keeping the sum in
 a local variable, the first thing looked at, changes nothing; on servers with Linux SG is the quicker of the two since
 ([Bytes against Go and Rust](bytes.md#streams)). The reader that wraps another is fastest in SG.
+
+## files
+
+`trials/std/files`, fourteen operations on files and folders, against `os`, `bufio` and `path/filepath` and against `std::fs`, `walkdir`, `cap-std` and `tokio`: [its cases](system.md#files).
+
+## process
+
+`trials/std/process`, programs started, fed, joined and stopped, against `os/exec` and against `std::process` and `tokio::process`: [its cases](system.md#process).
 
 ## sql
 

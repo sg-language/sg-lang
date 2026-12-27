@@ -151,6 +151,27 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 - **Memory of 2 MB or more** (what compresses 4.6 to 5.0 MB against 2.0 to 2.4, `backup` 7.8 to 8.0 against 2.3 to 2.7). **Why**: our library, a trade: the first block past 64 KB lies in a page of 2 MB, which maps gain by ([the page](bytes.md#two-megabytes-more-on-linux), choice 4128). Lines from 64 tasks (6.4 to 10.7 against 2.6 to 3.0),
   entries of up to 1 MB read (12.9 to 13.3 against 4.3 to 5.1), workbooks (9.6 to 10.0 against 5.1 to 5.9) and uploads of 2 MB (46.3 to 46.8 against 34.3 to 34.9). **Why**: not looked into, none of them.
 
+## Files and the system against Go and Rust
+
+Measured on 27 December 2026 on servers with Linux, of 4 processors each, and on an M3 Max, ten rounds ([all the numbers](system.md)); each figure is
+SG over the best build of either, on the servers unless it says otherwise, for the first input / the second where both are given.
+
+- **A variable of the environment** (`environment`, 2.91 to 5.27 times Go, 7.12 on the Mac; one of 4 KB among a thousand 19.87 to 27.58, 37.51 on the Mac; 1.06 to 1.12 / 1.00 to 1.16 of Rust). **Why**: our library: each read has the C library look through all variables, checks that the value is UTF-8 and copies it, where Go lends
+  it from a map made at the first read. Candidate, first in line: an index made at the first read, which stays true since nothing in SG sets a variable.
+- **Names from outside, deep and past ASCII** (`path inside`, 1.84 to 2.36 times Rust, 1.91 on the Mac, 0.77 to 0.89 of Go; usual names 0.91 to 1.03). **Why**: our library: `Path.joinInside` goes over a name several times, and over the characters of each part. Candidate, first in line: one
+  pass over the bytes, with characters looked at only past ASCII. What is refused stays the same.
+- **Lines read, and files of 50 MB read whole** (`lines` 1.48 to 1.64 / 1.23 to 1.48 times Go, 1.50 / 1.36 on the Mac, and 0.46 to 0.75 / 0.52 to 0.82 of Rust; lines from a pipe 0.93 to 1.08, 1.58 on the Mac; 50 MB read whole 1.75 on Arm, 0.78 and 0.76 on x86-64, 1.41 on the Mac; choice 4413).
+  **Why: a check safety needs**: a text is UTF-8, and what comes from outside is looked at once. A line is copied into the text of the program too. For the whole files it was not measured apart. Candidate: 32 bytes at a time on Arm.
+- **Lines that hold a word, printed** (`filter`, 1.07 to 1.36 / 1.53 to 1.75 times Go, 1.02 / 1.39 on the Mac). **Why**: the check above, for a part; the rest was not looked into.
+- **The start of a program** (`command_line`, 1.20 to 1.30 / 1.18 to 1.25 times Rust with `lexopt`, 120 to 196 µs a start, 1.06 / 1.05 on the Mac; choice 4412). **Why**: our library, a trade: the start of `mimalloc`, without which 1,000 starts take 0.78 s in the place of 1.04, and with which values are quicker made (choice 4077). What it asks the system is 0.06 ms of a start; the rest was not looked into.
+- **Lines of 1 KB written** (`write-lines`, 1.17 to 1.30 times Go, 1.00 on the Mac; short lines 0.74 to 0.80). **Why**: not looked into.
+- **4 KB at a time through a pipe and back** (`process pipe`, 1.15 to 1.37 times Rust, 1.04 on the Mac, and 0.87 of Go's time, for 1.33 times its processor, on another virtual server). **Why**: not looked into.
+- **Much read from a pipe on AMD** (`process read`, 1.53 times Go, 1.04 of Rust; 0.99 to 1.01 on the other servers). **Why**: Go's reader asks again and again while the pipe is empty, where SG and Rust sleep. Kept so: a program that waits leaves the processor to others.
+- **Folders deep in one another** (`walk` ten deep 1.06 to 1.12 times Rust, `tree` a hundred deep 1.10 to 1.15; 1.02 and 1.00 on the Mac). **Why**: not looked into. `Directory.walk` puts each folder in order, which `walkdir` does not.
+- **Files read by many tasks on macOS** (`async`, 1.24 times Go, and 179.9 MB against 28.8). **Why**: our library: each file goes to a thread of input and output, since macOS cannot be asked for a read that never waits, as Linux can (choice 4397).
+- **Memory of 1.5 MB or more** (a folder of 100,000 names 14.6 to 15.0 MB against 11.1 to 11.7, 5,000 folders 5.1 to 5.5 against 2.5 to 3.2, files opened inside a root 5.0 to 5.5 against 2.5 to 3.2, a long command line of options 5.2 to 5.5 against 3.2 to 3.6; on the Mac outputs of 64 tasks
+  7.2 against 2.7). **Why**: not looked into, none of them.
+
 ## The library
 
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
