@@ -152,7 +152,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    (3954); one taken again is put back by `resetAsync` before its first command (3958); the counts are
    `db.stats()` (3960). Since 22 December 2026 a connection its driver says is not at rest, by `isAtRest()`, is
    closed too ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)): rows left unread,
-   a batch not ended, a transaction begun by the text of a command.*
+   a batch not ended, a transaction begun by the text of a command. Since 28 December 2026 the tasks that wait
+   for one keep a line ([choice 4508](../../decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)): what comes
+   back goes to the first of it, which alone is woken.*
 
    ```sg
    var db = try await DbSource.openAsync(drivers, settings.database.url, DbSourceOptions { max = 50 }, token)

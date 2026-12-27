@@ -1,0 +1,206 @@
+// The line of tasks that wait for a connection of a `DbSource` (choice 4508): they are served in the
+// order they asked, each alone is told, one that gives up leaves the line, a connection that is
+// closed as it comes back makes room for a new one, one that could not be opened leaves its room to
+// the next, and one given to a task just as its wait ended is lost to nobody.
+
+struct LineDriver : IDriver {
+    // How many connections were asked for, which numbers each.
+    atomic nint asked
+
+    public read string scheme(read this) {
+        return "line"
+    }
+
+    // `line:` and the name of the source: a second connection of `refusing` is refused, and those of
+    // `quiet` write nothing.
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        bool quiet = address == "line:quiet"
+        if !quiet {
+            print($"  #{number} {(address == "line:refusing" && number == 2 ? "refused" : "opened")}")
+        }
+        if address == "line:refusing" && number == 2 {
+            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+        }
+        return Ok(new Told { number = number, quiet = quiet, broken = false, none = DbValue.Null })
+    }
+}
+
+struct Told : IConnection, IDisposable {
+    nint number
+    bool quiet
+    // Whether it says it may not be used again.
+    bool broken
+    DbValue none
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if !this.quiet {
+            print($"  #{this.number} > {command}")
+        }
+        if command.pieces()[0] == "break" {
+            this.broken = true
+        }
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+
+    public nint columns(read this) {
+        return 0
+    }
+
+    public read string name(read this, nint column) {
+        return ""
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.none
+    }
+
+    public bool isValid(read this) {
+        return !this.broken
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        if !this.quiet {
+            print($"  #{this.number} closed")
+        }
+    }
+}
+
+async Result<DbSource, DbError> open(read string name, DbSourceOptions options) {
+    var drivers = List<IDriver*> { new LineDriver { asked = atomic 0 } }
+    return await DbSource.openAsync(drivers, $"line:{name}".toString(), options, CancellationToken.None)
+}
+
+// Until `count` tasks wait for a connection of `db`.
+async void untilWaiting(read DbSource db, nint count) {
+    while db.stats().waiting != count {
+        await Task.delay(1)
+    }
+}
+
+// Takes a connection, runs `command` on it, and gives it back.
+async Result<void, DbError> once(read DbSource db, read SqlText command, read CancellationToken token) {
+    var conn = try await db.connectAsync(token)
+    _ = try await conn.executeAsync(command, token)
+    return Ok()
+}
+
+async void asking(shared DbSource db, int task, CancellationToken token) {
+    match await once(db, SqlText.trusted($"task {task}".toString()), token) {
+        Ok => {}
+        Error(e) => print($"  task {task}: {e}")
+    }
+}
+
+// Four tasks that ask one after another while the only connection is taken; the second gives up.
+async Result<void, DbError> inOrder() {
+    print("those that wait are served in the order they asked, and one that gives up leaves the line")
+    var db = new shared try await open("order", DbSourceOptions { max = 1 })
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var second = CancellationSource()
+    var group = TaskGroup()
+    for task in 1..5 {
+        group.add(asking(share db, task, task == 2 ? second.token() : CancellationToken.None))
+        await untilWaiting(db, task)
+    }
+    second.cancel()
+    await untilWaiting(db, 3)
+    print($"  {db.stats()}")
+    try await conn.closeAsync()
+    await group.whenAll()
+    print($"  {db.stats()}")
+    return Ok()
+}
+
+async Result<void, DbError> closedAsItComesBack() {
+    print("one closed as it comes back makes room, and the first of the line opens another")
+    var db = new shared try await open("broken", DbSourceOptions { max = 1 })
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var group = TaskGroup()
+    for task in 1..3 {
+        group.add(asking(share db, task, CancellationToken.None))
+        await untilWaiting(db, task)
+    }
+    _ = try await conn.executeAsync($"break", CancellationToken.None)
+    try await conn.closeAsync()
+    await group.whenAll()
+    print($"  {db.stats()}")
+    return Ok()
+}
+
+async Result<void, DbError> notOpened() {
+    print("one that could not be opened is the error of the task it was for, and the next opens another")
+    var db = new shared try await open("refusing", DbSourceOptions { max = 1 })
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var group = TaskGroup()
+    for task in 1..4 {
+        group.add(asking(share db, task, CancellationToken.None))
+        await untilWaiting(db, task)
+    }
+    _ = try await conn.executeAsync($"break", CancellationToken.None)
+    try await conn.closeAsync()
+    await group.whenAll()
+    print($"  {db.stats()}")
+    return Ok()
+}
+
+// Asks 20 times, each with a time that ends about when a connection comes back, and holds what it
+// is given for a moment. Every fifth is broken when it comes back.
+async void hurried(shared DbSource db, int task, shared atomic long had) {
+    for round in 0..20 {
+        var limit = CancellationSource.after(1 + (task + round) % 4)
+        match await db.connectAsync(limit.token()) {
+            Ok(conn) => {
+                _ = had.fetchAdd(1)
+                if (task + round) % 5 == 0 {
+                    _ = await conn.executeAsync($"break", CancellationToken.None)
+                }
+                await Task.delay(1)
+            }
+            Error(_) => {}
+        }
+    }
+}
+
+async Result<void, DbError> givenAsItEnds() {
+    print("200 tasks whose waits end as connections come back: each connection given was had, and none is lost")
+    var db = new shared try await open("quiet", DbSourceOptions { max = 4 })
+    var had = new shared atomic (long)0
+    var group = TaskGroup()
+    for task in 0..200 {
+        group.add(hurried(share db, task, share had))
+    }
+    await group.whenAll()
+    var stats = db.stats()
+    print($"  busy {stats.busy}, waiting {stats.waiting}, at most four open: {stats.open <= 4}, as many given as had: {stats.given == had.load()}")
+    var all = List<DbConnection>()
+    for _ in 0..4 {
+        all.add(try await db.connectAsync(CancellationSource.after(2000).token()))
+    }
+    print($"  and all {all.length()} can be taken: {db.stats().busy}")
+    return Ok()
+}
+
+async Result<void, DbError> main() {
+    try await inOrder()
+    try await closedAsItComesBack()
+    try await notOpened()
+    try await givenAsItEnds()
+    return Ok()
+}

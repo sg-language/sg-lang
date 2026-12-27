@@ -92,9 +92,9 @@ it at once, and one that waits for a connection holds no thread.
 
 `connectAsync` gives the idle connection given back last, so that the others stay idle and are closed; else a new
 one, opened while fewer than `max` are open; else the first that comes back, waited for `wait` at most, and then
-`PoolTimeout`. A token cancelled while it waits gives `Cancelled` at once. A connection taken again puts its
-session back, with `resetAsync` of its driver, before its first command, so that what one owner set, a role or a
-setting, does not reach the next.
+`PoolTimeout`. Tasks that wait are served in the order they asked. A token cancelled while it waits gives
+`Cancelled` at once. A connection taken again puts its session back, with `resetAsync` of its driver, before its
+first command, so that what one owner set, a role or a setting, does not reach the next.
 
 A connection goes back to the pool when its owner ends, when it is clean. It is closed instead when a transaction
 of it is still owed a rollback, one whose rollback failed or one a panic left, when its driver says that it can no
