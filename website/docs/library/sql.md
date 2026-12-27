@@ -788,6 +788,9 @@ What a driver keeps to:
   the text itself is refused. The command is only read: a driver that keeps a value copies it with `clone()`.
 - A cancelled token gives `DbError.Cancelled`; a driver whose database can stop a command asks it to. The token
   is cancelled by the program's and by `commandTimeout`, so a driver sets no time limit of its own.
+- A database that says at once that another connection holds what a command needs may be waited for a while: the
+  SQLite of the example opens each connection with a wait of five seconds, which `pragma busy_timeout` changes, `0`
+  for none. The wait is inside the call of C: it holds its thread, and neither the token nor `commandTimeout` ends it.
 - The rows of a query left unread are let go of before the next command, and `value` lends a value until the
   next `nextAsync`, so a driver keeps the values of the row it stands at.
 - A failure of the database is a `DbFailure` with its code, and `Conflict` with `transient` where a second try

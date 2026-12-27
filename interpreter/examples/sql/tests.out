@@ -54,6 +54,7 @@ ok    sqlite: a value takes the type of its column, as SQLite has it
 ok    sqlite: a bool is the whole number 1 or 0, and a moment its text, which the date functions read
 ok    sqlite: a row that breaks a rule of the table is a Constraint, with what SQLite names of it
 ok    sqlite: a database another connection holds is a Conflict that may work again
+ok    sqlite: a command waits for a file another connection writes, five seconds unless it is told otherwise
 ok    sqlite: a text that is not UTF-8 is an error, not a text
 ok    sqlite: a row SQLite cannot give ends the rows with what it met
 ok    sqlite: what follows the statement is read: a comment is nothing, a statement is an error
@@ -81,4 +82,4 @@ ok    wire: a server that goes away leaves its connections lost
 ok    wire: a command longer than commandTimeout is cancelled on the wire, and the connection goes on
 ok    wire: a pool closes a connection its server dropped, and gives it no more
 ok    wire: a batch waits on the wire once, and one cancelled there runs none of its commands
-83 test(s) passed
+84 test(s) passed
