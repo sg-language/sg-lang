@@ -6858,7 +6858,23 @@ async Result<void, IoError> all(string folder) {
     return Ok()
 }
 
+// Without a task: the end is seen by the length the system gives, or by a read of nothing where that length is wrong:
+// a file of `/sys` says it is longer than it is, and one of `/proc` says 0.
+Result<void, IoError> atOnce(read string folder) {
+    for name in "small empty long".split(" ") {
+        var path = Path.join(folder, name)
+        print($"{name} at once: {(try File.readText(path)).length()} {(try File.readBytes(path)).length()}")
+    }
+    if File.exists("/proc/version") {
+        print($"proc at once: {(try File.readText("/proc/version")).startsWith("Linux")}")
+        var modes = "/sys/kernel/mm/transparent_hugepage/enabled"
+        print($"sys at once: {!File.exists(modes) || (try File.readText(modes)).endsWith("\n")}")
+    }
+    return Ok()
+}
+
 Result<void, IoError> main(List<string> args) {
+    try atOnce(args[0])
     return all(args[0].clone()).wait()
 }
 "#;
@@ -6887,10 +6903,13 @@ Result<void, IoError> main(List<string> args) {
         }
         said.push(out.replace(&files.to_string_lossy().into_owned(), "{dir}"));
     }
-    let mut want = "small: 12 a few words\nsmall: 12 bytes\nempty: 0 \nempty: 0 bytes\nlong: 1000000 long\nlong: 1000000 bytes\n\
+    let mut want = "small at once: 12 12\nempty at once: 0 0\nlong at once: 1000000 1000000\n".to_string();
+    if cfg!(target_os = "linux") {
+        want.push_str("proc at once: true\nsys at once: true\n");
+    }
+    want.push_str("small: 12 a few words\nsmall: 12 bytes\nempty: 0 \nempty: 0 bytes\nlong: 1000000 long\nlong: 1000000 bytes\n\
         missing: {dir}/missing: not found\nmissing: {dir}/missing: not found\nfolder: {dir}/folder: is a folder\nfolder: {dir}/folder: is a folder\n\
-        small beside it: 12\nwaits: one\ntwo\nlater: three\n"
-        .to_string();
+        small beside it: 12\nwaits: one\ntwo\nlater: three\n");
     if cfg!(target_os = "linux") {
         want.push_str("proc: true true\n");
     }
