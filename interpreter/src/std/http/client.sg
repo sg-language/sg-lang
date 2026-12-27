@@ -52,9 +52,8 @@ public open union HttpClientError : IFormattable {
     // `connection`, `expect`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) was given with
     // a request, which was not sent.
     Header(string name)
-    // The client could not connect to the host: its name has no address (`HostNotFound`), or
-    // every address refused.
-    Connect(IoError error)
+    // The client could not connect to the host.
+    Connect(HttpConnectError error)
     // The handshake of TLS with the server of an `https` address failed: its certificate is not
     // taken, an alert, or the stream broke.
     Tls(TlsError error)
@@ -84,6 +83,18 @@ public open union HttpClientError : IFormattable {
             Tls(e) => f.write($"TLS failed: {e}")
             TooManyRedirects => f.write("the request was redirected too many times")
         }
+    }
+}
+
+// Why a client could not connect to a host. It is a type of its own, and not the `IoError` it holds,
+// so that `try` on a file or a stream gives `HttpClientError.Io` (choice 4414).
+public struct HttpConnectError : IFormattable {
+    // `HostNotFound` when the name has no address, else why the last address tried refused.
+    public readonly IoError cause
+
+    // `connection refused`.
+    public void format(read this, ref Formatter f) {
+        f.write($"{this.cause}")
     }
 }
 

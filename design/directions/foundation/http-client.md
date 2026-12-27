@@ -234,7 +234,9 @@ open: a bound on connections and on their life, a time on every call, and trying
     the connection ([choice 3411](../../decisions/2026-12-12.md#the-connection-of-a-client)) with `Io(IoError)`, the
     stream failing after it was connected (written `a read or a write failed: `, choice 3486), and `Header(name)`,
     a header the connection writes itself given with a request; the others come with the pull requests that give
-    rise to them. `TooManyRedirects` came with the redirects (choice 3478).*
+    rise to them. `TooManyRedirects` came with the redirects (choice 3478).* *`Connect` carries an
+    `HttpConnectError` with the `IoError` in it since 27 December 2026
+    ([choice 4414](../../decisions/2026-12-27.md#a-host-that-refused-has-an-error-of-its-own)).*
 
 ## Not taken
 

@@ -1,0 +1,56 @@
+// A function that gives `HttpClientError` passes on what a file says with `try`: only `Io` holds an `IoError` alone (choice
+// 4414). What a host refused lies in a type of its own, `HttpConnectError`.
+
+// The bytes of an answer written to a file, as a program that downloads does.
+async Result<long, HttpClientError> download(read HttpClient api, Url url, string path) {
+    var file = try await File.createAsync(path)
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+    var body = try await answer.readAllTextAsync(CancellationToken.None)
+    try await file.writeAsync(body)
+    try await file.closeAsync()
+    return Ok(body.length())
+}
+
+// What a file holds, sent nowhere: the error of a file alone.
+async Result<string, HttpClientError> textOf(string path) {
+    return Ok(try await File.readTextAsync(path))
+}
+
+string told(read HttpClientError error) {
+    return match error {
+        Io(NotFound) => "no such file"
+        Io(cause) => $"a file or a stream: {cause}".toString()
+        Connect(refused) => refused.cause is ConnectionRefused ? "nobody listens there" : $"no way there: {refused.cause}".toString()
+        _ => $"{error}".toString()
+    }
+}
+
+// An address nobody listens on: its port is one the system gave, and that is let go of here.
+Url silentUrl() {
+    if TcpListener.bind("127.0.0.1:0") is Ok(held) && Url.parse($"http://127.0.0.1:{held.port()}/".toString()) is Ok(url) {
+        return url.clone()
+    }
+    panic("the system gave no port")
+}
+
+async void main(List<string> args) {
+    var folder = args[0]
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+
+    var url = silentUrl()
+    match await download(api, url.clone(), Path.join(folder, "answer.txt")) {
+        Ok(bytes) => print($"{bytes} bytes")
+        Error(e) => print($"{told(e)}; {e}")
+    }
+    match await download(api, url.clone(), Path.join(folder, "missing/answer.txt")) {
+        Ok(bytes) => print($"{bytes} bytes")
+        Error(e) => print(told(e))
+    }
+    match await textOf(Path.join(folder, "missing.txt")) {
+        Ok(text) => print(text)
+        Error(e) => print(told(e))
+    }
+    var error = HttpConnectError { cause = IoError.HostNotFound }
+    print($"{error}")
+    print($"{HttpClientError.Connect(error)}")
+}

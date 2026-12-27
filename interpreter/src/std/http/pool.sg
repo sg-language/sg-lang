@@ -539,7 +539,7 @@ public struct NextHandler {
         match await SocketAddress.lookupAsync(where, limit.token()) {
             Ok(addresses) => found = addresses
             Error(Cancelled(_)) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
-            Error(e) => return Error(HttpClientError.Connect(e))
+            Error(e) => return Error(HttpClientError.Connect(HttpConnectError { cause = e }))
         }
         var six = List<SocketAddress>()
         var four = List<SocketAddress>()
@@ -636,7 +636,7 @@ public struct NextHandler {
         if last is Cancelled(_) {
             return Error(HttpClientError.Timeout)
         }
-        return Error(HttpClientError.Connect(last))
+        return Error(HttpClientError.Connect(HttpConnectError { cause = last }))
     }
 
     // Opens TLS over a stream connected for `https` (choice 3419), within what is left of

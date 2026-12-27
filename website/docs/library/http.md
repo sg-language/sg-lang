@@ -2078,13 +2078,22 @@ What `conn.answer()` gives: a view of the head in the connection's block, `HttpA
 An `open union`: `Io(IoError error)`, a read or a write failing after the connection was made, of the stream or
 of a file or a stream of the body; `Timeout`, the remote silent past `idleTimeout`; `Cancelled`, the call's token cancelled; `TooLarge`, past a limit of the options; `Protocol`, the
 remote broke HTTP; `Header(string name)`, a header the connection writes itself given with a request;
-`Connect(IoError error)`, a host the client could not connect to (`HostNotFound` for a name with no address);
+`Connect(HttpConnectError error)`, a host the client could not connect to;
 `Status(int status)`, an answer that is not 2xx where a value was asked for; `Refused`, an address the policy or
 the list of hosts does not let the client reach, without saying which; `Json(JsonError error)`, a body that is not
 the value asked for; `Tls(TlsError error)`, a handshake of TLS that failed, its certificate not taken among them;
 `TooManyRedirects`, more redirects than `maxRedirects`.
 `HttpClient` gives `Timeout` when the time of a call or of connecting is gone. More kinds
 come, so a `match` ends in `_`. `print` writes it in words.
+
+`Io` is the only variant that holds an `IoError` alone, so in a function that gives `HttpClientError` a `try` on a
+file or a stream gives `Io`.
+
+## `HttpConnectError`
+
+Why the client could not connect to a host: its field `IoError cause` is `HostNotFound` when the name has no address,
+else why the last address tried refused, `ConnectionRefused` for one. A handler or a connector of the program's own makes one with
+`HttpConnectError { cause = e }`.
 
 ## `Url`
 
