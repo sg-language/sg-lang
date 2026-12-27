@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md) and [bytes](bytes.md) are closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -15,6 +15,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | [Tasks against Go and Rust](tasks.md) | Tasks, channels, the clock and values shared between tasks, a log summed up on every core, the sieve of a public benchmark, and how long a service lets its users wait: time, time of the processor and memory, with two inputs each, on four servers with Linux and on macOS; [every number](tasks-numbers.md) has a page of its own |
 | [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
 | [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
+| [Files and the system against Go and Rust](system.md) | Files and folders, paths, the environment, the command line and other programs, 27 operations each alone, and two programs that use them together, one that keeps a folder the same as another and one that runs the jobs of a build: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](system-numbers.md) has a page of its own |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -108,6 +109,30 @@ second input, which nothing was mended for, it is so in 13 to 16 in time, 12 to 
 | Lines of JSON of a logger with ten fields | 0.42 to 1.27 | 1.37 to 1.89 | 1.37 to 1.49 |
 | 1 GB cut up, compressed, summed and opened again, a backup | 1.10 to 1.14 | 1.10 to 1.14 | 2.96 to 3.31 |
 | 5,000 uploads answered in memory | 1.04 to 1.10 | 1.08 to 1.17 | 2.08 to 2.37 |
+
+## At a glance: files and the system against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, the lowest and the highest on four servers with Linux, with the input SG was mended by; below 1 SG is faster.
+Of 29 cases SG is within 5% or faster in 20 to 24 of them, by the server, in 20 to 25 in time of the processor and in 9 to 21 in memory, where most of the others are 0.1 to 0.6 MB away. With a
+second input, which nothing was mended for, it is so in 17 or 18 in time, 18 to 20 in time of the processor and 7 to 17 in memory ([all of them, and why the others are not](system.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| 50,000 small files read whole | 0.90 to 0.93 | 0.90 to 0.93 | 0.87 to 0.90 |
+| The same, read by 64 tasks | 0.76 to 0.99 | 0.24 to 0.32 | 0.54 to 0.57 |
+| 10,000 files written whole | 0.99 to 1.01 | 0.99 to 1.01 | 0.91 to 1.00 |
+| A log of 1 GB read by its lines (Go does not look whether they are UTF-8) | 1.48 to 1.64 | 1.47 to 1.63 | 1.06 to 1.14 |
+| Ten million lines written | 0.74 to 0.80 | 0.73 to 0.80 | 1.03 to 1.14 |
+| A page of a database read, from anywhere in 1 GB | 1.02 to 1.09 | 1.02 to 1.09 | 0.95 to 1.07 |
+| A folder of 100,000 names listed | 0.72 to 0.82 | 0.72 to 0.82 | 1.28 to 1.32 |
+| 100,000 files in 10,000 folders walked | 0.99 to 1.02 | 0.99 to 1.02 | 0.99 to 1.14 |
+| Files opened by names from outside, held inside a folder | 0.98 to 1.00 | 0.98 to 1.00 | 0.91 to 0.96 |
+| Paths built and taken apart | 0.50 to 0.58 | 0.50 to 0.58 | 1.11 to 1.23 |
+| A variable of the environment read (Go keeps them in a map) | 2.91 to 5.27 | 2.91 to 5.24 | 1.20 to 1.24 |
+| A program started for its command line | 1.20 to 1.30 | 1.14 to 1.26 | 0.95 to 1.17 |
+| A program run and its output taken | 1.01 to 1.03 | 1.02 to 1.04 | 0.95 to 1.20 |
+| A folder of 49,500 files kept the same as another | 0.97 to 0.99 | 0.96 to 0.99 | 0.98 |
+| 2,000 jobs of a build, eight at once | 0.97 to 1.01 | 0.93 to 0.99 | 0.86 to 1.03 |
 
 ## At a glance: against C
 
