@@ -8307,12 +8307,38 @@ async void main() {
     }
 }
 
+/// The KB a program holds, while it waits for a line, in the memory that asks for huge pages (`hg`) in such pages, and in the
+/// memory that asks for none (`nh`). It is given `count` and has to say it when it has done its work.
+#[cfg(target_os = "linux")]
+fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
+    use std::io::{BufRead, Write};
+    let mut child = Command::new(program).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
+    let maps = std::fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
+    child.stdin.take().unwrap().write_all(b"\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(said.trim(), count);
+    let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
+    for line in maps.lines() {
+        let mut words = line.split_whitespace();
+        let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        match name {
+            "Rss:" => rss = first.parse::<u64>().unwrap(),
+            "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
+            "VmFlags:" if line.contains(" hg") => in_huge += huge,
+            "VmFlags:" if line.contains(" nh") => in_small += rss,
+            _ => {}
+        }
+    }
+    (in_huge, in_small)
+}
+
 /// Choice 4128: on Linux a program that needs little memory takes none of it in the huge pages its allocator asks for, and
 /// one that needs much does. Where the system gives nobody huge pages, there is nothing to tell apart.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_small_program_takes_no_huge_page() {
-    use std::io::{BufRead, Write};
     let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
     if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
         return;
@@ -8333,33 +8359,61 @@ fn a_small_program_takes_no_huge_page() {
     write(&dir, "names.sg", program);
     let (code, _, err) = ran(&sg(&dir, &["build", "names.sg", "--release", "-o", "names"]));
     assert_eq!((code, err.as_str()), (0, ""));
-    // The KB held in the memory that asks for huge pages (`hg`) in such pages, and in the memory that asks for none (`nh`).
-    let held = |count: &str| {
-        let mut child = Command::new(dir.join("names")).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut said = String::new();
-        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
-        let maps = std::fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
-        child.stdin.take().unwrap().write_all(b"\n").unwrap();
-        assert!(child.wait().unwrap().success());
-        assert_eq!(said.trim(), count);
-        let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
-        for line in maps.lines() {
-            let mut words = line.split_whitespace();
-            let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-            match name {
-                "Rss:" => rss = first.parse::<u64>().unwrap(),
-                "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
-                "VmFlags:" if line.contains(" hg") => in_huge += huge,
-                "VmFlags:" if line.contains(" nh") => in_small += rss,
-                _ => {}
-            }
-        }
-        (in_huge, in_small)
-    };
+    let held = |count: &str| held_in_pages(&dir.join("names"), count);
     let (in_huge, in_small) = held("1000");
     assert!(in_huge == 0 && in_small > 0, "a small program holds {in_huge} KB in huge pages, {in_small} KB in small ones");
     let (in_huge, _) = held("2000000");
     assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
+}
+
+/// Choice 4417: on Linux a program whose tasks start other programs takes none of its memory in huge pages either, though each
+/// thread that starts one has places of its own in the allocator. The list that grows first leaves half a megabyte
+/// of addresses for each size it had.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_of_tasks_that_start_others_takes_no_huge_page() {
+    let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
+        return;
+    }
+    let dir = work("a_program_of_tasks_that_start_others_takes_no_huge_page");
+    let program = "async Result<string, ProcessError> said(nint number) {
+    var echo = Command(\"echo\")
+    echo.arg($\"{number}\".toString())
+    return await echo.outputAsync()
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    var count = nint.parse(args[0]) ?? 0
+    var numbers = List<nint>()
+    for i in 0..count * 250 {
+        numbers.add(i)
+    }
+    var sum = 0
+    for first in 0..count / 8 {
+        var running = List<Task<Result<string, ProcessError>>>()
+        for i in 0..8 {
+            running.add(said(numbers[first * 8 + i]))
+        }
+        for text in read Task.whenAll(running).wait() {
+            match text {
+                Ok(_) => sum += 1
+                Error(cause) => print($\"{cause}\")
+            }
+        }
+    }
+    print(sum)
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+    return Ok()
+}
+";
+    write(&dir, "starts.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "starts.sg", "--release", "-o", "starts"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let (in_huge, in_small) = held_in_pages(&dir.join("starts"), "80");
+    assert!(in_huge == 0 && in_small > 0, "a program that starts others holds {in_huge} KB in huge pages, {in_small} KB in small ones");
 }
 
 /// Choice 4394: a program whose bytes the C compiler knows the number of is built with no word of it. GCC 13 warned, with

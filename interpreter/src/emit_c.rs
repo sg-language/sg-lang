@@ -517,7 +517,10 @@ _Static_assert(sizeof(sg_result_tag) == 1, \"the tag of a Result is one byte\");
 const TEST_SUPPORT: &str = concat!("\n", include_str!("runtime/test_support.c"));
 
 /// The program's `main` runs on a stack of 1 GB, taken as it is used (choices 1821, 4412).
-const MAIN_ON_STACK: &str = "int main(int argc, char** argv) {\n    return sg_main_on_stack(sg_main, argc, argv);\n}\n";
+///
+/// In front of it, for the allocator of a release build on Linux: a program whose tasks start others has more of its
+/// first memory in pages of the usual size (choice 4417, `mimalloc_pages.h`).
+const MAIN_ON_STACK: &str = "#if SG_LEAVES && defined(SG_MIMALLOC) && defined(__linux__)\nextern size_t sg_small_pages;\nsize_t sg_small_pages = (size_t)12 << 20;\n#endif\nint main(int argc, char** argv) {\n    return sg_main_on_stack(sg_main, argc, argv);\n}\n";
 
 /// What a program with `shared` values needs. The value lies on the heap, and in front of it
 /// the count of its owners and the count of its `weak` lookers (the owners together count as
