@@ -109,7 +109,8 @@ the async way too, awaited where it is dropped, so a thread of the pool never wr
 log line by line the async way takes 1.04 times the same program in C. The network is there too: a
 `TcpListener` takes connections and a `TcpStream` receives and sends bytes, without async and with it;
 compiled, a thread of the pool with nothing to do waits for every socket a task waits for, with epoll or
-kqueue, and a cancel ends a wait for a socket, or for a line of the input, at once. An echo server with
+kqueue (on Linux connections receive and send through io_uring where the system gives it), and a cancel ends a
+wait for a socket, or for a line of the input, at once. An echo server with
 eight clients takes the time of the same program in C with blocking threads the async way on macOS (1.03
 times), and the time of C without async; with work in each message, the time of C. A connection
 is read line by line through a `StreamReader` of its own (`conn.reader()`), which borrows it while it
