@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """What a server of HTTP/1.1 answers in a second, how long it lets its clients wait, and what that costs of the processor
-and of memory (choice 4409). The servers are those of `trials/server/web`, one program for each library: SG's `HttpServer`,
-Go's `net/http` and `fasthttp`, Rust's hyper and actix-web. Run from the repository's root:
+and of memory (choice 4409); and the same of HTTP/2, in the cases whose names begin with `http2-` (choice 4500). The servers are
+those of `trials/server/web`, one program for each library: SG's `HttpServer`, Go's `net/http` and `fasthttp`, Rust's hyper and
+actix-web. Run from the repository's root:
 
     python3 trials/web.py                 measured, three rounds; on Linux alone, since the server and its load each need
                                           cores of their own
@@ -13,14 +14,15 @@ Go's `net/http` and `fasthttp`, Rust's hyper and actix-web. Run from the reposit
     python3 trials/web.py --list          the cases, both inputs, nothing started
     python3 trials/web.py --rounds 1      one round instead of three
     python3 trials/web.py --slowest N     the answers a second the steady rates are shares of, instead of finding them
+                                          (`--slowest-http2` for those of HTTP/2)
     python3 trials/web.py --tables FILE   the tables again from the numbers of a run, nothing measured
     SG_COMPILER=path python3 trials/web.py   the same with another build of sg
 
 In a round every server is started anew for each case, in an order drawn anew, and has two seconds of the same load that do
 not count before the ten that do. It has one half of the cores (four at most) and what asks it the other, so that they do not
 take turns. What asks is one program for every server: `h2load` where the question is how much a server answers, `oha` where
-requests come at a steady rate and each answer is timed from the moment its request was due, and `load/asks.c` and
-`load/load.c` for what neither can do. The time of the processor and the memory are the server's alone, from `/proc`; when it is
+requests come at a steady rate and each answer is timed from the moment its request was due, and `load/asks.c`, `load/streams.c`
+and `load/load.c` for what neither can do. The time of the processor and the memory are the server's alone, from `/proc`; when it is
 what asks that had no time left, the number is marked and says nothing of the server.
 """
 import argparse
@@ -56,6 +58,11 @@ LOAD = TRIALS / "server" / "load"
 OUT = measure.OUT / "web"
 SECONDS, WARM, LIMIT = 10, 2, 120
 SEED, SECOND_SEED = 1, 2
+# The library of `streams.c`, of the version and the archive `h2load` is built from in `load/tools.sh`.
+NGHTTP2 = "1.72.0"
+NGHTTP2_SHA256 = "19c0d906518f5bdd83d15a682380c5feada51af719ba80060d0d8b770ee7ef6e"
+# Those asked over HTTP/2: `fasthttp` does not speak it, and actix-web has it from `h2`, the crate hyper has it from.
+OVER_HTTP2 = ("SG", "Go net/http", "Rust hyper")
 MB = 1 << 20
 # Byte O of what the servers send is 32 + O % 64.
 PATTERN = bytes(32 + i % 64 for i in range(65536))
@@ -67,6 +74,16 @@ BROWSER = [("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (K
            ("Sec-Fetch-Dest", "document"), ("Sec-Fetch-Mode", "navigate"), ("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-User", "?1"),
            ("Sec-Ch-Ua-Mobile", "?0"), ("Sec-Ch-Ua-Platform", "\"Linux\""), ("If-None-Match", "\"5f3a9c1e-400\""),
            ("Cookie", "session=9f8e7d6c5b4a39281706f5e4d3c2b1a0; theme=dark; consent=1")]
+# What one service sends another through a gateway: 30 headers, 1.4 KB. Each `#` is a digit that is another one in each request.
+CALL = [("Authorization", f"Bearer eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.{'eyJzdWIiOiI0MiIsInNjb3BlIjoib3JkZXJz' * 8}.{'#' * 86}"),
+        ("Traceparent", f"00-{'#' * 32}-{'#' * 16}-01"), ("Tracestate", "gateway=t61rcWkgMzE,shop=00f067aa0ba902b7"), ("X-Request-Id", "#" * 32),
+        ("Baggage", "customer.tier=gold,release=2026-12-27"), ("X-Forwarded-For", "203.0.113.7, 198.51.100.12"), ("X-Forwarded-Host", "shop.example.com"),
+        ("X-Forwarded-Proto", "https"), ("X-Forwarded-Port", "443"), ("X-Real-Ip", "203.0.113.7"), ("Via", "2 gateway-3.internal"),
+        ("User-Agent", "orders-service/4.18.2"), ("Accept", "application/json"), ("Accept-Encoding", "gzip, br"), ("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8"),
+        ("Cache-Control", "no-cache"), ("Content-Type", "application/json"), ("Te", "trailers"), ("Origin", "https://shop.example.com"), ("Priority", "u=1"),
+        ("X-Api-Version", "2026-11-01"), ("X-Tenant-Id", "a3f1c9d2-5b7e-4f60-8c1d-2e9b7a6f5d40"), ("X-User-Id", "42"), ("X-Client-Name", "web-checkout"),
+        ("X-Client-Version", "11.4.0"), ("X-Region", "eu-central-1"), ("X-Feature-Flags", "new-basket,fast-pay,gift-cards"), ("X-B3-Sampled", "1"),
+        ("X-Deadline-Ms", "1500"), ("X-Retry-Count", "0")]
 LONG_AGENT = "A program with much to tell/1.0 (\"quoted\"; ünlü; " + "x" * 900 + ")"
 
 # What the tables show: key -> (what, how it is written, what it is divided by, whether more is better).
@@ -77,6 +94,10 @@ SHOWN = {
     "middle": ("Middle answer, ms", "{:.3f}", 1000, False),
     "99%": ("99% within, ms", "{:.3f}", 1000, False),
     "99.9%": ("99.9% within, ms", "{:.3f}", 1000, False),
+    "small": ("Middle page, its small answers there, ms", "{:.3f}", 1000, False),
+    "small99": ("99% of pages, their small answers there, ms", "{:.3f}", 1000, False),
+    "whole": ("Middle page, all of it there, ms", "{:.3f}", 1000, False),
+    "whole99": ("99% of pages, all of them there, ms", "{:.3f}", 1000, False),
     "processor": ("Processor for an answer, µs", "{:.2f}", 1, False),
     "awake": ("Processor while all are silent, ms a second", "{:.1f}", 1, False),
     "peak": ("The most memory, MB", "{:.1f}", MB, False),
@@ -176,7 +197,25 @@ def ping(name, *headers):
     return asked(name, "GET", "/ping", 200, b"pong", headers)
 
 
+def of_a_page():
+    """The parts of a page as a browser asks for them, all at once: 48, each sixth a picture of 100 KB and the others 1 KB. It says
+    of each how much it is waited for (RFC 9218), which Go's server goes by and the others do not."""
+    small = asked("part-small", "GET", "/page", 200, PATTERN[:1024], [*BROWSER, ("Priority", "u=1")])
+    large = asked("part-large", "GET", "/large", 200, LARGE, [*BROWSER, ("Priority", "u=5, i")])
+    return [small if i % 6 else large for i in range(48)]
+
+
+def call(name, digits=None):
+    """A call of one service to another. `digits` in place of those that are other ones each time, for who cannot do that."""
+    return asked(name, "GET", "/call", 200, b"pong", same_digits(digits) if digits else CALL)
+
+
+def same_digits(digits):
+    return [(k, v.replace("#", digits)) for k, v in CALL]
+
+
 DOWNLOAD = PATTERN * 160
+MEGABYTE = PATTERN * 16
 LARGE = (PATTERN * 2)[:102400]
 
 
@@ -197,6 +236,12 @@ def build(only=None):
     cc = os.environ.get("CC") or "cc"
     for tool in ("asks", "load"):
         measure.run([cc, "-O2", "-Wall", "-pthread", "-o", OUT / tool, LOAD / f"{tool}.c", "-lm"])
+    source = OUT / "nghttp2-source"
+    library = source / f"nghttp2-{NGHTTP2}" / "lib"
+    if not library.exists():
+        peers.unpack(f"https://github.com/nghttp2/nghttp2/releases/download/v{NGHTTP2}/nghttp2-{NGHTTP2}.tar.xz", NGHTTP2_SHA256, source)
+    measure.run([cc, "-O2", "-pthread", "-DNGHTTP2_STATICLIB", "-DHAVE_ARPA_INET_H", "-DHAVE_NETINET_IN_H", "-DHAVE_CLOCK_GETTIME", "-DHAVE_DECL_CLOCK_MONOTONIC=1",
+                 "-I", library / "includes", "-I", library, "-o", OUT / "streams", LOAD / "streams.c", *sorted(library.glob("*.c")), "-lm"])
     every = builds_of(only)
     # Go is not in the image, so its programs were built outside for it (`measure.on_linux`).
     missing = [(how, folder) for _, how, folder, program in every if how[0] != "go" or shutil.which("go") or not program.exists()]
@@ -305,7 +350,7 @@ class Desk:
         self.keys = OUT / "keys"
         peers.make_keys(self.keys, measure.run)
         self.threads = len(self.askers or range(4))
-        self.slowest = None
+        self.slowest = self.slowest_http2 = None
         if self.askers:
             # This program too, and with it all it starts but the servers.
             os.sched_setaffinity(0, self.askers)
@@ -351,14 +396,15 @@ class Desk:
 
     # -- `h2load`: each client sends the next request when the last is answered
 
-    def most(self, server, path, clients, *more, tls=False):
-        clients = self.clients(clients)
+    def most(self, server, path, clients, *more, tls=False, streams=0):
+        """`streams` is how many requests each client has on their way over HTTP/2; 0 is HTTP/1.1."""
+        clients, version = self.clients(clients), ["-m", streams] if streams else ["--h1"]
 
         def run(seconds):
             told_in = OUT / f"{server.program}.h2load"
             told_in.unlink(missing_ok=True)
             paths = [path] if isinstance(path, str) else path
-            _, share = self.ask(server, [self.tools / "h2load", "--h1", "-c", clients, "-t", min(self.threads, clients), "-D", f"{round(seconds * 1000)}ms",
+            _, share = self.ask(server, [self.tools / "h2load", *version, "-c", clients, "-t", min(self.threads, clients), "-D", f"{round(seconds * 1000)}ms",
                                          f"--output-file={told_in}", *more, *(f"{'https' if tls else 'http'}://{server.address}{p}" for p in paths)])
             rate, answers = read_h2load(told_in.read_text(), server)
             return {"rate": rate}, answers, share
@@ -366,12 +412,13 @@ class Desk:
 
     # -- `oha`: requests at a steady rate, an answer timed from the moment its request was due
 
-    def steady(self, server, path, rate, clients, *more):
-        clients = self.clients(clients)
+    def steady(self, server, path, rate, clients, *more, tls=False, streams=0):
+        clients, version = self.clients(clients), ["--http2", "-p", streams] if streams else []
+        trust = ["--cacert", self.keys / "root.pem"] if tls else []
 
         def run(seconds):
             said, share = self.ask(server, [self.tools / "oha", "-q", round(rate), "--latency-correction", "-z", f"{round(seconds * 1000)}ms", "-c", clients,
-                                            "--no-tui", "--output-format", "json", *more, f"http://{server.address}{path}"])
+                                            "--no-tui", "--output-format", "json", *version, *trust, *more, f"{'https' if tls else 'http'}://{server.address}{path}"])
             seen, answers = read_oha(said, server)
             return {**seen, "asked": rate}, answers, share
         return self.counted(server, run)
@@ -386,6 +433,19 @@ class Desk:
                                             "--threads", min(self.threads, clients), "--duration", seconds, "--warmup", 0])
             seen = json.loads(said.splitlines()[-1])
             return {"rate": seen["per_second"]}, seen["answers"], share
+        return self.counted(server, run)
+
+    # -- `streams.c`: the same over HTTP/2, where the headers of a request may be other ones each time, or a page is asked for at once
+
+    def streams(self, server, words, clients, *more):
+        clients = self.clients(clients)
+
+        def run(seconds):
+            said, share = self.ask(server, [OUT / "streams", server.address, *(w for word in words for w in ("--ask", word)), "--conns", clients,
+                                            "--threads", min(self.threads, clients), "--duration", seconds, "--warmup", 0, *more])
+            seen = json.loads(said.splitlines()[-1])
+            times = {"small": seen["small_p50_us"], "small99": seen["small_p99_us"], "whole": seen["p50_us"], "whole99": seen["p99_us"]} if "--page" in more else {}
+            return {"rate": seen["per_second"], **times}, seen["answers"], share
         return self.counted(server, run)
 
     def events(self, server, word, clients):
@@ -514,6 +574,14 @@ def with_tls(desk, _):
     return ["--tls", desk.keys / "chain.pem", desk.keys / "key.pem"]
 
 
+def http2(*_):
+    return ["--http2"]
+
+
+def http2_with_tls(desk, _):
+    return ["--http2", *with_tls(desk, _)]
+
+
 def headers(pairs):
     return [w for k, v in pairs for w in ("-H", f"{k}: {v}")]
 
@@ -539,8 +607,11 @@ def sent_log(drive, desk, server):
 def cases(closing):
     """The first inputs, or the second, which nothing is mended against (choice 4057)."""
     share = lambda part: lambda d, s: d.steady(s, "/ping", d.slowest * part, 400 if closing else 100)
+    share_http2 = lambda part: lambda d, s: d.steady(s, "/ping", d.slowest_http2 * part, 40 if closing else 10, tls=closing, streams=10)
     if closing:
         shares = [(f"rate-{part}", f"{part}% of what the slowest answers, 400 clients", plain, share(part / 100)) for part in (25, 55, 85)]
+        shares_http2 = [(f"http2-rate-{part}", f"{part}% of what the slowest answers over HTTP/2, over TLS, 40 clients with 10 requests at once", http2_with_tls,
+                         share_http2(part / 100)) for part in (25, 55, 85)]
         return [
             ("ping-browser", "The head of a browser (700 bytes), 1 KB back, 200 clients", plain, lambda d, s: d.most(s, "/page", 200, *headers(BROWSER))),
             *shares,
@@ -562,8 +633,18 @@ def cases(closing):
              lambda d, s: file_log(lambda s: d.most(s, "/ping", 50, "-H", f"User-Agent: {LONG_AGENT}"), d, s)),
             ("log-network", "The same over a connection, 10,000 requests a second", logs_to_network,
              lambda d, s: sent_log(lambda s: d.steady(s, "/ping", 500 if d.small else 10_000, 100, "-H", f"User-Agent: {LONG_AGENT}"), d, s)),
+            ("http2-ping-100", "4 bytes back over HTTP/2, 100 clients with one request at a time", http2, lambda d, s: d.most(s, "/ping", 100, streams=1)),
+            *shares_http2,
+            ("http2-page", "The 48 parts of a page at once over HTTP/2, 8 of them of 100 KB, 200 browsers", http2,
+             lambda d, s: d.streams(s, of_a_page(), 200, "--page")),
+            ("http2-large", "1 MB back over HTTP/2, 8 clients with 100 requests at once and windows of 64 KB", http2,
+             lambda d, s: d.most(s, "/megabyte", 8, "-w", 16, "-W", 16, streams=100)),
+            ("http2-headers", "30 headers over HTTP/2, the token and the numbers of a request other ones each time, 10 clients with 100 at once", http2,
+             lambda d, s: d.streams(s, [call("call")], 10, "--streams", 100)),
         ]
     shares = [(f"rate-{part}", f"{part}% of what the slowest answers, 100 clients", plain, share(part / 100)) for part in (10, 40, 70)]
+    shares_http2 = [(f"http2-rate-{part}", f"{part}% of what the slowest answers over HTTP/2, 10 clients with 10 requests at once", http2, share_http2(part / 100))
+                    for part in (10, 40, 70)]
     return [
         ("ping-50", "4 bytes back, 50 clients", plain, lambda d, s: d.most(s, "/ping", 50)),
         ("ping-1000", "4 bytes back, 1,000 clients", plain, lambda d, s: d.most(s, "/ping", 1000)),
@@ -581,7 +662,18 @@ def cases(closing):
          lambda d, s: file_log(lambda s: d.most(s, "/ping", 50), d, s)),
         ("log-network", "A line of the log for each answer over a connection, 10,000 requests a second", logs_to_network,
          lambda d, s: sent_log(lambda s: d.steady(s, "/ping", 500 if d.small else 10_000, 100), d, s)),
+        ("http2-ping-10", "4 bytes back over HTTP/2, 10 clients with 100 requests at once", http2, lambda d, s: d.most(s, "/ping", 10, streams=100)),
+        *shares_http2,
+        ("http2-page", "The 48 parts of a page at once over HTTP/2, 8 of them of 100 KB, one browser", http2, lambda d, s: d.streams(s, of_a_page(), 1, "--page")),
+        ("http2-large", "1 MB back over HTTP/2, 8 clients with 10 requests at once", http2, lambda d, s: d.most(s, "/megabyte", 8, streams=10)),
+        ("http2-headers", "30 headers over HTTP/2, the same in each request, 10 clients with 100 at once", http2,
+         lambda d, s: d.most(s, "/call", 10, *headers(same_digits("7")), streams=100)),
     ]
+
+
+def asked_of(name, builds):
+    """Those of `builds` the case of this name is for."""
+    return [b for b in builds if b in OVER_HTTP2 or not name.startswith("http2-")]
 
 
 def one(desk, case, program):
@@ -603,6 +695,12 @@ def check(built, desk):
     streams = [asked(name, "GET", path, 200, rest) for name, path, rest in
                (("events-check", "/events", b"\n\n"), ("events-check-long", "/events/long", b" " + PATTERN[:1024] + b"\n\n"))]
     agent = ping("ping-agent", ("User-Agent", LONG_AGENT))
+    calls = [asked("megabyte", "GET", "/megabyte", 200, MEGABYTE), call("call-same", "7"), asked("call-unknown", "GET", "/call", 401, b"who is it")]
+    # What HTTP/2 has other words for: a connection that ends, and a body in chunks.
+    streamed = [ping("ping"), asked("page", "GET", "/page", 200, PATTERN[:1024], BROWSER), asked("large", "GET", "/large", 200, LARGE),
+                asked("download", "GET", "/download", 200, DOWNLOAD), asked("chunks", "GET", "/chunks", 200, PATTERN[:1024] * 100), asked("none", "GET", "/none", 404),
+                *orders("order-check", 8, 1024, 3), *orders("order-broken", 8, 20480, 3, 2), *uploads("upload-check", 1, 3 * MB, 3), *forms_first(), *forms_second(),
+                *calls, call("call")]
 
     def held_to(name, program):
         with Server(program, None) as server:
@@ -639,13 +737,34 @@ def check(built, desk):
                 inner = {**line, **line.get("fields", {})}
                 if (inner.get("method"), inner.get("path"), inner.get("status"), inner.get("agent")) != ("GET", "/ping", 200, LONG_AGENT):
                     sys.exit(f"  {name} writes a line of its log as {line}")
+        if name in OVER_HTTP2:
+            held_over_http2(program)
         print(f"  {name} answers what it must", file=sys.stderr, flush=True)
         for case in [*cases(False), *cases(True)] if desk.tools else []:
-            one(desk, case, program)
+            if asked_of(case[0], [name]):
+                one(desk, case, program)
         if desk.tools:
             print(f"  {name} has gone through every case", file=sys.stderr, flush=True)
 
-    desk.slowest = 2000
+    def held_over_http2(program):
+        with Server(program, None) as server:
+            desk.ask(server, [OUT / "asks", server.address, *(w for word in calls for w in ("--ask", word)), "--conns", 3, "--duration", 0.1, "--warmup", 0])
+        with Server(program, None, *http2()) as server:
+            streams = lambda words, *more: desk.ask(server, [OUT / "streams", server.address, *(w for word in words for w in ("--ask", word)), "--warmup", 0, *more])
+            for word in streamed:
+                streams([word], "--conns", 2, "--streams", 2, "--threads", 2, "--duration", 0.05)
+            streams(streamed, "--conns", 4, "--streams", 25, "--duration", 1)
+            streams([call("call")], "--conns", 4, "--streams", 100, "--duration", 0.2)
+            streams(of_a_page(), "--conns", 8, "--page", "--duration", 0.5)
+        with Server(program, None, *http2_with_tls(desk, program)) as server:
+            for path, wanted in (("/ping", b"pong"), ("/large", LARGE)):
+                came = OUT / f"{server.program}.came"
+                said = measure.run(["curl", "-sS", "--http2", "--cacert", desk.keys / "root.pem", "--max-time", "10", "-o", came, "-w", "%{http_version} %{http_code}",
+                                    f"https://localhost:{server.port}{path}"]).stdout
+                if (said, came.read_bytes()) != ("2 200", wanted):
+                    server.fail(f"does not answer {path} over TLS with HTTP/2 ({said})")
+
+    desk.slowest = desk.slowest_http2 = 2000
     with concurrent.futures.ThreadPoolExecutor() as pool:
         wrong = [why for why in (one.exception() for one in [pool.submit(held_to, *each) for each in built.items()]) if why]
     if wrong:
@@ -657,8 +776,8 @@ def check(built, desk):
 def rows_of(result, name):
     """The rows of the table of a case: (its key, build -> its median, how far SG is behind the best of the others, whose that is).
     More than 1 is behind, whether more or less of the number is better."""
-    builds = list(result["builds"])
     runs = [r[name] for r in result["rounds"]]
+    builds = [b for b in result["builds"] if b in runs[0]]
     for key, (_, _, _, more) in SHOWN.items():
         if key not in runs[0][builds[0]]:
             continue
@@ -673,13 +792,15 @@ def rows_of(result, name):
 
 
 def report(result):
-    builds = list(result["builds"])
     cores = result["cores"]
     print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, the server on {cores} cores and what asks it on as many, "
           f"{result['seconds']} s each, medians of {len(result['rounds'])}. In the last column more than 1 is SG behind.")
     if result.get("slowest"):
         print(f"The slowest answers {result['slowest']:,.0f} a second; the steady rates are shares of that.")
+    if result.get("slowest_http2"):
+        print(f"Over HTTP/2 the slowest answers {result['slowest_http2']:,.0f} a second.")
     for name, what in result["cases"]:
+        builds = asked_of(name, result["builds"])
         print(f"\n### {name}: {what[0].lower()}{what[1:]}\n")
         print("| | " + " | ".join(builds) + " | SG and the best of the others |\n|---|" + "---:|" * (len(builds) + 1))
         full = {b: statistics.median(r[name][b]["share"] for r in result["rounds"]) > 0.9 for b in builds}
@@ -720,19 +841,25 @@ def self_test():
     rows = {key: rest for key, *rest in rows_of({"builds": ["SG", "Go net/http", "Rust hyper"], "rounds": rounds}, "ping")}
     # The middle of three. SG is behind when it answers less than the best, and when it holds more.
     assert rows["rate"][1:] == [2.0, "Rust hyper"] and rows["peak"][1:] == [1.25, "Rust hyper"], rows
-    whole = {"builds": ["SG", "Go net/http", "Rust hyper"], "rounds": rounds, "cores": 4, "seconds": 10, "slowest": 1000.0,
-             "machine": {"system": "Linux", "architecture": "arm64"}, "cases": [("ping", "Four bytes back")]}
+    # A case over HTTP/2 has the numbers of those that speak it, and no others.
+    for each in rounds:
+        each["http2-ping"] = {b: run(100, 10) for b in OVER_HTTP2}
+    whole = {"builds": ["SG", "Go net/http", "Go fasthttp", "Rust hyper"], "rounds": rounds, "cores": 4, "seconds": 10, "slowest": 1000.0,
+             "machine": {"system": "Linux", "architecture": "arm64"}, "cases": [("ping", "Four bytes back"), ("http2-ping", "The same over HTTP/2")]}
     rounds[0]["ping"]["SG"].update(asked=100, came=90)
     for each in rounds:
         each["ping"]["Go net/http"]["share"] = 0.95
+        each["ping"]["Go fasthttp"] = run(50, 30)
     with contextlib.redirect_stdout(io.StringIO()) as written:
         report(whole)
-    for line in ("### ping: four bytes back", "| Answers a second | 100 | 100† | 200 | **2.00** (Rust hyper) |", "| The most memory, MB | 10.0 | 20.0 | 8.0 | **1.25** (Rust hyper) |",
+    for line in ("### ping: four bytes back", "| Answers a second | 100 | 100† | 50 | 200 | **2.00** (Rust hyper) |", "| The most memory, MB | 10.0 | 20.0 | 30.0 | 8.0 | **1.25** (Rust hyper) |",
+                 "| | SG | Go net/http | Rust hyper | SG and the best of the others |", "| Answers a second | 100 | 100 | 100 | 1.00 (Go net/http) |",
                  "Not every request that was due went out: SG."):
         assert line in written.getvalue(), written.getvalue()
     for closing in (False, True):
         names = [case[0] for case in cases(closing)]
         assert len(names) == len(set(names)), names
+    assert len(CALL) == 30 and len({k.lower() for k, _ in CALL}) == 30
     print("what the tools tell is read, and the arithmetic of the tables holds")
 
 
@@ -747,6 +874,7 @@ def main():
     parser.add_argument("--only", default="", help="only these builds, with commas between them")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--slowest", type=float, help="the answers a second the steady rates are shares of")
+    parser.add_argument("--slowest-http2", type=float, help="the same for those over HTTP/2")
     parser.add_argument("--seed", type=int, default=None, help="the seed the order of the builds is drawn from")
     parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing measured")
     a = parser.parse_args()
@@ -761,7 +889,7 @@ def main():
         for closing in (False, True):
             print("The second input:" if closing else "The first input:")
             for name, what, _, _ in cases(closing):
-                print(f"  {name:14} {what}")
+                print(f"  {name:16} {what}")
         return
     if a.linux:
         programs = [(f"web/{path.name}", folder, []) for _, how, folder, path in builds_of() if how[0] == "go"]
@@ -787,24 +915,30 @@ def main():
     desk = Desk()
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
     draw = random.Random(seed)
-    desk.slowest = a.slowest
-    if not desk.slowest and any(case[0].startswith(("rate", "ramp")) for case in chosen):
+    desk.slowest, desk.slowest_http2 = a.slowest, a.slowest_http2
+
+    def find_slowest(case, *how):
         found = {}
-        for name, program in built.items():
-            with Server(program, desk.servers) as server:
-                found[name] = desk.most(server, "/ping", 50)["rate"]
-        desk.slowest = min(found.values())
-        print(f"  the slowest answers {desk.slowest:,.0f} a second: {', '.join(f'{b} {r:,.0f}' for b, r in found.items())}", file=sys.stderr, flush=True)
+        for name in asked_of(case, built):
+            with Server(built[name], desk.servers, *how) as server:
+                found[name] = (desk.most(server, "/ping", 10, streams=100) if how else desk.most(server, "/ping", 50))["rate"]
+        print(f"  {case}: the slowest answers {min(found.values()):,.0f} a second: {', '.join(f'{b} {r:,.0f}' for b, r in found.items())}", file=sys.stderr, flush=True)
+        return min(found.values())
+    if not desk.slowest and any(case[0].startswith(("rate", "ramp")) for case in chosen):
+        desk.slowest = find_slowest("rate")
+    if not desk.slowest_http2 and any(case[0].startswith("http2-rate") for case in chosen):
+        desk.slowest_http2 = find_slowest("http2-rate", *http2())
     taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     rounds = []
     for i in range(a.rounds):
         seen = {}
         for case in draw.sample(chosen, len(chosen)):
-            seen[case[0]] = {name: one(desk, case, built[name]) for name in draw.sample(list(built), len(built))}
+            theirs = asked_of(case[0], built)
+            seen[case[0]] = {name: one(desk, case, built[name]) for name in draw.sample(theirs, len(theirs))}
             print(f"  round {i + 1} of {a.rounds}: {case[0]}", file=sys.stderr, flush=True)
         rounds.append(seen)
     versions = {tool: subprocess.run([desk.tools / tool, "--version"], capture_output=True, text=True, check=True).stdout.strip() for tool in ("h2load", "oha")}
-    result = {"cases": [case[:2] for case in chosen], "seconds": SECONDS, "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest,
+    result = {"cases": [case[:2] for case in chosen], "seconds": SECONDS, "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest, "slowest_http2": desk.slowest_http2,
               "cores": len(desk.servers), **measure.machine(), "asked_by": versions,
               "builds": {name: " ".join(str(w).replace(str(measure.ROOT) + "/", "") for w in how) for name, how, _, _ in builds_of(built)}, "rounds": rounds}
     path = measure.OUT / "web-runs" / f"web{'-closing' if a.closing else ''}-{sys.platform}-{taken}.json"

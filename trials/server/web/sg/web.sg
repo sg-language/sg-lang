@@ -1,12 +1,15 @@
-// The server of HTTP/1.1 in SG, on `HttpServer` of `std.http`: what `../README.md` says every
-// server of this folder answers.
+// The server of HTTP in SG, on `HttpServer` of `std.http`: what `../README.md` says every server of
+// this folder answers.
 //
-//     web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
+//     web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
 //
-// `--tls` serves HTTPS on the port in place of HTTP. With `--log-file` or `--log-net` each `GET /ping`
+// `--http2` speaks HTTP/2 alone in place of HTTP/1.1. `--tls` serves HTTPS on the port in place of HTTP. With `--log-file` or `--log-net` each `GET /ping`
 // writes one line of JSON with four fields, into the file or over a connection.
 
 const int PieceBytes = 65536
+const int PageBytes = 1024
+const int LargeBytes = 102400
+const int MegabyteBytes = 1048576
 const long DownloadBytes = 10485760
 const int ChunkCount = 100
 const int EventMs = 100
@@ -45,7 +48,7 @@ struct Receipt : IEncodable {
 }
 
 struct Web : IHttpApplication {
-    List<byte> piece
+    List<byte> pattern
     bool logged
 
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -74,26 +77,32 @@ struct Web : IHttpApplication {
             return await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
         }
         if path == "/page" {
-            return await ctx.response.respondAsync(200, "text/html", this.piece[0..1024])
+            return await ctx.response.respondAsync(200, "text/html", this.pattern[0..PageBytes])
         }
         if path == "/large" {
-            return await large(ref ctx, this.piece)
+            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern[0..LargeBytes])
         }
         if path == "/last" {
             ctx.response.closeAfterAnswer()
-            return await large(ref ctx, this.piece)
+            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern[0..LargeBytes])
+        }
+        if path == "/megabyte" {
+            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern)
+        }
+        if path == "/call" {
+            return await call(ref ctx)
         }
         if path == "/download" {
             try await ctx.response.beginAsync(200, "application/octet-stream", DownloadBytes)
             for _ in 0..DownloadBytes / PieceBytes {
-                try await ctx.response.writeAsync(this.piece)
+                try await ctx.response.writeAsync(this.pattern[0..PieceBytes])
             }
             return await ctx.response.endAsync()
         }
         if path == "/chunks" {
             try await ctx.response.beginAsync(200, "text/csv")
             for _ in 0..ChunkCount {
-                try await ctx.response.writeAsync(this.piece[0..1024])
+                try await ctx.response.writeAsync(this.pattern[0..PageBytes])
                 try await ctx.response.flushAsync()
             }
             return await ctx.response.endAsync()
@@ -102,18 +111,20 @@ struct Web : IHttpApplication {
             return await events(ref ctx, "")
         }
         if path == "/events/long" {
-            return await events(ref ctx, $" {string.fromUtf8(this.piece[0..1024]) ?? ""}".toString())
+            return await events(ref ctx, $" {string.fromUtf8(this.pattern[0..PageBytes]) ?? ""}".toString())
         }
         return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
     }
 }
 
-// 100 KB, which the pieces of the server do not hold in one.
-async Result<void, IoError> large(ref HttpContext ctx, read List<byte> piece) {
-    var body = List<byte>()
-    body.addAll(piece)
-    body.addAll(piece[0..102400 - PieceBytes])
-    return await ctx.response.respondAsync(200, "application/octet-stream", body)
+// One service calling another: who calls is asked, and the number of the request goes back with the answer.
+async Result<void, IoError> call(ref HttpContext ctx) {
+    if ctx.request.header("authorization") is null {
+        return await ctx.response.respondAsync(401, "text/plain", "who is it".asBytes())
+    }
+    var id = string.fromUtf8(ctx.request.header("x-request-id") ?? "".asBytes()) ?? ""
+    _ = ctx.response.headers.set("x-request-id", id)
+    return await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
 }
 
 async Result<void, IoError> order(ref HttpContext ctx) {
@@ -172,7 +183,10 @@ async Result<void, IoError> form(ref HttpContext ctx) {
             }
         }
     } else {
-        _ = try await ctx.request.receiveFormAsync()
+        if !(try await ctx.request.receiveFormAsync()) {
+            // It was answered already, or the client is gone.
+            return Ok()
+        }
         var given = ctx.request.form()
         fields = given.count()
         for i in 0..given.count() {
@@ -226,7 +240,7 @@ struct Collector : ILogOutput {
     }
 }
 
-const string Usage = "usage: web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]"
+const string Usage = "usage: web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]"
 
 void usage() {
     printError(Usage)
@@ -241,9 +255,13 @@ async void main(List<string> args) {
     TlsServerOptions? tls = null
     LogFeed? feed = null
     var logged = false
+    var protocols = HttpProtocols.Http1
     nint i = 1
     while i < args.length() {
-        if args[i] == "--tls" && i + 2 < args.length() {
+        if args[i] == "--http2" {
+            protocols = HttpProtocols.Http2
+            i += 1
+        } else if args[i] == "--tls" && i + 2 < args.length() {
             TlsCertificate certificate = match await TlsCertificate.fromPemFilesAsync(args[i + 1], args[i + 2]) {
                 Ok(made) => made
                 Error(e) => {
@@ -251,7 +269,7 @@ async void main(List<string> args) {
                     exit(1)
                 }
             }
-            tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate }, protocols = List<string> { "http/1.1" } }
+            tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
             i += 3
         } else if args[i] == "--log-file" && i + 1 < args.length() {
             if await Log.toFileAsync(args[i + 1]) is Error(e) {
@@ -270,8 +288,8 @@ async void main(List<string> args) {
         }
     }
     Log.setFormat(LogFormat.Json)
-    var server = HttpServer(Web { piece = pattern(PieceBytes), logged = logged }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
-    if server.listen($":{port}".toString(), ListenOptions { tls = tls, protocols = HttpProtocols.Http1 }) is Error(e) {
+    var server = HttpServer(Web { pattern = pattern(MegabyteBytes), logged = logged }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString(), ListenOptions { tls = tls, protocols = protocols }) is Error(e) {
         printError($"web: {e}".toString())
         exit(1)
     }

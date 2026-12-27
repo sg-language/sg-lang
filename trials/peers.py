@@ -87,21 +87,27 @@ def free_port():
         return s.getsockname()[1]
 
 
+def unpack(url, sha256, source):
+    """The archive at `url`, held to its SHA-256 before it is opened, in the folder `source`."""
+    archive = source.with_name(source.name + "-archive")
+    with urllib.request.urlopen(url, timeout=60) as answer:
+        archive.write_bytes(answer.read())
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != sha256:
+        archive.unlink()
+        sys.exit(f"{url} is not the one whose checksum is written here")
+    shutil.rmtree(source, ignore_errors=True)
+    with tarfile.open(archive) as packed:
+        packed.extractall(source, filter="data")
+    archive.unlink()
+
+
 def build_nginx(out, run):
     """The program of nginx, built when it is not there yet; `run` is the one of `measure.py`."""
     program = out / f"nginx-{NGINX}"
     if program.exists():
         return program
-    archive = out / f"nginx-{NGINX}.tar.gz"
-    with urllib.request.urlopen(f"https://nginx.org/download/nginx-{NGINX}.tar.gz", timeout=60) as answer:
-        archive.write_bytes(answer.read())
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != NGINX_SHA256:
-        archive.unlink()
-        sys.exit(f"nginx {NGINX} is not the one whose checksum is in trials/peers.py")
     source = out / "nginx-source"
-    shutil.rmtree(source, ignore_errors=True)
-    with tarfile.open(archive) as packed:
-        packed.extractall(source, filter="data")
+    unpack(f"https://nginx.org/download/nginx-{NGINX}.tar.gz", NGINX_SHA256, source)
     folder = source / f"nginx-{NGINX}"
     # Homebrew keeps OpenSSL out of the folders a compiler looks in by itself.
     brew = shutil.which("brew")
@@ -112,7 +118,6 @@ def build_nginx(out, run):
     run(["make", f"-j{os.cpu_count() or 1}"], cwd=folder)
     shutil.copy(folder / "objs" / "nginx", program)
     shutil.rmtree(source)
-    archive.unlink()
     return program
 
 
