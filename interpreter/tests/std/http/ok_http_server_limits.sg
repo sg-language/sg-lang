@@ -150,15 +150,16 @@ async Result<void, IoError> slowly(int port, CancellationSource stop, Channel<st
     print(try await readUntil(ref quick, "bytes"))
     // A body of 20 bytes every 50 milliseconds, 400 bytes a second, where 1000 are asked for once
     // 300 milliseconds have passed: answered 408 (choice 3474). The client goes on sending for
-    // 1 s, which the server reads and lets go of after its answer, for 2 s at most: well within
-    // them on a slow machine too.
+    // 1 s, stops for 300 milliseconds of it, and reads only then: what it sends is read and let go
+    // of after the answer, for 2 s at most, however long it stops (choice 4502), or the reset of
+    // the closed socket would take the answer from it.
     var slow = try await send(port, "POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 100000\r\n\r\n")
     var piece = List<byte>.repeat('b', 20)
-    for _ in 0..20 {
+    for sent in 0..14 {
         if await slow.writeBytesAsync(piece[..]) is Error(_) {
             break
         }
-        await Task.delay(50)
+        await Task.delay(sent == 10 ? 300 : 50)
     }
     print(await told.receiveAsync() ?? "")
     var answered = false

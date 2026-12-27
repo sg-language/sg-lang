@@ -1261,7 +1261,7 @@ public struct HttpServerRequest {
         ref this.cell as c {
             if c.writing.answer == HttpAnswerState.NotBegun && c.writing.open {
                 if await this.reading.refuseAsync(ref c.stream, ref c.writing, status, CancellationToken.None) is Ok && status != 413 && !this.reading.bodyRead {
-                    await this.reading.lingerAsync(ref c.stream, ref c.writing, CancellationToken.None)
+                    await this.reading.lingerAsync(ref c.stream, ref c.writing, HttpLingerQuiet, CancellationToken.None)
                 }
             }
             c.cancel(true)
