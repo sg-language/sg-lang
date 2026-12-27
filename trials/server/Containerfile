@@ -36,3 +36,14 @@ RUN useradd --create-home --uid 1000 sg \
 USER sg
 WORKDIR /home/sg
 ENV CARGO_HOME=/home/sg/.cargo
+
+# PostgreSQL 18, the server `trials/std/postgres` asks, and libpq, which SG's driver calls: from PostgreSQL's own repository, whose key
+# `postgresql-common` brings (choice 4505). No cluster is made here: `trials/postgres.py` makes one for each run.
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-common \
+ && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
+ && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+ && apt-get install -y --no-install-recommends postgresql-18 libpq-dev \
+ && rm -rf /var/lib/apt/lists/*
+USER sg

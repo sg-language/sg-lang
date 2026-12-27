@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335, 4350), so have [`net` and the client of HTTP](std/network.md) (choices 4400, 4402), and so has [`sql`](std/database.md) (choice 4503):
+[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335, 4350), so have [`net` and the client of HTTP](std/network.md) (choices 4400, 4402), and so has [`sql`](std/database.md) (choices 4503, 4505):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -69,6 +69,7 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/runner](std/runner) | 2,000 jobs that need one another, each a program with its output in a file and a limit of time, 8 at once; SG, Go and Rust | choice 4325 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way and both ways at once, 100 MB in lines, datagrams, a limit of time on each read, 10,000 connections that say nothing, ten million addresses read and written; async and blocking; SG, Go and Rust | 154, choice 4400 |
 | [std/sql](std/sql) | SQLite through each language's way to a database, over one library of it: a million rows put in and read, users looked up with all that is theirs, a join of 400,000 rows, one command run 200,000 times, rows of 50 KB to 10 MB, several tasks on one file, a writer beside them; SG, Go and Rust | choice 4503 |
+| [std/postgres](std/postgres) | PostgreSQL over one connection: a row by its key 100,000 times, a million rows read and none kept, rows into structs, a command a row and a thousand in a trip with `COPY` beside it, the transaction of `pgbench`, texts of 1 MB, commands with a limit; SG, Go with `pgx` and with `database/sql`, Rust with `tokio-postgres` and with `sqlx` | choice 4505 |
 | [std/http_client](std/http_client) | 100,000 calls one after another, 1,000 tasks over 100 connections, orders in JSON read and sent on, 1 GB received and sent, HTTP/2 on one connection, a limit of time on each call, and what the client adds to an answer at 5,000 calls a second; the other side is nginx and [`peer.c`](peer.c), the same for all ([`peers.py`](peers.py)); SG, Go and Rust | choice 4402 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,

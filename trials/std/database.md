@@ -1,10 +1,10 @@
 # std: a database
 
-`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503). PostgreSQL, the pool of connections and servers with a database behind them come next, each with a trial of its own.
+`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503) and over one connection to PostgreSQL (choice 4505). The pool of connections and servers with a database behind them come next, each with a trial of its own.
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md), [cryptography and TLS](crypto.md) and [the network](network.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
-## Why these
+## Why SQLite, and why these
 
 - **Most programs keep what they know in a database**, and most of their time goes into asking it. What a language adds to each row and to each command is added a million times a day.
 - **SQLite is the plainest way to see it.** There is no network and no server: the database is a library of C inside the program, so whatever two programs differ by is what their language does around it.
@@ -62,12 +62,61 @@ all three are linked with it: `-L` for SG, the tag `libsqlite3` for Go, no `bund
 
 **Left out:** `Sql.trusted` texts, functions of one's own called from SQL, the search of texts and JSON inside SQLite, all of which are SQLite's own work; the batch, which saves trips to a server and has none to save here; and the pool, which has a trial of its own.
 
+## postgres
+
+`DbConnection`, `DbReader` and `DbTransaction` again, now with a server at the other end: the driver of [`interpreter/examples/postgres`](../../interpreter/examples/postgres/postgres/postgres.sg), which stands on libpq, PostgreSQL's own library.
+
+**Why it is here.** Most services ask PostgreSQL, or a database like it. A command is a trip to another process and back, so what is seen is what SQLite cannot show: how a task waits for an answer, how many trips the same work takes, and whether a connection is still good after a command was given up.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `one` | A row by its key, the key drawn | The commonest command there is; the first test of [TechEmpower](https://github.com/TechEmpower/FrameworkBenchmarks) with a database, on its table of 10,000 rows | 100,000 times | 300 texts that differ, in turn, and 600: more than a library keeps prepared (below) |
+| `rows` | Rows read one after another, **none kept** | An export. The memory may not grow with the rows | 1,000,000 rows of a number, a smaller one, a fraction, a text and a moment, 10 times | 10 columns: a UUID, a decimal, a day, a time of day, a moment, a `jsonb`, an array, a text past ASCII, a `bool`; half of what may be null is; 3 times |
+| `typed` | Rows into structs | What every service does with what it reads | 100 rows of 8 columns into a list, 20,000 times | One row of 40 columns, 100,000 times: a table that grew for years |
+| `insert` | A row a command | What a program does that saves what comes in | 100,000 in one transaction | Each in a transaction of its own, the server giving its number (`returning id`) |
+| `batch` | Many commands in one trip | An import. The way to a server is what costs most, and a batch takes it once | 1,000,000 rows, 1,000 commands in a trip | 20,000 trips of ten commands of six kinds |
+| `transfer` | The transaction of `pgbench`: three updates, a `select`, an `insert`, each waiting for the one before | The measure everyone who runs PostgreSQL knows, on its own tables, ten branches of them. The money must add up in the end | 20,000 of them | 8 tasks, 2,000 each, `serializable`: those that meet are ended by the server and tried again, and what is written waits for its log |
+| `large` | Values that hold much | Documents | 10,000 texts of 1 MB | A `jsonb` of 20 KB, an order with 150 lines, read into structs, 50,000 times |
+| `limit` | Commands that may take so long and no longer | No service waits for ever | `one` again, each command with five seconds, which none needs | 200 commands that would take 30 s, cut after 20 ms, each followed by a question whose answer must be its own |
+
+**The builds.** Go has two: `pgx` with its own calls, and Go's `database/sql` over `pgx`. Rust has two, and each [tuned](../../benchmarks/method.md): `tokio-postgres`, with `deadpool-postgres` where commands are kept by their text, and `sqlx`. All count. `database/sql` and `sqlx` have no call for commands sent together and take no part in `batch`, and `sqlx` has none that stops a command, so it is not in the second input of `limit`.
+
+**`COPY` is shown beside `batch`, and SG is not held to it.** It is how PostgreSQL itself takes many rows, `pgx` and `tokio-postgres` have calls for it, and `std.sql` has none. The two programs that use it have columns of their own in the tables, so that anyone can see what it saves; they are not in the last table.
+
+**The server** is made for the run by [`trials/postgres.py`](../postgres.py) and gone after it: the PostgreSQL that `pg_config` names, 17 or later, **and 18 for numbers that are published**. It is reached over the loopback, without TLS. It waits for no disk, collects no garbage while it is asked and uses one process for a command, so that two runs differ by the programs alone.
+On Linux it has one half of the cores and the program the other, and the time of the processor it took has a table of its own: a program that sends more messages for the same work makes the server work more, which is no time of the program's and still somebody's. macOS does not tell it.
+
+**What the server makes, the programs are held to.** The databases are made by SQL alone. After a program has changed one, the server sums up each table, every row of it, and the sums must be the same for every build; rows that a program puts in must be those the server makes itself; and after `transfer` the four sums of `pgbench` must be one.
+
+**Whom it favours, and what to know.**
+
+- **SG speaks through libpq, a library of C; the other two speak PostgreSQL's protocol in their own language.** Much of SG's time in `rows` is C's.
+- **SG gets every value as text, `pgx`, `tokio-postgres` and `sqlx` as PostgreSQL's own bytes.** SG reads a number, a moment or a UUID from its letters, and the server has to write them. That is against SG, and most of all where there are many columns.
+- **SG has no array and no type for `jsonb`.** Both come as the text the server writes, with the name of their kind. The program gives the `jsonb` to `Json.decode`, as Go gives it to `encoding/json` and Rust to `serde_json`; an array, `{52,452,8452}`, it splits by hand, where the libraries of the others give a list.
+- **How a command is kept prepared differs.** SG keeps 256 by their text, `pgx` 512, `sqlx` 100, `deadpool-postgres` all of them, and `tokio-postgres` by itself none: where one command runs many times Rust prepares it once and holds it, as its documentation says. So 300 texts are too many for SG and `sqlx`, 600 for `pgx` as well, and never for `deadpool`.
+- **Rust sends a batch as its documentation says to**, every command begun at once with the transaction around them. Each has an end of its own in the protocol (`Sync`), where SG and `pgx` send one for all. Its connection is a task beside the program's, so on the runtime of several threads, which `#[tokio::main]` makes, a command may go from thread to thread twice.
+- **SG alone has a limit without asking for one**: 30 s for each command, with a clock set at each command and at each row. In `limit` the others get one too: a context of Go around each command, Tokio's `timeout`, and in SG one number set on the connection.
+- **What happens when a command is cut is each library's own.** SG asks the server to stop it, reads its answer and keeps the connection. `tokio-postgres` leaves the asking to the program. `pgx` closes the connection unless it is told to ask, which it is told here, and then sleeps for 100 ms after each, which is on its clock.
+- **Only SG tries a transaction again by itself** (`transactionAsync`: five tries, with a pause drawn before each). The programs of the others have a loop with the same pauses. How often two meet differs from run to run, and so does the time on the clock; the processor and the memory are what is to be read.
+- **The texts of `rows` are looked at where they lie**, in all three (`getText`, `DriverBytes`, `&str`); those of `typed` and `large` are the program's own.
+- **Go's decimals are those of `shopspring/decimal`**, which has no end to its digits; `rust_decimal` and SG's `decimal` have 96 bits.
+
+**What was changed of the benchmarks, and why.** `pgbench` is a program of C that sends texts; here its transaction is the same and each language prepares the commands. Its tables have ten branches, since with one every transaction waits for the same row. TechEmpower asks through a server of HTTP, which comes later, and here there is none in between.
+
+**What had been seen before.** The first inputs ran once for each build on a Mac, on 28 December 2026, to see that all of them end and say the same, and the clock was in view. Of the second ones nothing was seen but their small forms in the check.
+
+**Left out:** the pool, servers with a database behind them, and what goes wrong with a server, each of which has a trial of its own to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
+
 ## Running
 
 ```sh
 python3 trials/measure.py std/sql            # checked, then measured
 python3 trials/measure.py std/sql --closing  # the second inputs
 python3 trials/measure.py std/sql --check    # only that every build says the same
+python3 trials/measure.py std/postgres       # the same three ways; `--check --short` leaves the large inputs out
 ```
 
-It needs a compiler of C, which Go's driver needs too. The databases lie in `trials/target/sql`, 5 GB of them with the second inputs, and may be deleted. In the container (`--linux`) Go is left out: its driver is half C, and Go does not build that for another system.
+`std/postgres` needs `initdb`, `postgres`, `psql` and libpq of one PostgreSQL, 17 or later: `brew install postgresql@18` on macOS, `postgresql-18` and `libpq-dev` of [PostgreSQL's repository](https://www.postgresql.org/download/) on Linux. The one that `pg_config` names is taken, or the `pg_config` that `SG_PG_CONFIG` names. The container has 18.
+Its databases take 3 GB with the second inputs, in memory where Linux has 8 GB free for them, and are deleted when the run ends.
+
+`std/sql` needs a compiler of C, which Go's driver needs too. Its databases lie in `trials/target/sql`, 5 GB of them with the second inputs, and may be deleted. In the container (`--linux`) its Go is left out: that driver is half C, and Go does not build that for another system.

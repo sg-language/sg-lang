@@ -1,0 +1,688 @@
+// `postgres`: a server of PostgreSQL asked over one connection, through `std.sql` (choice 4505), with the driver of
+// `interpreter/examples/postgres`, which `measure.py` puts beside this file as the module `postgres`. DB is the address of a
+// database `trials/postgres.py` made, which says what each holds.
+//
+//     postgres server DB                    which server answers
+//     postgres one DB TIMES                 a row by its key, the key drawn, TIMES times
+//     postgres statements DB COUNT TIMES    COUNT texts of that command that differ, in turn, TIMES times
+//     postgres rows DB TIMES                the rows of `events`, five columns, one after another, none kept, TIMES times
+//     postgres wide DB TIMES                the rows of `entries`, ten kinds of column, half of what may be null is
+//     postgres typed DB TIMES               the products read into a list of structs, TIMES times
+//     postgres broad DB TIMES               one row of forty columns read into a struct, TIMES times
+//     postgres insert DB ROWS               ROWS rows put in with a command each, in one transaction
+//     postgres insert-each DB ROWS          ROWS rows, each in a transaction of its own, the server giving its number
+//     postgres batch DB ROWS SIZE           ROWS rows, SIZE commands in one trip
+//     postgres mixed DB BATCHES             BATCHES trips of ten commands of six kinds
+//     postgres transfer DB TIMES            the transaction of `pgbench`, TIMES times
+//     postgres conflicts DB TASKS TIMES     TASKS tasks, each with a connection, that transaction serializable, TIMES times each
+//     postgres texts DB TIMES               one long text by its key, TIMES times
+//     postgres documents DB TIMES           one `jsonb` by its key, read into structs, TIMES times
+//     postgres limit DB TIMES               as `one`, each command with five seconds to end in
+//     postgres cut DB TIMES                 a command cut after 20 ms, and a question after it, TIMES times
+use postgres
+
+const string Usage = "usage: postgres server DB | one DB TIMES | statements DB COUNT TIMES | rows DB TIMES | wide DB TIMES | typed DB TIMES | broad DB TIMES | insert DB ROWS | insert-each DB ROWS | batch DB ROWS SIZE | mixed DB BATCHES | transfer DB TIMES | conflicts DB TASKS TIMES | texts DB TIMES | documents DB TIMES | limit DB TIMES | cut DB TIMES"
+
+// 2023-11-14T22:13:20Z, where the moments of the rows begin.
+const long Start = 1700000000000
+// How many accounts and tellers a branch of `pgbench` has.
+const long Accounts = 100000
+const long Tellers = 10
+
+async Result<DbConnection, DbError> openAsync(read string address) {
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    return await Sql.openAsync(drivers, address, CancellationToken.None)
+}
+
+// Numbers that look drawn, the same in each language: those of Park and Miller.
+struct Drawn {
+    long state
+
+    // One from 0 to `most`, without it.
+    long below(ref this, long most) {
+        this.state = this.state * 48271 % 2147483647
+        return this.state % most
+    }
+}
+
+Drawn drawnFrom(long seed) {
+    return Drawn { state = seed * 7919 + 1 }
+}
+
+async Result<void, DbError> serverAsync(string address) {
+    var db = try await openAsync(address)
+    print(try await db.queryValueAsync<string>($"select version()", CancellationToken.None))
+    return Ok()
+}
+
+// ---- one row
+
+struct Number : IDecodable {
+    int id
+    int number
+}
+
+async Result<void, DbError> oneAsync(string address, long times, int limit) {
+    var db = try await openAsync(address)
+    db.commandTimeout = limit
+    var drawn = drawnFrom(1)
+    long rows = 0
+    long sum = 0
+    for _ in 0..times {
+        long id = drawn.below(10000) + 1
+        match try await db.queryFirstAsync<Number>($"select id, number from numbers where id = {id}", CancellationToken.None) {
+            null => {}
+            var found => {
+                rows += 1
+                sum += found.id + found.number
+            }
+        }
+    }
+    print($"rows {rows}\nsum {sum}")
+    return Ok()
+}
+
+async Result<void, DbError> statementsAsync(string address, long count, long times) {
+    var db = try await openAsync(address)
+    // A program that writes a number into its text, as many do, has a text for each number.
+    var limits = List<SqlText>()
+    for n in 1..count + 1 {
+        limits.add(SqlText.trusted($"limit {n}".toString()))
+    }
+    var drawn = drawnFrom(1)
+    long rows = 0
+    long sum = 0
+    for _ in 0..times {
+        for limit in read limits {
+            long id = drawn.below(10000) + 1
+            match try await db.queryFirstAsync<Number>($"select id, number from numbers where id = {id} {limit}", CancellationToken.None) {
+                null => {}
+                var found => {
+                    rows += 1
+                    sum += found.id + found.number
+                }
+            }
+        }
+    }
+    print($"rows {rows}\nsum {sum}")
+    return Ok()
+}
+
+// ---- many rows
+
+async Result<void, DbError> rowsAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long count = 0
+    long ids = 0
+    long customers = 0
+    long cents = 0
+    long bytes = 0
+    long moments = 0
+    for _ in 0..times {
+        var rows = db.reader($"select id, customer, amount, note, created from events")
+        while try await rows.nextAsync(CancellationToken.None) {
+            count += 1
+            ids += try rows.get<long>(0)
+            customers += try rows.get<int>(1)
+            cents += (long)(try rows.get<double>(2) * 100.0 + 0.5)
+            bytes += (try rows.getText(3)).length()
+            moments += (try rows.get<DateTime>(4)).unixMilliseconds() - Start
+        }
+    }
+    print($"rows {count}\nids {ids}\ncustomers {customers}\ncents {cents}\nbytes {bytes}\nmoments {moments}")
+    return Ok()
+}
+
+struct Details : IDecodable {
+    string kind
+    int size
+    bool ready
+}
+
+// A column of a kind that `std.sql` has no variant for, which comes as the text the server writes it: what a `jsonb` holds.
+Result<T, DbError> documentOf<T>(read DbValue value) where T : IDecodable {
+    if value is Other(found) {
+        match Json.decode<T>(found.text) {
+            Ok(document) => return Ok(document)
+            Error(e) => return Error(unread($"{e}".toString()))
+        }
+    }
+    return Error(unread("no document"))
+}
+
+DbError unread(string message) {
+    return DbError.Read(DbReadFailure { column = "", code = DecodeError.WrongKind, message = message })
+}
+
+async Result<void, DbError> wideAsync(string address, long times) {
+    var db = try await openAsync(address)
+    var epoch = DateTime.fromUnixSeconds(0).date()
+    long count = 0
+    long nulls = 0
+    long ids = 0
+    long tokens = 0
+    decimal amounts = 0
+    long days = 0
+    long clocks = 0
+    long moments = 0
+    long sizes = 0
+    long marks = 0
+    long bytes = 0
+    long paid = 0
+    for _ in 0..times {
+        var rows = db.reader($"select id, token, amount, day, at, created, details, marks, note, paid from entries")
+        while try await rows.nextAsync(CancellationToken.None) {
+            count += 1
+            ids += try rows.get<long>(0)
+            match try rows.get<Uuid?>(1) {
+                null => nulls += 1
+                var token => {
+                    var held = token.bytes()
+                    tokens += (long)held[0] + held[15]
+                }
+            }
+            match try rows.get<decimal?>(2) {
+                null => nulls += 1
+                var amount => amounts += amount
+            }
+            match try rows.get<Date?>(3) {
+                null => nulls += 1
+                var day => days += day.daysSince(epoch)
+            }
+            match try rows.get<TimeOfDay?>(4) {
+                null => nulls += 1
+                var at => clocks += at.since(TimeOfDay.midnight()).milliseconds()
+            }
+            match try rows.get<DateTime?>(5) {
+                null => nulls += 1
+                var created => moments += created.unixMilliseconds() - Start
+            }
+            if rows.isNull(6) {
+                nulls += 1
+            } else {
+                var details = try documentOf<Details>(rows.value(6))
+                sizes += details.kind.length() + details.size + (details.ready ? 1 : 0)
+            }
+            match rows.value(7) {
+                // An array comes as `{52,452,8452}`.
+                Other(list) => {
+                    for mark in list.text[1..list.text.length() - 1].split(',') {
+                        marks += int.parse(mark) ?? return Error(unread("no number in a list"))
+                    }
+                }
+                _ => nulls += 1
+            }
+            if rows.isNull(8) {
+                nulls += 1
+            } else {
+                bytes += (try rows.getText(8)).length()
+            }
+            match try rows.get<bool?>(9) {
+                null => nulls += 1
+                var yes => paid += yes ? 1 : 0
+            }
+        }
+    }
+    print($"rows {count}\nnulls {nulls}\nids {ids}\ntokens {tokens}\namounts {(long)(amounts * 10000)}\ndays {days}\nclocks {clocks}\nmoments {moments}\nsizes {sizes}\nmarks {marks}\nbytes {bytes}\npaid {paid}")
+    return Ok()
+}
+
+struct Product : IDecodable {
+    long id
+    string name
+    string? category
+    decimal price
+    int stock
+    double weight
+    bool active
+    DateTime created
+}
+
+async Result<void, DbError> typedAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long count = 0
+    long ids = 0
+    long bytes = 0
+    decimal prices = 0
+    long stock = 0
+    double weight = 0.0
+    long active = 0
+    long moments = 0
+    for _ in 0..times {
+        var products = try await db.queryAsync<Product>($"select id, name, category, price, stock, weight, active, created from products order by id", CancellationToken.None)
+        for product in read products {
+            count += 1
+            ids += product.id
+            bytes += product.name.length()
+            var category = read product.category
+            if category is not null {
+                bytes += category.length()
+            }
+            prices += product.price
+            stock += product.stock
+            weight += product.weight
+            active += product.active ? 1 : 0
+            moments += product.created.unixMilliseconds() - Start
+        }
+    }
+    print($"rows {count}\nids {ids}\nbytes {bytes}\nprices {(long)(prices * 100)}\nstock {stock}\nweight {(long)(weight * 8.0)}\nactive {active}\nmoments {moments}")
+    return Ok()
+}
+
+struct Broad : IDecodable {
+    long id
+    string textA
+    string textB
+    string textC
+    string textD
+    string textE
+    string textF
+    string textG
+    string textH
+    string textI
+    string textJ
+    long wholeA
+    long wholeB
+    long wholeC
+    long wholeD
+    long wholeE
+    long wholeF
+    long wholeG
+    long wholeH
+    long wholeI
+    long wholeJ
+    double partA
+    double partB
+    double partC
+    double partD
+    double partE
+    double partF
+    double partG
+    double partH
+    double partI
+    double partJ
+    bool flagA
+    bool flagB
+    bool flagC
+    bool flagD
+    bool flagE
+    DateTime momentA
+    DateTime momentB
+    DateTime momentC
+    DateTime momentD
+}
+
+async Result<void, DbError> broadAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long rows = 0
+    long bytes = 0
+    long wholes = 0
+    double parts = 0.0
+    long flags = 0
+    long moments = 0
+    for _ in 0..times {
+        var found = try await db.queryFirstAsync<Broad>($"select * from broad where id = {1}", CancellationToken.None)
+        if found is null {
+            continue
+        }
+        rows += found.id
+        bytes += found.textA.length() + found.textE.length() + found.textJ.length()
+        wholes += found.wholeA + found.wholeE + found.wholeJ
+        parts += found.partA + found.partE + found.partJ
+        flags += (found.flagA ? 1 : 0) + (found.flagB ? 1 : 0) + (found.flagE ? 1 : 0)
+        moments += found.momentA.unixSeconds() + found.momentD.unixSeconds() - 2 * Start / 1000
+    }
+    print($"rows {rows}\nbytes {bytes}\nwholes {wholes}\nparts {(long)(parts * 8.0)}\nflags {flags}\nmoments {moments}")
+    return Ok()
+}
+
+// ---- rows put in
+
+struct Event {
+    long id
+    long customer
+    double amount
+    string note
+    DateTime created
+}
+
+// The event `id`, counted from 1, as the server's own have it.
+Event eventOf(long id) {
+    long drawn = (id - 1) * 2654435761 % 4294967296
+    return Event {
+        id = id, customer = drawn % 100000, amount = (double)(drawn % 1000000) / 100.0, note = $"order {id} of a customer".toString(),
+        created = DateTime.fromUnixMilliseconds(Start + drawn)
+    }
+}
+
+SqlText put(read Event e) {
+    return $"insert into events (id, customer, amount, note, created) values ({e.id}, {e.customer}, {e.amount}, {e.note}, {e.created})"
+}
+
+async Result<void, DbError> insertAsync(string address, long count) {
+    var db = try await openAsync(address)
+    var tx = db.begin()
+    long rows = 0
+    for id in 1..count + 1 {
+        rows += try await tx.executeAsync(put(eventOf(id)), CancellationToken.None)
+    }
+    try await tx.commitAsync(CancellationToken.None)
+    print($"rows {rows}")
+    return Ok()
+}
+
+async Result<void, DbError> insertEachAsync(string address, long count) {
+    var db = try await openAsync(address)
+    long ids = 0
+    for id in 1..count + 1 {
+        var e = eventOf(id)
+        ids += try await db.queryValueAsync<long>($"insert into orders (customer, amount, note, created) values ({e.customer}, {e.amount}, {e.note}, {e.created}) returning id", CancellationToken.None)
+    }
+    print($"ids {ids}")
+    return Ok()
+}
+
+async Result<void, DbError> batchAsync(string address, long count, long size) {
+    var db = try await openAsync(address)
+    long rows = 0
+    long next = 1
+    while next <= count {
+        var commands = List<SqlText>()
+        while next <= count && commands.length() < size {
+            commands.add(put(eventOf(next)))
+            next += 1
+        }
+        for changed in try await db.executeBatchAsync(commands, CancellationToken.None) {
+            rows += changed
+        }
+    }
+    print($"rows {rows}")
+    return Ok()
+}
+
+async Result<void, DbError> mixedAsync(string address, long batches) {
+    var db = try await openAsync(address)
+    long branches = try await db.queryValueAsync<long>($"select count(*) from pgbench_branches", CancellationToken.None)
+    var drawn = drawnFrom(1)
+    long rows = 0
+    for batch in 0..batches {
+        long first = batch * 4 + 1
+        var commands = List<SqlText>()
+        for id in first..first + 4 {
+            commands.add(put(eventOf(id)))
+        }
+        long delta = drawn.below(10001) - 5000
+        long teller = drawn.below(branches * Tellers) + 1
+        long branch = drawn.below(branches) + 1
+        long account = drawn.below(branches * Accounts) + 1
+        commands.add($"update pgbench_accounts set abalance = abalance + {delta} where aid = {account}")
+        commands.add($"update pgbench_tellers set tbalance = tbalance + {delta} where tid = {teller}")
+        commands.add($"update pgbench_branches set bbalance = bbalance + {delta} where bid = {branch}")
+        commands.add($"insert into pgbench_history (tid, bid, aid, delta, mtime) values ({teller}, {branch}, {account}, {delta}, current_timestamp)")
+        commands.add($"update events set note = {"changed"} where id = {first}")
+        commands.add($"delete from events where id = {first + 1}")
+        for changed in try await db.executeBatchAsync(commands, CancellationToken.None) {
+            rows += changed
+        }
+    }
+    print($"rows {rows}")
+    return Ok()
+}
+
+// ---- money
+
+struct Transfer : ICopyable {
+    long account
+    long teller
+    long branch
+    long delta
+}
+
+Transfer transferOf(ref Drawn drawn, long branches) {
+    return Transfer {
+        account = drawn.below(branches * Accounts) + 1, teller = drawn.below(branches * Tellers) + 1, branch = drawn.below(branches) + 1,
+        delta = drawn.below(10001) - 5000
+    }
+}
+
+// The five commands of `pgbench`, each waiting for the answer of the one before; gives the balance the account has then.
+async Result<long, DbError> moveAsync(DbTransaction tx, Transfer t) {
+    _ = try await tx.executeAsync($"update pgbench_accounts set abalance = abalance + {t.delta} where aid = {t.account}", CancellationToken.None)
+    long balance = try await tx.queryValueAsync<long>($"select abalance from pgbench_accounts where aid = {t.account}", CancellationToken.None)
+    _ = try await tx.executeAsync($"update pgbench_tellers set tbalance = tbalance + {t.delta} where tid = {t.teller}", CancellationToken.None)
+    _ = try await tx.executeAsync($"update pgbench_branches set bbalance = bbalance + {t.delta} where bid = {t.branch}", CancellationToken.None)
+    _ = try await tx.executeAsync($"insert into pgbench_history (tid, bid, aid, delta, mtime) values ({t.teller}, {t.branch}, {t.account}, {t.delta}, current_timestamp)", CancellationToken.None)
+    try await tx.commitAsync(CancellationToken.None)
+    return Ok(balance)
+}
+
+async Result<void, DbError> transferAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long branches = try await db.queryValueAsync<long>($"select count(*) from pgbench_branches", CancellationToken.None)
+    var drawn = drawnFrom(1)
+    long balances = 0
+    for _ in 0..times {
+        balances += try await moveAsync(db.begin(), transferOf(ref drawn, branches))
+    }
+    print($"done {times}\nbalances {balances}")
+    return Ok()
+}
+
+async Result<long, DbError> movesAsync(string address, long seed, long times) {
+    var db = try await openAsync(address)
+    // The last write of each transaction is on its way to the disk when it is said to be done.
+    _ = try await db.executeAsync($"set synchronous_commit = on", CancellationToken.None)
+    long branches = try await db.queryValueAsync<long>($"select count(*) from pgbench_branches", CancellationToken.None)
+    var drawn = drawnFrom(seed)
+    long moved = 0
+    for _ in 0..times {
+        var transfer = transferOf(ref drawn, branches)
+        // `transactionAsync` tries five times; one that met another each time is begun again.
+        while true {
+            match await db.transactionAsync<long, DbError>(DbTransactionOptions { isolation = DbIsolation.Serializable }, tx => await moveAsync(tx, transfer), CancellationToken.None) {
+                Ok(_) => break
+                Error(Conflict(_)) => continue
+                Error(e) => return Error(e)
+            }
+        }
+        moved += transfer.delta
+    }
+    return Ok(moved)
+}
+
+async Result<void, DbError> conflictsAsync(string address, long tasks, long times) {
+    var working = List<Task<Result<long, DbError>>>()
+    for seed in 1..tasks + 1 {
+        working.add(movesAsync(address.clone(), seed, times))
+    }
+    long moved = 0
+    for one in await Task.whenAll(working) {
+        moved += try one
+    }
+    print($"done {tasks * times}\nmoved {moved}")
+    return Ok()
+}
+
+// ---- large values
+
+async Result<void, DbError> textsAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long count = try await db.queryValueAsync<long>($"select count(*) from texts", CancellationToken.None)
+    long bytes = 0
+    long sum = 0
+    for n in 0..times {
+        var body = try await db.queryValueAsync<string>($"select body from texts where id = {n % count + 1}", CancellationToken.None)
+        bytes += body.length()
+        sum += body.asBytes()[0] + body.asBytes()[body.length() - 1]
+    }
+    print($"bytes {bytes}\nsum {sum}")
+    return Ok()
+}
+
+struct Customer : IDecodable {
+    string name
+    string city
+    int since
+}
+
+struct Line : IDecodable {
+    string sku
+    string title
+    int quantity
+    double price
+    bool gift
+    string? note
+}
+
+struct Order : IDecodable {
+    long number
+    bool paid
+    Customer customer
+    List<Line> lines
+}
+
+async Result<void, DbError> documentsAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long count = try await db.queryValueAsync<long>($"select count(*) from documents", CancellationToken.None)
+    long numbers = 0
+    long lines = 0
+    long bytes = 0
+    long quantity = 0
+    double prices = 0.0
+    long gifts = 0
+    for n in 0..times {
+        var rows = db.reader($"select body from documents where id = {n % count + 1}")
+        while try await rows.nextAsync(CancellationToken.None) {
+            var order = try documentOf<Order>(rows.value(0))
+            numbers += order.number + order.customer.since + (order.paid ? 1 : 0)
+            bytes += order.customer.name.length() + order.customer.city.length()
+            for line in read order.lines {
+                lines += 1
+                bytes += line.sku.length() + line.title.length()
+                var note = read line.note
+                if note is not null {
+                    bytes += note.length()
+                }
+                quantity += line.quantity
+                prices += line.price
+                gifts += line.gift ? 1 : 0
+            }
+        }
+    }
+    print($"numbers {numbers}\nlines {lines}\nbytes {bytes}\nquantity {quantity}\nprices {(long)(prices * 8.0)}\ngifts {gifts}")
+    return Ok()
+}
+
+// ---- commands with a limit
+
+async Result<void, DbError> cutAsync(string address, long times) {
+    var db = try await openAsync(address)
+    long cut = 0
+    long answers = 0
+    for n in 1..times + 1 {
+        db.commandTimeout = 20
+        match await db.queryValueAsync<long>($"select {n} from pg_sleep(30)", CancellationToken.None) {
+            Ok(_) => {}
+            Error(Cancelled) => cut += 1
+            Error(e) => return Error(e)
+        }
+        db.commandTimeout = 5000
+        if try await db.queryValueAsync<long>($"select {n}::bigint * 2", CancellationToken.None) == n * 2 {
+            answers += 1
+        }
+    }
+    print($"cut {cut}\nanswers {answers}")
+    return Ok()
+}
+
+// ---- the command line
+
+void usage() {
+    printError(Usage)
+    exit(2)
+}
+
+long number(read List<string> args, nint at, long most) {
+    long value = long.parse(args[at]) ?? -1
+    if value < 1 || value > most {
+        usage()
+    }
+    return value
+}
+
+async Result<void, DbError> runAsync(List<string> args) {
+    nint given = args.length()
+    if given < 2 {
+        usage()
+    }
+    var command = args[0].clone()
+    var address = args[1].clone()
+    if given == 2 {
+        if command == "server" {
+            return await serverAsync(address)
+        }
+    }
+    if given == 3 {
+        long times = number(args, 2, 1000000000)
+        if command == "one" {
+            return await oneAsync(address, times, 30000)
+        }
+        if command == "limit" {
+            return await oneAsync(address, times, 5000)
+        }
+        if command == "rows" {
+            return await rowsAsync(address, times)
+        }
+        if command == "wide" {
+            return await wideAsync(address, times)
+        }
+        if command == "typed" {
+            return await typedAsync(address, times)
+        }
+        if command == "broad" {
+            return await broadAsync(address, times)
+        }
+        if command == "insert" {
+            return await insertAsync(address, times)
+        }
+        if command == "insert-each" {
+            return await insertEachAsync(address, times)
+        }
+        if command == "mixed" {
+            return await mixedAsync(address, times)
+        }
+        if command == "transfer" {
+            return await transferAsync(address, times)
+        }
+        if command == "texts" {
+            return await textsAsync(address, times)
+        }
+        if command == "documents" {
+            return await documentsAsync(address, times)
+        }
+        if command == "cut" {
+            return await cutAsync(address, times)
+        }
+    }
+    if given == 4 {
+        long second = number(args, 3, 1000000000)
+        if command == "statements" {
+            return await statementsAsync(address, number(args, 2, 1000000), second)
+        }
+        if command == "batch" {
+            return await batchAsync(address, number(args, 2, 1000000000), second)
+        }
+        if command == "conflicts" {
+            return await conflictsAsync(address, number(args, 2, 1000), second)
+        }
+    }
+    usage()
+    return Ok()
+}
+
+void main(List<string> args) {
+    if runAsync(args).wait() is Error(cause) {
+        printError($"postgres: {cause}")
+        exit(1)
+    }
+}

@@ -23,8 +23,9 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py std/mirror std/runner
-    python3 trials/measure.py std/sql
+    python3 trials/measure.py std/sql std/postgres
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
+    python3 trials/measure.py --check --short   the short cases of the check alone, without the inputs that are measured
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
     python3 trials/measure.py --runs 1      one round instead of ten
@@ -51,7 +52,9 @@ the input, with its manifest and its log (4320); what `std/files` writes, names,
 folder of the system's own for what need not stay, where its inputs lie too (4321); there also lies what `std/mirror` keeps the same as
 another folder, from run to run as such a program finds it, held by Python to that folder and to a manifest of its own, and what `std/runner` has
 its jobs write (4325); a file of SQLite `std/sql` wrote is opened by Python and held, table by table and row by row, to one Python made, one it changes is a
-copy made anew before each run, and a case marked `within N MB` is one whose memory may not grow with what is read (4503); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+copy made anew before each run, and a case marked `within N MB` is one whose memory may not grow with what is read (4503);
+`std/postgres` asks a server of `trials/postgres.py`, which runs beside the programs and whose time of the processor is shown apart, and what a database holds
+that a program changed is summed up by the server and held to be the same in every build (4505); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -114,6 +117,7 @@ import time
 from pathlib import Path
 
 import peers
+import postgres
 
 ROOT = Path(__file__).resolve().parent.parent
 TRIALS = ROOT / "trials"
@@ -689,6 +693,10 @@ def sqlite_library():
 
 def library_of(trial):
     """What the builds of a trial that links a library of C are given: (the flags of `sg build`, those of the C compiler, the variables Go and Rust read)."""
+    if trial == "std/postgres":
+        # libpq, which SG's driver calls; the others speak with the server themselves.
+        folder = postgres.pg_config("--libdir")
+        return ["-L", folder], ["-L", folder, "-lpq"], {}
     if trial != "std/sql":
         return [], [], {}
     folder = sqlite_library()
@@ -3012,6 +3020,56 @@ TRIALS_CASES = {
             ("8 tasks read 200,000 users 5 times beside one that writes 5,000 times", ["beside", "{files-out}", "8", "5", "5000"], None, "copied db-wal-200000"),
         ],
     },
+    # PostgreSQL over one connection: `one` is TechEmpower's and `transfer` is `pgbench`'s, and each second input has another shape. Why each is what it is is in `trials/std/database.md` (choice 4505).
+    "std/postgres": {
+        "check": [
+            ("the server each asks", ["server", "{pg/numbers-10000}"], None),
+            ("one row 1,000 times", ["one", "{pg/numbers-10000}", "1000"], None),
+            ("7 texts that differ, 20 times", ["statements", "{pg/numbers-10000}", "7", "20"], None),
+            ("600 texts that differ, twice", ["statements", "{pg/numbers-10000}", "600", "2"], None),
+            ("1,000 rows of 5 columns twice", ["rows", "{pg/events-1000}", "2"], None),
+            ("1,000 rows of 10 kinds twice", ["wide", "{pg/entries-1000}", "2"], None),
+            ("100 rows into structs 10 times", ["typed", "{pg/products-100}", "10"], None),
+            ("one row of 40 columns 10 times", ["broad", "{pg/products-100}", "10"], None),
+            ("1,000 rows put in", ["insert", "{pg/changed}", "1000"], None, "changes empty", "as events-1000"),
+            ("100 rows put in, each in a transaction", ["insert-each", "{pg/changed}", "100"], None, "changes empty"),
+            ("1,000 rows put in, 300 in a trip", ["batch", "{pg/changed}", "1000", "300"], None, "changes empty", "as events-1000", "beside", "no Go database/sql", "no Rust sqlx"),
+            ("50 trips of mixed commands", ["mixed", "{pg/changed}", "50"], None, "changes accounts-2", "no Go database/sql", "no Rust sqlx"),
+            ("100 transactions of pgbench", ["transfer", "{pg/changed}", "100"], None, "changes accounts-2"),
+            ("4 tasks with 50 of them each, serializable", ["conflicts", "{pg/changed}", "4", "50"], None, "changes accounts-2"),
+            ("30 texts of 1 MB", ["texts", "{pg/texts-20-1000000}", "30"], None),
+            ("150 documents of 20 KB", ["documents", "{pg/documents-100}", "150"], None),
+            ("one row 1,000 times, each command with a limit", ["limit", "{pg/numbers-10000}", "1000"], None),
+            ("10 commands cut, and what is asked after", ["cut", "{pg/numbers-10000}", "10"], None, "no Rust sqlx"),
+            ("a table that is not there", ["one", "{pg/events-1000}", "10"], None),
+            ("a row that is there", ["insert", "{pg/changed}", "10"], None, "changes events-1000", "as events-1000"),
+            ("a server that is not there", ["one", "postgres://sg@127.0.0.1:1/none?sslmode=disable", "10"], None),
+            ("a wrong use", ["one", "{pg/numbers-10000}", "often"], None),
+            ("a wrong command", ["two", "{pg/numbers-10000}", "10"], None),
+        ],
+        "measure": [
+            ("one row by its key, 100,000 times", ["one", "{pg/numbers-10000}", "100000"], None),
+            ("1,000,000 rows of 5 columns, 10 times, none kept", ["rows", "{pg/events-1000000}", "10"], None, "within 40 MB"),
+            ("100 rows into a list of structs, 20,000 times", ["typed", "{pg/products-100}", "20000"], None),
+            ("100,000 rows put in, a command each", ["insert", "{pg/changed}", "100000"], None, "changes empty", "as events-100000"),
+            ("1,000,000 rows put in, 1,000 commands in a trip", ["batch", "{pg/changed}", "1000000", "1000"], None, "changes empty", "as events-1000000", "beside",
+             "no Go database/sql", "no Rust sqlx"),
+            ("20,000 transactions of pgbench", ["transfer", "{pg/changed}", "20000"], None, "changes accounts-10"),
+            ("10,000 texts of 1 MB", ["texts", "{pg/texts-200-1000000}", "10000"], None, "within 40 MB"),
+            ("one row 100,000 times, each command with a limit", ["limit", "{pg/numbers-10000}", "100000"], None),
+        ],
+        "closing": [
+            ("300 texts that differ, 300 times", ["statements", "{pg/numbers-10000}", "300", "300"], None),
+            ("600 texts that differ, 150 times", ["statements", "{pg/numbers-10000}", "600", "150"], None),
+            ("1,000,000 rows of 10 kinds, half of what may be null, 3 times", ["wide", "{pg/entries-1000000}", "3"], None, "within 40 MB"),
+            ("one row of 40 columns into a struct, 100,000 times", ["broad", "{pg/products-100}", "100000"], None),
+            ("100,000 rows put in, each in a transaction, its number given back", ["insert-each", "{pg/changed}", "100000"], None, "changes empty"),
+            ("20,000 trips of ten commands of six kinds", ["mixed", "{pg/changed}", "20000"], None, "changes accounts-10", "no Go database/sql", "no Rust sqlx"),
+            ("8 tasks with 2,000 transactions each, serializable", ["conflicts", "{pg/changed}", "8", "2000"], None, "changes accounts-10"),
+            ("50,000 documents of 20 KB into structs", ["documents", "{pg/documents-100}", "50000"], None),
+            ("200 commands cut after 20 ms, and what is asked after", ["cut", "{pg/numbers-10000}", "200"], None, "no Rust sqlx"),
+        ],
+    },
     "std/command_line": {
         "check": [
             ("flags, options and words", ["-vf", "zip", "src"], None),
@@ -3108,7 +3166,13 @@ RUST_FEATURES = {
     "std/uuid": [("Rust fast-rng", ["--features", "fast-rng"])],
     "std/unicode": [("Rust unicode-normalization", ["--features", "unicode-normalization"])],
     "std/command_line": [("Rust lexopt", ["--no-default-features", "--features", "lexopt"])],
+    # The library more people take, which reads a row into a struct by its columns (choice 4505).
+    "std/postgres": [("Rust sqlx", ["--no-default-features", "--features", "sqlx"])],
 }
+
+# The builds that do a case by a call SG has none for, each a program that is built already, given a word before the others: they take part in
+# the cases marked `beside` alone, are shown there, and SG is not held to them (choice 4505).
+BESIDE = {"std/postgres": {"Go COPY": ("Go", "--copy"), "Rust COPY": ("Rust", "--copy")}}
 
 # The flags of the plain build of Go, where its program is not built without any: the SQLite the other two are linked with, and not the one its
 # driver brings (choice 4503).
@@ -3116,7 +3180,8 @@ GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
 # The trials whose Go is part C, which Go does not build for another system than its own.
 GO_WITH_C = {"std/sql"}
 # The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
-SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"}}
+SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"},
+              "std/postgres": {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"}}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
@@ -3129,6 +3194,8 @@ GO_FLAGS = {# The library people take in place of Go's for a compressed answer (
             "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])],
             # The log people take in place of Go's for speed, with its buffer (choice 4319).
             "std/log": [("Go zap", ["-tags", "zap"])],
+            # The interface of Go's library over the same driver (choice 4505).
+            "std/postgres": [("Go database/sql", ["-tags", "stdsql"])],
             # Both together (choice 4320).
             "std/backup": [("Go fast", ["-tags", "fast"])], "std/upload": [("Go fast", ["-tags", "fast"])]}
 
@@ -3153,6 +3220,8 @@ LEFT_OUT = {
     "std/backup": {"Rust": {"with_appender.rs"}, "Rust fast": {"with_subscriber.rs"}, "Go": {"with_fast.go"}, "Go fast": {"with_std.go"}},
     "std/upload": {"Rust": {"with_fast.rs"}, "Rust fast": {"with_plain.rs"}, "Go": {"with_fast.go"}, "Go fast": {"with_std.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
+    "std/postgres": {"Go": {"with_sql.go"}, "Go database/sql": {"with_pgx.go"}, "Go COPY": {"with_sql.go"},
+                     "Rust": {"with_sqlx.rs"}, "Rust sqlx": {"with_tokio.rs"}, "Rust COPY": {"with_sqlx.rs"}},
 }
 
 # The trials whose programs in Go and Rust listen at a port they draw, from 20,000 to 49,999, and end in a panic (Go) or ask for ever
@@ -3345,6 +3414,10 @@ def build(trial, only_sg=False, tuned=False):
             built[name] = out / f"{trial}-rust{tag}"
             fresh_copy(target / "release" / (features[features.index("--bin") + 1] if "--bin" in features else trial), built[name])
             HOW[name] = " ".join(["cargo build --release", *features])
+    for name, (same, word) in BESIDE.get(full, {}).items():
+        built[name] = built[same]
+        BUILD_ARGS[name] = [word]
+        HOW[name] = f"{HOW[same]}, run with {word}"
     # The tools people use, measured beside the three for reference (1810): jq itself, the output
     # every build is held to, and jaq, which is not the same algorithm and not always the same output.
     if full in REFERENCES:
@@ -3418,6 +3491,8 @@ REFERENCE_NAMES = {"jq 1.8.2", "jaq", "sha256sum", "gifsicle"}
 
 # The programs a trial talks to, while they run (`trials/peers.py`).
 PEERS = []
+# The server of PostgreSQL a trial asks, while it runs (`trials/postgres.py`).
+SERVERS = []
 # What `{http/NAME}` gives for the names that are large (choice 4402).
 PEER_FILES = {"gigabyte": lambda: core_input("core-log"), "two-megabytes": small_input, "log": lambda: other_input("long-text-gz"),
               "small-log": lambda: other_input("small-gz")}
@@ -3443,7 +3518,8 @@ def expand(words, trial):
              for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
     words = [str(database(w.strip("{}"))) if w.startswith("{db-") else w for w in words]
-    words = [PEERS[0].word(w) if PEERS else w for w in words]
+    for beside in (*PEERS, *SERVERS):
+        words = [beside.word(w) for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
     words = [x for w in words for x in (lox_words(w) if w.startswith("{lox") else [w])]
@@ -3569,7 +3645,7 @@ def kv_prepare(kind):
 def prepare(kind, args):
     """What a case needs before each run: the folder of `kv`, or nothing at all where `backup`, `std/files` and the jobs of `std/runner` will write
     their own, and `std/mirror` where it does not keep one it was given; no database where `std/sql` makes one (`database NAME`), and a new copy where it changes one
-    (`copied NAME`)."""
+    (`copied NAME`); the database at the server that `std/postgres` changes, `changes NAME`."""
     if kind and kind[0] == "kv":
         kv_prepare(kind)
     elif kind == ["backup"] or "written" in kind:
@@ -3580,6 +3656,8 @@ def prepare(kind, args):
         remove_database(Path(args[1]))
         if kind[0].startswith("copied "):
             shutil.copyfile(database(kind[0].split()[1]), args[1])
+    elif kind and str(kind[0]).startswith("changes "):
+        SERVERS[0].renew(kind[0].split()[1])
     elif kind == ["mirror"] and args[0] == str(FILES_DIR / "out"):
         remove(FILES_DIR / "out")
         remove(FILES_DIR / "out.sha256")
@@ -3896,9 +3974,11 @@ def check(trial, built, cases, notes):
 
 
 def left_out(kind, build, trial=None):
-    """Whether a build takes no part in a case: a reference that has no `-j`, Go where its library has no call
-    for what is asked (choice 4305), or a build that differs in what it opens a compressed body with where there is none (choice 4402)."""
-    return ("pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
+    """Whether a build takes no part in a case: a reference that has no `-j`, Go or the build that is named where its library has no call
+    for what is asked (`no Go`, choice 4305), a build that differs in what it opens a compressed body with where there is none (choice 4402),
+    or one that is only shown beside the others where the case does not say so (choice 4505)."""
+    return (f"no {build.removesuffix(' tuned')}" in kind or build in BESIDE.get(trial, ()) and "beside" not in kind
+            or "pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
             or "opened" not in kind and build.removesuffix(" tuned") in OPENERS.get(trial, ()))
 
 
@@ -3938,7 +4018,7 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
     ok = True
     results = {}
     marks, most, room = kind, connections_of(kind), within_of(kind)
-    kind = [word for word in kind if word != "opened" and not str(word).startswith(("connections ", "within "))]
+    kind = [word for word in kind if word not in ("opened", "beside") and (word == "no Go" or not str(word).startswith(("connections ", "within ", "no ")))]
     for build, path in built.items():
         errors = []
         prepare(kind, args)
@@ -3964,6 +4044,14 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
             output = b""
         elif kind and str(kind[0]).startswith("copied "):
             remove_database(Path(args[1]))
+        elif kind and str(kind[0]).startswith("changes "):
+            held = SERVERS[0].held()
+            output += held.encode()
+            if len(kind) > 1 and kind[1].startswith("as "):
+                wanted = SERVERS[0].held(SERVERS[0].database(kind[1].split()[1])).splitlines()[0]
+                if wanted not in held.splitlines():
+                    ok = False
+                    print(f"  WRONG {trial} / {name}: {build} did not leave what the server makes itself")
         elif kind in (["pool"], ["no Go"]) or surroundings(kind) or starts_of(kind) > 1:
             pass
         elif kind == ["quirk"]:
@@ -4024,6 +4112,7 @@ def measure(trial, built, cases, runs, seed):
             order.shuffle(builds)
             for build in list(builds):
                 prepare(kind, args)
+                spent = SERVERS[0].spent() if SERVERS else None
                 code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial),
                                          surroundings(kind), starts_of(kind))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
@@ -4035,6 +4124,8 @@ def measure(trial, built, cases, runs, seed):
                     sys.exit(f"  FAILED {trial} / {name}: {build} gave exit {code}")
                 if errors:
                     errors.clear()
+                if spent is not None:
+                    used["server"] = SERVERS[0].spent() - spent
                 if turn > 0:
                     case["runs"].append({"round": turn, "build": build, **used, **(shares(times_of(Path(args[5]))) if "rate" in kind else {})})
         if kind == ["backup"] or "written" in kind:
@@ -4061,7 +4152,7 @@ def middle(case, build):
     if not runs:
         return None
     seconds = [r["seconds"] for r in runs]
-    within = {f"within {share}" for share in WITHIN} & runs[0].keys()
+    within = {*(f"within {share}" for share in WITHIN), "server"} & runs[0].keys()
     return {"seconds": statistics.median(seconds), "lowest": min(seconds), "highest": max(seconds),
             **{key: statistics.median(r[key] for r in runs) for key in within},
             "processor": statistics.median(r["user"] + r["system"] for r in runs),
@@ -4072,7 +4163,8 @@ def behind(case, builds, what):
     """SG against the best build of Go or Rust in one case: (its `what` over the best one's, the name of
     that build), or None where there is none. Every build of theirs counts, the tuned ones too."""
     ours = middle(case, "SG")
-    theirs = [(taken[what], b) for b in builds if b.split()[0] in ("Go", "Rust") and (taken := middle(case, b))]
+    shown = {b for beside in BESIDE.values() for b in beside}
+    theirs = [(taken[what], b) for b in builds if b.split()[0] in ("Go", "Rust") and b not in shown and (taken := middle(case, b))]
     if not ours or not theirs or min(theirs)[0] <= 0:
         return None
     best, name = min(theirs)
@@ -4183,6 +4275,9 @@ def report(result):
               [*builds, "SG over the best of Go or Rust"],
               [(c["name"], [cell(c, b, lambda t: ", ".join(f"{t[f'within {share}'] * 1000:.3f}" for share in WITHIN)) for b in builds] + [ratios(c)])
                for c in timed])
+    if any("server" in r for c in cases for r in c["runs"]):
+        table(f"The time of the processor PostgreSQL {result['tools'].get('postgres', '')} took beside them, which is none of theirs.", builds,
+              [(c["name"], [cell(c, b, lambda t: f"{t['server']:.2f} s") for b in builds]) for c in cases])
     held = {"seconds": "Time", "processor": "Processor", "peak": "Memory"}
     rows, lost = [], 0
     for c in cases:
@@ -4279,6 +4374,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trials", nargs="*", help="the trials to run (all when none)")
     parser.add_argument("--check", action="store_true", help="only check that the outputs are the same")
+    parser.add_argument("--short", action="store_true", help="with `--check`, without the inputs that are measured")
     parser.add_argument("--runs", type=int, default=10, help="rounds of each case, after one to warm up")
     parser.add_argument("--seed", type=int, default=None, help="the seed the order of the builds is drawn from")
     parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing measured")
@@ -4287,6 +4383,8 @@ def main():
     parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
     parser.add_argument("--only", choices=["sg"], help="only the builds of SG, to hold one compiler to another")
     a = parser.parse_args()
+    if a.short and not a.check:
+        sys.exit("--short goes with --check")
     if a.self_test and not a.linux:
         return self_test()
     if a.tables:
@@ -4326,16 +4424,21 @@ def main():
         built = build(trial, a.only == "sg", tuned=not a.check)
         if trial in peers.USED_BY:
             PEERS.append(peers.Peers(OUT, run, PEER_FILES))
+        if trial in postgres.USED_BY:
+            SERVERS.append(postgres.Postgres(OUT))
+            print(f"  {trial}: asks PostgreSQL {SERVERS[0].version}")
         notes = {}
-        measured_cases = cases["closing" if a.closing else "measure"]
+        measured_cases = [] if a.short else cases["closing" if a.closing else "measure"]
         all_ok &= check(trial, built, cases["check"] + measured_cases, notes)
         if MACOS and trial in DRAWS_ITS_PORT and not a.check:
             print(f"  {trial}: measured on Linux alone (`--linux`)")
         elif all_ok and not a.check:
             taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             measured = measure(trial, built, measured_cases, a.runs, seed)
-            counts = source_lines(trial, built)
-            result = {"trial": trial, "closing": a.closing, "taken": taken, "seed": seed, **machine(), "builds": {
+            counts, about = source_lines(trial, built), machine()
+            if SERVERS:
+                about["tools"]["postgres"] = SERVERS[0].version
+            result = {"trial": trial, "closing": a.closing, "taken": taken, "seed": seed, **about, "builds": {
                 b: {"built": HOW.get(b), "size": None if b in REFERENCE_NAMES else stripped_size(path), "lines": counts.get(b)}
                 for b, path in built.items()}, "notes": notes, "cases": measured}
             keep(result)
@@ -4346,6 +4449,13 @@ def main():
             if running.said():
                 all_ok = False
                 print(f"  WRONG {trial}: nginx complained:\n{running.said()[:2000]}")
+        if SERVERS:
+            running = SERVERS.pop()
+            complained = running.said()
+            running.stop()
+            if complained:
+                all_ok = False
+                print(f"  WRONG {trial}: PostgreSQL complained:\n{complained[:2000]}")
     sys.exit(0 if all_ok else 1)
 
 
