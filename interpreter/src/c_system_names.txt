@@ -2307,6 +2307,7 @@ CLOCK_UPTIME_RAW
 CLOCK_UPTIME_RAW_APPROX
 CLOFF
 CLOFSET
+CLONE_ACL
 CLONE_CHILD_CLEARTID
 CLONE_CHILD_SETTID
 CLONE_DETACHED
@@ -2321,10 +2322,14 @@ CLONE_NEWPID
 CLONE_NEWTIME
 CLONE_NEWUSER
 CLONE_NEWUTS
+CLONE_NOFOLLOW
+CLONE_NOFOLLOW_ANY
+CLONE_NOOWNERCOPY
 CLONE_PARENT
 CLONE_PARENT_SETTID
 CLONE_PIDFD
 CLONE_PTRACE
+CLONE_RESOLVE_BENEATH
 CLONE_SETTLS
 CLONE_SIGHAND
 CLONE_SYSVSEM
@@ -47294,8 +47299,19 @@ XACT_S_OKINFORM
 XACT_S_READONLY
 XACT_S_SINGLEPHASE
 XACT_S_SOMENORETAIN
+XATTR_CREATE
+XATTR_FINDERINFO_NAME
 XATTR_LIST_MAX
+XATTR_MAXNAMELEN
 XATTR_NAME_MAX
+XATTR_NODEFAULT
+XATTR_NOFOLLOW
+XATTR_NOFOLLOW_ANY
+XATTR_NOSECURITY
+XATTR_REPLACE
+XATTR_RESOLVE_BENEATH
+XATTR_RESOURCEFORK_NAME
+XATTR_SHOWCOMPRESSION
 XATTR_SIZE_MAX
 XBUTTON1
 XBUTTON2
@@ -47902,6 +47918,8 @@ clock_settime
 clock_t
 clockid_t
 clone
+clonefile
+clonefileat
 close
 close_range
 closedir
@@ -48352,6 +48370,7 @@ fchmodat
 fchmodx_np
 fchown
 fchownat
+fclonefileat
 fclose
 fcloseall
 fcntl
@@ -48402,6 +48421,7 @@ fgets_unlocked
 fgetsigsinfo_t
 fgetwc
 fgetws
+fgetxattr
 fhandle_t
 fhopen
 filelength
@@ -48420,6 +48440,7 @@ finite
 finitef
 finitel
 fixpt_t
+flistxattr
 float16_t
 float16x4_t
 float16x4x2_t
@@ -48610,6 +48631,7 @@ free_aligned_sized
 free_sized
 freeaddrinfo
 freehostent
+fremovexattr
 freopen
 freopen64
 freopen_s
@@ -48649,6 +48671,7 @@ fseeko64
 fsetattrlist
 fsetpos
 fsetpos64
+fsetxattr
 fsfilcnt64_t
 fsfilcnt_t
 fsfile_type_t
@@ -48836,6 +48859,7 @@ getwc
 getwchar
 getwd
 getwgroups_np
+getxattr
 gid_t
 gmtime
 gmtime_r
@@ -49241,6 +49265,7 @@ link
 linkat
 linux
 listen
+listxattr
 llabs
 lldiv
 lldiv_t
@@ -50131,6 +50156,7 @@ remainderf64x
 remainderl
 remap_file_pages
 remove
+removexattr
 remquo
 remquof
 remquof128
@@ -50422,6 +50448,7 @@ setuid
 setusershell
 setvbuf
 setwgroups_np
+setxattr
 shm_open
 shm_unlink
 shutdown
