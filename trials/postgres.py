@@ -1,4 +1,4 @@
-"""The server of PostgreSQL that `std/postgres` asks (choice 4505): one of its own, made anew when `measure.py` begins such a trial and
+"""The server of PostgreSQL that `std/postgres` (choice 4505) and `std/pool` (choice 4507) ask: one of its own, made anew when `measure.py` begins such a trial and
 gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
 memory measured are the program's alone, and what the server took is shown in a table of its own, on Linux.
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from peers import free_port
 
-USED_BY = {"std/postgres"}
+USED_BY = {"std/postgres", "std/pool"}
 OLDEST = 17
 CHANGED = "changed"
 
@@ -127,7 +127,7 @@ def pg_config(what):
     command = os.environ.get("SG_PG_CONFIG") or shutil.which("pg_config") or next(iter(sorted(
         map(str, Path("/usr/lib/postgresql").glob("*/bin/pg_config")), key=lambda path: int(path.split("/")[4]), reverse=True)), None)
     if not command:
-        sys.exit(f"std/postgres asks a server of PostgreSQL {OLDEST} or later, and there is no `pg_config` here: name one in `SG_PG_CONFIG`")
+        sys.exit(f"this trial asks a server of PostgreSQL {OLDEST} or later, and there is no `pg_config` here: name one in `SG_PG_CONFIG`")
     return subprocess.run([command, what], capture_output=True, text=True, check=True).stdout.strip()
 
 
@@ -138,7 +138,7 @@ class Postgres:
         version = int(re.search(r"\d+", pg_config("--version")).group())
         self.bin = Path(pg_config("--bindir"))
         if version < OLDEST or not (self.bin / "initdb").exists():
-            sys.exit(f"std/postgres asks a server of PostgreSQL {OLDEST} or later, and `pg_config` names {version} in {self.bin}")
+            sys.exit(f"this trial asks a server of PostgreSQL {OLDEST} or later, and `pg_config` names {version} in {self.bin}")
         self.folder = self.place(out)
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True, mode=0o700)
@@ -226,6 +226,11 @@ class Postgres:
         if "pgbench_history" in tables and self.ask(database, BALANCED) != "t":
             lines.append("the money does not add up")
         return "\n".join(lines) + "\n"
+
+    def sessions(self, address):
+        """How many connections the database an address names has been given since it was made; the server counts one when it ends."""
+        self.quiet()
+        return int(self.ask("postgres", f"select sessions from pg_stat_database where datname = '{address.rpartition('/')[2].partition('?')[0]}'"))
 
     @staticmethod
     def stat(process):

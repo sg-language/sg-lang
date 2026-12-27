@@ -1,0 +1,399 @@
+// `pool`: the connections to PostgreSQL that the tasks of a program share, through the `DbSource` of `std.sql` (choice 4507), with the
+// driver of `interpreter/examples/postgres`, which `measure.py` puts beside this file as the module `postgres`. DB is the address of a
+// database `trials/postgres.py` made, which says what each holds.
+//
+//     pool single DB TIMES                             one task: a row by its key, TIMES times, each on a connection taken for it
+//     pool changed DB TIMES                            the same, each owner changing a setting that the next must not find
+//     pool many DB TASKS CONNECTIONS TIMES             TASKS tasks with CONNECTIONS connections ask for TIMES rows in all
+//     pool transactions DB TASKS CONNECTIONS TIMES     the same with TIMES transactions of three commands
+//     pool burst DB TASKS CONNECTIONS OUT              TASKS tasks at once, each for a connection it keeps for 5 ms and waits a second for;
+//                                                      when each asked, when it had its answer and which, into OUT
+//     pool leaving DB TASKS CONNECTIONS OUT            the same, one in ten giving up after 50 ms
+//     pool rate DB A_SECOND SECONDS CONNECTIONS OUT    a row A_SECOND times in each of SECONDS seconds, and how long each took into OUT
+//     pool slow DB A_SECOND SECONDS CONNECTIONS OUT    the same, one command in ten taking 100 ms
+//     pool idle DB CONNECTIONS                         CONNECTIONS connections, each asked once, and all given back
+//     pool fat DB CONNECTIONS                          the same, each having read one long text
+use postgres
+
+const string Usage = "usage: pool single DB TIMES | changed DB TIMES | many DB TASKS CONNECTIONS TIMES | transactions DB TASKS CONNECTIONS TIMES | burst DB TASKS CONNECTIONS OUT | leaving DB TASKS CONNECTIONS OUT | rate DB A_SECOND SECONDS CONNECTIONS OUT | slow DB A_SECOND SECONDS CONNECTIONS OUT | idle DB CONNECTIONS | fat DB CONNECTIONS"
+
+// How many rows `numbers` has.
+const long Numbers = 10000
+// How long a task waits for a connection, in milliseconds: what `DbSource` begins with, and in a burst.
+const int Patient = 15000
+const int Impatient = 1000
+// When one in ten gives up in `leaving`, in milliseconds.
+const int Leaving = 50
+// The tasks of a steady rate, as many as a server has clients.
+const long Clients = 1000
+
+async Result<DbSource, DbError> openAsync(read string address, int most, int wait) {
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    return await DbSource.openAsync(drivers, address, DbSourceOptions { max = most, wait = wait }, CancellationToken.None)
+}
+
+// Numbers that look drawn, the same in each language: those of Park and Miller.
+struct Drawn {
+    long state
+
+    // One from 0 to `most`, without it.
+    long below(ref this, long most) {
+        this.state = this.state * 48271 % 2147483647
+        return this.state % most
+    }
+}
+
+Drawn drawnFrom(long seed) {
+    return Drawn { state = seed * 7919 + 1 }
+}
+
+struct Number : IDecodable {
+    int id
+    int number
+}
+
+struct Seen : ICopyable {
+    long rows
+    long sum
+}
+
+// ---- one task
+
+async Result<Seen, DbError> askAsync(read DbSource db, long seed, long times) {
+    var drawn = drawnFrom(seed)
+    var seen = Seen { rows = 0, sum = 0 }
+    for _ in 0..times {
+        long id = drawn.below(Numbers) + 1
+        match try await db.queryFirstAsync<Number>($"select id, number from numbers where id = {id}", CancellationToken.None) {
+            null => {}
+            var found => {
+                seen.rows += 1
+                seen.sum += found.id + found.number
+            }
+        }
+    }
+    return Ok(seen)
+}
+
+async Result<void, DbError> singleAsync(string address, long times) {
+    var db = try await openAsync(address, 1, Patient)
+    var seen = try await askAsync(db, 1, times)
+    print($"rows {seen.rows}\nsum {seen.sum}")
+    return Ok()
+}
+
+struct Found : IDecodable {
+    int number
+    string setting
+}
+
+async Result<void, DbError> changedAsync(string address, long times) {
+    var db = try await openAsync(address, 1, Patient)
+    var drawn = drawnFrom(1)
+    long sum = 0
+    long clean = 0
+    for _ in 0..times {
+        long id = drawn.below(Numbers) + 1
+        var connection = try await db.connectAsync(CancellationToken.None)
+        match try await connection.queryFirstAsync<Found>($"select number, current_setting('lock_timeout') as setting from numbers where id = {id}", CancellationToken.None) {
+            null => {}
+            var found => {
+                sum += found.number
+                clean += found.setting == "0" ? 1 : 0
+            }
+        }
+        _ = try await connection.executeAsync($"set lock_timeout = 5000", CancellationToken.None)
+    }
+    print($"clean {clean}\nsum {sum}")
+    return Ok()
+}
+
+// ---- many tasks
+
+async Result<Seen, DbError> askSharedAsync(shared DbSource db, long seed, long times) {
+    return await askAsync(db, seed, times)
+}
+
+async Result<void, DbError> manyAsync(string address, long tasks, int connections, long times) {
+    var db = new shared try await openAsync(address, connections, Patient)
+    var asking = List<Task<Result<Seen, DbError>>>()
+    for seed in 1..tasks + 1 {
+        asking.add(askSharedAsync(share db, seed, times / tasks))
+    }
+    long rows = 0
+    long sum = 0
+    for one in await Task.whenAll(asking) {
+        var seen = try one
+        rows += seen.rows
+        sum += seen.sum
+    }
+    print($"rows {rows}\nsum {sum}")
+    return Ok()
+}
+
+// What one number loses another gets, the one with the lower key first, so that no two transactions wait for each other.
+async Result<long, DbError> moveAsync(DbTransaction tx, long first, long second, long delta) {
+    long number = try await tx.queryValueAsync<long>($"select number from numbers where id = {first}", CancellationToken.None)
+    _ = try await tx.executeAsync($"update numbers set number = number - {delta} where id = {first}", CancellationToken.None)
+    long moved = try await tx.executeAsync($"update numbers set number = number + {delta} where id = {second}", CancellationToken.None)
+    try await tx.commitAsync(CancellationToken.None)
+    return Ok(number > -2000000000 ? moved : 0)
+}
+
+async Result<long, DbError> movesAsync(shared DbSource db, long seed, long times) {
+    var drawn = drawnFrom(seed)
+    long moved = 0
+    for _ in 0..times {
+        long first = drawn.below(Numbers - 1) + 1
+        long second = first + 1 + drawn.below(Numbers - first)
+        long delta = drawn.below(1000)
+        var connection = try await db.connectAsync(CancellationToken.None)
+        moved += try await moveAsync(connection.begin(), first, second, delta)
+    }
+    return Ok(moved)
+}
+
+async Result<void, DbError> transactionsAsync(string address, long tasks, int connections, long times) {
+    var db = new shared try await openAsync(address, connections, Patient)
+    var moving = List<Task<Result<long, DbError>>>()
+    for seed in 1..tasks + 1 {
+        moving.add(movesAsync(share db, seed, times / tasks))
+    }
+    long moved = 0
+    for one in await Task.whenAll(moving) {
+        moved += try one
+    }
+    print($"moved {moved}")
+    return Ok()
+}
+
+// ---- all at once
+
+// Every connection the pool may have, held at once.
+async Result<List<DbConnection>, DbError> takeAllAsync(read DbSource db, int connections) {
+    var held = List<DbConnection>()
+    for _ in 0..connections {
+        held.add(try await db.connectAsync(CancellationToken.None))
+    }
+    return Ok(held)
+}
+
+// All of them, each asked for an answer of its own; gives how many were right.
+async Result<long, DbError> everyAsync(read DbSource db, int connections) {
+    var held = try await takeAllAsync(db, connections)
+    long right = 0
+    for n in 0..held.length() {
+        if try await held[n].queryValueAsync<long>($"select {n}::bigint * 2", CancellationToken.None) == n * 2 {
+            right += 1
+        }
+    }
+    return Ok(right)
+}
+
+enum Ending : ICopyable, IEquatable {
+    In
+    Late
+    Left
+    Wrong
+}
+
+struct Waited {
+    long asked
+    long done
+    Ending how
+}
+
+async Result<Waited, DbError> waitAsync(shared DbSource db, Instant start, long n, bool leaves) {
+    long asked = start.elapsed().nanoseconds()
+    var leaving = CancellationSource()
+    var token = CancellationToken.None
+    if leaves {
+        leaving.cancelAfter(Leaving)
+        token = leaving.token()
+    }
+    match await db.connectAsync(token) {
+        Ok(taken) => {
+            long done = start.elapsed().nanoseconds()
+            var connection = taken
+            long answer = try await connection.queryValueAsync<long>($"select {n}::bigint from pg_sleep(0.005)", CancellationToken.None)
+            return Ok(Waited { asked = asked, done = done, how = answer == n ? Ending.In : Ending.Wrong })
+        }
+        Error(PoolTimeout) => return Ok(Waited { asked = asked, done = start.elapsed().nanoseconds(), how = Ending.Late })
+        Error(Cancelled) => return Ok(Waited { asked = asked, done = start.elapsed().nanoseconds(), how = Ending.Left })
+        Error(e) => return Error(e)
+    }
+}
+
+async Result<void, DbError> burstAsync(string address, long tasks, int connections, string out, bool leaving) {
+    var db = new shared try await openAsync(address, connections, Impatient)
+    // Every connection is open before the first task asks.
+    _ = try await everyAsync(db, connections)
+    var start = Instant.now()
+    var waiting = List<Task<Result<Waited, DbError>>>()
+    for n in 0..tasks {
+        waiting.add(waitAsync(share db, start, n, leaving && n % 10 == 9))
+    }
+    var text = string.withCapacity(1048576)
+    long wrong = 0
+    for one in await Task.whenAll(waiting) {
+        var waited = try one
+        var how = match waited.how {
+            In => "in"
+            Late => "late"
+            Left => "left"
+            Wrong => "wrong"
+        }
+        wrong += waited.how == Ending.Wrong ? 1 : 0
+        text.write($"{waited.asked} {waited.done} {how}\n")
+    }
+    try await writeAsync(out, text)
+    // After it the pool has all it had.
+    print($"asked {tasks}\nwrong {wrong}\nafter {try await everyAsync(db, connections)}")
+    return Ok()
+}
+
+async Result<void, DbError> writeAsync(read string out, read string text) {
+    match await File.writeTextAsync(out, text) {
+        Ok => return Ok()
+        Error(cause) => return Error(DbError.Io(cause))
+    }
+}
+
+// ---- a steady rate
+
+struct Took : ICopyable {
+    long nanoseconds
+    bool slow
+}
+
+// Every `Clients`th command of the run from `first` on, each at its moment. One that is due while the one before it is still under way
+// counts from when it was due; one the task has slept until counts from when the task is awake, since how late a sleep ends is the
+// clock's doing and not the pool's.
+async Result<List<Took>, DbError> askInTimeAsync(shared DbSource db, Instant start, long first, long aSecond, long count, bool slowly) {
+    var drawn = drawnFrom(first + 1)
+    var took = List<Took>()
+    long call = first
+    while call < count {
+        var from = start.plus(Duration.fromNanoseconds(call * 1_000_000_000 / aSecond))
+        var early = from.since(Instant.now()).nanoseconds()
+        if early > 0 {
+            await Task.delay((int)((early + 999_999) / 1_000_000))
+            from = Instant.now()
+        }
+        bool slow = slowly && call % 10 == 9
+        if slow {
+            _ = try await db.queryValueAsync<long>($"select {call}::bigint from pg_sleep(0.1)", CancellationToken.None)
+        } else {
+            _ = try await db.queryFirstAsync<Number>($"select id, number from numbers where id = {drawn.below(Numbers) + 1}", CancellationToken.None)
+        }
+        took.add(Took { nanoseconds = from.elapsed().nanoseconds(), slow = slow })
+        call += Clients
+    }
+    return Ok(took)
+}
+
+async Result<void, DbError> rateAsync(string address, long aSecond, long seconds, int connections, string out, bool slowly) {
+    var db = new shared try await openAsync(address, connections, Patient)
+    _ = try await everyAsync(db, connections)
+    var start = Instant.now()
+    var asking = List<Task<Result<List<Took>, DbError>>>()
+    for first in 0..Clients {
+        asking.add(askInTimeAsync(share db, start, first, aSecond, aSecond * seconds, slowly))
+    }
+    var text = string.withCapacity(1048576)
+    long calls = 0
+    for done in await Task.whenAll(asking) {
+        for took in try done {
+            text.write($"{took.nanoseconds}{(took.slow ? " slow" : "")}\n")
+            calls += 1
+        }
+    }
+    try await writeAsync(out, text)
+    print($"calls {calls}")
+    return Ok()
+}
+
+// ---- connections that wait to be used
+
+async Result<void, DbError> idleAsync(string address, int connections) {
+    var db = try await openAsync(address, connections, Patient)
+    long right = try await everyAsync(db, connections)
+    print($"right {right}\nopen {db.stats().open}")
+    return Ok()
+}
+
+async Result<long, DbError> readAllAsync(read DbSource db, int connections) {
+    var held = try await takeAllAsync(db, connections)
+    long bytes = 0
+    for n in 0..held.length() {
+        var body = try await held[n].queryValueAsync<string>($"select body from texts where id = {1}", CancellationToken.None)
+        bytes += body.length()
+    }
+    return Ok(bytes)
+}
+
+async Result<void, DbError> fatAsync(string address, int connections) {
+    var db = try await openAsync(address, connections, Patient)
+    long bytes = try await readAllAsync(db, connections)
+    print($"bytes {bytes}\nopen {db.stats().open}")
+    return Ok()
+}
+
+// ---- the command line
+
+void usage() {
+    printError(Usage)
+    exit(2)
+}
+
+long number(read List<string> args, nint at, long most) {
+    long value = long.parse(args[at]) ?? -1
+    if value < 1 || value > most {
+        usage()
+    }
+    return value
+}
+
+async Result<void, DbError> runAsync(List<string> args) {
+    nint given = args.length()
+    if given < 3 {
+        usage()
+    }
+    var command = args[0].clone()
+    var address = args[1].clone()
+    long first = number(args, 2, 1000000000)
+    if given == 3 {
+        if command == "single" {
+            return await singleAsync(address, first)
+        }
+        if command == "changed" {
+            return await changedAsync(address, first)
+        }
+        if command == "idle" {
+            return await idleAsync(address, (int)number(args, 2, 1000))
+        }
+        if command == "fat" {
+            return await fatAsync(address, (int)number(args, 2, 1000))
+        }
+    }
+    if given == 5 && (command == "many" || command == "transactions") {
+        int connections = (int)number(args, 3, 1000)
+        long times = number(args, 4, 1000000000)
+        return command == "many" ? await manyAsync(address, first, connections, times) : await transactionsAsync(address, first, connections, times)
+    }
+    if given == 5 && (command == "burst" || command == "leaving") {
+        return await burstAsync(address, first, (int)number(args, 3, 1000), args[4].clone(), command == "leaving")
+    }
+    if given == 6 && (command == "rate" || command == "slow") {
+        return await rateAsync(address, first, number(args, 3, 3600), (int)number(args, 4, 1000), args[5].clone(), command == "slow")
+    }
+    usage()
+    return Ok()
+}
+
+void main(List<string> args) {
+    if runAsync(args).wait() is Error(cause) {
+        printError($"pool: {cause}")
+        exit(1)
+    }
+}

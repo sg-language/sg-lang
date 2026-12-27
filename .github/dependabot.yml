@@ -109,6 +109,7 @@ updates:
       - /trials/std/mirror/rust
       - /trials/std/net/rust
       - /trials/std/process/rust
+      - /trials/std/pool/rust
       - /trials/std/postgres/rust
       - /trials/std/random/rust
       - /trials/std/regex/rust
@@ -164,6 +165,7 @@ updates:
       - /trials/std/import/go
       - /trials/std/log/go
       - /trials/std/mirror/go
+      - /trials/std/pool/go
       - /trials/std/postgres/go
       - /trials/std/requests/go
       - /trials/std/runner/go
