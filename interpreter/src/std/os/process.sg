@@ -370,7 +370,8 @@ public struct Command {
     }
 
     // `run` without holding the thread, for an async function. A cancel stops the program; with a
-    // token cancelled before, it does not start.
+    // token cancelled before, it does not start. In a task called without `await` that has not waited
+    // yet, the program starts on another thread, and may not have started when the call returns.
     public async Result<void, ProcessError> runAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("runAsync")
         try Command.unless(token)
@@ -382,7 +383,7 @@ public struct Command {
     }
 
     // `output` without holding the thread, for an async function. A cancel stops the program; with
-    // a token cancelled before, it does not start.
+    // a token cancelled before, it does not start. It starts as that of `runAsync` does.
     public async Result<string, ProcessError> outputAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("outputAsync")
         var got = await this.outputWaited(token)
@@ -392,6 +393,7 @@ public struct Command {
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaited(read this, read CancellationToken token) {
+        await System.leaveCallerAsync()
         try Command.unless(token)
         var ways = this.waysOf(true)
         var process = try this.begin(ways)
@@ -416,9 +418,10 @@ public struct Command {
     }
 
     // `status` without holding the thread, for an async function. A cancel stops the program; with
-    // a token cancelled before, it does not start.
+    // a token cancelled before, it does not start. It starts as that of `runAsync` does.
     public async Result<ExitStatus, IoError> statusAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("statusAsync")
+        await System.leaveCallerAsync()
         try token.check()
         var ways = this.waysOf(false)
         var process = try this.begin(ways)
@@ -1203,7 +1206,8 @@ public struct Pipeline {
         return Ok(statuses)
     }
 
-    // `run` without holding the thread, for an async function. A cancel stops every program.
+    // `run` without holding the thread, for an async function. A cancel stops every program. They
+    // start as that of `Command.runAsync` does.
     public async Result<void, ProcessError> runAsync(read this, read CancellationToken token = CancellationToken.None) {
         match await this.statusAsync(token) {
             Ok(statuses) => return Pipeline.verdict(statuses)
@@ -1211,7 +1215,8 @@ public struct Pipeline {
         }
     }
 
-    // `output` without holding the thread, for an async function. A cancel stops every program.
+    // `output` without holding the thread, for an async function. A cancel stops every program. They
+    // start as that of `Command.runAsync` does.
     public async Result<string, ProcessError> outputAsync(read this, read CancellationToken token = CancellationToken.None) {
         var got = await this.outputWaitedAsync(token)
         this.giveBack()
@@ -1220,6 +1225,7 @@ public struct Pipeline {
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaitedAsync(read this, read CancellationToken token) {
+        await System.leaveCallerAsync()
         try Command.unless(token)
         var processes = List<Process>()
         match this.begin(true, true) {
@@ -1258,8 +1264,10 @@ public struct Pipeline {
         return Ok()
     }
 
-    // `status` without holding the thread, for an async function. A cancel stops every program.
+    // `status` without holding the thread, for an async function. A cancel stops every program. They
+    // start as that of `Command.runAsync` does.
     public async Result<List<ExitStatus>, IoError> statusAsync(read this, read CancellationToken token = CancellationToken.None) {
+        await System.leaveCallerAsync()
         try token.check()
         var processes = try this.begin(true, false)
         var statuses = List<ExitStatus>()

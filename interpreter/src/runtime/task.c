@@ -2022,6 +2022,9 @@ static void sg_pool_run(sg_worker* w, sg_task* job) {
     for (int polls = 0;;) {
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
         __atomic_store_n(&w->ran, w->ran + 1, __ATOMIC_RELAXED);
+#if SG_LEAVES
+        job->on_caller = false;
+#endif
         const char* waits = sg_job_run(job);
         if (waits) w->wait_at = waits;
         job = __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE) ? __atomic_exchange_n(&w->slot, NULL, __ATOMIC_ACQ_REL) : NULL;
@@ -2297,6 +2300,12 @@ static inline bool sg_turn_ready(sg_turn* y) {
     sg_turn_now = true;
     return false;
 }
+#if SG_LEAVES
+/* `await System.leaveCallerAsync()` (choice 4416): the same for a task that still runs on the thread of the
+   code that called it without `await`, before work that would hold that code; one that a thread of the
+   pool runs goes on. */
+static inline void sg_turn_leave(sg_turn* y) { y->gone = !sg_job_now->on_caller; }
+#endif
 static void sg_pool_queue(sg_task* job) {
     sg_worker* w = sg_worker_now;
     if (w && !sg_driving_now) {
@@ -2369,6 +2378,9 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->next = NULL;
     job->wait_at = NULL;
     job->frames = NULL;
+#if SG_LEAVES
+    job->on_caller = true;
+#endif
     job->state = SG_RUNNING;
     const char* waits = sg_job_run(job);
     if (waits) sg_me.at = waits;

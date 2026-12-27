@@ -1,0 +1,100 @@
+// A program started by an async function that was called without `await`, before that function
+// first waits, starts beside the code that called it (choice 4416): what `statusAsync`,
+// `outputAsync` and `runAsync` give is the same, an error in starting included, and a cancel
+// between the call and the wait ends it. The program started is `sg-test-tool` (tests/tool), whose
+// words are its steps.
+Command tool(read string[] steps) {
+    var command = Command("sg-test-tool")
+    command.args(steps)
+    return command
+}
+
+async Result<ExitStatus, IoError> status(Command command, CancellationToken token) {
+    return await command.statusAsync(token)
+}
+
+async Result<string, ProcessError> output(Command command) {
+    var text = try await command.outputAsync()
+    return Ok(text.trim().clone())
+}
+
+async Result<void, ProcessError> run(Command command, CancellationToken token) {
+    return await command.runAsync(token)
+}
+
+async Result<string, ProcessError> outputOf(Pipeline pipeline) {
+    var text = try await pipeline.outputAsync()
+    return Ok(text.trim().clone())
+}
+
+async Result<List<ExitStatus>, IoError> statusesOf(Pipeline pipeline) {
+    return await pipeline.statusAsync()
+}
+
+// Starts two tasks before its own first wait.
+async Result<int, IoError> codes(int first) {
+    var one = status(tool(List<string> { $"exit={first}".toString() }), CancellationToken.None)
+    var two = status(tool(List<string> { $"exit={first + 1}".toString() }), CancellationToken.None)
+    var sum = 0
+    if try await one is Code(code) {
+        sum += code
+    }
+    if try await two is Code(code) {
+        sum += code
+    }
+    return Ok(sum)
+}
+
+Result<void, ProcessError> withoutAsync() {
+    var text = output(tool(List<string> { "out=from code that is not async" }))
+    print(try text.wait())
+
+    var failed = run(tool(List<string> { "exit=4" }), CancellationToken.None)
+    if failed.wait() is Error(cause) {
+        print($"run: {cause}")
+    }
+
+    var missing = status(Command("no-such-program-anywhere"), CancellationToken.None)
+    print("called")
+    if missing.wait() is Error(cause) {
+        print($"missing: {cause}")
+    }
+
+    var pipeline = Pipeline()
+    pipeline.add(tool(List<string> { "out=through a pipeline" }))
+    pipeline.add(tool(List<string> { "upper" }))
+    var upper = outputOf(pipeline)
+    print(try upper.wait())
+    var ends = Pipeline()
+    ends.add(tool(List<string> { "exit=0" }))
+    ends.add(tool(List<string> { "exit=5" }))
+    var statuses = statusesOf(ends)
+    for one in try statuses.wait() {
+        print($"pipeline: {one}")
+    }
+    return Ok()
+}
+
+async Result<void, ProcessError> main() {
+    var running = List<Task<Result<string, ProcessError>>>()
+    for number in 0..20 {
+        running.add(output(tool(List<string> { $"out=number {number}".toString() })))
+    }
+    for text in await Task.whenAll(running) {
+        print(try text)
+    }
+    print($"codes: {try await codes(10)}")
+
+    // Whether it had started by then or not.
+    var source = CancellationSource()
+    var sleeping = status(tool(List<string> { "sleep=60000" }), source.token())
+    source.cancel()
+    if await sleeping is Error(cause) {
+        print($"cancelled after the call: {cause}")
+    }
+    var never = run(tool(List<string> { "out=never said" }), source.token())
+    if await never is Error(cause) {
+        print($"cancelled before the call: {cause}")
+    }
+    return await Task.run(withoutAsync)
+}

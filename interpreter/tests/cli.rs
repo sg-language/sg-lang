@@ -6958,6 +6958,62 @@ Result<void, IoError> main(List<string> args) {{
     }
 }
 
+/// A program started by an async function called without `await` does not hold the code that called it
+/// (choice 4416): its input is a named pipe, whose opening waits until someone writes to it, and only
+/// the caller does, after the call. Each async call that runs a program, of a `Command` and of a
+/// `Pipeline`. Compiled alone: the interpreter runs its tasks in turn on one thread, which that
+/// opening would hold.
+#[cfg(unix)]
+#[test]
+fn a_program_starts_beside_the_caller_of_its_task() {
+    const SOURCE: &str = r#"Command sort(read string from) {
+    var sort = Command("sort")
+    sort.inputFrom(from)
+    return sort
+}
+
+Pipeline sortThenCat(read string from) {
+    var pipeline = Pipeline()
+    pipeline.add(sort(from))
+    pipeline.add(Command("cat"))
+    return pipeline
+}
+
+async Result<string, ProcessError> sorted(string way, string from) {
+    match way {
+        "status" => print(try await sort(from).statusAsync())
+        "run" => try await sort(from).runAsync()
+        "output" => return await sort(from).outputAsync()
+        "pipeline status" => print((try await sortThenCat(from).statusAsync()).length())
+        "pipeline run" => try await sortThenCat(from).runAsync()
+        _ => return await sortThenCat(from).outputAsync()
+    }
+    return Ok("")
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    for way in (List<string> { "status", "run", "output", "pipeline status", "pipeline run", "pipeline output" }) {
+        var sorting = sorted(way.clone(), args[0].clone())
+        try File.writeText(args[0], "b\na\n")
+        print($"{way}: {(try sorting.wait()).trim().replaceAll("\n", " ")}")
+    }
+    return Ok()
+}
+"#;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_starts_beside_the_caller_of_its_task");
+    write(&dir, "beside.sg", SOURCE);
+    assert_eq!(sg(&dir, &["build", "beside.sg"]).status.code(), Some(0));
+    let fifo = dir.join("fifo");
+    let _ = std::fs::remove_file(&fifo);
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let out = Command::new(program(&dir, "beside")).arg(&fifo).finished_within(std::time::Duration::from_secs(60));
+    let said = "a\nb\nexited with code 0\nstatus: \na\nb\nrun: \noutput: a b\na\nb\n2\npipeline status: \na\nb\npipeline run: \npipeline output: a b\n";
+    assert_eq!(ran(&out), (0, said.to_string(), String::new()));
+}
+
 /// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
 /// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
 /// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so

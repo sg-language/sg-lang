@@ -1303,6 +1303,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     // An async function that may drop a writer has it closed on a thread (`sg_closing_put`).
     let _ = writeln!(out, "#define SG_CLOSING {}", u8::from(emitter.made.contains("closing")));
+    // A task is told whether it still runs on its caller's thread (`sg_turn_leave`).
+    let _ = writeln!(out, "#define SG_LEAVES {}", u8::from(emitter.made.contains("leaves")));
     // `lock ... when`: a list of waiters in front of each `locked` value (see `sg_when_on`).
     let _ = writeln!(out, "#define SG_WHEN {}", u8::from(emitter.made.contains("when")));
     // `wait` and the notifies of an atomic value: a table of waiters by address (2385).
@@ -15277,7 +15279,8 @@ impl<'a> Emitter<'a> {
             | SystemCall::SignalNextAsync
             | SystemCall::LogFeedNextAsync
             | SystemCall::WatchWaitAsync
-            | SystemCall::YieldAsync => {
+            | SystemCall::YieldAsync
+            | SystemCall::LeaveCallerAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
             // The loop of the network watches the connection (see `NET_ASYNC_RUNTIME`).
@@ -16387,10 +16390,18 @@ impl<'a> Emitter<'a> {
             }
             // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
             // another thread may take it, and runs on from here when one does (choice 3465).
-            ExprKind::Method { callee: Callee::System(SystemCall::YieldAsync), .. } => {
+            // `await System.leaveCallerAsync()`: the same while the task runs on its caller's thread, and
+            // nothing once it does not (choice 4416).
+            ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::LeaveCallerAsync)), .. } => {
                 self.made.insert("tasks".to_string());
                 let wait = self.temp();
-                self.pre.push(format!("sg_turn {wait}; sg_turn_start(&{wait});"));
+                let start = if *call == SystemCall::LeaveCallerAsync {
+                    self.made.insert("leaves".to_string());
+                    "sg_turn_leave"
+                } else {
+                    "sg_turn_start"
+                };
+                self.pre.push(format!("sg_turn {wait}; {start}(&{wait});"));
                 self.resume_point(expr.span);
                 self.pre.push(format!("if (!sg_turn_ready(&{wait})) return false;"));
                 result(self, String::new())

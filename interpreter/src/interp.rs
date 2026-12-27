@@ -909,6 +909,9 @@ struct State {
     clock: Instant,
     /// The fibers that have a thread and have not ended.
     fibers: BTreeSet<usize>,
+    /// Those of an async call without `await` that have not given the turn away yet: in compiled
+    /// code such a task still runs on its caller's thread (`System.leaveCallerAsync`).
+    on_caller: BTreeSet<usize>,
     /// What each fiber waits on for its turn, fiber 0 included: only the one that gets the
     /// turn is woken.
     wakers: HashMap<usize, std::sync::Arc<Condvar>>,
@@ -1013,6 +1016,7 @@ impl Sched {
             now: 0,
             clock: Instant::now(),
             fibers: BTreeSet::new(),
+            on_caller: BTreeSet::new(),
             wakers: HashMap::from([(0, std::sync::Arc::new(Condvar::new()))]),
             thread: None,
             stop: None,
@@ -1061,6 +1065,7 @@ impl Sched {
     /// Fiber `me`, which has said where it waits, gives the turn to `next` and waits to get it
     /// back.
     fn hand(&self, mut state: MutexGuard<'_, State>, me: usize, next: usize) -> Res<()> {
+        state.on_caller.remove(&me);
         state.thread = Some(Thread::take());
         Self::give(&mut state, next);
         let mut state = self.wait_turn(state, me);
@@ -1389,6 +1394,7 @@ impl Sched {
     fn finish_panicked(&self, me: usize, task: Option<Rc<RefCell<Task>>>, at: Span) {
         let mut state = self.lock();
         state.fibers.remove(&me);
+        state.on_caller.remove(&me);
         state.wakers.remove(&me);
         state.panicked = true;
         if let Some(task) = &task {
@@ -1408,6 +1414,7 @@ impl Sched {
     fn finish(&self, me: usize, task: Option<Rc<RefCell<Task>>>, result: Result<Value, Unwind>, at: Span) {
         let mut state = self.lock();
         state.fibers.remove(&me);
+        state.on_caller.remove(&me);
         state.wakers.remove(&me);
         let next = match result {
             Ok(value) => {
@@ -6679,10 +6686,16 @@ impl<'a, 'e> Interp<'a, 'e> {
             return Err(Diag::panic(started, format!("the system refused a thread for this task: {error}")).into());
         }
         let mut state = self.io.sched.lock();
+        // A task that starts another has not waited by it.
+        let stays = state.on_caller.contains(&self.me);
         if caller_ready {
+            state.on_caller.insert(id);
             state.ready.push_front(self.me);
         }
         self.io.sched.hand(state, self.me, id)?;
+        if stays {
+            self.io.sched.lock().on_caller.insert(self.me);
+        }
         Ok(id)
     }
 
@@ -8938,6 +8951,13 @@ impl<'a, 'e> Interp<'a, 'e> {
             // ready, and runs again after them.
             Callee::System(SystemCall::YieldAsync) => {
                 self.pass_turn()?;
+                Ok(self.ended_task(Value::Void, expr.span))
+            }
+            // The same while the fiber has the turn its caller gave it, and has not waited since.
+            Callee::System(SystemCall::LeaveCallerAsync) => {
+                if self.io.sched.lock().on_caller.contains(&self.me) {
+                    self.pass_turn()?;
+                }
                 Ok(self.ended_task(Value::Void, expr.span))
             }
             Callee::System(call) => self.system(*call, args, frame),
@@ -12290,6 +12310,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::WatchWaitAsync
             | SystemCall::WatchStop
             | SystemCall::YieldAsync
+            | SystemCall::LeaveCallerAsync
             | SystemCall::RootOpen
             | SystemCall::RootReader
             | SystemCall::RootWriter
