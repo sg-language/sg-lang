@@ -1022,7 +1022,10 @@ async void filled(int n) {
         line.unwrap_or_else(|| panic!("the C has no a_init_{name}")).to_string()
     };
     for name in ["asked", "filled"] {
-        assert!(cleared(name).contains(&format!("sg_zero(f, offsetof(F_{name}, sg_u));")), "{}", cleared(name));
+        // On Windows on Arm a panic ends the process, so no frame unwinds and none is cleared (choice 2631).
+        let own = format!("sg_zero(f, offsetof(F_{name}, sg_u));");
+        let wanted = if sg::emit_c::PANIC_ISOLATES { cleared(name).contains(&own) } else { !cleared(name).contains("sg_zero(") };
+        assert!(wanted, "{}", cleared(name));
     }
 }
 
