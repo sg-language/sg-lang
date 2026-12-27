@@ -3725,11 +3725,12 @@ fn the_trials_of_the_public_benchmark() {
         return;
     }
     let dir = work("the_trials_of_the_public_benchmark");
-    let cases: [(&str, &[&str], &str); 9] = [
+    let cases: [(&str, &[&str], &str); 10] = [
         ("binarytrees", &["6"], "stretch tree of depth 7\t check: 255\n64\t trees of depth 4\t check: 1984\n16\t trees of depth 6\t check: 2032\nlong lived tree of depth 6\t check: 127\n"),
         ("coro-prime-sieve", &["12"], "2\n3\n5\n7\n11\n13\n17\n19\n23\n29\n31\n37\n"),
         ("fannkuch-redux", &["6"], "49\nPfannkuchen(6) = 10\n"),
         ("fasta", &["20"], ">ONE Homo sapiens alu\nGGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTT\n>TWO IUB ambiguity codes\ncttBtatcatatgctaKggNcataaaSatgtaaaDcDRtBggDtctttataattcBgtcg\n>THREE Homo sapiens frequency\ntacgtgtagcctagtgtttgtgttgcgttatagtctatttgtggacacagtatggtcaaa\ntgacgtcttttgatctgacggcgttaacaaagatactctg\n"),
+        ("http-server", &["10"], "55\n"),
         ("lru", &["10", "1000"], "74\n926\n"),
         ("mandelbrot", &["40"], "P4\n40 40\na10be2c76747003f3fafdd0dbeb3d5bc\n"),
         ("nbody", &["1000"], "-0.169075164\n-0.169087605\n"),

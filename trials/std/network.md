@@ -11,6 +11,7 @@ The modules of [text and data](README.md), those of [bytes](bytes.md), those of 
 - **What a server lives with is part of the work**: a limit of time on each read, thousands of connections that say nothing, and clients that are gone after one question.
 - **Each stands beside the plainest one.** `limit` is `echo` with a limit of time and nothing else, so the difference between the two is what the limit costs. `both` is `stream` in both directions.
 - They are in [`measure.py`](../measure.py), `std/net` and `std/http_client`, with their inputs.
+- A program that is not ours stands beside them: [`http-server`](../public/README.md) of a public benchmark, a server and a client of HTTP in one.
 
 **What had been seen before, of `net`.** The first inputs of `echo`, `connect`, `stream`, `lines`, `udp` and `address` were run in SG, Rust and Zig on 22 November 2026, and [the library](../../benchmarks/library.md#net) has their numbers. Go had not been run in any of them.
 In the case of 1,000 connections the first had done their rounds before the last was open, so it said little of so many at once. `both`, `limit`, `idle` and **all of the second inputs** are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. The second ones are not run while SG is mended (choice 4057).
