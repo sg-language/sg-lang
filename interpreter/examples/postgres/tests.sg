@@ -458,6 +458,47 @@ test "a transaction keeps what it did or nothing, an error of the server ends it
     try transactions().wait()
 }
 
+// What the server was asked last by the connection of the process `pid`.
+async Result<string, DbError> lastAsked(ref DbConnection db, long pid) {
+    return await db.queryValueAsync<string>($"select query from pg_stat_activity where pid = {pid}", CancellationToken.None)
+}
+
+async Result<void, DbError> failedCommits() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var other = try await connect()
+    long pid = try await db.queryValueAsync<long>($"select pg_backend_pid()", token)
+    _ = try await db.executeAsync($"create temporary table late (n bigint unique deferrable initially deferred)", token)
+    // The rule is looked at when the transaction commits, and the server ends it there.
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into late values ({1}), ({1})", token)
+    match await tx.commitAsync(token) {
+        Error(Constraint(failure)) => assert(failure.code == "23505")
+        _ => panic("a number kept twice")
+    }
+    assert(try await lastAsked(ref other, pid) == "commit")
+    assert(try await db.queryValueAsync<long>($"select count(*) from late", token) == 0)
+    // One that an error left open is rolled back.
+    var broken = db.begin()
+    _ = try await broken.executeAsync($"insert into late values ({2})", token)
+    assert(await broken.executeAsync($"insert into nowhere values ({2})", token) is Error(Statement(_)))
+    try await broken.rollbackAsync(token)
+    assert(try await lastAsked(ref other, pid) == "rollback")
+    assert(try await db.queryValueAsync<long>($"select count(*) from late", token) == 0)
+    // The connection goes on as before.
+    var kept = db.begin()
+    _ = try await kept.executeAsync($"insert into late values ({3})", token)
+    try await kept.commitAsync(token)
+    assert(try await db.queryValueAsync<long>($"select n from late", token) == 3)
+    try await db.closeAsync()
+    try await other.closeAsync()
+    return Ok()
+}
+
+test "a commit the server refuses has ended the transaction, and no rollback is sent after it" {
+    try failedCommits().wait()
+}
+
 // A work that reads the table, then writes a row; at each of its first `meet` tries, a serializable
 // transaction of another connection reads the table and writes a row between the two, and commits.
 // Each read what the other writes, so the server ends the work with `40001` at its write or its

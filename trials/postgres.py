@@ -256,7 +256,7 @@ class Postgres:
 
     def said(self):
         """What the server had to complain of, which is nothing when all went well: a command that was cut or met another is none of it, nor is
-        a rollback after a commit the server had ended itself, which SG and `sqlx` send."""
+        a rollback after a commit the server had ended itself, which `sqlx` sends."""
         meant = re.compile(r"canceling statement due to user request|could not serialize access|deadlock detected|does not exist|duplicate key value|the database system is starting up|there is no transaction in progress|^(?:STATEMENT|DETAIL|HINT|CONTEXT|QUERY):")
         lines = self.log.read_text(errors="replace").splitlines() if self.log.exists() else []
         return "\n".join(line for line in lines if re.search(r"(?:WARNING|ERROR|FATAL|PANIC):", line) and not meant.search(line))
