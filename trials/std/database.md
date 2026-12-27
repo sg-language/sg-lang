@@ -149,8 +149,8 @@ many that was. In the second input the slow commands are not among the times, on
 
 **What had been seen before.** The first inputs ran on a Mac, on 28 December 2026, to see that all of them end and say the same, `thousand` and `burst` a few times. Of the second ones nothing was seen but their small forms in the check.
 
-**What was found by it, and is not mended yet.** With many tasks waiting, SG's pool falls far behind. On that Mac 1,000 tasks with 20 connections took 64 seconds for the 200,000 rows of `thousand`, where `deadpool-postgres` took 2 seconds, and SG itself reads 50,000 with 100 tasks in 1.3. In `burst` some 1,300 had a connection, of the 3,100 that had one with the others.
-Every task that waits is woken each time anything in the pool changes, which a task that comes to wait changes too, looks, and waits again, so the work grows with the square of the tasks. They keep no line either, and another run of `thousand` ended with an error, which `--check` shows as a difference: most likely a task that waited its 15 seconds in vain, which was not seen. The trial stays as it is, and the pool is what is to change.
+**What was found by it.** `DbSource` woke every task that waited each time its pool changed, and `thousand` took 64 seconds on that Mac. Its tasks keep a line since ([choice 4508](../../design/decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)), and it takes 6.5; in `burst` some 3,100 have a connection, as with the others. `deadpool-postgres` takes 2 seconds for `thousand`. Where the rest of the
+difference lies was not looked into; the trip that puts the session back, which SG makes for each row and `deadpool-postgres` does not, is where to look first.
 
 **Left out:** connections closed for their age or for being idle, which happen once in minutes; a server that goes away under the pool, whose trial is to come; and a pool outside the program, PgBouncer's.
 
