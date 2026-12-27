@@ -15,7 +15,8 @@
 // The window of time the attacks are counted over, in milliseconds.
 const long Http2CalmWindow = 10000
 
-// The frames that bring no request a connection may send in that window, beyond its requests.
+// The frames that bring no request a connection may send in that window, beyond its requests and
+// what the answers sent let it (`Http2Shared.earned`).
 const nint Http2MostIdleFrames = 1000
 
 // How long the first `GOAWAY` of a stop waits for the `PING` behind it, in milliseconds.
@@ -397,6 +398,10 @@ struct Http2Connection {
     long answeredBefore
     nint idleFrames
     nint requests
+    // `Http2Shared.earned` as the window began, and as the one before it did: what was sent at the
+    // end of a window is still read in the next.
+    long earnedNow
+    long earnedBefore
     // The streams opened since the shared state was last looked at, whose tasks are to start.
     List<uint> opened
     List<CancellationToken> openedTokens
@@ -409,7 +414,7 @@ struct Http2Connection {
             options = options, limits = options.http2, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535,
             receiveWindow = options.http2.connectionWindow, lastStream = 0, settingsAcked = false, gathering = 0, gathered = List<byte>(), gatheredEnded = false, control = List<byte>(),
             goAway = 0, goAwayLast = 0, goAwaySent = null, closing = false, failed = false, abusive = false, idleSince = now, calmSince = now, resets = 0, answeredBefore = 0,
-            idleFrames = 0, requests = 0, opened = List<uint>(), openedTokens = List<CancellationToken>(),
+            idleFrames = 0, requests = 0, earnedNow = 0, earnedBefore = 0, opened = List<uint>(), openedTokens = List<CancellationToken>(),
             random = Random.fromSystem()
         }
     }
@@ -444,8 +449,10 @@ struct Http2Connection {
             this.requests = 0
             this.resets = 0
             this.answeredBefore = s.answered
+            this.earnedBefore = this.earnedNow
+            this.earnedNow = s.earned
         }
-        if this.idleFrames > Http2MostIdleFrames && this.idleFrames > this.requests {
+        if this.idleFrames > Http2MostIdleFrames && this.idleFrames > this.requests + (s.earned - this.earnedBefore) / Http2EarnedForEach {
             this.calm()
         }
         // More resets than the streams a client has at once, and 2 for each answer sent whole.
@@ -864,7 +871,7 @@ async void http2Serve<A>(shared HttpServerCore<A> core, HttpStream stream, HttpC
     var conn = Http2Connection.create(options)
     var state = new shared locked Http2Shared {
         streams = List<Http2Stream>(), wake = CancellationSource.linked(aborted.token()), stopping = false, over = false, credit = 0,
-        creditMost = (long)limits.connectionWindow / 2, streamCreditMost = (long)limits.streamWindow / 2, answered = 0,
+        creditMost = (long)limits.connectionWindow / 2, streamCreditMost = (long)limits.streamWindow / 2, answered = 0, earned = 0,
         client = false, nextId = 0, heads = List<byte>(), maxFrame = Http2LeastFrameBytes, refusing = false, peerWindow = 65535,
         peerStreams = 0
     }

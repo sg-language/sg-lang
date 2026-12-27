@@ -340,7 +340,7 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 | Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), and a stream reset counts until its request ends |
 | Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole |
 | Headers continued without end (`CONTINUATION`) | `maxHeadBytes` and 1 KB, checked at each frame; the headers decoded are held to `maxHeadBytes` and `maxHeaders` |
-| Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in 10 s, and more than the requests |
+| Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in 10 s, and more than the requests, the KB of bodies sent, and 3 for each frame of a body that the client's windows did not cut short |
 
 When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
 comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are

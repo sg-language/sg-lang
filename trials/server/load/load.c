@@ -918,10 +918,7 @@ static void ramp_tick(worker* w, int64_t now) {
         pthread_mutex_lock(&st_lock);
         if (w->st_h[s]) {
             if (!g_h[s]) g_h[s] = calloc(1, sizeof(histogram));
-            for (int b = 0; b < BUCKETS; b++) g_h[s]->counts[b] += w->st_h[s]->counts[b];
-            g_h[s]->total += w->st_h[s]->total;
-            g_h[s]->sum += w->st_h[s]->sum;
-            if (w->st_h[s]->max > g_h[s]->max) g_h[s]->max = w->st_h[s]->max;
+            add_histogram(g_h[s], w->st_h[s]);
         }
         g_ok[s] += w->st_ok[s];
         g_late[s] += w->st_late[s];
@@ -1176,10 +1173,7 @@ int main(int argc, char** argv) {
     histogram* all = calloc(1, sizeof(histogram));
     uint64_t answers = 0, errors = 0, wrong = 0, late = 0, cut = 0;
     for (int t = 0; t < threads; t++) {
-        for (int i = 0; i < BUCKETS; i++) all->counts[i] += ws[t].h->counts[i];
-        all->total += ws[t].h->total;
-        all->sum += ws[t].h->sum;
-        if (ws[t].h->max > all->max) all->max = ws[t].h->max;
+        add_histogram(all, ws[t].h);
         answers += ws[t].answers;
         errors += ws[t].errors;
         wrong += ws[t].wrong;
@@ -1189,14 +1183,8 @@ int main(int argc, char** argv) {
     if (report > 0) {
         for (int i = 0; i < ws[0].interval_n; i++) {
             histogram* h = calloc(1, sizeof(histogram));
-            for (int t = 0; t < threads; t++) {
-                histogram* x = ws[t].intervals[i];
-                if (!x) continue;
-                for (int b = 0; b < BUCKETS; b++) h->counts[b] += x->counts[b];
-                h->total += x->total;
-                h->sum += x->sum;
-                if (x->max > h->max) h->max = x->max;
-            }
+            for (int t = 0; t < threads; t++)
+                if (ws[t].intervals[i]) add_histogram(h, ws[t].intervals[i]);
             printf("{\"interval\":%d,\"from\":%.1f,\"answers\":%" PRIu64 ",\"per_second\":%.0f,\"p50_us\":%.1f,\"p99_us\":%.1f,\"p999_us\":%.1f,\"max_us\":%.1f}\n",
                    i, i * report, h->total, (double)h->total / report, percentile(h, 50), percentile(h, 99), percentile(h, 99.9), (double)h->max / 1000.0);
             free(h);

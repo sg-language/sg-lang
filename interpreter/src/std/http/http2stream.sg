@@ -389,6 +389,14 @@ bool http2OfConnection(read byte[] name) {
     return httpSameName(name, "connection".asBytes()) || httpSameName(name, "keep-alive".asBytes()) || httpSameName(name, "proxy-connection".asBytes()) || httpSameName(name, "transfer-encoding".asBytes()) || httpSameName(name, "upgrade".asBytes())
 }
 
+// A client opens its windows as it reads an answer, and one that measures its path sends a `PING`
+// with it (choice 4501): each KB of a body lets it send one frame that brings no request, and each
+// frame of a body lets it send three more, for the window of the stream, that of the connection and
+// the `PING`. A frame the client's windows cut short lets it none: a client that opens them a byte
+// at a time would earn with each byte what it needs to go on (CVE-2019-9511).
+const long Http2EarnedByFrame = 3072
+const long Http2EarnedForEach = 1024
+
 // What a connection and the tasks of its streams share.
 struct Http2Shared {
     List<Http2Stream> streams
@@ -406,6 +414,9 @@ struct Http2Shared {
     long streamCreditMost
     // The answers sent whole, for the bound on resets.
     long answered
+    // What the bodies sent let the other side send of frames that bring no request, in bytes, for
+    // the bound on those (`Http2EarnedByFrame`).
+    long earned
     // The client's side: the number of its next stream, the blocks of headers that open streams,
     // in the order of their numbers, the largest frame the server takes, and whether the server
     // takes no new stream (`GOAWAY`).
@@ -643,6 +654,10 @@ struct Http2Shared {
                         st.dataAt += count
                         st.sendWindow -= n
                         sendWindow -= n
+                        this.earned += n
+                        if count == waiting || count == maxFrame {
+                            this.earned += Http2EarnedByFrame
+                        }
                         if st.dataAt == st.data.length() {
                             st.data.clear()
                             st.dataAt = 0

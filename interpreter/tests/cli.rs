@@ -5481,7 +5481,8 @@ fn the_servers_of_the_server_lane() {
 
 /// The server of HTTP/1.1 that `trials/web.py` measures beside Go's and Rust's (choice 4409), built for release, and the load in C
 /// that asks it: every path answers byte for byte, bodies of known and of unknown length, forms of both kinds, an order that is none;
-/// silent and slow clients are kept, events come each 100 ms, and there is a line of the log for each answer.
+/// silent and slow clients are kept, events come each 100 ms, and there is a line of the log for each answer. Over HTTP/2 (choice
+/// 4500) `curl` asks it, where there is one that can.
 /// `trials/web.py --check` holds the five servers to more of the same.
 #[test]
 fn the_web_server_of_the_server_lane() {
@@ -5521,6 +5522,9 @@ fn the_web_server_of_the_server_lane() {
         ask("page", "GET /page", "", b"", 200, &pattern(1024)),
         ask("large", "GET /large", "", b"", 200, &pattern(102_400)),
         ask("last", "GET /last", "", b"", 200, &pattern(102_400)),
+        ask("megabyte", "GET /megabyte", "", b"", 200, &pattern(1_048_576)),
+        ask("call", "GET /call", "Authorization: Bearer x\r\nX-Request-Id: 7\r\n", b"", 200, b"pong"),
+        ask("nobody", "GET /call", "", b"", 401, b"who is it"),
         ask("download", "GET /download", "", b"", 200, &pattern(10_485_760)),
         ask("chunks", "GET /chunks", "", b"", 200, &pattern(1024).repeat(100)),
         ask("none", "GET /none", "", b"", 404, b"not found"),
@@ -5533,6 +5537,20 @@ fn the_web_server_of_the_server_lane() {
     let each: Vec<&str> = every.iter().flat_map(|word| ["--ask", word]).collect();
     let events = ask("events", "GET /events", "", b"", 200, b"\n\n");
     let log = dir.join("web.log").to_string_lossy().into_owned();
+    let start = |with: &[&str]| {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut child = Command::new(&program).arg(port.to_string()).args(with).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let started = std::time::Instant::now();
+        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if started.elapsed().as_secs() >= 10 {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("web {with:?} does not listen on {port}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        (child, port, started)
+    };
     // For each server, what it is started with and what it is asked.
     let asked: [(&[&str], Vec<Vec<&str>>); 2] = [
         (&[], vec![
@@ -5543,17 +5561,7 @@ fn the_web_server_of_the_server_lane() {
         (&["--log-file", &log], vec![vec!["--ask", &ping, "--silent", "--conns", "40", "--duration", "0.2", "--warmup", "0"]]),
     ];
     for (with, runs) in asked {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut child = Command::new(&program).arg(port.to_string()).args(with).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let started = std::time::Instant::now();
-        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if started.elapsed().as_secs() >= 10 {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("web does not listen on {port}");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let (mut child, port, started) = start(with);
         // The server is ended before a run that failed is told, so that it is not left running.
         let failed = runs.iter().find_map(|args| {
             let (code, stdout, stderr) = ran(&Command::new(&asks).arg(format!("127.0.0.1:{port}")).args(args).finished());
@@ -5576,6 +5584,36 @@ fn the_web_server_of_the_server_lane() {
             let first = lines.lines().next().unwrap();
             assert!(first.ends_with(r#""method":"GET","path":"/ping","status":200,"agent":"\"a\" ü"}}"#), "{first}");
         }
+    }
+
+    let able = Command::new("curl").arg("--version").output().is_ok_and(|out| text(&out.stdout).contains("HTTP2"));
+    if !able {
+        eprintln!("no curl with HTTP/2 found: the server of the web trial is not asked over it");
+        return;
+    }
+    let (mut child, port, _) = start(&["--http2"]);
+    let named = ["-H", "authorization: Bearer x", "-H", "x-request-id: 7"];
+    let cases: [(&str, &[&str], &str, Vec<u8>); 5] = [
+        ("/ping", &[], "2 200 ", b"pong".to_vec()),
+        ("/megabyte", &[], "2 200 ", pattern(1_048_576)),
+        ("/call", &named, "2 200 7", b"pong".to_vec()),
+        ("/call", &[], "2 401 ", b"who is it".to_vec()),
+        ("/none", &[], "2 404 ", b"not found".to_vec()),
+    ];
+    let answers = cases.map(|(path, headers, head, body)| {
+        let out = dir.join("over-http2");
+        let told = Command::new("curl")
+            .args(["-sS", "--http2-prior-knowledge", "--max-time", "20", "-w", "%{http_version} %{http_code} %header{x-request-id}", "-o"])
+            .arg(&out)
+            .args(headers)
+            .arg(format!("http://127.0.0.1:{port}{path}"))
+            .finished();
+        (path, ran(&told), head, std::fs::read(&out).unwrap_or_default() == body)
+    });
+    child.kill().unwrap();
+    child.wait().unwrap();
+    for (path, told, head, same) in answers {
+        assert_eq!((told, same), ((0, head.to_string(), String::new()), true), "{path} over HTTP/2");
     }
 }
 

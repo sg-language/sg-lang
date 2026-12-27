@@ -1,22 +1,22 @@
-//! The server of HTTP/1.1 in Rust, on hyper: what `../README.md` says every server of this folder
+//! The server of HTTP in Rust, on hyper: what `../README.md` says every server of this folder
 //! answers.
 //!
-//!     web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
+//!     web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]
 //!
 //! How the server is made (a thread for each processor, each with a runtime of one thread, a `LocalSet` and a
-//! listener of its own, `SO_REUSEPORT`, and `pipeline_flush`) is that of `frameworks/hyper` of HttpArena
+//! listener of its own, `SO_REUSEPORT`, `pipeline_flush`, and `http2::Builder` as it comes) is that of `frameworks/hyper` of HttpArena
 //! (https://github.com/http-arena/HttpArena, commit 3ac680cc, MIT, (c) 2026 Diogo Martins). What each path
 //! answers is ours.
 
 use futures_util::stream;
-use http::header::{CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderValue, USER_AGENT};
+use http::header::{AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::combinators::UnsyncBoxBody;
 use http_body_util::{BodyDataStream, BodyExt, Empty, Full, StreamBody};
 use hyper::body::{Bytes, Frame, Incoming};
-use hyper::server::conn::http1;
+use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use rustls::ServerConfig;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -26,6 +26,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, thread};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::runtime;
 use tokio::time::{Instant, sleep_until};
@@ -34,13 +35,18 @@ use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 
+const PAGE: usize = 1024;
+const LARGE: usize = 102_400;
+const MEGABYTE: usize = 1_048_576;
 const PIECE: usize = 65536;
 const DOWNLOAD: usize = 10_485_760;
 const CHUNKS: usize = 100;
 const EVERY: Duration = Duration::from_millis(100);
 
+const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+
 /// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
-static PATTERN: LazyLock<Bytes> = LazyLock::new(|| (0..102_400).map(|i| 32 + (i % 64) as u8).collect::<Vec<u8>>().into());
+static PATTERN: LazyLock<Bytes> = LazyLock::new(|| (0..MEGABYTE).map(|i| 32 + (i % 64) as u8).collect::<Vec<u8>>().into());
 
 #[derive(Deserialize, Serialize)]
 struct OrderLine {
@@ -85,6 +91,18 @@ fn nothing(status: StatusCode) -> Response<Body> {
 
 fn closing(mut response: Response<Body>) -> Response<Body> {
     response.headers_mut().insert(CONNECTION, HeaderValue::from_static("close"));
+    response
+}
+
+/// One service calling another: who calls is asked, and the number of the request goes back with the answer.
+fn call(request: &Request<Incoming>) -> Response<Body> {
+    if !request.headers().contains_key(AUTHORIZATION) {
+        return respond(StatusCode::UNAUTHORIZED, "text/plain", "who is it");
+    }
+    let mut response = respond(StatusCode::OK, "text/plain", "pong");
+    if let Some(id) = request.headers().get(REQUEST_ID) {
+        response.headers_mut().insert(REQUEST_ID, id.clone());
+    }
     response
 }
 
@@ -180,7 +198,7 @@ fn events(more: &'static str) -> Response<Body> {
     response
 }
 
-static LONG: LazyLock<String> = LazyLock::new(|| format!(" {}", std::str::from_utf8(&PATTERN[..1024]).unwrap()));
+static LONG: LazyLock<String> = LazyLock::new(|| format!(" {}", std::str::from_utf8(&PATTERN[..PAGE]).unwrap()));
 
 async fn answer(request: Request<Incoming>, logged: bool) -> Result<Response<Body>, Infallible> {
     let ok = StatusCode::OK;
@@ -192,15 +210,17 @@ async fn answer(request: Request<Incoming>, logged: bool) -> Result<Response<Bod
             }
             respond(ok, "text/plain", "pong")
         }
-        (&Method::GET, "/page") => respond(ok, "text/html", PATTERN.slice(..1024)),
-        (&Method::GET, "/large") => respond(ok, "application/octet-stream", PATTERN.clone()),
-        (&Method::GET, "/last") => closing(respond(ok, "application/octet-stream", PATTERN.clone())),
+        (&Method::GET, "/page") => respond(ok, "text/html", PATTERN.slice(..PAGE)),
+        (&Method::GET, "/large") => respond(ok, "application/octet-stream", PATTERN.slice(..LARGE)),
+        (&Method::GET, "/last") => closing(respond(ok, "application/octet-stream", PATTERN.slice(..LARGE))),
+        (&Method::GET, "/megabyte") => respond(ok, "application/octet-stream", PATTERN.clone()),
+        (&Method::GET, "/call") => call(&request),
         (&Method::GET, "/download") => {
             let mut response = pieces("application/octet-stream", DOWNLOAD / PIECE, PIECE);
             response.headers_mut().insert(CONTENT_LENGTH, HeaderValue::from(DOWNLOAD));
             response
         }
-        (&Method::GET, "/chunks") => pieces("text/csv", CHUNKS, 1024),
+        (&Method::GET, "/chunks") => pieces("text/csv", CHUNKS, PAGE),
         (&Method::GET, "/events") => events(""),
         (&Method::GET, "/events/long") => events(LONG.as_str()),
         (&Method::POST, "/json") => order(request).await,
@@ -223,7 +243,7 @@ fn create_socket(addr: SocketAddr) -> io::Result<Socket> {
     Ok(socket)
 }
 
-fn load_tls(chain: &str, key: &str) -> Arc<ServerConfig> {
+fn load_tls(chain: &str, key: &str, protocol: &[u8]) -> Arc<ServerConfig> {
     let open = |path: &str| io::BufReader::new(std::fs::File::open(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))));
     let certs = rustls_pemfile::certs(&mut open(chain)).filter_map(|r| r.ok()).collect();
     let key = rustls_pemfile::private_key(&mut open(key)).ok().flatten().unwrap_or_else(|| fail("the key does not read"));
@@ -234,11 +254,20 @@ fn load_tls(chain: &str, key: &str) -> Arc<ServerConfig> {
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .unwrap_or_else(|e| fail(&e.to_string()));
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = vec![protocol.to_vec()];
     Arc::new(config)
 }
 
-async fn serve(port: u16, tls: Option<Arc<ServerConfig>>, logged: bool) -> io::Result<()> {
+/// One connection, over HTTP/1.1 or, when `http` is `None`, over HTTP/2.
+async fn answer_all(stream: impl AsyncRead + AsyncWrite + Unpin + 'static, http: Option<http1::Builder>, logged: bool) {
+    let (io, service) = (TokioIo::new(stream), service_fn(move |request| answer(request, logged)));
+    let _ = match http {
+        Some(http) => http.serve_connection(io, service).await,
+        None => http2::Builder::new(TokioExecutor::new()).serve_connection(io, service).await,
+    };
+}
+
+async fn serve(port: u16, over_http2: bool, tls: Option<Arc<ServerConfig>>, logged: bool) -> io::Result<()> {
     let socket = create_socket(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
     let listener = TcpListener::from_std(socket.into())?;
     let mut http = http1::Builder::new();
@@ -251,16 +280,16 @@ async fn serve(port: u16, tls: Option<Arc<ServerConfig>>, logged: bool) -> io::R
             continue;
         };
         let _ = stream.set_nodelay(true);
-        let http = http.clone();
+        let http = (!over_http2).then(|| http.clone());
         let acceptor = acceptor.clone();
         tokio::task::spawn_local(async move {
-            let service = service_fn(move |request| answer(request, logged));
-            if let Some(acceptor) = acceptor {
-                if let Ok(stream) = acceptor.accept(stream).await {
-                    let _ = http.serve_connection(TokioIo::new(stream), service).await;
+            match acceptor {
+                Some(acceptor) => {
+                    if let Ok(stream) = acceptor.accept(stream).await {
+                        answer_all(stream, http, logged).await;
+                    }
                 }
-            } else {
-                let _ = http.serve_connection(TokioIo::new(stream), service).await;
+                None => answer_all(stream, http, logged).await,
             }
         });
     }
@@ -272,7 +301,7 @@ fn fail(why: &str) -> ! {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]");
+    eprintln!("usage: web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]");
     std::process::exit(2);
 }
 
@@ -286,13 +315,15 @@ fn log_to(to: impl io::Write + Send + 'static) -> WorkerGuard {
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(port) = args.first().and_then(|p| p.parse::<u16>().ok()) else { usage() };
+    let over_http2 = args.iter().any(|a| a == "--http2");
     let mut tls = None;
     let mut guard = None;
     let mut i = 1;
     while i < args.len() {
         match (args[i].as_str(), args.len() - i) {
+            ("--http2", _) => i += 1,
             ("--tls", 3..) => {
-                tls = Some(load_tls(&args[i + 1], &args[i + 2]));
+                tls = Some(load_tls(&args[i + 1], &args[i + 2], if over_http2 { b"h2" } else { b"http/1.1" }));
                 i += 3;
             }
             ("--log-file", 2..) => {
@@ -311,7 +342,7 @@ fn main() -> io::Result<()> {
     let logged = guard.is_some();
     let run = move |tls| {
         let rt = runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        tokio::task::LocalSet::new().block_on(&rt, serve(port, tls, logged))
+        tokio::task::LocalSet::new().block_on(&rt, serve(port, over_http2, tls, logged))
     };
     for _ in 1..num_cpus::get() {
         let tls = tls.clone();

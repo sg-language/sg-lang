@@ -1,6 +1,6 @@
-# A server of HTTP/1.1
+# A server of HTTP
 
-What a server answers in a second, how long it lets its clients wait, and what that costs, in SG, Go and Rust (choice 4409). Each folder here is one program that answers every path below; [`web.py`](../../web.py) starts
+What a server answers in a second, how long it lets its clients wait, and what that costs, in SG, Go and Rust, over HTTP/1.1 (choice 4409) and [over HTTP/2](#over-http2) (choice 4500). Each folder here is one program that answers every path below; [`web.py`](../../web.py) starts
 it, asks it and makes the tables. How anything here is measured is in [How it is measured](../../../benchmarks/method.md).
 
 **Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
@@ -23,6 +23,8 @@ each, with what its library has for it. SG is held to the best of the four, case
 | `GET /ping` | `pong`; with a log, one line of JSON for it: the method, the path, the status and the client's `User-Agent` |
 | `GET /page`, `GET /large` | 1 KB, 100 KB |
 | `GET /last` | 100 KB, and the server closes the connection |
+| `GET /megabyte` | 1 MB, handed over whole |
+| `GET /call` | `pong`, with the `x-request-id` of the request brought back; 401 to who does not say who they are (`authorization`) |
 | `GET /download` | 10 MB, written 64 KB at a time, its length told before |
 | `GET /chunks` | 100 pieces of 1 KB, each sent at once, the length not told |
 | `GET /events`, `GET /events/long` | An event each 100 ms for as long as the client stays, with the moment it was due; the second with 1 KB of text in each |
@@ -30,7 +32,7 @@ each, with what its library has for it. SG is held to the best of the four, case
 | `POST /upload` | The SHA-256 of the body, read as it comes and not held |
 | `POST /form` | How many fields and files a form has, and their bytes, whether it is urlencoded or in parts |
 
-`web PORT [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]` starts each of them.
+`web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]` starts each of them. With `--http2` SG, `net/http` and hyper speak HTTP/2 and nothing else; the other two do not take it.
 
 ## The cases
 
@@ -49,11 +51,24 @@ each, with what its library has for it. SG is held to the best of the four, case
 | `idle` | Clients that ask once and then say nothing | Browsers and phones keep connections open. **What each costs in memory**, and what is given back when they are gone | 1,000, 10,000 and 100,000 | 1,000 that each sent 1 MB before; 10,000 that each took four seconds to send 700 bytes |
 | `log` | `ping` with a line of a log for each answer | No service runs without one | As much as it answers, to a file; 10,000 requests a second, to a collector on the network | The same with 1 KB of text in each line, quotes and letters beyond ASCII among them |
 
+### Over HTTP/2
+
+One connection carries many requests at once, each a stream of its own, and the two sides keep a table of the headers they have seen. Between a request and the program there are frames, windows and that table, and these cases ask what they cost and what they are good for.
+
+| Case | What is asked | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `http2-ping` | As much as the server answers, 4 bytes back | The frame of the cases below. A thousand requests are on their way, as in `ping-1000`, so the two tables beside each other tell what the protocol costs | 10 clients with 100 requests at once: a proxy in front of a service | 100 clients with one at a time: what is left when nothing is shared |
+| `http2-rate` | Requests at a steady rate | The same question as `rate` | 10%, 40% and 70% of what the slowest of the three answers over HTTP/2, 10 clients with 10 at once | 25%, 55% and 85%, 40 clients with 10 at once, over TLS, as browsers have it |
+| `http2-page` | The 48 parts of a page at once, on a new connection each time: every sixth a picture of 100 KB, the others 1 KB | What HTTP/2 was made for. **When the small ones are there tells whether they wait behind the large** | One browser | 200 browsers |
+| `http2-large` | 1 MB back | A server may send no more than the client has room for, and is told when there is more. What does stopping and going on cost? | 8 clients with 10 at once, whose windows never fill | 8 clients with 100 at once and windows of 64 KB, which is what a client has that says nothing about them |
+| `http2-headers` | 30 headers, 1.4 KB, and 4 bytes back | One service calling another through a gateway. It is `http2-ping` but for the headers, so what is between the two is their cost | The same in each request: from the second on, most are a byte each | The token and the numbers of the request are other ones each time, as when a gateway carries the calls of many people |
+
 ## How they are asked
 
-- **By known tools where one does it.** [`h2load`](https://nghttp2.org/documentation/h2load.1.html) of nghttp2 1.72.0 for the most a server answers, and [`oha`](https://github.com/hatoo/oha) 1.17.0 for a steady rate. `oha` counts from when a request was due (`--latency-correction`).
+- **By known tools where one does it.** [`h2load`](https://nghttp2.org/documentation/h2load.1.html) of nghttp2 1.72.0 for the most a server answers, and [`oha`](https://github.com/hatoo/oha) 1.17.0 for a steady rate, both over HTTP/2 as well. `oha` counts from when a request was due (`--latency-correction`).
   `h2load` has a steady rate as well and counts from when the request was sent, so a server that stops for a second would be charged for one request and not for all that waited behind it. Both are built from their source, held to their SHA-256, by [`tools.sh`](../load/tools.sh).
 - **By a program of ours for the rest**: [`asks.c`](../load/asks.c) sends requests of several shapes in turn and holds each answer to its bytes, keeps clients silent or slow, and times events; [`load.c`](../load/load.c) has the ramp. They are in C and the same for every server.
+- **Over HTTP/2 [`streams.c`](../load/streams.c) asks for the page and sends headers that change**: `h2load` sends the same headers each time and has one time for all answers. It stands on the library `h2load` stands on, holds each answer to its bytes, and has the windows of Chrome, 6 MB for an answer and 15 MB for a connection.
 - **The server has one half of the processors and what asks it the other**, four each at the most. Where what asks had no time left (more than nine tenths of its cores), the number has a mark: the server may do more than was asked of it.
 - **The network is the loopback.** A request takes some tens of microseconds here, most of them the system's. Across a real network every server is a smaller part of a longer wait.
 - A server is started anew for each case, and has two seconds of the same load before the ten that count.
@@ -61,6 +76,11 @@ each, with what its library has for it. SG is held to the best of the four, case
 
 ## Whom it favours, and what to know
 
+- **HTTP/2 has three servers and not five.** `fasthttp` does not speak it. actix-web does, but by [`h2`](https://github.com/hyperium/h2), the crate hyper has it from, so it would be measured twice.
+- **HTTP/2 is without TLS but for the second `http2-rate`.** That is how a service behind a proxy speaks it; browsers speak it over TLS alone. What TLS costs, `https` tells.
+- **Go's server goes by what a browser says of each part** (`priority`, RFC 9218): what it calls urgent is sent first. SG and hyper give each stream its turn ([choice 3512](../../../design/decisions/2026-12-15.md#http2)). `http2-page` sends the header, as browsers do: the small parts are urgent (`u=1`) and the pictures are not (`u=5, i`). That is for Go.
+- **hyper has a whole connection of HTTP/2 on one thread**, its 48 or 100 requests included, and ten connections may fall unevenly on four threads. In SG and Go the requests of one connection run on every thread there is. With one browser that is against hyper; with 200 it is against nobody.
+- **A client may have 100 requests at once in SG, 200 in hyper and 250 in Go**, unless they are told otherwise. No case asks for more than 100.
 - **`fasthttp` gives up something for its speed.** It holds a request in memory that the next one is written over, its interface is not that of Go's library, so what is written for that does not fit, and it has no HTTP/2. Its own page says that [it may not be for you](https://github.com/valyala/fasthttp#fasthttp-might-not-be-for-you).
   It counts all the same: people do take it.
 - **None is quick by not looking.** Twelve requests that are wrong or doubtful were sent to each: no `Host` or two, two lengths, a length beside chunks, a length of `+5`, a space before the colon, a line that is folded, control characters in a header and in the path, a chunk whose size is no number,
@@ -75,7 +95,7 @@ each, with what its library has for it. SG is held to the best of the four, case
   others offer first.
 - **No session of TLS is taken up again**, in any of the five: `h2load` does not ask for it.
 
-**Left out:** files, which have [a lane of their own](../files); compression, which [`bytes`](../../std/bytes.md) has; HTTP/2, which will have its own cases on the same programs; and a router, since `std` has none.
+**Left out:** files, which have [a lane of their own](../files); compression, which [`bytes`](../../std/bytes.md) has; bodies and events over HTTP/2, which `--check` holds to their bytes and nothing times; and a router, since `std` has none.
 
 ## Running
 
@@ -83,6 +103,7 @@ each, with what its library has for it. SG is held to the best of the four, case
 podman build -t sg-server -f trials/server/Containerfile trials/server   # once
 python3 trials/web.py --linux             # measured, in the image
 python3 trials/web.py                     # measured, on Linux itself
+python3 trials/web.py --linux http2       # only the cases over HTTP/2
 python3 trials/web.py --list              # the cases
 python3 trials/web.py --check             # only that every server answers what it must, on macOS too
 ```
@@ -90,4 +111,5 @@ python3 trials/web.py --check             # only that every server answers what 
 The container may take four fifths of the memory of the machine: a server that needs more with 100,000 silent clients is
 ended there, and not some other program of the machine.
 
-On Linux itself the two tools are built into `trials/target/web/tools` at the first run, which needs cmake, pkg-config and the headers of libev, OpenSSL and zlib. Nothing is installed.
+On Linux itself the two tools are built into `trials/target/web/tools` at the first run, which needs cmake, pkg-config and the headers of libev, OpenSSL and zlib. The source of nghttp2's library is fetched there too, held to its SHA-256, and built
+with `streams.c`; `--check` looks at HTTP/2 over TLS with `curl`. Nothing is installed.

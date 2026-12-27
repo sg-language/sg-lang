@@ -139,7 +139,7 @@ and the longest, with the time of the processor and the memory; five rounds coun
 tables show the median. The time on the clock is given by the rate and is not shown. Its [page](../trials/tasks/README.md#the-two-programs)
 says at which rates and why.
 
-**What a server of HTTP answers, and how late**, is measured by `trials/web.py` (choice 4409), on Linux alone: each server has one half of the
+**What a server of HTTP answers, and how late**, over HTTP/1.1 and HTTP/2, is measured by `trials/web.py` (choices 4409, 4500), on Linux alone: each server has one half of the
 processors, four at the most, and what asks it the other, on the same machine. `h2load` tells how much it answers, `oha` how long answers take at a steady rate, counted from
 when each request was due, and programs of ours in C do what neither can, each answer held to its bytes. A server is started anew for each case and has two seconds of the load before the ten that count; three
 rounds count, and the tables show the median. The processor and the memory are the server's alone. Where what asks had no time left, the number has a mark. Its [page](../trials/server/web/README.md) says what is asked and why, and whom each case favours.
@@ -201,6 +201,6 @@ python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
 python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
-python3 trials/web.py --linux           # what a server of HTTP/1.1 answers, how late, and what that costs
+python3 trials/web.py --linux           # what a server of HTTP answers, how late, and what that costs
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```

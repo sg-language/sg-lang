@@ -10,8 +10,8 @@ publish = false
 # HttpArena has `rustls` on `ring`, which `rustls` has given up for want of the exchange of keys that stands a quantum
 # computer; this has `aws-lc-rs`, which it takes when nothing is said.
 [dependencies]
-hyper = { version = "1", features = ["server", "http1"], default-features = false }
-hyper-util = { version = "0.1", features = ["http1", "server", "service", "tokio"] }
+hyper = { version = "1", features = ["server", "http1", "http2"], default-features = false }
+hyper-util = { version = "0.1", features = ["http1", "http2", "server", "service", "tokio"] }
 http-body-util = "0.1"
 http = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "macros", "time"] }
