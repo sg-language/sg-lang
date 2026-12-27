@@ -401,8 +401,8 @@ program.
   over the sockets. The master's sockets, handed down, have none of this.
 - **A limit on the requests of one connection** (nginx's `keepalive_requests`): it is there to give back what a
   connection gathers, and here a connection gathers nothing between two requests.
-- **`io_uring`**, for now: the loops are `epoll`, `kqueue` and the ports of Windows, and the first two slices
-  measure against them. It is measured once the rest stands, as a way of a loop and not a second server.
+- **`io_uring`** was here until 28 December 2026: it was measured once the rest stood, and is a way of the loop
+  since ([4419](../../decisions/2026-12-28.md#the-network-on-io_uring)), not a second server.
 - **A thread for each connection,** as the Zig server of the trials is written: 272 KB a connection, and no
   100,000.
 

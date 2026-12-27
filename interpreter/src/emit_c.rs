@@ -239,7 +239,7 @@ const C_LIBRARY: &[&str] = &[
 const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, SORT_RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, ZONE_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
-    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
+    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, URING_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
@@ -620,6 +620,10 @@ const SOCKET_WAIT_RUNTIME: &str = concat!("\n", include_str!("runtime/socket_wai
 /// task finds the socket not ready. A cancel takes the task out of the slot and wakes it. A name is looked up on a thread of
 /// input and output, which a cancel leaves. After `ASYNC_IO_RUNTIME`.
 const NET_ASYNC_RUNTIME: &str = concat!("\n", include_str!("runtime/net_async.c"));
+
+/// A ring of io_uring as the kernel has it, on Linux: what the loops of the network ask theirs with.
+/// Before `NET_ASYNC_RUNTIME`.
+const URING_RUNTIME: &str = concat!("\n", include_str!("runtime/uring.c"));
 
 /// The reader of a pipe from another program: a reader of a connection that owns its socket and
 /// has no longest line, so that it reads, waits and is cancelled as one. After `NET_RUNTIME`.
@@ -1421,6 +1425,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         out.push_str(LOG_FEED_RUNTIME);
     }
     if emitter.made.contains("net async") {
+        out.push_str(URING_RUNTIME);
         out.push_str(NET_ASYNC_RUNTIME);
     }
     if emitter.made.contains("process async") {
@@ -17029,13 +17034,18 @@ impl<'a> Emitter<'a> {
                 ),
                 _ => String::new(),
             };
+            // What a ring of io_uring received for the reader is its own, also when a cancel came first.
+            let came = match &reader {
+                Some(_) => "\n#if SG_NET\n if (x->a0->sock) SG_READER_CAME(x->a0, &x->w);\n#endif\n",
+                None => "",
+            };
             let _ = writeln!(
                 self.glue,
                 "static void sg_io_go_{fname}(sg_io_{fname}* x, const char* loc) {{ x->mode = 0; {hold}\
                  if (x->cancelled) {{ {cancelled} }}{net}{lapped}{now}{tried} \
                  sg_io_start(&x->io, sg_io_run_{fname}, loc); }}\n\
                  static bool sg_io_ready_{fname}(sg_io_{fname}* x, const char* loc) {{ if (x->mode == 0) return sg_io_done(&x->io); \
-                 if (!sg_wait_settled(&x->w)) return false; \
+                 if (!sg_wait_settled(&x->w)) return false;{came} \
                  if (sg_wait_state(&x->w) == SG_CANCELLED) {{ x->mode = 0; x->r = ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }}; x->io.done = 1; return true; }} \
                  x->cancelled = sg_cancelled(x->tk) || sg_job_cut(); sg_io_go_{fname}(x, loc); return x->mode == 0 && sg_io_done(&x->io); }}"
             );

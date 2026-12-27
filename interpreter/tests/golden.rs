@@ -1485,7 +1485,7 @@ fn compiled() {
             return done;
         }
         // Each run starts with an empty folder, so a file one run made is not there for the next.
-        let run_given = |binary: &Path| {
+        let run_way = |binary: &Path, rings: bool| {
             let _turn = turn_of(&name);
             let _ = std::fs::remove_dir_all(&given.dir);
             std::fs::create_dir_all(&given.dir).unwrap();
@@ -1496,6 +1496,7 @@ fn compiled() {
                 .args(&given.args)
                 .env("ASAN_OPTIONS", "detect_leaks=0")
                 .env("PATH", tool_path())
+                .envs((!rings).then_some(("SG_IO_URING", "off")))
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
@@ -1511,6 +1512,7 @@ fn compiled() {
             feeding.join().unwrap();
             run
         };
+        let run_given = |binary: &Path| run_way(binary, true);
         let run = run_given(&binary);
         let shown = |run: &std::process::Output| {
             let text = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
@@ -1540,6 +1542,13 @@ fn compiled() {
         if !same(&actual) {
             done.failures.push(format!("--- {name}\nexpected:\n{expected}\nactual:\n{actual}"));
         }
+        // On Linux a program with loops of the network ran on the rings of io_uring, where the system gives
+        // them: once more on those of epoll, which it has everywhere else (choice 4419).
+        let on_epoll = |binary: &Path, under: &str| {
+            let actual = (cfg!(target_os = "linux") && code.contains("sg_uring_open")).then(|| shown(&run_way(binary, false)))?;
+            (!same(&actual)).then(|| format!("--- {name}, on epoll{under}\nexpected:\n{expected}\nactual:\n{actual}"))
+        };
+        done.failures.extend(on_epoll(&binary, ""));
         done.compiled = true;
 
         // The same C again under the address and undefined-behaviour sanitizers: a use after
@@ -1591,6 +1600,7 @@ fn compiled() {
                 if !same(&actual) {
                     done.failures.push(format!("--- {name}, under the thread sanitizer\nexpected:\n{expected}\nactual:\n{actual}"));
                 }
+                done.failures.extend(on_epoll(&raced_binary, " under the thread sanitizer"));
                 done.raced = true;
             } else {
                 done.failures.push(format!("--- {name}: the C compiler rejected it under the thread sanitizer\n{}", String::from_utf8_lossy(&cc.stderr)));
@@ -1845,6 +1855,131 @@ async Result<void, IoError> main() {
 }
 "#;
     ends_on_two_threads(PROGRAM, "long-task-leaves-its-loop", "heard 6 bytes while a task held its thread with 3\n", "the sockets of a thread busy with one task were not looked at");
+}
+
+/// What a task asked the ring of io_uring of its thread for (choice 4419) is not held up by the task that
+/// thread runs next, however long that takes: the kernel is told of it, and the answer taken, by the clock's
+/// thread; and a cancel calls it off at once, told of or not, on whatever thread. `waits` wakes `holds` into the slot of
+/// its thread, and then waits for bytes: what it asked for lies in the ring of a thread that runs
+/// `holds` until those bytes came, or the cancel that `holds` itself gives took hold. Were it left to that thread, the program would never
+/// end. A pool of two threads; on the other systems, and where Linux gives no ring, the same is asked of the
+/// loop.
+#[test]
+fn compiled_long_task_leaves_its_ring() {
+    const PROGRAM: &str = r#"
+struct Flag {
+    atomic bool over
+}
+
+async void holds(Channel<int> go, CancellationSource source, bool cancels, shared Flag flag) {
+    _ = await go.receiveAsync()
+    if cancels {
+        source.cancel()
+    }
+    while !flag.over.load(MemoryOrder.Acquire) {
+        Atomic.spinLoop()
+    }
+}
+
+async Result<string, IoError> waits(TcpStream conn, bool cancels) {
+    var source = CancellationSource()
+    var token = source.token()
+    var flag = new shared Flag { over = atomic false }
+    var go = Channel<int>(1)
+    var tell = go.sender()
+    var held = holds(go, source, cancels, share flag)
+    _ = await tell.sendAsync(1)
+    var buffer = byte[16](0)
+    var got = await conn.readBytesAsync(ref buffer, token)
+    flag.over.store(true, MemoryOrder.Release)
+    await held
+    match got {
+        Ok(n) => return Ok($"{n} bytes".toString())
+        Error(cause) => return Ok($"{cause}".toString())
+    }
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var came = 0
+    var cancelled = 0
+    for turn in 0..40 {
+        var client = try await TcpStream.connectAsync(address)
+        var conn = try await listener.acceptAsync()
+        var waiting = waits(conn, turn % 2 == 0)
+        if turn % 2 == 1 {
+            await Task.delay(2)
+            try await client.writeBytesAsync("four".asBytes())
+        }
+        match try await waiting {
+            "4 bytes" => came += 1
+            "cancelled" => cancelled += 1
+            var other => print(other)
+        }
+    }
+    print($"bytes came {came} times and a cancel {cancelled} times while a task held the thread")
+    return Ok()
+}
+"#;
+    ends_on_two_threads(PROGRAM, "long-task-leaves-its-ring", "bytes came 20 times and a cancel 20 times while a task held the thread\n", "what was asked of the ring of a thread busy with one task was not handed over");
+}
+
+/// Where Linux gives a program io_uring, each thread of the pool has a ring and the program runs on them
+/// without a word of its own; `SG_IO_URING=off` gives the loops of epoll, which is also what a program has
+/// where the system refuses a ring (choice 4419). Any other value is told in one line and passed over. The
+/// rings are counted among the files the program holds, once a connection was read.
+#[test]
+#[cfg(target_os = "linux")]
+fn compiled_rings_or_epoll() {
+    unsafe extern "C" {
+        fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
+        fn close(fd: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    const PROGRAM: &str = r#"
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var conn = try await listener.acceptAsync()
+    try await client.writeBytesAsync("four".asBytes())
+    var buffer = byte[16](0)
+    print($"{try await conn.readBytesAsync(ref buffer)} bytes")
+    // Every thread has had a round by now, and opened its ring.
+    await Task.delay(50)
+    try Stdout.flush()
+    var line = ""
+    _ = try await Stdin.readLineAsync(ref line)
+    return Ok()
+}
+"#;
+    let binary = compile_c_on_threads(&sg::emit_c(PROGRAM, "rings.sg", true).unwrap(), 2, "rings-or-epoll");
+    // What the kernel says to this process it says to the program: `io_uring_setup`, which 425 is everywhere.
+    let mut params = [0u32; 30];
+    let ring = unsafe { syscall(425, 4u32, params.as_mut_ptr()) };
+    let given = ring >= 0;
+    if given {
+        unsafe { close(ring as i32) };
+    } else {
+        eprintln!("io_uring: this system gives none; only the loops of epoll ran");
+    }
+    for (value, rings, says) in [(None, 2, ""), (Some("off"), 0, ""), (Some("no"), 2, "SG_IO_URING is set to something other than `off`; it is passed over\n")] {
+        let mut run = std::process::Command::new(&binary);
+        run.env_remove("SG_IO_URING").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        if let Some(value) = value {
+            run.env("SG_IO_URING", value);
+        }
+        let mut child = run.spawn().unwrap();
+        // It has read, and waits for its input: its files are there to be counted.
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+        let held = std::fs::read_dir(format!("/proc/{}/fd", child.id())).unwrap().filter(|file| std::fs::read_link(file.as_ref().unwrap().path()).is_ok_and(|to| to.to_string_lossy().contains("io_uring"))).count();
+        drop(child.stdin.take());
+        let end = child.wait_with_output().unwrap();
+        assert!(end.status.success(), "SG_IO_URING={value:?}: {}", String::from_utf8_lossy(&end.stderr));
+        assert_eq!((line.as_str(), String::from_utf8_lossy(&end.stderr).as_ref()), ("4 bytes\n", says), "SG_IO_URING={value:?}");
+        assert_eq!(held, if given { rings } else { 0 }, "SG_IO_URING={value:?}: the rings the program holds");
+    }
 }
 
 /// A task that wakes another and then computes does not keep it waiting: the woken task goes in the
@@ -2315,7 +2450,7 @@ fn compiled_small_pools() {
     let work = root.join("target").join("compiled-pools");
     std::fs::create_dir_all(&work).unwrap();
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
-    let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_slots", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
+    let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_cancel_loses_nothing", "ok_net_reader_fill", "ok_net_slots", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
     // Those with the most tasks also as a release build has them, with the blocks of ended tasks kept for the next ones.
     let kept_stems = ["ok_pool_queues", "ok_async_results", "ok_wake_races", "ok_channel_async", "ok_select_async", "ok_limits_on_every_thread"];
     // (the program, the most threads of the pool, the pauses, the address sanitizer in place of the thread one, the blocks kept)
@@ -2358,9 +2493,13 @@ fn compiled_small_pools() {
         }
         let built = cc.arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
         assert!(built.status.success(), "the C compiler rejected {stem}:\n{}", String::from_utf8_lossy(&built.stderr));
-        let run = output_within(std::process::Command::new(&binary).current_dir(&work).env("PATH", tool_path()), &label);
-        let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
-        (actual != expected).then(|| format!("--- {label}\nexpected:\n{expected}\nactual:\n{actual}"))
+        // On Linux once on the rings of io_uring and once on epoll (choice 4419).
+        let ways: &[&str] = if cfg!(target_os = "linux") && stem.starts_with("ok_net") { &["", "off"] } else { &[""] };
+        ways.iter().find_map(|way| {
+            let run = output_within(std::process::Command::new(&binary).current_dir(&work).env("PATH", tool_path()).env("SG_IO_URING", way), &label);
+            let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
+            (actual != expected).then(|| format!("--- {label}, SG_IO_URING={way}\nexpected:\n{expected}\nactual:\n{actual}"))
+        })
     })
     .into_iter()
     .flatten()

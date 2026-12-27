@@ -1,0 +1,82 @@
+// A cancel of a receive loses no byte, whether it comes before the bytes, after them or with them
+// (choice 4419): a call that took some gives them, and what a reader took stays in its block. Tokens
+// end while lines come, hundreds of times, on a connection read as it is and through a reader; every
+// line is there at the end, once and in order. Where a system fills the buffer itself, the wait is over
+// only once the system is through with it.
+const int Lines = 1500
+
+async Result<void, IoError> feed(TcpStream to) {
+    for i in 0..Lines {
+        try await to.writeBytesAsync($"line {i}\n".toString().asBytes())
+        if i % 3 == 0 {
+            await Task.delay(i % 2)
+        }
+    }
+    return Ok()
+}
+
+// The bytes as they come, into a buffer that every call has anew.
+async Result<string, IoError> plain(TcpStream from) {
+    var all = List<byte>()
+    var cancelled = 0
+    var turn = 0
+    while true {
+        turn += 1
+        var buffer = byte[64](0)
+        var soon = CancellationSource.after(turn % 3)
+        match await from.readBytesAsync(ref buffer, soon.token()) {
+            Ok(0) => break
+            Ok(n) => all.addAll(buffer[0..n])
+            Error(Cancelled(_)) => cancelled += 1
+            Error(cause) => return Error(cause)
+        }
+    }
+    var text = string.fromUtf8(all[..]) ?? "not text"
+    var next = 0
+    for line in text.lines() {
+        if line != $"line {next}".toString() {
+            return Ok($"after {next} lines: {line}".toString())
+        }
+        next += 1
+    }
+    return Ok($"{next} lines in order, some calls cancelled: {cancelled > 0}".toString())
+}
+
+// The same through a reader, whose block keeps the start of a line that a cancel left half read.
+async Result<string, IoError> throughReader(TcpStream from) {
+    var reader = from.reader()
+    var next = 0
+    var cancelled = 0
+    var turn = 0
+    while true {
+        turn += 1
+        var line = ""
+        var soon = CancellationSource.after(turn % 3)
+        match await reader.readLineAsync(ref line, soon.token()) {
+            Ok(true) => {
+                if line != $"line {next}".toString() {
+                    return Ok($"after {next} lines: {line}".toString())
+                }
+                next += 1
+            }
+            Ok(false) => break
+            Error(Cancelled(_)) => cancelled += 1
+            Error(cause) => return Error(cause)
+        }
+    }
+    return Ok($"{next} lines in order, some calls cancelled: {cancelled > 0}".toString())
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var first = feed(try await TcpStream.connectAsync(address))
+    var bytes = plain(try await listener.acceptAsync())
+    var second = feed(try await TcpStream.connectAsync(address))
+    var lines = throughReader(try await listener.acceptAsync())
+    try await first
+    try await second
+    print($"bytes: {try await bytes}")
+    print($"reader: {try await lines}")
+    return Ok()
+}

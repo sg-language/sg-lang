@@ -501,7 +501,13 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
    `SOCKET_WAIT_RUNTIME`), or the wake (0). One thread at a time is in a round of a loop, so the
    waits for a program that a cancel ended are let go of after the events of the first loop that
    could name them. */
+#if defined(__linux__)
+/* The event of the ring of io_uring beside the loop: no wait is at that address. */
+#define SG_LOOP_RING 2
+static void sg_epoll_round(int i, bool wait) {
+#else
 static void sg_loop_round(int i, bool wait) {
+#endif
 #if defined(__linux__)
     struct epoll_event events[64];
     int n = epoll_wait(sg_loops[i].fd, events, 64, wait ? -1 : 0);
@@ -526,6 +532,10 @@ static void sg_loop_round(int i, bool wait) {
         uint64_t tag = (uint64_t)(uintptr_t)events[k].udata;
         int bits = events[k].filter == EVFILT_READ ? 1 : events[k].filter == EVFILT_WRITE ? 2 : 0;
         if (events[k].filter == EVFILT_READ && (events[k].flags & (EV_EOF | EV_ERROR))) bits |= 4;
+#endif
+#if defined(__linux__)
+        /* Answers are in the ring of the loop, whose round takes them (`sg_ring_round`). */
+        if (tag == SG_LOOP_RING) continue;
 #endif
         if (tag & 1) {
             sg_slot_event(tag, bits);
@@ -573,6 +583,163 @@ static void sg_loop_round(int i, bool wait) {
         w = next;
     }
 }
+#if defined(__linux__)
+/* The rings of io_uring, one for each thread of the pool beside its loop, where the system gives them
+   (choice 4419; NULL where it does not, or with `SG_IO_URING=off`). A receive goes to the ring of the
+   thread its task runs on, a send too if that thread has more to do, and the answers come together:
+   on a server with many connections a call of the system for several tasks, not three for each. All
+   else waits on epoll as before: connections to be made or taken, datagrams, programs that end, sockets
+   of C. The thread sleeps on its epoll, which the file of its ring is on. A call finds no ring on a
+   thread that has none, or no room in it, and waits on epoll too.
+   What the kernel was asked for reads or writes the memory of the call, in the frame of the task or
+   behind a borrow it holds, until it has answered. So whatever ends such a wait asks for its answer
+   (`sg_ring_cut`), and the task goes on when that has come.
+   The ring only receives and sends. It could watch the epoll too, with a poll that goes on answering,
+   and the thread sleep on the ring; but a ring that two threads enter (see `sg_ring_round`) is not safe
+   with those on every kernel.
+   `state`: 0 until its thread opens it, 1 open, -1 none, and its thread goes on with epoll. `rounds`:
+   those of its thread since it last looked at the epoll. */
+typedef struct { sg_uring u; int state; uint32_t rounds; } sg_ring_of;
+static void sg_loop_open(const char* loc);
+static sg_ring_of* sg_rings = NULL;
+#define SG_NO_RING (-8)
+/* A thread that finds answers in its ring looks at its epoll every so many rounds. */
+#define SG_RING_ROUNDS 8
+/* The ring of this thread, opened the first time it is asked for; NULL where it has none. */
+static sg_ring_of* sg_ring_mine(void) {
+    sg_worker* me = sg_worker_now;
+    if (!me || !sg_rings) return NULL;
+    int i = (int)(me - sg_pool.workers);
+    sg_ring_of* r = &sg_rings[i];
+    if (__builtin_expect(r->state == 0, 0)) {
+        bool open = sg_uring_open(&r->u);
+        struct epoll_event e = { .events = EPOLLIN, .data.u64 = SG_LOOP_RING };
+        if (open && epoll_ctl(sg_loops[i].fd, EPOLL_CTL_ADD, r->u.fd, &e) != 0) {
+            sg_uring_close(&r->u);
+            open = false;
+        }
+        __atomic_store_n(&r->state, open ? 1 : -1, __ATOMIC_RELEASE);
+    }
+    return r->state > 0 ? r : NULL;
+}
+/* The kernel has answered: it is through with the memory of the call, and the task goes on. A cancel
+   that came first has set the state, and the answer is taken all the same: bytes may have come. */
+static void sg_ring_done(sg_wait* w, int res) {
+    (void)__atomic_load_n(&w->posted, __ATOMIC_ACQUIRE);
+    sg_task* job = w->d.job;
+    sg_cancel* token = w->told_by;
+    w->res = res;
+    if (token) sg_mtx_lock(&token->lock);
+    int waiting = SG_WAITING;
+    if (__atomic_compare_exchange_n(&w->d.state, &waiting, SG_OVER, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) && token) sg_wait_unlink_listed(w);
+    if (token) sg_mtx_unlock(&token->lock);
+    __atomic_store_n(&w->settled, 2, __ATOMIC_RELEASE);
+    SG_WAKE_PAUSE();
+    sg_wake(job);
+    sg_wait_end(w);
+}
+/* A cancel, under the clock's lock and the token's, or the task itself, on any thread: what the wait
+   asked for is called off, and its answer ends the wait. The kernel is first told of what the ring owes
+   it, which this may be among; it knows all of it before it looks, one call after the other having the
+   ring to itself. One that is done already is not found, and its answer is on the way. */
+static void sg_ring_cut(sg_delay* d) {
+    sg_wait* w = (sg_wait*)d;
+    sg_uring* u = &sg_rings[w->on.ring].u;
+    for (uint32_t owed; (owed = sg_uring_owed(u)) > 0; sg_yield()) {
+        sg_uring_enter(u, false, owed);
+        if (sg_uring_owed(u) == 0) break;
+    }
+    (void)sg_uring_call_off(u, (uint64_t)(uintptr_t)w);
+}
+/* The task running now asks the ring of its thread for `ask` and waits for the answer (SG_WAITING); or
+   SG_CANCELLED, or SG_NO_RING: the call is to be done without one. The kernel is told in the next round
+   of the thread's loop, once its tasks have run, with whatever they asked for: at the latest after 61
+   of them, or when the clock's thread has seen no round for a millisecond. */
+static int sg_ring_wait(sg_wait* w, sg_uring_ask ask, sg_cancel* token, const char* loc) {
+    if (sg_cancelled(token) || sg_job_cut()) return SG_CANCELLED;
+    sg_loop_open(loc);
+    sg_ring_of* r = sg_ring_mine();
+    if (!r) return SG_NO_RING;
+    sg_uring_ask* e = sg_uring_room(&r->u);
+    if (!e) return SG_NO_RING;
+    sg_wait_init(w, sg_ring_cut);
+    w->on.ring = (int)(r - sg_rings);
+    w->ringed = true;
+    /* The token's lock until the wait is on its list and asked for: a cancel finds both, or neither. */
+    if (token) {
+        sg_mtx_lock(&token->lock);
+        if (token->cancelled) {
+            sg_mtx_unlock(&token->lock);
+            return SG_CANCELLED;
+        }
+        w->told = true;
+        sg_wait_link_listed(w, token);
+    }
+    sg_wait_hold(w);
+    ask.tag = (uint64_t)(uintptr_t)w;
+    *e = ask;
+    __atomic_store_n(&w->posted, 1, __ATOMIC_RELEASE);
+    sg_uring_put(&r->u);
+    sg_pool_owes = true;
+    if (token) sg_mtx_unlock(&token->lock);
+    return SG_WAITING;
+}
+static int sg_ring_receive(sg_wait* w, int fd, uint8_t* to, int64_t len, sg_cancel* token, const char* loc) {
+    return sg_ring_wait(w, (sg_uring_ask){ .op = SG_URING_RECEIVE, .fd = fd, .at = (uint64_t)(uintptr_t)to, .len = (uint32_t)sg_call_most(len) }, token, loc);
+}
+/* Whether what the ring answered is no answer to the call: it was called off without a cancel (the
+   thread that told the kernel of it has ended), or a signal came. */
+static inline bool sg_ring_again(int res) { return res == -ECANCELED || res == -EINTR || res == -EAGAIN; }
+/* The answers that are in the ring are taken, and their tasks woken: how many. */
+static uint32_t sg_ring_take(sg_uring* u, bool wait) {
+    uint32_t head = *u->read_to, tail = __atomic_load_n(u->answered, __ATOMIC_ACQUIRE), n = tail - head;
+    sg_drive_woke(wait, n);
+    while (head != tail) {
+        sg_uring_answer a = u->answers[head & (SG_URING_ANSWERS - 1)];
+        /* The kernel may write the place again before the task that waited goes on. */
+        __atomic_store_n(u->read_to, ++head, __ATOMIC_RELEASE);
+        sg_ring_done((sg_wait*)(uintptr_t)a.tag, a.res);
+    }
+    return n;
+}
+/* One round of loop `i`, as `sg_epoll_round`, for a thread with a ring: the kernel is told of what the
+   tasks asked for, the answers are taken, and the epoll is looked at where there were none, or not for
+   some rounds. The thread sleeps there, once the kernel knows of everything. Another thread than the
+   ring's own, the clock's, does the same for a busy thread, without sleeping. */
+static void sg_ring_round(sg_ring_of* r, int i, bool wait) {
+    sg_uring* u = &r->u;
+    bool mine = sg_worker_now == &sg_pool.workers[i];
+    uint32_t owed = sg_uring_owed(u);
+    if (owed || sg_uring_calls(u)) sg_uring_enter(u, mine, owed);
+    uint32_t came = sg_ring_take(u, wait);
+    owed = sg_uring_owed(u);
+    if (mine) sg_pool_owes = owed > 0;
+    if (came && mine && ++r->rounds < SG_RING_ROUNDS) return;
+    if (mine) r->rounds = 0;
+    bool sleep = wait && !came && !owed;
+    /* What is found without sleeping is found awake. */
+    if (!sleep) sg_drive_woke(wait, 1);
+    sg_epoll_round(i, sleep);
+    if (sg_uring_calls(u)) sg_uring_enter(u, mine, 0);
+    (void)sg_ring_take(u, wait);
+}
+static void sg_loop_round(int i, bool wait) {
+    sg_ring_of* r = sg_rings ? &sg_rings[i] : NULL;
+    if (r && sg_worker_now == &sg_pool.workers[i]) (void)sg_ring_mine();
+    if (r && __atomic_load_n(&r->state, __ATOMIC_ACQUIRE) > 0) sg_ring_round(r, i, wait);
+    else sg_epoll_round(i, wait);
+}
+/* Whether the loops have rings: the system gives one, and nobody said `SG_IO_URING=off`. */
+static bool sg_rings_given(void) {
+    const char* how = getenv("SG_IO_URING");
+    if (how && strcmp(how, "off") == 0) return false;
+    if (how && *how) fprintf(stderr, "SG_IO_URING is set to something other than `off`; it is passed over\n");
+    sg_uring u;
+    if (!sg_uring_open(&u)) return false;
+    sg_uring_close(&u);
+    return true;
+}
+#endif
 /* The thread waiting on loop `i` is woken: it is to search (see `sg_pool_notify`), or a wait for a
    program on the first loop was cancelled. */
 static void sg_loop_kick(int i) {
@@ -611,6 +778,13 @@ static void sg_loop_open(const char* loc) {
             if (kevent(sg_loops[i].fd, &k, 1, NULL, 0, NULL) != 0) sg_refused(errno, "the loop of the network", loc);
 #endif
         }
+#if defined(__linux__)
+        if (sg_rings_given()) {
+            sg_rings = calloc((size_t)most, sizeof *sg_rings);
+            if (!sg_rings) abort();
+            SG_KEPT(1);
+        }
+#endif
         for (int i = 0; i < SG_SLOT_LOCKS; i++) sg_mtx_init(&sg_slot_locks[i]);
         __atomic_store_n(&sg_net_forget, sg_slot_forget, __ATOMIC_RELEASE);
         __atomic_store_n(&sg_loop_open_now, 1, __ATOMIC_RELEASE);
@@ -625,17 +799,19 @@ static void sg_loop_open(const char* loc) {
 }
 #endif
 #if !defined(_WIN32)
-/* Socket `fd` goes on the loop for `bit` (1 reading, 2 writing), under the lock of its slot: both
-   at once on Linux; one filter at a time with kqueue, which a pipe may not have both of. */
+/* Socket `fd` goes on the loop for `bit` (1 reading, 2 writing), under the lock of its slot, next to
+   what it is there for already. Only for what a task waits for: every datagram that left would be
+   told as room to write, and with no one waiting for that, a round of the loop went to each (choice
+   4419). On Linux also 4, only the other side's close, which every socket there is watched for. */
 static int sg_slot_arm(int fd, sg_slot* s, int bit) {
     uint64_t tag = ((uint64_t)s->gen << 32) | ((uint64_t)(uint32_t)fd << 1) | 1;
     if (!s->owner) s->owner = sg_pool_place() + 1;
     int loop = sg_loops[s->owner - 1].fd;
 #if defined(__linux__)
-    (void)bit;
-    struct epoll_event e = { .events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data.u64 = tag };
-    if (epoll_ctl(loop, EPOLL_CTL_ADD, fd, &e) != 0 && (errno != EEXIST || epoll_ctl(loop, EPOLL_CTL_MOD, fd, &e) != 0)) return sg_os_error();
-    s->on = 3;
+    int want = s->on | bit | 4;
+    struct epoll_event e = { .events = (want & 1 ? EPOLLIN : 0) | (want & 2 ? EPOLLOUT : 0) | EPOLLRDHUP | EPOLLET, .data.u64 = tag };
+    if (epoll_ctl(loop, s->on ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &e) != 0 && (errno != EEXIST || epoll_ctl(loop, EPOLL_CTL_MOD, fd, &e) != 0)) return sg_os_error();
+    s->on = (uint8_t)want;
 #else
     struct kevent k;
     EV_SET(&k, fd, bit == 1 ? EVFILT_READ : EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, (void*)(uintptr_t)tag);
@@ -781,6 +957,8 @@ static void sg_net_hang_up(int fd, sg_cancel* c) {
         s->hang = sg_cancel_more(c);
 #if defined(_WIN32)
         int code = (s->ready & 4) || (s->on & 4) ? 0 : sg_slot_arm(fd, s, 4);
+#elif defined(__linux__)
+        int code = s->on & 5 ? 0 : sg_slot_arm(fd, s, sg_rings ? 4 : 1);
 #else
         int code = s->on & 1 ? 0 : sg_slot_arm(fd, s, 1);
 #endif
@@ -807,7 +985,7 @@ static void sg_lookup_lost(sg_far* f) {
    gives (`code`: 0, the code of the system, SG_HOST_NOT_FOUND, or SG_CUT for a cancel; `out`:
    the socket that `acceptAsync` and `connectAsync` give, `done`: the bytes of `receiveAsync`). */
 enum { SG_ACCEPT, SG_RECEIVE, SG_SEND, SG_CONNECT, SG_UDP_SEND, SG_UDP_RECEIVE, SG_UDP_PEEK, SG_SENDV, SG_FILL };
-enum { SG_NET_TRY, SG_NET_WAIT, SG_NET_LOOKUP, SG_NET_CONNECT, SG_NET_DONE };
+enum { SG_NET_TRY, SG_NET_WAIT, SG_NET_LOOKUP, SG_NET_CONNECT, SG_NET_DONE, SG_NET_RING };
 #define SG_CUT (-6)
 typedef struct {
     sg_wait w;
@@ -838,6 +1016,8 @@ typedef struct {
         struct { sg_reader* r; int64_t base; } f;
     };
     socklen_t at_len;
+    /* The ring gave no answer to it: it goes on with epoll. */
+    bool plain;
 } sg_net_op;
 typedef struct sg_net_name {
     sg_addrinfo* list;
@@ -974,6 +1154,25 @@ static bool sg_slot_is_dry(int fd, int bit) {
     return dry;
 }
 #endif
+#if defined(__linux__)
+/* The call goes to the ring of this thread, if there is one and the call is one for it: SG_WAITING,
+   SG_CANCELLED or SG_NO_RING. A receive goes there untried, since the bytes of the next question are
+   seldom there yet, and the kernel looks first. A send goes there where the thread has more to do, whose
+   calls it shares; alone it is done at once, so the other side has it no later (`full`: once it found the
+   connection full). The kernel sends all of it before it answers. */
+static int sg_net_ring(sg_net_op* op, bool full) {
+    if (!sg_rings && __atomic_load_n(&sg_loop_open_now, __ATOMIC_ACQUIRE)) return SG_NO_RING;
+    if (op->plain || op->done >= op->len) return SG_NO_RING;
+    int st = SG_NO_RING;
+    if (op->kind == SG_RECEIVE) {
+        st = sg_ring_receive(&op->w, op->fd, op->to, op->len, op->token, op->loc);
+    } else if (op->kind == SG_SEND && (full || (sg_worker_now && (sg_pool_owes || sg_worker_has(sg_worker_now))))) {
+        st = sg_ring_wait(&op->w, (sg_uring_ask){ .op = SG_URING_SEND, .fd = op->fd, .at = (uint64_t)(uintptr_t)(op->from + op->done), .len = (uint32_t)sg_call_most(op->len - op->done), .what = MSG_NOSIGNAL | MSG_WAITALL }, op->token, op->loc);
+    }
+    if (st == SG_WAITING) op->phase = SG_NET_RING;
+    return st;
+}
+#endif
 /* Goes on with the call until it is done (true) or waits (false): it waits for the socket on the
    loop, or for the name on a thread. */
 static bool sg_net_go(sg_net_op* op) {
@@ -1005,6 +1204,11 @@ static bool sg_net_go(sg_net_op* op) {
         }
         op->phase = SG_NET_WAIT;
     }
+#if defined(__linux__)
+    int st = sg_net_ring(op, false);
+    if (st == SG_WAITING) return false;
+    if (st == SG_CANCELLED) return sg_net_finish(op, SG_CUT);
+#endif
     for (bool first = true;; first = false) {
         int code = 0;
         op->seen = sg_slot_tick(op->fd);
@@ -1042,6 +1246,16 @@ static bool sg_net_go(sg_net_op* op) {
 #endif
                 {
                     sg_sock_room(r);
+#if defined(__linux__)
+                    if (!op->plain && !r->own) {
+                        st = sg_ring_receive(&op->w, op->fd, r->block + r->len, r->cap - r->len, op->token, op->loc);
+                        if (st == SG_CANCELLED) return sg_net_finish(op, SG_CUT);
+                        if (st == SG_WAITING) {
+                            op->phase = SG_NET_RING;
+                            return false;
+                        }
+                    }
+#endif
                     int64_t got = 0, room = r->cap - r->len;
                     code = sg_net_take_now(op->fd, r->block + r->len, room, &got, r->own);
                     if (!code) {
@@ -1089,17 +1303,61 @@ static bool sg_net_go(sg_net_op* op) {
         if (!code) return sg_net_finish(op, 0);
         if (sg_net_again(code, op->kind == SG_ACCEPT)) continue;
         if (code != SG_E_AGAIN) return sg_net_finish(op, code);
-        int st = sg_wait_start(&op->w, op->fd, op->kind == SG_SEND || op->kind == SG_SENDV || op->kind == SG_UDP_SEND, op->seen, op->token, op->loc);
+#if defined(__linux__)
+        if (op->kind == SG_SEND) {
+            st = sg_net_ring(op, true);
+            if (st == SG_WAITING) return false;
+            if (st == SG_CANCELLED) return sg_net_finish(op, SG_CUT);
+        }
+#else
+        int st;
+#endif
+        st = sg_wait_start(&op->w, op->fd, op->kind == SG_SEND || op->kind == SG_SENDV || op->kind == SG_UDP_SEND, op->seen, op->token, op->loc);
         if (st == SG_WAITING) return false;
         if (st == SG_AGAIN) continue;
         return sg_net_finish(op, st == SG_CANCELLED ? SG_CUT : st);
     }
 }
+#if defined(__linux__)
+/* What the ring brought the reader goes behind what its block holds: also after a cancel, which so loses
+   nothing. An error stays in `res` for whoever asks. */
+static void sg_ring_came(sg_reader* r, sg_wait* w) {
+    if (!w->ringed || w->res < 0) return;
+    if (w->res == 0) r->ended = true;
+    r->len += w->res;
+    w->ringed = false;
+}
+#define SG_READER_CAME(r, w) sg_ring_came(r, w)
+/* The ring has answered the call: whether it is done. Bytes that came or went before a cancel count. */
+static bool sg_net_answered(sg_net_op* op) {
+    int res = op->w.res;
+    if (res < 0) {
+        /* Called off, and the token or the task says why; or no answer, and it goes on with epoll. */
+        op->plain = true;
+        op->phase = SG_NET_TRY;
+        return sg_ring_again(res) ? sg_net_go(op) : sg_net_finish(op, -res);
+    }
+    if (op->kind == SG_FILL) {
+        sg_ring_came(op->f.r, &op->w);
+        op->done = res > 0;
+        return sg_net_finish(op, 0);
+    }
+    op->done += res;
+    if (op->kind == SG_RECEIVE || op->done == op->len) return sg_net_finish(op, 0);
+    op->phase = SG_NET_TRY;
+    return sg_net_go(op);
+}
+#else
+#define SG_READER_CAME(r, w) ((void)0)
+#endif
 /* After the task is woken: whether the call is done. */
 static bool sg_net_more(sg_net_op* op) {
     if (op->phase == SG_NET_DONE) return true;
     if (!sg_wait_settled(&op->w)) return false;
     int state = sg_wait_state(&op->w);
+#if defined(__linux__)
+    if (op->phase == SG_NET_RING) return sg_net_answered(op);
+#endif
     if (op->phase == SG_NET_LOOKUP) {
         if (state == SG_CANCELLED) return sg_net_finish(op, SG_CUT);
         sg_lookup* f = (sg_lookup*)op->w.on.away;
@@ -1129,6 +1387,19 @@ static int sg_reader_net(sg_reader* r, int need, int64_t want, sg_wait* w, sg_ca
     sg_socket* s = r->sock;
     sg_socket_nonblock(s);
     *code = 0;
+#if defined(__linux__)
+    /* The ring's error, or none for this call, which goes on with epoll (see `sg_net_answered`). A pipe
+       is not read on it: the kernel answers at once that nothing is there. */
+    bool plain = r->own;
+    if (w->ringed) {
+        w->ringed = false;
+        if (!sg_ring_again(w->res)) {
+            *code = -w->res;
+            return SG_OVER;
+        }
+        plain = true;
+    }
+#endif
     for (;;) {
         int64_t n = sg_sock_ready(r, need, want);
         if (n == -2) {
@@ -1138,6 +1409,12 @@ static int sg_reader_net(sg_reader* r, int need, int64_t want, sg_wait* w, sg_ca
         }
         if (n >= 0) return SG_OVER;
         sg_sock_room(r);
+#if defined(__linux__)
+        if (!plain) {
+            int st = sg_ring_receive(w, s->fd, r->block + r->len, r->cap - r->len, token, loc);
+            if (st != SG_NO_RING) return st;
+        }
+#endif
         int64_t got = 0;
         uint32_t seen = sg_slot_tick(s->fd);
 #if !defined(_WIN32)
