@@ -723,6 +723,16 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return Ok()
     }
 
+    // Nothing to do with no transaction open: a commit the server refuses, for a conflict with another
+    // or a rule looked at only then, has ended it (choice 4506). A `rollback` there would be a trip for
+    // nothing, and a warning in the log of the server.
+    public async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token) {
+        if !this.isAtRest() {
+            _ = try await this.executeAsync(SqlText.trusted("rollback"), token)
+        }
+        return Ok()
+    }
+
     // Whether libpq still holds the connection open.
     public bool isValid(read this) {
         return this.conn != null && unsafe PQstatus(this.conn) != ConnectionBad
