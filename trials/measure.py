@@ -23,7 +23,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py std/mirror std/runner
-    python3 trials/measure.py std/sql std/postgres
+    python3 trials/measure.py std/sql std/postgres std/pool
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --check --short   the short cases of the check alone, without the inputs that are measured
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
@@ -54,7 +54,9 @@ another folder, from run to run as such a program finds it, held by Python to th
 its jobs write (4325); a file of SQLite `std/sql` wrote is opened by Python and held, table by table and row by row, to one Python made, one it changes is a
 copy made anew before each run, and a case marked `within N MB` is one whose memory may not grow with what is read (4503);
 `std/postgres` asks a server of `trials/postgres.py`, which runs beside the programs and whose time of the processor is shown apart, and what a database holds
-that a program changed is summed up by the server and held to be the same in every build (4505); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+that a program changed is summed up by the server and held to be the same in every build (4505); `std/pool` asks that server too, which tells how many
+connections each run opened, and in a case marked `burst` the program writes when each task asked for a connection and when it had its answer, from which
+come how many had one, how long they waited and how many that asked later went before them (4507); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -77,7 +79,8 @@ the highest beside it (choices 4045, 4053). Every run's numbers, the machine, th
 was built go into `trials/target/results/`, and the tables are made from that file alone. A trial that needs
 another program to talk to is given those of `trials/peers.py`, which run beside it and are not measured, and the connections each build
 opened there are counted and may be no more than twice what the case says is enough, `connections N`; in a case marked `rate` the program writes how long
-each of its calls took into `{out}`, and the middle one, the 99th of a hundred and the 999th of a thousand have a table (4402). The last table
+each of its calls took into `{out}`, and the middle one, the 99th of a hundred and the 999th of a thousand have a table (4402); `{rate/40}` there is 40% of
+what the slowest build did in the check of the case marked `capacity` (4507). The last table
 holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
 behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
 the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` alone compiles with
@@ -95,6 +98,7 @@ than 0 stops it too, so that a program that gave up early is never counted fast 
 """
 
 import argparse
+import bisect
 import concurrent.futures
 import contextlib
 import datetime
@@ -693,7 +697,7 @@ def sqlite_library():
 
 def library_of(trial):
     """What the builds of a trial that links a library of C are given: (the flags of `sg build`, those of the C compiler, the variables Go and Rust read)."""
-    if trial == "std/postgres":
+    if trial in postgres.USED_BY:
         # libpq, which SG's driver calls; the others speak with the server themselves.
         folder = postgres.pg_config("--libdir")
         return ["-L", folder], ["-L", folder, "-lpq"], {}
@@ -3070,6 +3074,42 @@ TRIALS_CASES = {
             ("200 commands cut after 20 ms, and what is asked after", ["cut", "{pg/numbers-10000}", "200"], None, "no Rust sqlx"),
         ],
     },
+    "std/pool": {
+        "check": [
+            ("one task, 1,000 rows", ["single", "{pg/numbers-10000}", "1000"], None, "connections 1"),
+            ("one task, 100 owners that change a setting", ["changed", "{pg/numbers-10000}", "100"], None, "connections 1"),
+            ("50 tasks, 5 connections, 2,000 rows", ["many", "{pg/numbers-10000}", "50", "5", "2000"], None, "connections 5"),
+            ("50 tasks, 3 connections, 500 transactions", ["transactions", "{pg/changed}", "50", "3", "500"], None, "changes numbers-10000", "connections 3"),
+            ("500 tasks at once, 5 connections", ["burst", "{pg/numbers-10000}", "500", "5", "{out}"], None, "burst", "connections 5"),
+            ("2,000 tasks at once, 5 connections, a second to wait", ["burst", "{pg/numbers-10000}", "2000", "5", "{out}"], None, "burst", "connections 5"),
+            ("500 tasks at once, 5 connections, one in ten gives up", ["leaving", "{pg/numbers-10000}", "500", "5", "{out}"], None, "burst", "connections 5"),
+            ("500 rows a second", ["rate", "{pg/numbers-10000}", "500", "1", "5", "{out}"], None, "rate", "connections 5"),
+            ("100 rows a second, one in ten slow", ["slow", "{pg/numbers-10000}", "100", "1", "5", "{out}"], None, "rate", "connections 5"),
+            ("20 connections given back", ["idle", "{pg/numbers-10000}", "20"], None, "connections 20"),
+            ("5 connections that each read a text of 1 MB", ["fat", "{pg/texts-20-1000000}", "5"], None, "connections 5"),
+            ("a table that is not there", ["single", "{pg/events-1000}", "10"], None),
+            # `sqlx` asks for 30 s whether the server is there now.
+            ("a server that is not there", ["single", "postgres://sg@127.0.0.1:1/none?sslmode=disable", "10"], None, "no Rust sqlx"),
+            ("a wrong use", ["single", "{pg/numbers-10000}", "often"], None),
+            ("a wrong command", ["double", "{pg/numbers-10000}", "10"], None),
+        ],
+        "measure": [
+            ("one task, a row by its key 100,000 times", ["single", "{pg/numbers-10000}", "100000"], None, "connections 1"),
+            ("1,000 tasks, 20 connections, 200,000 rows", ["many", "{pg/numbers-10000}", "1000", "20", "200000"], None, "connections 20", "capacity"),
+            ("10,000 tasks at once, 20 connections, a second to wait", ["burst", "{pg/numbers-10000}", "10000", "20", "{out}"], None, "burst", "connections 20"),
+            ("a steady rate, 40% of what the slowest does", ["rate", "{pg/numbers-10000}", "{rate/40}", "5", "20", "{out}"], None, "rate", "connections 20"),
+            ("a steady rate, 70% of what the slowest does", ["rate", "{pg/numbers-10000}", "{rate/70}", "5", "20", "{out}"], None, "rate", "connections 20"),
+            ("100 connections given back", ["idle", "{pg/numbers-10000}", "100"], None, "connections 100"),
+        ],
+        "closing": [
+            ("one task, 50,000 owners that change a setting", ["changed", "{pg/numbers-10000}", "50000"], None, "connections 1"),
+            ("1,000 tasks, 5 connections, 50,000 transactions of three commands", ["transactions", "{pg/changed}", "1000", "5", "50000"], None,
+             "changes numbers-10000", "connections 5"),
+            ("10,000 tasks at once, 20 connections, one in ten gives up after 50 ms", ["leaving", "{pg/numbers-10000}", "10000", "20", "{out}"], None, "burst", "connections 20"),
+            ("1,000 rows a second, one command in ten taking 100 ms", ["slow", "{pg/numbers-10000}", "1000", "5", "20", "{out}"], None, "rate", "connections 20"),
+            ("100 connections that each read a text of 10 MB", ["fat", "{pg/texts-1-10000000}", "100"], None, "connections 100"),
+        ],
+    },
     "std/command_line": {
         "check": [
             ("flags, options and words", ["-vf", "zip", "src"], None),
@@ -3168,6 +3208,8 @@ RUST_FEATURES = {
     "std/command_line": [("Rust lexopt", ["--no-default-features", "--features", "lexopt"])],
     # The library more people take, which reads a row into a struct by its columns (choice 4505).
     "std/postgres": [("Rust sqlx", ["--no-default-features", "--features", "sqlx"])],
+    # The same library, which has a pool of its own (choice 4507).
+    "std/pool": [("Rust sqlx", ["--no-default-features", "--features", "sqlx"])],
 }
 
 # The builds that do a case by a call SG has none for, each a program that is built already, given a word before the others: they take part in
@@ -3181,7 +3223,7 @@ GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
 GO_WITH_C = {"std/sql"}
 # The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
 SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"},
-              "std/postgres": {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"}}
+              **dict.fromkeys(("std/postgres", "std/pool"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
@@ -3194,8 +3236,8 @@ GO_FLAGS = {# The library people take in place of Go's for a compressed answer (
             "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])],
             # The log people take in place of Go's for speed, with its buffer (choice 4319).
             "std/log": [("Go zap", ["-tags", "zap"])],
-            # The interface of Go's library over the same driver (choice 4505).
-            "std/postgres": [("Go database/sql", ["-tags", "stdsql"])],
+            # The interface of Go's library over the same driver (choice 4505), and its pool (choice 4507).
+            "std/postgres": [("Go database/sql", ["-tags", "stdsql"])], "std/pool": [("Go database/sql", ["-tags", "stdsql"])],
             # Both together (choice 4320).
             "std/backup": [("Go fast", ["-tags", "fast"])], "std/upload": [("Go fast", ["-tags", "fast"])]}
 
@@ -3222,6 +3264,7 @@ LEFT_OUT = {
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
     "std/postgres": {"Go": {"with_sql.go"}, "Go database/sql": {"with_pgx.go"}, "Go COPY": {"with_sql.go"},
                      "Rust": {"with_sqlx.rs"}, "Rust sqlx": {"with_tokio.rs"}, "Rust COPY": {"with_sqlx.rs"}},
+    "std/pool": {"Go": {"with_sql.go"}, "Go database/sql": {"with_pgxpool.go"}, "Rust": {"with_sqlx.rs"}, "Rust sqlx": {"with_deadpool.rs"}},
 }
 
 # The trials whose programs in Go and Rust listen at a port they draw, from 20,000 to 49,999, and end in a panic (Go) or ask for ever
@@ -3865,6 +3908,7 @@ def verify(kind, args, error):
     `log`: the standard error is lines of a log, held to what they say, and their size is told;
     `backup`: `{out}` is a folder with the parts of the file, the manifest Python makes of them, and a line of the log for each;
     `mirror`: the first folder is what the last one is, and its manifest says so;
+    `rate`: `{out}` has how long each call took; `burst`: it has what became of each task that asked for a connection;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
     `database NAME`: the second word is a file of SQLite that holds what the database `NAME` does, and its size is told;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
@@ -3879,9 +3923,13 @@ def verify(kind, args, error):
         Path(args[2]).unlink()
         return f"what it wrote opens to its input: {same}".encode(), None
     if kind == "rate":
-        # Every call of the run was timed: so many a second for so many seconds.
-        same = len(times_of(Path(args[5]))) == int(args[2]) * int(args[3])
-        return f"what it wrote opens to its input: {same}".encode(), None
+        # Every call of the run was timed: so many a second for so many seconds, those meant to be slow among them.
+        calls = len(Path(args[5]).read_text().splitlines())
+        times_of(Path(args[5]))
+        return f"what it wrote opens to its input: {calls == int(args[2]) * int(args[3])}".encode(), None
+    if kind == "burst":
+        seen = burst_of(Path(args[-1]))
+        return f"what it wrote opens to its input: {seen['asked'] == int(args[2]) or seen}".encode(), None
     if kind.startswith("database "):
         path = Path(args[1])
         held, wanted = database_holds(path) if path.exists() else "nothing written", expected_database(kind.split()[1])
@@ -3928,8 +3976,8 @@ def verify(kind, args, error):
 
 
 def times_of(path):
-    """How long each call of a run at a steady rate took, in seconds, the shortest first; the file is deleted."""
-    times = sorted(int(line) / 1e9 for line in path.read_text().split())
+    """How long each call of a run at a steady rate took, in seconds, the shortest first, without those meant to be slow, which say so; the file is deleted."""
+    times = sorted(int(line) / 1e9 for line in path.read_text().splitlines() if not line.endswith(" slow"))
     path.unlink()
     if not times or times[0] <= 0:
         sys.exit(f"{path} says that a call took no time")
@@ -3939,6 +3987,42 @@ def times_of(path):
 def shares(times):
     """What so many of a thousand stay within: the middle, 990 and 999."""
     return {f"within {share}": times[min(len(times) - 1, math.ceil(len(times) * share / 1000) - 1)] for share in WITHIN}
+
+
+def burst_of(path):
+    """What became of the tasks that asked for a connection at once (choice 4507): how many `asked`, had one (`in`), waited in vain (`late`) and gave up
+    (`left`), and the seconds until the last had asked; of those that had one what the middle one waited, and the 99th of a hundred, and how many that
+    had asked later went before it, 0 where the pool keeps to their order. The file is deleted."""
+    ends = [(int(asked), int(done), how) for asked, done, how in map(str.split, path.read_text().splitlines())]
+    path.unlink()
+    if any(done < asked or how not in ("in", "late", "left") for asked, done, how in ends):
+        return {"asked": -1}
+    # From the last that asked to the first: when each that asked later had its connection, in order.
+    later, passed = [], []
+    for _, done, how in sorted(ends, reverse=True):
+        if how == "in":
+            passed.append(bisect.bisect_left(later, done))
+            bisect.insort(later, done)
+    waited, passed = shares(sorted((done - asked) / 1e9 for asked, done, how in ends if how == "in") or [0.0]), shares(sorted(passed) or [0])
+    return {"asked": len(ends), **{way: sum(how == way for _, _, how in ends) for way in ("in", "late", "left")},
+            "asking": (max(ends)[0] - min(ends)[0]) / 1e9, **{f"waited {share}": waited[f"within {share}"] for share in WITHIN[:2]},
+            **{f"passed {share}": passed[f"within {share}"] for share in WITHIN[:2]}}
+
+
+def told_of(seen):
+    """One burst in words."""
+    left = f", {seen['left']:,.0f} gave up" if seen["left"] else ""
+    return (f"{seen['in']:,.0f} had one{left}; {seen['waited 500'] * 1000:.0f} and {seen['waited 990'] * 1000:.0f} ms; "
+            f"{seen['passed 500']:,.0f} and {seen['passed 990']:,.0f} before it; all had asked after {seen['asking'] * 1000:.0f} ms")
+
+
+# What the slowest build did in a second in the check of a case marked `capacity`, whose last word says how often it does it: trial -> number.
+CAPACITY = {}
+
+
+def at_rate(trial, args):
+    """`{rate/40}` as a number: 40% of what the slowest build of the trial did in a second, in hundreds."""
+    return [str(max(100, CAPACITY[trial] * int(word[6:-1]) // 10000 * 100)) if str(word).startswith("{rate/") else word for word in args]
 
 
 def connections_of(kind):
@@ -4018,20 +4102,25 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
     ok = True
     results = {}
     marks, most, room = kind, connections_of(kind), within_of(kind)
-    kind = [word for word in kind if word not in ("opened", "beside") and (word == "no Go" or not str(word).startswith(("connections ", "within ", "no ")))]
+    args = at_rate(trial, args)
+    kind = [word for word in kind if word not in ("opened", "beside", "capacity") and (word == "no Go" or not str(word).startswith(("connections ", "within ", "no ")))]
     for build, path in built.items():
         errors = []
         prepare(kind, args)
         if left_out(marks, build, trial):
             continue
-        before = PEERS[0].accepted() if PEERS else 0
+        counts = PEERS[0].accepted if PEERS else functools.partial(SERVERS[0].sessions, args[1]) if SERVERS and most is not None else None
+        before = counts() if counts else 0
         code, output, used = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))
         if room is not None and used["peak"] > room:
             ok = False
             print(f"  WRONG {trial} / {name}: {build} took {used['peak'] / 1048576:.0f} MB, and {room // 1048576} are enough")
-        if PEERS:
-            opened = PEERS[0].accepted() - before
-            notes.setdefault(name, {})[build] = f"{opened:,}"
+        if "capacity" in marks:
+            CAPACITY[trial] = int(min(CAPACITY.get(trial, math.inf), int(args[-1]) / used["seconds"]))
+        if counts:
+            opened = counts() - before
+            if PEERS:
+                notes.setdefault(name, {})[build] = f"{opened:,}"
             # A library may begin a connection while another comes free, and take the one that is there first; twice as many is no such thing.
             if most is not None and opened > 2 * most:
                 ok = False
@@ -4098,10 +4187,12 @@ def measure(trial, built, cases, runs, seed):
     order = random.Random(seed)
     measured = []
     for name, words, stdin, *kind in cases:
-        args = expand(words, trial)
+        args = at_rate(trial, expand(words, trial))
         stdin_path = expand([stdin], trial)[0] if stdin else None
         # A log writes into a file, as it would, not into `/dev/null`.
         errors = [] if kind == ["log"] else None
+        if any(word.startswith("{rate/") for word in words):
+            name = f"{name}: {int(args[2]):,} a second"
         case = {"name": name, "load": round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None,
                 "left_out": [b for b in built if left_out(kind, b, trial)], "fails": [], "runs": []}
         builds = [b for b in built if b not in case["left_out"]]
@@ -4127,7 +4218,8 @@ def measure(trial, built, cases, runs, seed):
                 if spent is not None:
                     used["server"] = SERVERS[0].spent() - spent
                 if turn > 0:
-                    case["runs"].append({"round": turn, "build": build, **used, **(shares(times_of(Path(args[5]))) if "rate" in kind else {})})
+                    case["runs"].append({"round": turn, "build": build, **used, **(shares(times_of(Path(args[5]))) if "rate" in kind else {}),
+                                         **(burst_of(Path(args[-1])) if "burst" in kind else {})})
         if kind == ["backup"] or "written" in kind:
             remove(Path(args[-1]))
         if kind and str(kind[0]).startswith(("database ", "copied ")):
@@ -4152,7 +4244,7 @@ def middle(case, build):
     if not runs:
         return None
     seconds = [r["seconds"] for r in runs]
-    within = {*(f"within {share}" for share in WITHIN), "server"} & runs[0].keys()
+    within = {*(f"within {share}" for share in WITHIN), "server", "asked", "in", "late", "left", "asking", "waited 500", "waited 990", "passed 500", "passed 990"} & runs[0].keys()
     return {"seconds": statistics.median(seconds), "lowest": min(seconds), "highest": max(seconds),
             **{key: statistics.median(r[key] for r in runs) for key in within},
             "processor": statistics.median(r["user"] + r["system"] for r in runs),
@@ -4275,6 +4367,10 @@ def report(result):
               [*builds, "SG over the best of Go or Rust"],
               [(c["name"], [cell(c, b, lambda t: ", ".join(f"{t[f'within {share}'] * 1000:.3f}" for share in WITHIN)) for b in builds] + [ratios(c)])
                for c in timed])
+    burst = [c for c in cases if any("asking" in r for r in c["runs"])]
+    if burst:
+        table("Tasks that asked for a connection at once: how many had one; what the middle one of those waited, and what 99 of 100 stay within; how many "
+              "that had asked later went before the middle one, and what 99 of 100 stay within; and how long it took until all had asked; medians of the rounds.", builds, [(c["name"], [cell(c, b, told_of) for b in builds]) for c in burst])
     if any("server" in r for c in cases for r in c["runs"]):
         table(f"The time of the processor PostgreSQL {result['tools'].get('postgres', '')} took beside them, which is none of theirs.", builds,
               [(c["name"], [cell(c, b, lambda t: f"{t['server']:.2f} s") for b in builds]) for c in cases])
@@ -4326,6 +4422,18 @@ def self_test():
         found = behind(case, builds, what)
         assert math.isclose(found[0], ratio) and found[1] == name, (what, found)
     assert behind(case, ["SG", "Zig"], "seconds") is None
+    # Of five that asked in turn, the third had its connection last, after two that asked later, and the first gave up before any had one.
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "out"
+        path.write_text("0 50 left\n1 100 in\n2 900 in\n3 200 in\n4 1000000004 late\n5 300 in\n")
+        seen = burst_of(path)
+        assert (seen["asked"], seen["in"], seen["late"], seen["left"], seen["passed 500"], seen["passed 990"]) == (6, 4, 1, 1, 0, 2) and not path.exists(), seen
+        assert math.isclose(seen["asking"], 5e-9), seen
+        assert math.isclose(seen["waited 500"], 197e-9) and math.isclose(seen["waited 990"], 898e-9), seen
+        path.write_text("300 slow\n20\n10\n")
+        assert times_of(path) == [1e-8, 2e-8]
+    CAPACITY["a"] = 20_190
+    assert at_rate("a", ["rate", "{rate/40}", "5"]) == ["rate", "8000", "5"] and CAPACITY.pop("a")
     # Who takes no part in a case: every build of Go where its library has no call, no other and in no other case.
     assert [b for b in [*builds, "Go json/v2"] if left_out(["no Go"], b)] == ["Go", "Go json/v2"]
     assert not any(left_out(kind, b) for kind in ([], ["nfc"]) for b in builds)

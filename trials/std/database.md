@@ -1,6 +1,6 @@
 # std: a database
 
-`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503) and over one connection to PostgreSQL (choice 4505). The pool of connections and servers with a database behind them come next, each with a trial of its own.
+`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507). Servers with a database behind them come next, with a trial of their own.
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md), [cryptography and TLS](crypto.md) and [the network](network.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -60,7 +60,7 @@ all three are linked with it: `-L` for SG, the tag `libsqlite3` for Go, no `bund
 - **Each reading beside the writer sees the file at one moment**, and the programs hold the library to it: a whole number of transactions, never fewer than before. The writer has its own thread and most often ends first.
 - **The memory is SQLite's too.** It keeps up to 2 MB of the file for each connection, in every language. Two cases say how much is enough, `within N MB`, and a build that takes more fails the check.
 
-**Left out:** `Sql.trusted` texts, functions of one's own called from SQL, the search of texts and JSON inside SQLite, all of which are SQLite's own work; the batch, which saves trips to a server and has none to save here; and the pool, which has a trial of its own.
+**Left out:** `Sql.trusted` texts, functions of one's own called from SQL, the search of texts and JSON inside SQLite, all of which are SQLite's own work; the batch, which saves trips to a server and has none to save here; and the [pool](#pool), which has a trial of its own.
 
 ## postgres
 
@@ -105,7 +105,54 @@ On Linux it has one half of the cores and the program the other, and the time of
 
 **What had been seen before.** The first inputs ran once for each build on a Mac, on 28 December 2026, to see that all of them end and say the same, and the clock was in view. Of the second ones nothing was seen but their small forms in the check.
 
-**Left out:** the pool, servers with a database behind them, and what goes wrong with a server, each of which has a trial of its own to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
+**Left out:** the [pool](#pool), which has a trial of its own; servers with a database behind them and what goes wrong with a server, whose trials are to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
+
+## pool
+
+`DbSource` of `std.sql`: the connections a program keeps, which its tasks take and give back. The driver, the server and the machine's two halves are those of [`postgres`](#postgres).
+
+**Why it is here.** A server of HTTP answers hundreds of clients at once and may have some twenty connections to its database, since each is a process of PostgreSQL. So nearly every command of a service begins with a connection taken from a pool, and when all are taken with a wait. What is seen here is what that adds to a command, who waits how long, and
+what the pool does when more is asked of it than it can give.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `single` | One task: a connection taken, a row by its key, the connection given back | The bare price of the pool, to hold against `one` of `postgres`, which keeps its connection | 100,000 times | 50,000 owners that each change a setting of the session, `lock_timeout`, and **none may find what the one before it set** |
+| `thousand` | 1,000 tasks share a few connections | A busy service. The lock of the pool, and how a task that waits is woken | 20 connections, 200,000 rows | 5 connections, 50,000 transactions of three commands: a connection is kept for five trips |
+| `burst` | 10,000 tasks ask at the same moment, each keeps its connection for the 5 ms the server sleeps, and none waits longer than a second | What a service meets after it stood still, or when a crowd comes. 20 connections can serve about 4,000 in that second, so more than half must be told no, in time | **How many have one, how long they wait and whether those that asked first go first** | One in ten gives up after 50 ms, as a client that has gone: a place in the line must not be lost with it, nor a connection |
+| `rate` | A row at moments fixed beforehand, 1,000 tasks, 20 connections | What a user feels, below what the pool can carry. A pool that is quick when it is full may still be uneven | 40% and 70% of what the slowest build did in `thousand` | 1,000 a second, one in ten a command that takes 100 ms: does a slow one hold up the others? |
+| `idle` | As many connections as the pool may have, opened, each asked once and given back | What a service costs that does nothing: the memory of a connection that waits | 100 connections | 100 connections, each having read a text of 10 MB: does it keep the room for it? |
+
+**The builds.** Go has two, `pgxpool`, the pool of `pgx`, and Go's own `database/sql` over `pgx`; Rust has two, each [tuned](../../benchmarks/method.md) as well, `deadpool-postgres` around `tokio-postgres`, and `sqlx`. All count, in every case.
+
+**What is held to be right.** Every build must give the same rows and sums. PostgreSQL counts the connections it was asked for, and a run may not open more than the case names, whatever the tasks do. After `burst` every connection is taken once more and must answer its own question. After the transactions the server sums up the table, as it does in `postgres`.
+And each owner that finds a setting of the one before it is counted.
+
+**How `burst` is read.** Every program writes when each task asked, when it had its answer and which it was. `measure.py` makes the numbers of these, the same way for all: how many had a connection, what the middle one of them waited and what 99 of 100 stay within, how many that had asked later went before them, the middle one and 99 of 100 again, and how long it took until all had asked. All of them ask within milliseconds, so a task put aside
+between writing down its moment and asking is passed by hundreds, and the 99th of a hundred says more of the scheduler than of the pool; the middle one is passed by none, or by a few, where the pool keeps a line. The time on the clock says little there, since the second is given; the processor and the memory do.
+
+**How `rate` is read.** As in [`http_client`](network.md): a call that is due while its task still waits for the one before counts from when it was due, so that a pool that stops for a moment is not let off the calls it kept from being made. `measure.py` asks for 40% and 70% of what the slowest build did in the check, the same number for all, and the tables say how
+many that was. In the second input the slow commands are not among the times, only what they do to the others.
+
+**Whom it favours, and what to know.**
+
+- **SG puts the session back each time a connection is taken again**, before its first command: what one owner set, locked or listens to is gone for the next. It is a trip to the server of its own, so in `single` SG makes two for each row. `pgxpool`, `database/sql` and `deadpool-postgres` leave a session as it is unless they are told otherwise,
+  and are left so in the first inputs, since most programs leave them so. That is against SG, and is what its promise costs.
+- **In the second input of `single` all of them make that promise**, with the same commands: `deadpool-postgres` has them ready (`RecyclingMethod::Clean`), and the programs give them to `pgxpool` as its `PrepareConn`, to `database/sql` as `OptionResetSession` and to `sqlx` as `before_acquire`.
+- **`sqlx` asks a connection whether it is still there** before it gives it and when it comes back, a trip each. That is its default, and is left. Where it puts the session back the first of these is turned off, as the commands say as much.
+- **`database/sql` keeps two idle connections unless it is told more**, which its documentation says to; it is told as many as it may have. It gives a connection that comes back to any of those that wait, drawn, where the others keep a line.
+- **The limit on the wait is each library's own way**: `wait` of `DbSourceOptions`, a context of Go around the taking alone, `wait_timeout` of `deadpool`, `acquire_timeout` of `sqlx`. In the other cases it is what each begins with: 15 s in SG, 30 s in `sqlx`, none in the others. SG sets a clock for each wait, and none of the others does where it has no limit.
+- **Giving up is a token cancelled in SG, a context that ends in Go, and in Rust the waiting dropped** by Tokio's `timeout`.
+- **A task is a goroutine in Go and a task of Tokio in Rust**, on as many threads as the machine gives. A task of SG called without `await` runs on its caller until it first waits, so the 10,000 of `burst` ask one after another.
+- **SG's `commandTimeout`** is set at each command here too, as [above](#postgres); no other has a limit unless it is asked for.
+
+**What was changed, and why.** No benchmark of pools is known widely enough to be taken as it is, so the operations are ours; the table is TechEmpower's, as in `one`.
+
+**What had been seen before.** The first inputs ran on a Mac, on 28 December 2026, to see that all of them end and say the same, `thousand` and `burst` a few times. Of the second ones nothing was seen but their small forms in the check.
+
+**What was found by it, and is not mended yet.** With many tasks waiting, SG's pool falls far behind. On that Mac 1,000 tasks with 20 connections took 64 seconds for the 200,000 rows of `thousand`, where `deadpool-postgres` took 2 seconds, and SG itself reads 50,000 with 100 tasks in 1.3. In `burst` some 1,300 had a connection, of the 3,100 that had one with the others.
+Every task that waits is woken each time anything in the pool changes, which a task that comes to wait changes too, looks, and waits again, so the work grows with the square of the tasks. They keep no line either, and another run of `thousand` ended with an error, which `--check` shows as a difference: most likely a task that waited its 15 seconds in vain, which was not seen. The trial stays as it is, and the pool is what is to change.
+
+**Left out:** connections closed for their age or for being idle, which happen once in minutes; a server that goes away under the pool, whose trial is to come; and a pool outside the program, PgBouncer's.
 
 ## Running
 
@@ -114,9 +161,10 @@ python3 trials/measure.py std/sql            # checked, then measured
 python3 trials/measure.py std/sql --closing  # the second inputs
 python3 trials/measure.py std/sql --check    # only that every build says the same
 python3 trials/measure.py std/postgres       # the same three ways; `--check --short` leaves the large inputs out
+python3 trials/measure.py std/pool           # as `std/postgres`
 ```
 
-`std/postgres` needs `initdb`, `postgres`, `psql` and libpq of one PostgreSQL, 17 or later: `brew install postgresql@18` on macOS, `postgresql-18` and `libpq-dev` of [PostgreSQL's repository](https://www.postgresql.org/download/) on Linux. The one that `pg_config` names is taken, or the `pg_config` that `SG_PG_CONFIG` names. The container has 18.
+`std/postgres` and `std/pool` need `initdb`, `postgres`, `psql` and libpq of one PostgreSQL, 17 or later: `brew install postgresql@18` on macOS, `postgresql-18` and `libpq-dev` of [PostgreSQL's repository](https://www.postgresql.org/download/) on Linux. The one that `pg_config` names is taken, or the `pg_config` that `SG_PG_CONFIG` names. The container has 18.
 Its databases take 3 GB with the second inputs, in memory where Linux has 8 GB free for them, and are deleted when the run ends.
 
 `std/sql` needs a compiler of C, which Go's driver needs too. Its databases lie in `trials/target/sql`, 5 GB of them with the second inputs, and may be deleted. In the container (`--linux`) its Go is left out: that driver is half C, and Go does not build that for another system.
