@@ -1514,6 +1514,9 @@ static struct {
    awake (`sg_awake`) once the loop answers, before it wakes the tasks that waited for a socket,
    since a wait lets go of what it holds as it wakes its task, which goes on this thread's ring. */
 static _Thread_local bool sg_drive_up = false;
+/* This thread has asked its ring of io_uring for something the kernel was not told of yet (see
+   `sg_ring_wait`): with no task left to run, the next round of its loop is not left out. */
+static _Thread_local bool sg_pool_owes = false;
 static inline void sg_drive_woke(bool wait, unsigned long n) {
     if (wait && n > 0 && !sg_drive_up) {
         sg_drive_up = true;
@@ -2130,7 +2133,7 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
         /* Its own sockets before another thread's tasks, which run better where they are; after a
            look that found nothing, the next SG_LOOK_SKIP are left out, the call wasted. */
         if (!job && __atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) {
-            if (skip > 0) {
+            if (skip > 0 && !sg_pool_owes) {
                 skip--;
             } else if (sg_pool_round(w, false)) {
                 job = sg_pool_next(w, 1);

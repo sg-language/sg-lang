@@ -107,7 +107,7 @@ static inline bool sg_io_done(sg_io* io) {
    the task, may still be looked at. A task that sees 2 waits for the 1. */
 typedef struct sg_wait {
     sg_delay d;
-    union { int fd; struct sg_far* away; } on;
+    union { int fd; struct sg_far* away; int ring; } on;
     bool write;
     /* On Windows, a wait of `SystemSocket.waitAsync` for either way, in the slot's own list. */
     bool either;
@@ -132,6 +132,11 @@ typedef struct sg_wait {
        program or a signal is waited for: taken where the wait goes on the loop or the list that
        ends it, let go by whoever ends it, after it woke the task (`sg_wait_end`). */
     bool held;
+    /* On Linux, a wait for the answer of a ring of io_uring (`on.ring`), which `res` is then: the
+       kernel writes into the memory of the call until it has answered, so a cancel only asks for
+       the answer, and the wait is over once it has come (see `sg_ring_done`). */
+    bool ringed;
+    int res;
 } sg_wait;
 /* Whoever ended the wait lets the task go on: `settled` 1 is its last touch of the wait, and a
    count the wait held is let go after it, the task woken by then. */
@@ -200,6 +205,7 @@ static void sg_wait_init(sg_wait* w, void (*over)(sg_delay*)) {
     w->after = NULL;
     w->told_by = NULL;
     w->held = false;
+    w->ringed = false;
 }
 /* The token's lock is held: the wait is put on the list of its token. */
 static void sg_wait_link_listed(sg_wait* w, sg_cancel* token) {

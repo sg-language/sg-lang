@@ -47,7 +47,8 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `udp.c` | `UDP_RUNTIME` | `UdpSocket`, `SocketAddress` and a lookup of a name | a program with datagrams |
 | `process_pipes.c` | `PROCESS_PIPES_RUNTIME` | The reader of a pipe from another program | a program that reads one |
 | `async_io.c` | `ASYNC_IO_RUNTIME` | The threads that do blocking work for an async task | a program with async input and output |
-| `net_async.c` | `NET_ASYNC_RUNTIME` | A loop of epoll, kqueue or AFD for each thread of the pool | a program with the network the async way |
+| `uring.c` | `URING_RUNTIME` | A ring of io_uring as the kernel of Linux has it: opened, asked, told and read | a program with the network the async way |
+| `net_async.c` | `NET_ASYNC_RUNTIME` | A loop of epoll, kqueue or AFD for each thread of the pool, and on Linux a ring of io_uring beside it where the system gives one | a program with the network the async way |
 | `process_async.c` | `PROCESS_ASYNC_RUNTIME` | `System.waitAsync` | a program that waits for another the async way |
 | `udp_async.c` | `UDP_ASYNC_RUNTIME` | `System.lookupAsync` | a program that looks up a name the async way |
 | `socket_wait.c` | `SOCKET_WAIT_RUNTIME` | `SystemSocket.waitAsync` | a program that waits for a socket a library of C keeps |
