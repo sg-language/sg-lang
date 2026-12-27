@@ -1,4 +1,4 @@
-// `Directory.list` gives the names in the order of their bytes, whatever they have in common: the
+// `Directory.list` and `list` of a `DirectoryRoot` give the names in the order of their bytes, whatever they have in common: the
 // runtime orders them by the eight bytes after what all begin with, and looks further where those are
 // the same.
 
@@ -9,15 +9,20 @@ Result<bool, IoError> ordered(read string folder, read List<string> names) {
     }
     var sorted = names.clone()
     sorted.sort()
+    var root = try Directory.openRoot(folder)
+    return Ok(inOrder(try Directory.list(folder), sorted) && inOrder(try root.list("."), sorted))
+}
+
+bool inOrder(read List<DirectoryEntry> found, read List<string> sorted) {
     var at = 0
-    for entry in try Directory.list(folder) {
+    for entry in found {
         if at >= sorted.length() || entry.name != sorted[at] {
             print($"{entry.name} at {at}")
-            return Ok(false)
+            return false
         }
         at += 1
     }
-    return Ok(at == sorted.length())
+    return at == sorted.length()
 }
 
 Result<void, IoError> main(List<string> args) {

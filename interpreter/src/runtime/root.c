@@ -799,7 +799,7 @@ static int sg_root_list(int64_t root, sg_str path, sg_fs_entry** out, int64_t* c
                 if (k == cap) entries = sg_grow(entries, &cap, sizeof *entries, _Alignof(__typeof__(*entries)));
                 int64_t len = 0;
                 char* copy = sg_owned_from_wide(d, (int64_t)chars, &len);
-                entries[k++] = (sg_fs_entry){ copy, len, (uint8_t)kind };
+                entries[k++] = (sg_fs_entry){ copy, len, 0, (uint8_t)kind };
             }
             if (!e->NextEntryOffset) break;
             e = (const FILE_ID_BOTH_DIR_INFO*)((const uint8_t*)e + e->NextEntryOffset);
@@ -812,7 +812,7 @@ static int sg_root_list(int64_t root, sg_str path, sg_fs_entry** out, int64_t* c
         free(entries);
         return code;
     }
-    if (k > 1) qsort(entries, (size_t)k, sizeof *entries, sg_fs_order);
+    sg_fs_sort(entries, k);
     *out = entries;
     *count = k;
     return 0;
