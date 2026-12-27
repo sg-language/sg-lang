@@ -3,7 +3,7 @@
 The modules of `std` that ask the system for what it keeps and what it runs, each alone, in SG, Go and Rust: `files`, with its folders
 (choice 4321), `path`, `environment` and `command_line` (choice 4322), and `process` (choices 4047, 4323). [Two programs](#two-programs) have them at once (choice 4325).
 The modules of [text and data](README.md) and those of [bytes](bytes.md) have pages of their own, and how anything here is measured is in
-[How it is measured](../../benchmarks/method.md).
+[How it is measured](../../benchmarks/method.md). The numbers are in [Files and the system against Go and Rust](../../benchmarks/system.md).
 
 ## Why these
 
@@ -60,8 +60,8 @@ about 2 GB, and may be deleted at any time.
   the room the buffer has left, as the page of `AvailableBuffer` shows, which is quicker than `Fprintf`.
 - **`filter` prints through a buffer in Go and Rust**, which people put there when there is much to print. SG's `print` has one by itself where it does not write to a terminal. `fmt.Println` and `println!` ask the
   system for each line, and would lose by that alone.
-- **`random` favours Go and Rust, on purpose of theirs**: they have a call that takes the place and the piece at once (`ReadAt`, `read_exact_at`) and reads that and no more. SG has `seek` and then a read, and its reader fills
-  its 64 KB. The second input is where that pays.
+- **`random` favours Go and Rust, on purpose of theirs**: they have a call that takes the place and the piece at once (`ReadAt`, `read_exact_at`) and reads that and no more. SG has `seek` and then a read, and its reader takes
+  4 KB after a `seek` far away and more with each read that goes on from there (choice 4398; it was 64 KB at once before that). The second input is where that pays.
 - **`copy` is one call in SG and in Rust**, and Go has none, so its program is the one people write, around `io.Copy`. On Linux all three have the system copy the bytes. On macOS, where the disk is APFS, the call of SG, for a
   file of 128 KB or more, and that of Rust make a clone, which copies nothing until one of the two is written to; `io.Copy` copies the bytes there.
 - **`list` asks for the names in order**, which SG's and Go's calls give. Rust's gives them as they come, and its program sorts them, as its documentation says to. **`walk` favours Rust a little**: it needs no order, and
@@ -69,7 +69,7 @@ about 2 GB, and may be deleted at any time.
 - **`walk` is a loop in SG and Rust and a function given to a call in Go**: `Directory.walk`, `walkdir`, `filepath.WalkDir`. The size of each file is asked for by its path in all three.
 - **`root` is not done the same way.** Go opens each folder on the way by itself, on every system. SG and `cap-std` have Linux do it in one call, and SG has macOS do so too. All three refuse a name that leads out,
   by `..`, by a `/` before it or by a link. SG refuses also what Windows would take for something else (`CON`, `a:b`), on every system.
-- **`async` is a call of its own in SG and in `tokio`**, which give it to a thread that may wait. Go has one kind of function, and its scheduler takes another thread when one waits, so its program is `small` from 64 goroutines.
+- **`async` is a call of its own in SG and in `tokio`**, which give it to a thread that may wait; on Linux SG reads a file of up to 256 KB that the system has at hand without one (choice 4397). Go has one kind of function, and its scheduler takes another thread when one waits, so its program is `small` from 64 goroutines.
 - **What is written is held to be the same**, by name, by mode and by byte, in every build, before anything is timed.
 
 **Left out:** waiting until the disk has the bytes (`sync`), which is the disk's time and not the program's; a file put in memory (`mapRead`), which is `unsafe` and which Go's library does not have; the watching of a folder,
@@ -164,7 +164,8 @@ The parts are drawn from lists in the program, by the same small generator from 
 - **SG looks whether what it takes as text is UTF-8, as Rust's program does**, and Go does not.
 - **A read takes what the pipe holds in Go and Rust, and fills its 64 KB in SG** (`readBytes`; `readSome` gives what is there). Where the pieces are of 4 KB Go and Rust have 64 KB before the pipe, on both ways, which SG has by itself.
 - **On macOS the runtime of `tokio` has four threads**, and by itself it would have one for each core. The system refuses some of the starts there when more than eight or so come in the same moment, from Rust's program in nearly every run
-  of 16 tasks or 64; with four it ended every time, and 8 tasks were done no later (choice 4324). Go and SG start theirs without that. On Linux nothing is set.
+  of 16 tasks or 64; with four it ended every time with a short `PATH`, and 8 tasks were done no later (choice 4324). With
+  a long one, `echo` in its 18th folder, 15 of 16 runs from 8 tasks ended with that error also with four, since Rust has the system try a start in each folder before it: so on macOS give `process` and `runner` the folders of the system first in `PATH`. Go and SG start theirs without that. On Linux nothing is set.
 - **`many` and `limit` wait without a thread in SG and in `tokio`**, and Go's goroutines do so by themselves. In `limit` Go's program is the example of `CommandContext`, and Rust's is a `timeout` around `wait`, with `kill` after it, which
   waits until the program is gone, as SG and Go do. A `timeout` around `output` with `kill_on_drop` would be shorter and leave that to later.
 - **With 10 milliseconds for each, 300 runs take three seconds in any language.** What can differ is how late the program is stopped and what the waiting costs the processor.
