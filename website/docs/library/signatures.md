@@ -371,11 +371,12 @@ sets the processor's bit for time that does not depend on data (DIT) while it wo
 
 The arithmetic is code that others wrote and proved: to be memory safe, to compute what the standards say, and
 to take a time that does not depend on a secret. Most of it is the C of [HACL\*](https://hacl-star.github.io):
-Curve25519 for `X25519` and for Ed25519, the SHA-512 inside Ed25519, and the arithmetic of large numbers for RSA,
-which raises a number to a power modulo another. The paddings of RSA, its blinding and the sum of its two halves
-are SG's own. P-256, for ECDSA and for `P256`, is the machine code of
-[s2n-bignum](https://github.com/awslabs/s2n-bignum) on ARM64 and x86-64, which AWS's own cryptography runs too,
-and the C of HACL\* on any other processor; that a point is on the curve, and the steps of a signature, are SG's.
+Curve25519 for `X25519` and for Ed25519, and the SHA-512 inside Ed25519. P-256, for ECDSA and for `P256`, is the
+machine code of [s2n-bignum](https://github.com/awslabs/s2n-bignum) on ARM64 and x86-64, which AWS's own
+cryptography runs too, and the C of HACL\* on any other processor; that a point is on the curve, and the steps of a
+signature, are SG's. RSA multiplies, adds and compares its numbers by the machine code of s2n-bignum in the same way;
+the power of a number modulo another that is made of those products is SG's own on ARM64 and x86-64, with no branch and
+no read of memory that depends on a secret, and so are the paddings of RSA, its blinding and the sum of its two halves.
 Neither has P-384: its field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
 correct and free of branches on what it computes, as Go and RustCrypto take it, and its points are SG's own, by
 the complete formulas of Renes, Costello and Batina, which add any two points with no branch. A program that

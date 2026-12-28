@@ -1,8 +1,9 @@
 # The machine code of s2n-bignum
 
-The files of [s2n-bignum](https://github.com/awslabs/s2n-bignum) that `std` carries for the arithmetic of P-256
-and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
-[4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code) and
+The files of [s2n-bignum](https://github.com/awslabs/s2n-bignum) that `std` carries for the arithmetic of P-256 and
+of RSA, and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
+[4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
+[4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code) and
 [4422](../../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code)): functions written in assembly,
 each with a proof, checked by HOL Light, that its machine code gives the number or the bytes it says and keeps to
 the memory it is given. They have no branch and no read of memory that depends on them. AWS's own cryptography
@@ -13,6 +14,9 @@ path it has there:
 
 - `arm/p256/`, `arm/generic/`: the functions for ARM64. Of a function with two forms only `_alt` is here, which
   asks more of the processor's multiplier: it is the faster one on Apple's processors and on Arm's Neoverse N2.
+- `arm/fastmul/`, `x86_att/fastmul/`: products and squares of numbers of 8, 16 and 32 words, and the reduction of
+  Montgomery, for RSA. Those of 8 words have both forms here on ARM64 too: which of them a program runs is in [the
+  table of RSA](../../std/crypto/README.md#rsa).
 - `arm/aes_gcm/`: the whole blocks of a text encrypted or decrypted by AES-GCM and taken into its tag, for keys of
   128 and of 256 bits. Both forms are here: `_alt` takes eight blocks together and asks for the instructions of
   SHA-3, whose `EOR3` adds three numbers at once; the other takes four and asks for those of AES alone.
@@ -25,17 +29,19 @@ path it has there:
 - `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths. A
   test of `src/s2n.rs` holds the files to it.
 
-A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256; what AES-GCM
+A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256 and RSA; what AES-GCM
 runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
 
 ## How they get into a program
 
 A C file of `std` ([`std/crypto/s2n/p256.c`](../../std/crypto/s2n/p256.c),
+[`std/crypto/s2n/rsa.c`](../../std/crypto/s2n/rsa.c),
 [`std/internal/s2n/aesgcm.c`](../../std/internal/s2n/aesgcm.c)) names each file with an `#include`, and
 `src/hacl.rs` writes them where it writes the files of HACL\*: into the one file of C of a program, as assembly at
 the level of the file (choice 3312). The files are written for the preprocessor of C, with macros that call
 macros, and a string of assembly is not read by it, so `src/s2n.rs` writes the macros out. What depends on the
-system stays for the C compiler to choose, so the C of a program is the same on each. Every name is given `sg_s2n_`
+system stays for the C compiler to choose, so the C of a program is the same on each. A file that two C files of a
+program name is in it once. Every name is given `sg_s2n_`
 before its own and is hidden, so a program that is linked with s2n-bignum too has none twice.
 
 What is proven is the machine code, so a test (`the_machine_code_is_that_of_the_files`) builds one program with
@@ -50,6 +56,9 @@ A change here is a change of its own, which says what moved.
 2. Write `SHA256SUMS` again, in this folder:
    `find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS`.
 3. For another commit, change the line of the commit above, and say in the change which files differ.
-4. Look in the comment of each function at what it asks: a number below the modulus, a place that is not the one
+4. Take a function that all three licences are open for, where there is one: MIT-0 asks nothing of a program that
+   carries it. s2n-bignum has a faster reduction for some processors of ARM64, `bignum_emontredc_8n_cdiff.S`, which is
+   under Apache-2.0 or ISC alone.
+5. Look in the comment of each function at what it asks: a number below the modulus, a place that is not the one
    of a number it reads, two points that differ, the powers of a key in the order it reads them. None of them is
    checked by the function.

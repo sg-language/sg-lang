@@ -1273,7 +1273,9 @@ DER and of PEM in `std.internal`, a module inside `std` that a program does not 
 secret, and puts it back after ([choices 3363 to
 3366](../../design/decisions/2026-12-12.md#the-bit-of-time-that-does-not-depend-on-data)). The other half is RSA
 ([choices 3368 to 3371](../../design/decisions/2026-12-12.md#signatures-rsa)): PKCS #1 v1.5 and PSS with SHA-256,
-SHA-384 and SHA-512 over HACL\*'s `Hacl_Bignum64`, a signature made from the two primes apart with each
+SHA-384 and SHA-512 over HACL\*'s `Hacl_Bignum64` (since [choice
+4427](../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code) over the machine code of s2n-bignum on ARM64
+and x86-64), a signature made from the two primes apart with each
 exponent blinded and checked before it is given, and keys of 2,048 to 8,192 bits read from PKCS #1, PKCS #8 and
 SPKI and checked as they are read.
 

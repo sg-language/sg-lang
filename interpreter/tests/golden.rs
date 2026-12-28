@@ -3054,6 +3054,17 @@ fn compiled_with_the_other_forms_of_p256() {
     compiled_with("SG_NO_ASSEMBLY", &cases, "p256-no-assembly");
 }
 
+/// RSA in the two forms the processor of the test does not run by itself (choice 4427): the machine code of
+/// s2n-bignum in blocks of the other length (`-DSG_NO_HARDWARE`: on x86-64 those of a processor without BMI2 and
+/// ADX, on ARM64 those of one with a slower multiplier), and HACL\*'s C, as on a processor of another kind
+/// (`-DSG_NO_ASSEMBLY`). The vectors of Wycheproof are among the cases.
+#[test]
+fn compiled_with_the_other_forms_of_rsa() {
+    let cases: Vec<PathBuf> = ["ok_rsa", "ok_rsa_keys_refused", "ok_rsa_pkcs1_wycheproof", "ok_rsa_pss_wycheproof", "ok_rsa_sign_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_NO_HARDWARE", &cases, "rsa-no-hardware");
+    compiled_with("SG_NO_ASSEMBLY", &cases, "rsa-no-assembly");
+}
+
 /// AES-GCM in every form a processor may run, each held to what OpenSSL seals, over a text of every length up to
 /// 1,100 bytes and over longer ones, and to the vectors of Wycheproof: what the processor of the test runs by itself
 /// first, and the code of `std` without its instructions last (`-DSG_NO_HARDWARE`), whose vectors
