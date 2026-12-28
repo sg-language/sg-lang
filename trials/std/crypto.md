@@ -45,7 +45,7 @@ The keys and the certificates are made by `openssl` the first time they are need
 
 **Whom it favours, and what to know.**
 
-- **It favours Go and Rust, on purpose of SG's.** Theirs is assembly written by hand for each processor: Go's own, and in Rust that of BoringSSL and of AWS. SG's is code that was proven to be right: for P-256 machine code, `s2n-bignum`, of which AWS's library has the same files, and
+- **It favours Go and Rust, on purpose of SG's.** Theirs is assembly written by hand for each processor: Go's own, and in Rust that of BoringSSL and of AWS. SG's is code that was proven to be right: for P-256, and on ARM64 for AES-GCM, machine code, `s2n-bignum`, of whose files for P-256 AWS's library has the same, and
   for the rest C, `HACL*`, with SG code over it where there is none ([why](../../design/directions/foundation/crypto.md)). What that costs is what stands here.
 - **A signature of RSA is held to its message before it is given** in SG, in Go and in both crates, since one that was made wrong gives the key away.
 - **The signatures of ECDSA and of PSS differ from run to run**, so what is held to be the same is their number, and that the last is good and one of another message is not.

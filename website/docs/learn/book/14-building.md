@@ -145,7 +145,7 @@ folder each bring their own part. A release build then leaves out every function
 A program that seals with [`ChaCha20Poly1305` or a key of AES-GCM](../../library/crypto.md), or signs or
 exchanges keys with [the types of signatures and key exchange](../../library/signatures.md), carries the C of
 HACL\* its arithmetic is, under the MIT licence of HACL\*, for P-256 also the machine code of s2n-bignum, under
-its MIT-0 licence, and one that signs or checks over P-384 the C of fiat-crypto, under its MIT licence; a program
+its MIT-0 licence, for AES-GCM on ARM64 more of it, under Apache-2.0, and one that signs or checks over P-384 the C of fiat-crypto, under its MIT licence; a program
 that does not carries none of it. That C is the same in every
 program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
 holds the packages too); the C of `sg emit-c` carries it whole and builds alone.

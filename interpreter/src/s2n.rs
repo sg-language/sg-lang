@@ -16,8 +16,9 @@
 
 include!(concat!(env!("OUT_DIR"), "/s2n_files.rs"));
 
-/// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, which goes with the
-/// compiler as HACL\*'s does.
+/// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, but for the files of
+/// AES-GCM, which come from OpenSSL's and are under the first alone; it goes with the compiler as
+/// HACL\*'s does.
 pub const LICENSE: &str = include_str!("runtime/s2n/LICENSE");
 
 /// What stands before the assembly: how a name of C is written in it. Each name is given
