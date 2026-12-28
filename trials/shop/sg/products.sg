@@ -1,0 +1,307 @@
+// The products, their pictures and their stock (README.md, "The products, 8" and "The stock, 3").
+
+const long MostPrice = 100000000
+const long MostStock = 1000000
+const long MostPicture = 2097152
+
+struct Product : IEncodable, IDecodable {
+    long id
+    string sku
+    string name
+    string description
+    string category
+    long price
+    bool active
+    long stock
+}
+
+// A product in a list.
+struct Line : IEncodable, IDecodable {
+    long id
+    string name
+    string category
+    long price
+    long stock
+}
+
+struct ProductsShown : IEncodable {
+    long total
+    List<Line> products
+}
+
+struct LinesFound : IEncodable {
+    List<Line> products
+}
+
+struct NewProduct : IDecodable {
+    string sku
+    string name
+    string description
+    string category
+    long price
+    long stock
+}
+
+struct ProductChange : IDecodable {
+    string name
+    string description
+    string category
+    long price
+    bool active
+}
+
+struct Picture : IEncodable, IDecodable {
+    string sha256
+    string type
+    long size
+}
+
+struct Count : IEncodable {
+    long product
+    long count
+}
+
+struct StockLine : IEncodable, IDecodable {
+    long product
+    string name
+    long count
+}
+
+struct StockShown : IEncodable {
+    List<StockLine> stock
+}
+
+struct StockChange : IDecodable {
+    long change
+}
+
+async Result<Reply, Failure> listProductsAsync(read Shop shop, read HttpContext ctx) {
+    var category = asked(ctx, "category")
+    if category is not null {
+        try hold(isText(category, 1, 50), "category")
+    }
+    var least = try askedNumber(ctx, "min", 0, 0, MostPrice)
+    var most = try askedNumber(ctx, "max", MostPrice, 0, MostPrice)
+    var sort = asked(ctx, "sort") ?? "id"
+    try hold(sort == "id" || sort == "price" || sort == "-price" || sort == "name", "sort")
+    var page = try askedPage(ctx)
+    SqlText where = $"p.active and p.price between {least} and {most}"
+    if category is not null {
+        where = $"{where} and p.category = {category}"
+    }
+    SqlText order = $"p.id"
+    if sort == "price" {
+        order = $"p.price, p.id"
+    } else if sort == "-price" {
+        order = $"p.price desc, p.id"
+    } else if sort == "name" {
+        order = $"p.name collate \"C\", p.id"
+    }
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var total = try await connection.queryValueAsync<long>($"select count(*) from products p where {where}", token)
+    var products = try await connection.queryAsync<Line>($"select p.id, p.name, p.category, p.price, s.count as stock from products p join stock s on s.product_id = p.id where {where} order by {order} limit {page.size} offset {page.start}", token)
+    return Ok(json(200, ProductsShown { total = total, products = products }))
+}
+
+async Result<Reply, Failure> searchProductsAsync(read Shop shop, read HttpContext ctx) {
+    var words = asked(ctx, "q") ?? ""
+    try hold(isText(words, 1, 100), "q")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var products = try await db.queryAsync<Line>($"select p.id, p.name, p.category, p.price, s.count as stock from products p join stock s on s.product_id = p.id where p.active and p.words @@ plainto_tsquery('simple', {words}) order by p.id limit 20", limit.token())
+    return Ok(json(200, LinesFound { products = products }))
+}
+
+async Result<Reply, Failure> showProductAsync(read Shop shop, read HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var product = try await db.queryFirstAsync<Product>($"select p.id, p.sku, p.name, p.description, p.category, p.price, p.active, s.count as stock from products p join stock s on s.product_id = p.id where p.id = {number} and p.active", limit.token())
+    return Ok(json(200, product ?? return Error(notFound())))
+}
+
+async Result<Reply, Failure> addProductAsync(read Shop shop, ref HttpContext ctx) {
+    var p = try await bodyAsync<NewProduct>(ref ctx)
+    try hold(isText(p.sku, 1, 40), "sku")
+    try holdProduct(p.name, p.description, p.category, p.price)
+    try hold(p.stock >= 0 && p.stock <= MostStock, "stock")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    match await db.queryValueAsync<long>($"with p as (insert into products (sku, name, description, category, price) values ({p.sku}, {p.name}, {p.description}, {p.category}, {p.price}) returning id) insert into stock (product_id, count) select id, {p.stock} from p returning product_id", limit.token()) {
+        Ok(id) => return Ok(json(201, Product { id = id, sku = p.sku, name = p.name, description = p.description, category = p.category, price = p.price, active = true, stock = p.stock }))
+        Error(e) => return Error(taken(e))
+    }
+}
+
+Result<void, Failure> holdProduct(read string name, read string description, read string category, long price) {
+    try hold(isText(name, 1, 200), "name")
+    try hold(isText(description, 0, 4000), "description")
+    try hold(isText(category, 1, 50), "category")
+    return hold(price >= 1 && price <= MostPrice, "price")
+}
+
+async Result<Reply, Failure> changeProductAsync(read Shop shop, ref HttpContext ctx, long number) {
+    var p = try await bodyAsync<ProductChange>(ref ctx)
+    try holdProduct(p.name, p.description, p.category, p.price)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var product = try await db.queryFirstAsync<Product>($"with p as (update products set name = {p.name}, description = {p.description}, category = {p.category}, price = {p.price}, active = {p.active} where id = {number} returning id, sku, name, description, category, price, active) select p.*, s.count as stock from p join stock s on s.product_id = p.id", limit.token())
+    return Ok(json(200, product ?? return Error(notFound())))
+}
+
+async Result<Reply, Failure> dropProductAsync(read Shop shop, read HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    return done(try await db.executeAsync($"update products set active = false where id = {number} and active", limit.token()))
+}
+
+// How a PNG and a JPEG begin.
+static byte[8] Png = byte[8] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }
+static byte[3] Jpeg = byte[3] { 0xFF, 0xD8, 0xFF }
+
+bool begins(read byte[] bytes, read byte[] start) {
+    return bytes.length() >= start.length() && bytes[0..start.length()] == start
+}
+
+// The type of a picture by its first bytes, or `null` for what is none.
+string? pictureType(read byte[] first) {
+    if begins(first, Png[..]) {
+        return "image/png"
+    }
+    if begins(first, Jpeg[..]) {
+        return "image/jpeg"
+    }
+    if first.length() >= 12 && begins(first, "RIFF".asBytes()) && first[8..12] == "WEBP".asBytes() {
+        return "image/webp"
+    }
+    return null
+}
+
+// A file being written, which goes unless it is kept.
+struct Part : IDisposable {
+    string path
+    bool kept
+
+    async void disposeAsync(ref this) {
+        if !this.kept {
+            _ = await File.deleteAsync(this.path)
+        }
+    }
+}
+
+async Result<Reply, Failure> putImageAsync(read Shop shop, ref HttpContext ctx, long number) {
+    var before = within(ctx.aborted)
+    var db = read shop.source
+    if (try await db.queryFirstAsync<long>($"select id from products where id = {number}", before.token())) is null {
+        return Error(notFound())
+    }
+    ctx.request.setMaxBodyBytes(MostPicture)
+    var part = Part { path = Path.join(shop.folder, $"{SecureRandom.hexString(32)}.part".toString()), kept = false }
+    var writer = try await File.createAsync(part.path)
+    match await receiveAsync(ref ctx, ref writer) {
+        Ok(picture) => {
+            try await writer.closeAsync()
+            try await File.replaceAsync(part.path, Path.join(shop.folder, picture.sha256))
+            part.kept = true
+            var after = within(ctx.aborted)
+            _ = try await db.executeAsync($"insert into images (product_id, sha256, type, size) values ({number}, {picture.sha256}, {picture.type}, {picture.size}) on conflict (product_id) do update set sha256 = excluded.sha256, type = excluded.type, size = excluded.size", after.token())
+            return Ok(json(200, picture))
+        }
+        Error(failure) => {
+            _ = await writer.closeAsync()
+            return Error(failure)
+        }
+    }
+}
+
+// The body of the request into `writer`, as it comes.
+async Result<Picture, Failure> receiveAsync(ref HttpContext ctx, ref StreamWriter writer) {
+    var aborted = ctx.aborted.clone()
+    var body = ctx.request.bodyReader()
+    var hash = Sha256()
+    var buffer = byte[65536](0)
+    string? type = null
+    nint held = 0
+    long size = 0
+    while true {
+        // What tells a picture may come in pieces: the first twelve bytes are waited for.
+        match await body.readBytesAsync(ref buffer[held..], aborted) {
+            Ok(n) => {
+                held += n
+                if n > 0 && type is null && held < 12 {
+                    continue
+                }
+                if type is null {
+                    type = pictureType(buffer[0..held])
+                    if type is null {
+                        return Error(refused(415, "not a picture"))
+                    }
+                }
+                if held == 0 {
+                    break
+                }
+                hash.update(buffer[0..held])
+                size += held
+                try await writer.writeBytesAsync(buffer[0..held])
+                held = 0
+            }
+            Error(e) => return Error(Failure.Answered(statusOf(e)))
+        }
+    }
+    return Ok(Picture { sha256 = Hex.encode(hash.finish()), type = type ?? "", size = size })
+}
+
+async Result<Reply, Failure> getImageAsync(read Shop shop, ref HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var found = try await db.queryFirstAsync<Picture>($"select i.sha256, i.type, i.size from images i join products p on p.id = i.product_id where p.id = {number} and p.active", limit.token())
+    var picture = found ?? return Error(notFound())
+    var tag = $"\"{picture.sha256}\"".toString()
+    header(ref ctx, "etag", tag)
+    header(ref ctx, "cache-control", "public, max-age=3600")
+    if (ctx.request.header("if-none-match") ?? "".asBytes()) == tag.asBytes() {
+        try await ctx.response.respondAsync(304, "", "".asBytes())
+        return Ok(Reply.Written(304))
+    }
+    var file = try await File.openAsync(Path.join(shop.folder, picture.sha256))
+    try await ctx.response.beginAsync(200, picture.type, picture.size)
+    var buffer = byte[65536](0)
+    while true {
+        var n = try await file.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        try await ctx.response.writeAsync(buffer[0..n])
+    }
+    try await ctx.response.endAsync()
+    return Ok(Reply.Written(200))
+}
+
+async Result<Reply, Failure> showStockAsync(read Shop shop, read HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var count = try await db.queryFirstAsync<long>($"select s.count from stock s join products p on p.id = s.product_id where p.id = {number} and p.active", limit.token())
+    return Ok(json(200, Count { product = number, count = count ?? return Error(notFound()) }))
+}
+
+async Result<Reply, Failure> lowStockAsync(read Shop shop, read HttpContext ctx) {
+    var below = try askedNumber(ctx, "below", 10, 0, MostStock)
+    var page = try askedPage(ctx)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var stock = try await db.queryAsync<StockLine>($"select p.id as product, p.name, s.count from stock s join products p on p.id = s.product_id where p.active and s.count < {below} order by s.count, p.id limit {page.size} offset {page.start}", limit.token())
+    return Ok(json(200, StockShown { stock = stock }))
+}
+
+async Result<Reply, Failure> changeStockAsync(read Shop shop, ref HttpContext ctx, long number) {
+    var asked = try await bodyAsync<StockChange>(ref ctx)
+    try hold(asked.change != 0 && asked.change >= -MostStock && asked.change <= MostStock, "change")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    match await db.queryFirstAsync<long>($"update stock s set count = s.count + {asked.change} from products p where p.id = {number} and p.active and s.product_id = p.id returning s.count", limit.token()) {
+        Ok(count) => return Ok(json(200, Count { product = number, count = count ?? return Error(notFound()) }))
+        // The table holds no count below 0.
+        Error(e) => return Error(e is Constraint(_) ? refused(409, "too few") : Failure.Database(e))
+    }
+}

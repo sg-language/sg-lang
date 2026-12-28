@@ -1,0 +1,59 @@
+// What the program is told by its environment (README.md, "The settings").
+struct Settings {
+    int port
+    string database
+    int connections
+    string folder
+    Url payments
+    string certificate
+    string key
+    List<byte> secret
+    // The file of the log, or `null` for the standard error.
+    string? log
+    int drain
+    // Whether a request may ask for a panic.
+    bool trial
+}
+
+Result<Settings, string> settings() {
+    return Ok(Settings {
+        port = try number("SHOP_PORT", null, 1, 65535),
+        database = try given("SHOP_DATABASE"),
+        connections = try number("SHOP_CONNECTIONS", 20, 1, 10000),
+        folder = try given("SHOP_FOLDER"),
+        payments = Url.parse(read (given("SHOP_PAYMENTS") ?? "http://127.0.0.1:9000")) ?? return Error("SHOP_PAYMENTS is not an address"),
+        certificate = try given("SHOP_CERTIFICATE"),
+        key = try given("SHOP_KEY"),
+        secret = try secret(),
+        log = given("SHOP_LOG") is Ok(path) ? path.clone() : null,
+        drain = try number("SHOP_DRAIN", 0, 0, 600000),
+        trial = (given("SHOP_TRIAL") ?? "") == "1"
+    })
+}
+
+Result<string, string> given(read string name) {
+    var value = Environment.get(name) ?? ""
+    if value == "" {
+        return Error($"{name} is not set".toString())
+    }
+    return Ok(value)
+}
+
+Result<int, string> number(read string name, int? otherwise, int least, int most) {
+    var text = Environment.get(name) ?? ""
+    if text == "" && otherwise is not null {
+        return Ok(otherwise)
+    }
+    if int.parse(text) is Ok(value) && value >= least && value <= most {
+        return Ok(value)
+    }
+    return Error($"{name} is not a number from {least} to {most}".toString())
+}
+
+Result<List<byte>, string> secret() {
+    var key = Hex.decode(try given("SHOP_SECRET")) ?? List<byte> {}
+    if key.length() != 32 {
+        return Error("SHOP_SECRET is not 64 digits of hex")
+    }
+    return Ok(key)
+}

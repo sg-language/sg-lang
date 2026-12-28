@@ -1,0 +1,382 @@
+// The cart and the orders (README.md, "The cart, 5", "The orders, 8" and "The order and the payment").
+
+struct CartLine : IEncodable, IDecodable {
+    long product
+    string name
+    long price
+    long count
+    long total
+}
+
+struct CartShown : IEncodable {
+    List<CartLine> items
+    long total
+}
+
+struct ItemGiven : IDecodable {
+    long product
+    long count
+}
+
+struct CountGiven : IDecodable {
+    long count
+}
+
+struct Head : IEncodable, IDecodable {
+    long id
+    string status
+    long total
+    DateTime created
+}
+
+struct OrdersShown : IEncodable {
+    long total
+    List<Head> orders
+}
+
+// An order with the address it goes to.
+struct Order : IDecodable {
+    long id
+    string status
+    long total
+    DateTime created
+    string address
+}
+
+struct OrderLine : IEncodable, IDecodable {
+    long product
+    string name
+    long price
+    long count
+}
+
+struct OrderShown : IEncodable {
+    long id
+    string status
+    long total
+    DateTime created
+    string address
+    List<OrderLine> items
+}
+
+struct AddressChosen : IDecodable {
+    long address
+}
+
+struct Destination : IDecodable {
+    string name
+    string line
+    string postcode
+    string city
+    string country
+}
+
+struct Begun : IDecodable {
+    long id
+    DateTime created
+}
+
+// A line of an order beside what there is of its product.
+struct Wanted : IDecodable {
+    long product
+    long wanted
+    long price
+    long count
+    bool active
+}
+
+struct CardGiven : IDecodable {
+    string card
+}
+
+struct Attempt : IDecodable {
+    long attempt
+    long total
+}
+
+struct Charge : IEncodable {
+    long order
+    long amount
+    string card
+}
+
+struct Charged : IDecodable {
+    string id
+}
+
+async Result<Reply, Failure> showCartAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var items = try await db.queryAsync<CartLine>($"select c.product_id as product, p.name, p.price, c.count, c.count * p.price as total from cart_items c join products p on p.id = c.product_id where c.customer_id = {caller.customer} order by c.product_id", limit.token())
+    long total = 0
+    for item in read items {
+        total += item.total
+    }
+    return Ok(json(200, CartShown { items = items, total = total }))
+}
+
+async Result<Reply, Failure> addItemAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var asked = try await bodyAsync<ItemGiven>(ref ctx)
+    try hold(asked.count >= 1 && asked.count <= 99, "count")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var count = try await db.queryFirstAsync<long>($"insert into cart_items (customer_id, product_id, count) select {caller.customer}, id, {asked.count} from products where id = {asked.product} and active on conflict (customer_id, product_id) do update set count = least(99, cart_items.count + excluded.count) returning count", limit.token())
+    return Ok(json(200, Count { product = asked.product, count = count ?? return Error(invalid("product")) }))
+}
+
+async Result<Reply, Failure> changeItemAsync(read Shop shop, ref HttpContext ctx, read Caller caller, long product) {
+    var asked = try await bodyAsync<CountGiven>(ref ctx)
+    try hold(asked.count >= 1 && asked.count <= 99, "count")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var rows = try await db.executeAsync($"update cart_items set count = {asked.count} where customer_id = {caller.customer} and product_id = {product}", limit.token())
+    return rows == 0 ? Error(notFound()) : Ok(json(200, Count { product = product, count = asked.count }))
+}
+
+async Result<Reply, Failure> dropItemAsync(read Shop shop, read HttpContext ctx, read Caller caller, long product) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    return done(try await db.executeAsync($"delete from cart_items where customer_id = {caller.customer} and product_id = {product}", limit.token()))
+}
+
+async Result<Reply, Failure> emptyCartAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    _ = try await db.executeAsync($"delete from cart_items where customer_id = {caller.customer}", limit.token())
+    return Ok(Reply.Nothing)
+}
+
+// The cart becomes an order, whole or not at all. An error on the way ends the transaction, which is rolled back.
+async Result<Reply, Failure> placeOrderAsync(read Shop shop, ref HttpContext ctx, read Caller caller, bool panics) {
+    var key = (string.fromUtf8(ctx.request.header("idempotency-key") ?? "".asBytes()) ?? "").clone()
+    if !isKey(key) {
+        return Error(refused(400, "no key"))
+    }
+    var asked = try await bodyAsync<AddressChosen>(ref ctx)
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var customer = caller.customer
+    var connection = try await shop.connectAsync(token)
+    var tx = connection.begin()
+    var to = try await tx.queryFirstAsync<Destination>($"select name, line, postcode, city, country from addresses where id = {asked.address} and customer_id = {customer}", token)
+    if to is null {
+        return Error(invalid("address"))
+    }
+    var address = $"{to.name}, {to.line}, {to.postcode} {to.city}, {to.country}".toString()
+    var begun = try await tx.queryFirstAsync<Begun>($"insert into orders (customer_id, key, address) values ({customer}, {key}, {address}) on conflict (customer_id, key) do nothing returning id, created", token)
+    if begun is null {
+        var first = try await tx.queryFirstAsync<Head>($"select id, status, total, created from orders where customer_id = {customer} and key = {key}", token)
+        try await tx.rollbackAsync(token)
+        return Ok(json(200, first ?? return Error(notFound())))
+    }
+    var order = begun.id
+    var lines = try await tx.executeAsync($"with cart as (delete from cart_items where customer_id = {customer} returning product_id, count) insert into order_items (order_id, product_id, count, price) select {order}, c.product_id, c.count, p.price from cart c join products p on p.id = c.product_id", token)
+    if lines == 0 {
+        return Error(refused(409, "the cart is empty"))
+    }
+    if panics {
+        panic("asked to, in the middle of an order")
+    }
+    // Locked in the order of their numbers, so that no two orders wait for each other.
+    var wanted = try await tx.queryAsync<Wanted>($"select i.product_id as product, i.count as wanted, i.price, s.count, p.active from order_items i join stock s on s.product_id = i.product_id join products p on p.id = i.product_id where i.order_id = {order} order by i.product_id for update of s", token)
+    long total = 0
+    for one in read wanted {
+        if one.count < one.wanted || !one.active {
+            return Error(soldOut(one.product))
+        }
+        total += one.wanted * one.price
+    }
+    _ = try await tx.executeBatchAsync(List<SqlText> {
+        $"update stock s set count = s.count - i.count from order_items i where i.order_id = {order} and s.product_id = i.product_id",
+        $"update orders set total = {total} where id = {order}"
+    }, token)
+    try await tx.commitAsync(token)
+    return Ok(json(201, Head { id = order, status = "placed", total = total, created = begun.created }))
+}
+
+async Result<Reply, Failure> listOrdersAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var page = try askedPage(ctx)
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var total = try await connection.queryValueAsync<long>($"select count(*) from orders where customer_id = {caller.customer}", token)
+    var orders = try await connection.queryAsync<Head>($"select id, status, total, created from orders where customer_id = {caller.customer} order by id desc limit {page.size} offset {page.start}", token)
+    return Ok(json(200, OrdersShown { total = total, orders = orders }))
+}
+
+// An order of the customer with its lines, by the numbers of their products.
+async Result<OrderShown, Failure> orderAsync(read Shop shop, read HttpContext ctx, read Caller caller, long number) {
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var found = try await connection.queryFirstAsync<Order>($"select id, status, total, created, address from orders where id = {number} and customer_id = {caller.customer}", token)
+    var o = found ?? return Error(notFound())
+    var items = try await connection.queryAsync<OrderLine>($"select i.product_id as product, p.name, i.price, i.count from order_items i join products p on p.id = i.product_id where i.order_id = {number} order by i.product_id", token)
+    return Ok(OrderShown { id = o.id, status = o.status, total = o.total, created = o.created, address = o.address, items = items })
+}
+
+async Result<Reply, Failure> showOrderAsync(read Shop shop, read HttpContext ctx, read Caller caller, long number) {
+    return Ok(json(200, try await orderAsync(shop, ctx, caller, number)))
+}
+
+// What an order is, for a command that did not find it as it asked: 404 when it is not there.
+async Result<string, Failure> statusAsync(read DbSource db, long number, long customer, read CancellationToken token) {
+    var status = try await db.queryFirstAsync<string>($"select status from orders where id = {number} and customer_id = {customer}", token)
+    return Ok(status ?? return Error(notFound()))
+}
+
+async Result<Reply, Failure> payAsync(read Shop shop, ref HttpContext ctx, read Caller caller, long number) {
+    var asked = try await bodyAsync<CardGiven>(ref ctx)
+    try hold(isKey(asked.card), "card")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    // `asked` is when the other service was asked, and null once it is known that its answer is not: the same attempt then goes on, as it does
+    // after a minute, when the server that asked is gone.
+    var begun = try await db.queryFirstAsync<Attempt>($"update orders set status = 'paying', attempt = attempt + (status = 'placed')::integer, asked = now() where id = {number} and customer_id = {caller.customer} and (status = 'placed' or status = 'paying' and (asked is null or asked < now() - interval '1 minute')) returning attempt, total", limit.token())
+    if begun is null {
+        var status = try await statusAsync(db, number, caller.customer, limit.token())
+        return Error(refused(409, status == "placed" || status == "paying" ? "being paid" : "not to be paid"))
+    }
+    var charged = await chargeAsync(shop, number, begun, asked.card)
+    // Kept also when the customer has gone meanwhile: the card may have been charged.
+    var after = within(CancellationToken.None)
+    match charged {
+        Paid(id) => {
+            var head = try await db.queryFirstAsync<Head>($"update orders set status = 'paid', payment = {id}, asked = null where id = {number} and attempt = {begun.attempt} and status = 'paying' returning id, status, total, created", after.token())
+            if head is null {
+                // Another request went on with the attempt meanwhile and was told the same.
+                head = try await db.queryFirstAsync<Head>($"select id, status, total, created from orders where id = {number}", after.token())
+            }
+            return Ok(json(200, head ?? return Error(notFound())))
+        }
+        Refused => {
+            _ = try await db.executeAsync($"update orders set status = 'placed', asked = null where id = {number} and attempt = {begun.attempt} and status = 'paying'", after.token())
+            return Error(refused(402, "refused"))
+        }
+        Unknown => {
+            _ = try await db.executeAsync($"update orders set asked = null where id = {number} and attempt = {begun.attempt} and status = 'paying'", after.token())
+            return Error(refused(502, "no answer from the payments"))
+        }
+    }
+}
+
+// What the other service said of a charge.
+union ChargeEnd {
+    Paid(string id)
+    Refused
+    Unknown
+}
+
+async ChargeEnd chargeAsync(read Shop shop, long order, read Attempt attempt, read string card) {
+    var request = HttpRequestMessage(HttpMethod.Post, $"charges")
+    var body = encoded(Charge { order = order, amount = attempt.total, card = card.clone() })
+    var bytes = List<byte> {}
+    bytes.addAll(body.asBytes())
+    request.body = HttpBody.Bytes(bytes)
+    if request.headers.set("content-type", "application/json") is Error(_) || request.headers.set("idempotency-key", $"order-{order}-{attempt.attempt}".toString()) is Error(_) {
+        return ChargeEnd.Unknown
+    }
+    match await shop.payments.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            var text = await answer.readAllTextAsync(CancellationToken.None) ?? return ChargeEnd.Unknown
+            if status == 402 {
+                return ChargeEnd.Refused
+            }
+            if status != 200 {
+                return ChargeEnd.Unknown
+            }
+            var charged = Json.decode<Charged>(text) ?? return ChargeEnd.Unknown
+            return ChargeEnd.Paid(charged.id)
+        }
+        Error(_) => return ChargeEnd.Unknown
+    }
+}
+
+async Result<Reply, Failure> cancelAsync(read Shop shop, read HttpContext ctx, read Caller caller, long number) {
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var tx = connection.begin()
+    var head = try await tx.queryFirstAsync<Head>($"update orders set status = 'cancelled' where id = {number} and customer_id = {caller.customer} and status = 'placed' returning id, status, total, created", token)
+    if head is null {
+        var status = try await tx.queryFirstAsync<string>($"select status from orders where id = {number} and customer_id = {caller.customer}", token)
+        return Error(status is null ? notFound() : refused(409, "too late"))
+    }
+    // Locked in the order an order locks them.
+    _ = try await tx.executeBatchAsync(List<SqlText> {
+        $"select s.product_id from stock s join order_items i on i.product_id = s.product_id where i.order_id = {number} order by s.product_id for update of s",
+        $"update stock s set count = s.count + i.count from order_items i where i.order_id = {number} and s.product_id = i.product_id"
+    }, token)
+    try await tx.commitAsync(token)
+    return Ok(json(200, head))
+}
+
+async Result<Reply, Failure> shipAsync(read Shop shop, read HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var head = try await db.queryFirstAsync<Head>($"update orders set status = 'shipped' where id = {number} and status = 'paid' returning id, status, total, created", limit.token())
+    if head is null {
+        if (try await db.queryFirstAsync<long>($"select id from orders where id = {number}", limit.token())) is null {
+            return Error(notFound())
+        }
+        return Error(refused(409, "not paid"))
+    }
+    return Ok(json(200, head))
+}
+
+struct StatusShown : IEncodable {
+    string status
+}
+
+// What the order is, at once and at each change, until it changes no more, its client goes or the server stops.
+async Result<Reply, Failure> eventsAsync(read Shop shop, ref HttpContext ctx, read Caller caller, long number) {
+    var db = read shop.source
+    var first = within(ctx.aborted)
+    var status = try await statusAsync(db, number, caller.customer, first.token())
+    var ends = CancellationSource.linked(ctx.stopping)
+    var stopping = ends.token()
+    var events = ctx.response.events()
+    var on = true
+    while on {
+        try await events.sendTextAsync("status", encoded(StatusShown { status = status.clone() }))
+        if status == "cancelled" || status == "shipped" {
+            break
+        }
+        var now = status.clone()
+        while on && now == status {
+            if await Task.delay(1000, stopping) is Error(_) {
+                on = false
+                continue
+            }
+            var limit = within(ctx.aborted)
+            // A database that does not answer now is asked again a second later.
+            match await db.queryFirstAsync<string>($"select status from orders where id = {number}", limit.token()) {
+                Ok(found) => now = found ?? status.clone()
+                Error(_) => {
+                    if ctx.aborted.isCancelled() {
+                        return Ok(Reply.Written(200))
+                    }
+                }
+            }
+        }
+        status = now
+    }
+    try await ctx.response.endAsync()
+    return Ok(Reply.Written(200))
+}
+
+async Result<Reply, Failure> invoiceAsync(read Shop shop, read HttpContext ctx, read Caller caller, long number) {
+    var o = try await orderAsync(shop, ctx, caller, number)
+    var text = $"Invoice {o.id}\n{o.created}\n\n{o.address}\n\n".toString()
+    for item in read o.items {
+        text.write($"{item.count} x {item.name}: {amount(item.count * item.price)}\n")
+    }
+    text.write($"Total: {amount(o.total)}\n")
+    return Ok(Reply.Text("text/plain; charset=utf-8", text))
+}
+
+// Cents with two digits after the point.
+string amount(long cents) {
+    return $"{cents / 100}.{cents % 100:D2}".toString()
+}

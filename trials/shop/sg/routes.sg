@@ -1,0 +1,190 @@
+// The 50 routes of the shop (README.md, "The routes"), and which one a request asks for: `std` has no router.
+
+enum Access : ICopyable, IEquatable {
+    Everybody
+    Customer
+    Administrator
+}
+
+enum Route : ICopyable, IEquatable {
+    Register
+    SignIn
+    ShowSession
+    Renew
+    SignOut
+    ShowAccount
+    Rename
+    NewPassword
+    CloseAccount
+    ListSessions
+    Export
+    ListAddresses
+    AddAddress
+    ChangeAddress
+    DropAddress
+    ListProducts
+    SearchProducts
+    ShowProduct
+    AddProduct
+    ChangeProduct
+    DropProduct
+    PutImage
+    GetImage
+    ShowStock
+    LowStock
+    ChangeStock
+    ShowCart
+    AddItem
+    ChangeItem
+    DropItem
+    EmptyCart
+    PlaceOrder
+    ListOrders
+    ShowOrder
+    Pay
+    Cancel
+    Ship
+    Events
+    Invoice
+    SalesReport
+    StockReport
+    DaysReport
+    BestReport
+    ListCustomers
+    AllOrders
+    ChangeRole
+    EndSessions
+    Health
+    Ready
+    Metrics
+}
+
+struct Row {
+    HttpMethod method
+    // As the page writes it: `{...}` stands for a number.
+    string path
+    Access access
+    Route route
+}
+
+// What a request asks for: a row of the table, or none.
+struct Found : ICopyable {
+    int? row
+    // Whether the path is there for another method.
+    bool there
+    // The number in the path, 0 where it has none.
+    long number
+}
+
+struct Routes {
+    List<Row> rows
+    // The rows by the first segment of their paths.
+    HashMap<string, List<int>> places
+
+    Routes create() {
+        var routes = Routes { rows = List<Row>(), places = HashMap<string, List<int>>() }
+        var (all, mine, admin) = (Access.Everybody, Access.Customer, Access.Administrator)
+        routes.add(HttpMethod.Post, "/customers", all, Route.Register)
+        routes.add(HttpMethod.Post, "/session", all, Route.SignIn)
+        routes.add(HttpMethod.Get, "/session", mine, Route.ShowSession)
+        routes.add(HttpMethod.Post, "/session/renew", all, Route.Renew)
+        routes.add(HttpMethod.Delete, "/session", mine, Route.SignOut)
+        routes.add(HttpMethod.Get, "/account", mine, Route.ShowAccount)
+        routes.add(HttpMethod.Put, "/account", mine, Route.Rename)
+        routes.add(HttpMethod.Put, "/account/password", mine, Route.NewPassword)
+        routes.add(HttpMethod.Post, "/account/close", mine, Route.CloseAccount)
+        routes.add(HttpMethod.Get, "/account/sessions", mine, Route.ListSessions)
+        routes.add(HttpMethod.Get, "/account/export", mine, Route.Export)
+        routes.add(HttpMethod.Get, "/addresses", mine, Route.ListAddresses)
+        routes.add(HttpMethod.Post, "/addresses", mine, Route.AddAddress)
+        routes.add(HttpMethod.Put, "/addresses/{id}", mine, Route.ChangeAddress)
+        routes.add(HttpMethod.Delete, "/addresses/{id}", mine, Route.DropAddress)
+        routes.add(HttpMethod.Get, "/products", all, Route.ListProducts)
+        routes.add(HttpMethod.Get, "/products/search", all, Route.SearchProducts)
+        routes.add(HttpMethod.Get, "/products/{id}", all, Route.ShowProduct)
+        routes.add(HttpMethod.Post, "/products", admin, Route.AddProduct)
+        routes.add(HttpMethod.Put, "/products/{id}", admin, Route.ChangeProduct)
+        routes.add(HttpMethod.Delete, "/products/{id}", admin, Route.DropProduct)
+        routes.add(HttpMethod.Put, "/products/{id}/image", admin, Route.PutImage)
+        routes.add(HttpMethod.Get, "/products/{id}/image", all, Route.GetImage)
+        routes.add(HttpMethod.Get, "/products/{id}/stock", all, Route.ShowStock)
+        routes.add(HttpMethod.Get, "/stock", admin, Route.LowStock)
+        routes.add(HttpMethod.Post, "/stock/{id}", admin, Route.ChangeStock)
+        routes.add(HttpMethod.Get, "/cart", mine, Route.ShowCart)
+        routes.add(HttpMethod.Post, "/cart/items", mine, Route.AddItem)
+        routes.add(HttpMethod.Put, "/cart/items/{product}", mine, Route.ChangeItem)
+        routes.add(HttpMethod.Delete, "/cart/items/{product}", mine, Route.DropItem)
+        routes.add(HttpMethod.Delete, "/cart", mine, Route.EmptyCart)
+        routes.add(HttpMethod.Post, "/orders", mine, Route.PlaceOrder)
+        routes.add(HttpMethod.Get, "/orders", mine, Route.ListOrders)
+        routes.add(HttpMethod.Get, "/orders/{id}", mine, Route.ShowOrder)
+        routes.add(HttpMethod.Post, "/orders/{id}/payment", mine, Route.Pay)
+        routes.add(HttpMethod.Post, "/orders/{id}/cancel", mine, Route.Cancel)
+        routes.add(HttpMethod.Post, "/orders/{id}/shipment", admin, Route.Ship)
+        routes.add(HttpMethod.Get, "/orders/{id}/events", mine, Route.Events)
+        routes.add(HttpMethod.Get, "/orders/{id}/invoice", mine, Route.Invoice)
+        routes.add(HttpMethod.Get, "/reports/sales.csv", admin, Route.SalesReport)
+        routes.add(HttpMethod.Get, "/reports/stock.csv", admin, Route.StockReport)
+        routes.add(HttpMethod.Get, "/reports/days", admin, Route.DaysReport)
+        routes.add(HttpMethod.Get, "/reports/best", admin, Route.BestReport)
+        routes.add(HttpMethod.Get, "/admin/customers", admin, Route.ListCustomers)
+        routes.add(HttpMethod.Get, "/admin/orders", admin, Route.AllOrders)
+        routes.add(HttpMethod.Put, "/admin/customers/{id}/role", admin, Route.ChangeRole)
+        routes.add(HttpMethod.Delete, "/admin/customers/{id}/sessions", admin, Route.EndSessions)
+        routes.add(HttpMethod.Get, "/health", all, Route.Health)
+        routes.add(HttpMethod.Get, "/ready", all, Route.Ready)
+        routes.add(HttpMethod.Get, "/metrics", all, Route.Metrics)
+        return routes
+    }
+
+    void add(ref this, HttpMethod method, read string path, Access access, Route route) {
+        var place = this.places.getOrAdd(firstOf(path), List<int>())
+        place.add((int)this.rows.length())
+        this.rows.add(Row { method = method, path = path.clone(), access = access, route = route })
+    }
+
+    Found find(read this, read HttpMethod method, read string path) {
+        var found = Found { row = null, there = false, number = 0 }
+        var place = this.places.get(firstOf(path)) ?? return found
+        for at in place {
+            var number = numberIn(this.rows[at].path, path)
+            if number is null {
+                continue
+            }
+            if this.rows[at].method == method {
+                return Found { row = at, there = true, number = number }
+            }
+            found.there = true
+        }
+        return found
+    }
+}
+
+// `products` of `/products/7/image`.
+read string firstOf(read string path) {
+    var rest = path.startsWith('/') ? path[1..] : path
+    return rest[0..rest.indexOf('/') ?? rest.length()]
+}
+
+// The number `path` holds where `pattern` has its `{...}`, 0 where it has none; `null` when the path is not one of the pattern. A number is 1 to
+// 18 digits, the first not 0.
+long? numberIn(read string pattern, read string path) {
+    var open = pattern.indexOf('{') ?? return pattern == path ? 0 : null
+    var close = pattern.indexOf('}') ?? return null
+    var tail = pattern[close + 1..]
+    if !path.startsWith(pattern[0..open]) || !path.endsWith(tail) || path.length() <= open + tail.length() {
+        return null
+    }
+    var digits = path[open..path.length() - tail.length()]
+    if digits.length() > 18 || digits.startsWith('0') {
+        return null
+    }
+    long number = 0
+    for b in digits.asBytes() {
+        if b < (byte)'0' || b > (byte)'9' {
+            return null
+        }
+        number = number * 10 + (b - (byte)'0')
+    }
+    return number
+}

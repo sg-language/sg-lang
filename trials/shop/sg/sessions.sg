@@ -1,0 +1,167 @@
+// The cookie, who asks, and the five routes of the session (README.md, "The cookie" and "The session, 5").
+
+// The seconds a cookie lets a customer in, and those it is kept, as long as its session stands.
+const long Fresh = 1800
+const long Kept = 1209600
+
+// Whom a cookie names.
+struct Caller {
+    string session
+    long customer
+    bool administrator
+}
+
+struct Who : IEncodable, IDecodable {
+    long id
+    string email
+    string name
+    string role
+}
+
+void giveCookie(ref HttpContext ctx, read Shop shop, read string session, long customer, read string role) {
+    var until = DateTime.now().unixSeconds() + Fresh
+    var said = $"{session}.{customer}.{role}.{until}".toString()
+    var tag = Base64.encodeUrl(shop.signer.of(said.asBytes())[..])
+    if ctx.response.appendCookie("shop", $"{said}.{tag}".toString(), CookieOptions { maxAge = Duration.fromSeconds(Kept) }) is Error(e) {
+        panic($"a cookie that is none: {e}")
+    }
+}
+
+void takeCookie(ref HttpContext ctx) {
+    if ctx.response.deleteCookie("shop") is Error(e) {
+        panic($"a cookie that is none: {e}")
+    }
+}
+
+// Whom the cookie of the request names, when its tag is right and, unless it may be `old`, its 30 minutes have not gone by.
+Caller? callerOf(read Shop shop, read HttpContext ctx, bool old = false) {
+    var cookie = ctx.request.cookie("shop") ?? return null
+    var end = cookie.lastIndexOf('.') ?? return null
+    var tag = Base64.encodeUrl(shop.signer.of(cookie[0..end].asBytes())[..])
+    if !Bytes.equalInConstantTime(tag.asBytes(), cookie[end + 1..].asBytes()) {
+        return null
+    }
+    var parts = List<string>()
+    for part in cookie[0..end].split('.') {
+        parts.add(part.clone())
+    }
+    if parts.length() != 4 || long.parse(parts[1]) is not Ok(customer) || long.parse(parts[3]) is not Ok(until) {
+        return null
+    }
+    if !old && until <= DateTime.now().unixSeconds() {
+        return null
+    }
+    return Caller { session = parts[0].clone(), customer = customer, administrator = parts[2] == "admin" }
+}
+
+// Whether the session of an administrator still stands and is still an administrator's.
+async Result<void, Failure> holdAdministratorAsync(read Shop shop, read Caller caller, read CancellationToken aborted) {
+    if !caller.administrator {
+        return Error(refused(403, "not allowed"))
+    }
+    var limit = within(aborted)
+    var db = read shop.source
+    var role = try await db.queryFirstAsync<string>($"select c.role from sessions s join customers c on c.id = s.customer_id where s.id = {caller.session} and s.customer_id = {caller.customer} and s.expires > now() and not c.closed", limit.token())
+    if role is null {
+        return Error(signIn())
+    }
+    return role == "admin" ? Ok() : Error(refused(403, "not allowed"))
+}
+
+struct Registration : IDecodable {
+    string email
+    string name
+    string password
+}
+
+async Result<Reply, Failure> registerAsync(read Shop shop, ref HttpContext ctx, ref Served served) {
+    var asked = try await bodyAsync<Registration>(ref ctx)
+    try hold(isEmail(asked.email), "email")
+    try hold(isText(asked.name, 1, 100), "name")
+    try hold(isPassword(asked.password), "password")
+    var email = small(asked.email)
+    var password = try await shop.hashedAsync(asked.password, ctx.aborted)
+    var session = SecureRandom.hexString(32)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    match await db.queryValueAsync<long>($"with c as (insert into customers (email, name, password) values ({email}, {asked.name}, {password}) returning id) insert into sessions (id, customer_id) select {session}, id from c returning customer_id", limit.token()) {
+        Ok(id) => {
+            served.customer = id
+            giveCookie(ref ctx, shop, session, id, "customer")
+            return Ok(json(201, Who { id = id, email = email, name = asked.name, role = "customer" }))
+        }
+        Error(e) => return Error(taken(e))
+    }
+}
+
+// 409 for a value that must be one alone and is there already.
+Failure taken(DbError e) {
+    if e is Constraint(failure) && failure.code == "23505" {
+        return refused(409, "taken")
+    }
+    return Failure.Database(e)
+}
+
+struct Credentials : IDecodable {
+    string email
+    string password
+}
+
+struct Account : IDecodable {
+    long id
+    string name
+    string role
+    string password
+}
+
+async Result<Reply, Failure> signInAsync(read Shop shop, ref HttpContext ctx, ref Served served) {
+    var asked = try await bodyAsync<Credentials>(ref ctx)
+    try hold(isEmail(asked.email), "email")
+    try hold(isPassword(asked.password), "password")
+    var email = small(asked.email)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    // Counted before the password is looked at, so that many at once are held to ten as well; a password that is right takes the count away.
+    var tried = try await db.queryFirstAsync<long>($"insert into sign_in_failures as f (email, count, last) values ({email}, 1, now()) on conflict (email) do update set count = case when f.last > now() - interval '15 minutes' then f.count + 1 else 1 end, last = now() where f.count < 10 or f.last <= now() - interval '15 minutes' returning count", limit.token())
+    if tried is null {
+        return Error(refused(429, "wait"))
+    }
+    var account = try await db.queryFirstAsync<Account>($"select id, name, role, password from customers where email = {email} and not closed", limit.token())
+    // An address with no account takes as long: a hash of nobody's is worked on.
+    var right = try await shop.verifiedAsync(read account?.password ?? read shop.nobody, asked.password, ctx.aborted)
+    if account is null || !right {
+        return Error(refused(401, "wrong address or password"))
+    }
+    var session = SecureRandom.hexString(32)
+    var after = within(ctx.aborted)
+    _ = try await db.executeAsync($"with gone as (delete from sign_in_failures where email = {email}) insert into sessions (id, customer_id) values ({session}, {account.id})", after.token())
+    served.customer = account.id
+    giveCookie(ref ctx, shop, session, account.id, account.role)
+    return Ok(json(200, Who { id = account.id, email = email, name = account.name, role = account.role }))
+}
+
+async Result<Reply, Failure> showSessionAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var who = try await db.queryFirstAsync<Who>($"select id, email, name, role from customers where id = {caller.customer} and not closed", limit.token())
+    return Ok(json(200, who ?? return Error(signIn())))
+}
+
+async Result<Reply, Failure> renewAsync(read Shop shop, ref HttpContext ctx, ref Served served) {
+    var caller = callerOf(shop, ctx, true) ?? return Error(signIn())
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var found = try await db.queryFirstAsync<Who>($"with s as (update sessions set expires = date_trunc('second', now()) + interval '14 days' where id = {caller.session} and customer_id = {caller.customer} and expires > now() returning customer_id) select c.id, c.email, c.name, c.role from customers c join s on s.customer_id = c.id where not c.closed", limit.token())
+    var who = found ?? return Error(signIn())
+    served.customer = who.id
+    giveCookie(ref ctx, shop, caller.session, who.id, who.role)
+    return Ok(json(200, who))
+}
+
+async Result<Reply, Failure> signOutAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    _ = try await db.executeAsync($"delete from sessions where id = {caller.session}", limit.token())
+    takeCookie(ref ctx)
+    return Ok(Reply.Nothing)
+}

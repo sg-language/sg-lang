@@ -1,0 +1,191 @@
+// The customer's own account and addresses (README.md, "The customer, 6" and "The addresses, 4").
+
+struct AccountShown : IEncodable, IDecodable {
+    long id
+    string email
+    string name
+    string role
+    DateTime created
+    long orders
+}
+
+struct Renaming : IDecodable {
+    string name
+}
+
+struct PasswordChange : IDecodable {
+    string password
+    string next
+}
+
+struct PasswordGiven : IDecodable {
+    string password
+}
+
+struct SessionShown : IEncodable, IDecodable {
+    DateTime created
+    DateTime expires
+    bool current
+}
+
+struct SessionsShown : IEncodable {
+    List<SessionShown> sessions
+}
+
+struct Address : IEncodable, IDecodable {
+    long id
+    string name
+    string line
+    string postcode
+    string city
+    string country
+}
+
+struct AddressGiven : IDecodable {
+    string name
+    string line
+    string postcode
+    string city
+    string country
+}
+
+struct AddressesShown : IEncodable {
+    List<Address> addresses
+}
+
+struct Exported : IEncodable {
+    AccountShown customer
+    List<Address> addresses
+    List<Head> orders
+}
+
+async Result<Reply, Failure> showAccountAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var account = try await db.queryFirstAsync<AccountShown>($"select id, email, name, role, created, (select count(*) from orders where customer_id = c.id) as orders from customers c where id = {caller.customer} and not closed", limit.token())
+    return Ok(json(200, account ?? return Error(signIn())))
+}
+
+async Result<Reply, Failure> renameAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var asked = try await bodyAsync<Renaming>(ref ctx)
+    try hold(isText(asked.name, 1, 100), "name")
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var account = try await db.queryFirstAsync<AccountShown>($"update customers c set name = {asked.name} where id = {caller.customer} and not closed returning id, email, name, role, created, (select count(*) from orders where customer_id = c.id) as orders", limit.token())
+    return Ok(json(200, account ?? return Error(signIn())))
+}
+
+// The hash of the customer's password, once `password` is found to be the one it is of.
+async Result<string, Failure> provenAsync(read Shop shop, read HttpContext ctx, read Caller caller, string password) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var kept = try await db.queryFirstAsync<string>($"select password from customers where id = {caller.customer} and not closed", limit.token())
+    var hash = kept ?? return Error(signIn())
+    if !(try await shop.verifiedAsync(hash, password, ctx.aborted)) {
+        return Error(refused(403, "wrong password"))
+    }
+    return Ok(hash.clone())
+}
+
+async Result<Reply, Failure> newPasswordAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var asked = try await bodyAsync<PasswordChange>(ref ctx)
+    try hold(isPassword(asked.password), "password")
+    try hold(isPassword(asked.next), "next")
+    var kept = try await provenAsync(shop, ctx, caller, asked.password)
+    var password = try await shop.hashedAsync(asked.next, ctx.aborted)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    // Only while the password is still the one that was proven: of two changes at once the second is of a password that is gone.
+    var changed = try await db.queryFirstAsync<long>($"with changed as (update customers set password = {password} where id = {caller.customer} and password = {kept} returning id), gone as (delete from sessions where customer_id in (select id from changed) and id <> {caller.session}) select id from changed", limit.token())
+    if changed is null {
+        return Error(refused(403, "wrong password"))
+    }
+    return Ok(Reply.Nothing)
+}
+
+async Result<Reply, Failure> closeAccountAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var asked = try await bodyAsync<PasswordGiven>(ref ctx)
+    try hold(isPassword(asked.password), "password")
+    _ = try await provenAsync(shop, ctx, caller, asked.password)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var id = caller.customer
+    _ = try await db.executeBatchAsync(List<SqlText> {
+        $"update customers set closed = true, email = 'closed-' || id, name = '', password = '', role = 'customer' where id = {id}",
+        $"delete from sessions where customer_id = {id}",
+        $"delete from addresses where customer_id = {id}",
+        $"delete from cart_items where customer_id = {id}"
+    }, limit.token())
+    takeCookie(ref ctx)
+    return Ok(Reply.Nothing)
+}
+
+async Result<Reply, Failure> listSessionsAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var sessions = try await db.queryAsync<SessionShown>($"select created, expires, id = {caller.session} as current from sessions where customer_id = {caller.customer} and expires > now() order by number desc", limit.token())
+    return Ok(json(200, SessionsShown { sessions = sessions }))
+}
+
+async Result<Reply, Failure> exportAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var id = caller.customer
+    var connection = try await shop.connectAsync(token)
+    var account = try await connection.queryFirstAsync<AccountShown>($"select id, email, name, role, created, (select count(*) from orders where customer_id = c.id) as orders from customers c where id = {id} and not closed", token)
+    var customer = account ?? return Error(signIn())
+    var addresses = try await connection.queryAsync<Address>($"select id, name, line, postcode, city, country from addresses where customer_id = {id} order by id", token)
+    var orders = try await connection.queryAsync<Head>($"select id, status, total, created from orders where customer_id = {id} order by id", token)
+    header(ref ctx, "content-disposition", "attachment; filename=\"account.json\"")
+    return Ok(json(200, Exported { customer = customer, addresses = addresses, orders = orders }))
+}
+
+async Result<Reply, Failure> listAddressesAsync(read Shop shop, read HttpContext ctx, read Caller caller) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var addresses = try await db.queryAsync<Address>($"select id, name, line, postcode, city, country from addresses where customer_id = {caller.customer} order by id", limit.token())
+    return Ok(json(200, AddressesShown { addresses = addresses }))
+}
+
+async Result<AddressGiven, Failure> addressOfAsync(ref HttpContext ctx) {
+    var asked = try await bodyAsync<AddressGiven>(ref ctx)
+    try hold(isText(asked.name, 1, 100), "name")
+    try hold(isText(asked.line, 1, 200), "line")
+    try hold(isText(asked.postcode, 1, 20), "postcode")
+    try hold(isText(asked.city, 1, 100), "city")
+    var country = asked.country.asBytes()
+    try hold(country.length() == 2 && isCapital(country[0]) && isCapital(country[1]), "country")
+    return Ok(asked)
+}
+
+bool isCapital(byte b) {
+    return b >= (byte)'A' && b <= (byte)'Z'
+}
+
+async Result<Reply, Failure> addAddressAsync(read Shop shop, ref HttpContext ctx, read Caller caller) {
+    var a = try await addressOfAsync(ref ctx)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var id = caller.customer
+    var added = try await db.queryFirstAsync<Address>($"insert into addresses (customer_id, name, line, postcode, city, country) select {id}, {a.name}, {a.line}, {a.postcode}, {a.city}, {a.country} where (select count(*) from addresses where customer_id = {id}) < 20 returning id, name, line, postcode, city, country", limit.token())
+    return Ok(json(201, added ?? return Error(refused(409, "too many"))))
+}
+
+async Result<Reply, Failure> changeAddressAsync(read Shop shop, ref HttpContext ctx, read Caller caller, long number) {
+    var a = try await addressOfAsync(ref ctx)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var changed = try await db.queryFirstAsync<Address>($"update addresses set name = {a.name}, line = {a.line}, postcode = {a.postcode}, city = {a.city}, country = {a.country} where id = {number} and customer_id = {caller.customer} returning id, name, line, postcode, city, country", limit.token())
+    return Ok(json(200, changed ?? return Error(notFound())))
+}
+
+async Result<Reply, Failure> dropAddressAsync(read Shop shop, read HttpContext ctx, read Caller caller, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    return done(try await db.executeAsync($"delete from addresses where id = {number} and customer_id = {caller.customer}", limit.token()))
+}
+
+// 204 when a command found its row.
+Result<Reply, Failure> done(long rows) {
+    return rows == 0 ? Error(notFound()) : Ok(Reply.Nothing)
+}
