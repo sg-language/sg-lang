@@ -60,11 +60,15 @@ while the server works.
 - **Cancelling.** A wait a token cancels asks the server to stop the command, on a connection of its own as the
   protocol has it, and waits only until the request has gone, five seconds at most; the command's answer is read
   before the next command (3940).
+- **A connection lost.** What waits for an answer ends with `Lost`, a rollback too
+  ([4512](../../decisions/2026-12-28.md#a-connection-to-postgresql-that-is-lost)), and a source looks at the socket
+  of an idle connection before it gives it again (4513).
 
 Its tests (3941) run against a server whose address is in `SG_TEST_POSTGRES`: every kind of value there and back and
 at its limits, `Other`, rows into a struct, rows in parts, the codes of the errors, transactions with inner ones and
 one an error ended, the levels of isolation, `transactionAsync` tried again on a real `40001` and `40P01`, a
-cancel of a command that sleeps, and batches in pipeline mode. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
+cancel of a command that sleeps, batches in pipeline mode, and a connection cut in a transaction and one cut while
+it is idle. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
 and compiled (3942); on macOS they are run by hand:
 `SG_TEST_POSTGRES=postgres:///postgres sg test -L <the folder of libpq> examples/postgres`.
 
@@ -217,7 +221,8 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
     prepared, which stay ([choice 3971](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), and sends
     again what it set as it opened, UTF-8, ISO and UTC where the server's differ (3944), all in one text: `set
     role` of one request must not reach the next. `isValid()` is `false` once libpq says the connection is bad,
-    and `isAtRest()` is `true` once the whole answer of the last command was read and the server says that no
+    after a look at its socket, without a trip
+    ([choice 4513](../../decisions/2026-12-28.md#a-connection-to-postgresql-that-is-lost)), and `isAtRest()` is `true` once the whole answer of the last command was read and the server says that no
     transaction is open ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)).
 
 ## What only PostgreSQL has
