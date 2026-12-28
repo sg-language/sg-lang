@@ -8,6 +8,9 @@
 //!   processor: the AES and the GHASH without tables, on every machine.
 //! - A release build as it is: the instructions of ARM64 under SG's GCM, and on x86-64 the proven
 //!   assembly, with the comparison of the tags that follows either.
+//! - On x86-64 a release build with `-DSG_AES_WIDE_FROM=0`: the code of BoringSSL, which is not
+//!   proven, does the short texts measured here too, where the processor has what it asks for
+//!   (choice 4423).
 //!
 //! Each build first says whether `std` sets the bit of ARM64 for time that does not depend on
 //! data (DIT, choice 3363): set where the processor has it, none on x86-64.
@@ -101,7 +104,10 @@ fn the_time_does_not_depend_on_a_secret() {
     std::fs::create_dir_all(&work).unwrap();
     let source = root.join("tests").join("timing").join("constant_time.sg");
     // (the build, the flags of the C compiler)
-    let builds: [(&str, &[&str]); 2] = [("release-no-hardware", &["-DSG_NO_HARDWARE"]), ("release", &[])];
+    let mut builds: Vec<(&str, &[&str])> = vec![("release-no-hardware", &["-DSG_NO_HARDWARE"]), ("release", &[])];
+    if cfg!(target_arch = "x86_64") {
+        builds.push(("release-wide", &["-DSG_AES_WIDE_FROM=0"]));
+    }
     let mut failures = Vec::new();
     for (name, flags) in builds {
         let binary = PathBuf::from(sg::cc::program_file(&work.join(name).to_string_lossy()));

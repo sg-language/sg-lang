@@ -1248,7 +1248,9 @@ what they make from a key with `Memory.zeroSecurely`. The first half of its seco
 are in `src/runtime/hacl/`, each held to its hash, and `ChaCha20Poly1305` of the new module `std.crypto` seals
 and opens over them, compiled and interpreted, its key in memory of its own and wiped where it ends. The other
 half is built too ([choices 3330 to 3334](../../design/decisions/2026-12-11.md#encryption-aes-gcm)): `Aes128Gcm`
-and `Aes256Gcm` seal and open the same way, over the proven assembly of HACL\* on x86-64, the AES instructions
+and `Aes256Gcm` seal and open the same way, over the proven assembly of HACL\* on x86-64 (since
+[choice 4423](../../design/decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers) long texts over BoringSSL's in
+wide registers, where the processor has them), the AES instructions
 of ARM64 (since [choice 4422](../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code) the proven
 machine code of s2n-bignum for the whole blocks of a text), and an AES without tables written in SG elsewhere; and
 `tests/timing/constant_time.sg` holds the time of what SG wrote to not depending on a secret, in a release

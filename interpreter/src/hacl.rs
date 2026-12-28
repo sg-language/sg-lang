@@ -22,7 +22,9 @@
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
 //! none of them is given another, and a C file of `std` calls them by their own. Those of
-//! s2n-bignum in `src/runtime/s2n/` (choices 4420 and 4422) are named `s2n/...` and written by `src/s2n.rs`.
+//! s2n-bignum in `src/runtime/s2n/` (choices 4420 and 4422) are named `s2n/...` and written by `src/s2n.rs`;
+//! those of BoringSSL in `src/runtime/boring/` (choice 4423) are named `boring/...` and written by
+//! `src/boring.rs`.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
@@ -133,8 +135,8 @@ fn plain(path: &str) -> String {
 }
 
 /// The file an `#include "name"` in a file of `folder` names: beside that file, then in the
-/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto, and `s2n/...` one of
-/// s2n-bignum.
+/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto, `s2n/...` one of
+/// s2n-bignum, and `boring/...` one of BoringSSL.
 fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
     let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
     places
@@ -142,6 +144,7 @@ fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str
         .next()
         .or_else(|| FIAT.iter().find(|(path, _)| *path == name))
         .or_else(|| crate::s2n::find(name))
+        .or_else(|| crate::boring::find(name))
         .or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
 }
 
@@ -311,6 +314,10 @@ fn expand(path: &'static str, text: &'static str, written: &mut Written, out: &m
         let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/` or `src/runtime/fiat/`"));
         if inner.starts_with("s2n/") {
             crate::s2n::written(inner, file, out);
+            continue;
+        }
+        if inner.starts_with("boring/") {
+            crate::boring::written(inner, file, out);
             continue;
         }
         if inner.ends_with(".S") {
