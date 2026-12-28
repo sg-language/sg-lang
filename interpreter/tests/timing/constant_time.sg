@@ -6,7 +6,9 @@
 // zeros and under a random one; zeros and a random text sealed under one key; a sealed
 // message refused for the first byte of its tag and for the last; a message signed by ECDSA over
 // P-256 under the key 1 and under a random one, which times the nonce SG makes from the key (RFC
-// 6979) with the arithmetic of HACL*; the same over P-384, whose points are SG's own, under one
+// 6979) and the arithmetic of s2n-bignum, or of HACL* where that has none; a secret agreed on over
+// P-256 under one key of random bytes and under a random one, which times the multiple of a point
+// that is not in a table (choice 4420); a message signed over P-384, whose points are SG's own, under one
 // key of random bytes and under a random one; and the public key of P-384 of the two, where SG's
 // points multiply the key itself, each of its places of four bits taken from the tables by
 // reading every entry (choice 3786: the key 1 would add the point at infinity at all its places
@@ -331,6 +333,42 @@ void signed(nint count, ref Random random, ref List<long> times, ref List<byte> 
     }
 }
 
+// Times `agree` of P-256 with one public value: class 0 under one key of random bytes, class 1 under
+// a random one, a tenth as often as the others.
+void agreed256(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var fixed = byte[32]
+    random.fill(ref fixed)
+    var ours = zerosOrRandom(1, ref random)
+    var theirs = (P256.create(ours) ?? panic("a random key of P-256 is one but once in 2^32 draws")).publicValue()
+    var keys = List<P256>()
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        for i in 0..many {
+            var secret = zerosOrRandom(classes[first + i], ref random)
+            byte kept = (1 - classes[first + i]) * 255
+            for j in 0..32 {
+                secret[j] = secret[j] | (fixed[j] & kept)
+            }
+            // Taken from the end, so that the first made is the last used.
+            keys.add(P256.create(secret) ?? panic("a random key of P-256 is one but once in 2^32 draws"))
+        }
+        keys.reverse()
+        settle(ref random)
+        for _ in 0..many {
+            var key = keys.removeLast() ?? panic("a key for each")
+            var agreed = byte[32]
+            var start = Instant.now()
+            bool right = key.agree(theirs, ref agreed) is Ok
+            times.add(start.elapsed().nanoseconds())
+            if !right {
+                panic("a public value of P-256 is taken")
+            }
+        }
+    }
+}
+
 // Times `sign` of ECDSA over P-384 (`publicKey` where `ofPublic`): class 0 under one key, class 1
 // under a random one, a tenth as often as the others.
 void signed384(bool ofPublic, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
@@ -490,6 +528,8 @@ Difference measured(nint what, nint count, ref Random random) {
             signed(many / 10, ref random, ref times, ref classes)
         } else if what == 9 {
             signedRsa(many / 50, ref random, ref times, ref classes)
+        } else if what == 10 {
+            agreed256(many / 10, ref random, ref times, ref classes)
         } else {
             signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
@@ -518,7 +558,7 @@ void main(List<string> args) {
         exit(1)
     }
     var random = Random.fromSystem()
-    var names = string[10] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key" }
+    var names = string[11] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key" }
     bool failed = false
     var control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control.t.abs():F1}, a difference of {control.length.abs():F1} ns")
@@ -526,7 +566,7 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..10 {
+    for what in 1..11 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
