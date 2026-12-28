@@ -24,7 +24,7 @@ The types are seen from every file of a program, with no `require` line and no `
 ## The C under it
 
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
-block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
+block declares the two functions of that file it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
 does the same with `extern "./hacl/aesgcm.c"` and `extern "./s2n/aesgcm.c"`, `x25519.sg` with `x25519.c`,
 `signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, `p256.sg` with `extern "./s2n/p256.c"`, and `p384.sg`
 with `extern "./fiat/p384.c"`. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum, of
@@ -41,6 +41,25 @@ That C reads the headers of C's library, so a program built with `--freestanding
 module at the call it wrote (the C of fiat-crypto does not, but `sign` asks the system for random bytes and
 `verify` and `publicKey` reach HACL\* for the other kinds); the hashes, `Hmac` and `Hkdf` of [`hash`](../hash/README.md) are SG's own, and it
 has those.
+
+## ChaCha20-Poly1305
+
+Two forms of HACL\*'s C do its arithmetic, both proven, and the length of the text chooses between them
+(`hacl/chacha20poly1305.c`, [choice
+4424](../../../../design/decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes)):
+
+- **The portable one**, a block of the cipher at a time, for a short text, and for every text on an x86-64 processor
+  without AVX2 or on one of another kind.
+- **The one over vectors of 32 bytes**, which takes eight blocks of the cipher and four of the tag together, for a text
+  of 192 bytes or more on x86-64, of 384 on a Mac with ARM64, and of 1,024 on any other ARM64 processor. It works out
+  whole groups of eight blocks however short the text is, so a short one is slower there. Its
+  functions are compiled for AVX2 on x86-64, and the program asks its processor once whether it may call them.
+
+HACL\* has the vector of 32 bytes for x86-64 alone. On ARM64 `hacl/neon256.h` makes it of two registers of NEON, an
+operation at a time. That file is `std`'s own and not proven: `tests/arithmetic/vec256.c` holds each operation to its
+meaning written in plain C, and runs over the instructions of AVX2 too, so the two mean the same. The forms are held to
+each other, to OpenSSL's answers and to the vectors of Wycheproof with every text given to the second
+(`-DSG_CHACHA20_WIDE_FROM=0`) and with the first alone (`-DSG_NO_HARDWARE`).
 
 ## AES-GCM
 
@@ -195,7 +214,9 @@ Each file is read for a program that names one of its types.
 
 - `crypto.sg`: `ChaCha20Poly1305`, `CryptoError`.
 - `aes.sg`: `Aes128Gcm`, `Aes256Gcm`, GCM, and the AES without tables.
-- `hacl/chacha20poly1305.c`, `hacl/aesgcm.c`: the files of HACL\* each is made of. `aesgcm.c` takes in
+- `hacl/chacha20poly1305.c`: the files of HACL\* it is made of, and `sg_chacha20poly1305_seal` and
+  `sg_chacha20poly1305_open`, which choose between its two forms. `hacl/neon256.h`: the vector of 32 bytes on ARM64.
+- `hacl/aesgcm.c`: the files of HACL\* it is made of. It takes in
   the two files of BoringSSL too, and has four functions of `std`'s own after them: `sg_evercrypt_room`, how many
   bytes a key takes here, which asks the processor once; `sg_evercrypt_key`, which makes one; and
   `sg_evercrypt_seal` and `sg_evercrypt_open`, which choose between the two by the length of the text. They call

@@ -211,7 +211,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    `std.crypto`. The lengths of the key and of the nonce are in their types (`read byte[32]`, `read byte[12]`),
    so another length does not compile and `seal` gives no error. `sealed` has exactly 16 bytes more than the
    text, and another length is a panic; a `sealed` shorter than a tag is `Invalid`, since it comes from
-   outside. An interpreted program runs the same C, built before it starts.
+   outside. An interpreted program runs the same C, built before it starts. *Changed on 28 December 2026 ([choice
+   4424](../../decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes)):* a longer text goes through
+   HACL\*'s C over vectors of 32 bytes, on x86-64 with AVX2 and on ARM64, where `std` makes each of two registers of
+   NEON.
 
    `Aes128Gcm(read byte[16] secret)` and `Aes256Gcm(read byte[32] secret)` seal and open the same way to the
    letter ([choice 3330](../../decisions/2026-12-11.md#encryption-aes-gcm)).

@@ -118,7 +118,7 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                 }
                 _ => match &expr.kind {
                     // The C of HACL* that `std` carries reads the headers of C's library (choice 3314).
-                    ExprKind::Call { name, callee: Callee::Extern, .. } if ["Hacl_", "EverCrypt_", "sg_evercrypt_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
+                    ExprKind::Call { name, callee: Callee::Extern, .. } if ["Hacl_", "EverCrypt_", "sg_evercrypt_", "sg_chacha20poly1305_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
                         "its arithmetic is the C of HACL*, which is written over C's library".to_string()
                     }
                     // So does the C around the machine code of s2n-bignum (choices 4420 and 4422).

@@ -268,7 +268,7 @@ pub fn written(path: &str, text: &str, out: &mut String) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -301,7 +301,7 @@ mod tests {
     }
 
     /// A folder of its own for the programs of a test, and the C compiler, or none where there is none.
-    fn place(name: &str) -> Option<(PathBuf, String)> {
+    pub(crate) fn place(name: &str) -> Option<(PathBuf, String)> {
         let cc = crate::cc::compiler().ok().filter(|cc| Command::new(cc).arg("--version").output().is_ok_and(|out| out.status.success()))?;
         let dir = std::env::temp_dir().join(format!("sg-s2n-{name}-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
@@ -310,7 +310,7 @@ mod tests {
     }
 
     /// What a program built from `sources` prints; the C compiler and the program have to be content.
-    fn printed(dir: &Path, cc: &str, name: &str, flags: &[&str], sources: &[PathBuf], words: &[&str]) -> String {
+    pub(crate) fn printed(dir: &Path, cc: &str, name: &str, flags: &[&str], sources: &[PathBuf], words: &[&str]) -> String {
         let program = dir.join(crate::cc::program_file(name));
         // `_GNU_SOURCE` as every program has it on Linux: HACL\*'s C asks for what C11 alone has not there.
         let built = Command::new(cc).current_dir(dir).args(["-std=c11", "-D_GNU_SOURCE"]).args(flags).arg("-o").arg(&program).args(sources).output().unwrap();

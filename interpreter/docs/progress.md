@@ -1246,7 +1246,9 @@ two steps, and `System.barrier`, which `Bytes.equalInConstantTime` gives its ans
 what they make from a key with `Memory.zeroSecurely`. The first half of its second slice is built
 ([choices 3322 to 3329](../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)): the files of HACL\*
 are in `src/runtime/hacl/`, each held to its hash, and `ChaCha20Poly1305` of the new module `std.crypto` seals
-and opens over them, compiled and interpreted, its key in memory of its own and wiped where it ends. The other
+and opens over them, compiled and interpreted, its key in memory of its own and wiped where it ends (since [choice
+4424](../../design/decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes) a longer text goes through
+HACL\*'s C over vectors of 32 bytes, on x86-64 with AVX2 and on ARM64). The other
 half is built too ([choices 3330 to 3334](../../design/decisions/2026-12-11.md#encryption-aes-gcm)): `Aes128Gcm`
 and `Aes256Gcm` seal and open the same way, over the proven assembly of HACL\* on x86-64 (since
 [choice 4423](../../design/decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers) long texts over BoringSSL's in
