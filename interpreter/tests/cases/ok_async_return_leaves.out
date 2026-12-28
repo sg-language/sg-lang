@@ -1,0 +1,30 @@
+given: placed
+shown: 200 1 placed
+plain: 200 1 placed
+both, the first: placed and placed
+both, the second: placed and placed
+note: a note
+noted: 201 1 a note
+inner: a note
+arm 0: 200 1 placed
+arm 1: a note
+arm 2: lost 413
+kept 1 ends
+kept: 200 1 placed
+loop: 200 1 placed
+lambda: 200 1 placed
+given: refused 404, no such order
+shown: refused 404, no such order
+plain: refused 404, no such order
+both, the first: refused 404, no such order
+both, the second: refused 404, no such order
+note: lost 410
+noted: lost 411
+inner: 202 1 placed
+arm 0: refused 404, no such order
+arm 1: lost 412
+arm 2: lost 413
+kept 2 ends
+kept: refused 404, no such order
+loop: refused 404, no such order
+lambda: refused 404, no such order
