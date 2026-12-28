@@ -1,0 +1,77 @@
+// The administration (README.md, "The administration, 4").
+
+struct CustomerShown : IEncodable, IDecodable {
+    long id
+    string email
+    string name
+    string role
+    DateTime created
+}
+
+struct CustomersShown : IEncodable {
+    long total
+    List<CustomerShown> customers
+}
+
+struct OrderOfAll : IEncodable, IDecodable {
+    long id
+    string status
+    long total
+    DateTime created
+    long customer
+}
+
+struct AllOrdersShown : IEncodable {
+    long total
+    List<OrderOfAll> orders
+}
+
+struct RoleGiven : IDecodable {
+    string role
+}
+
+async Result<Reply, Failure> listCustomersAsync(read Shop shop, read HttpContext ctx) {
+    var begins = small(read asked(ctx, "email") ?? "")
+    try hold(isText(begins, 0, 254), "email")
+    var page = try askedPage(ctx)
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var total = try await connection.queryValueAsync<long>($"select count(*) from customers where not closed and starts_with(email, {begins})", token)
+    var customers = try await connection.queryAsync<CustomerShown>($"select id, email, name, role, created from customers where not closed and starts_with(email, {begins}) order by id limit {page.size} offset {page.start}", token)
+    return Ok(json(200, CustomersShown { total = total, customers = customers }))
+}
+
+async Result<Reply, Failure> allOrdersAsync(read Shop shop, read HttpContext ctx) {
+    var status = asked(ctx, "status")
+    SqlText where = $"true"
+    if status is not null {
+        try hold(status == "placed" || status == "paying" || status == "paid" || status == "cancelled" || status == "shipped", "status")
+        where = $"status = {status}"
+    }
+    var page = try askedPage(ctx)
+    var limit = within(ctx.aborted)
+    var token = limit.token()
+    var connection = try await shop.connectAsync(token)
+    var total = try await connection.queryValueAsync<long>($"select count(*) from orders where {where}", token)
+    var orders = try await connection.queryAsync<OrderOfAll>($"select id, status, total, created, customer_id as customer from orders where {where} order by id desc limit {page.size} offset {page.start}", token)
+    return Ok(json(200, AllOrdersShown { total = total, orders = orders }))
+}
+
+async Result<Reply, Failure> changeRoleAsync(read Shop shop, ref HttpContext ctx, read Caller caller, long number) {
+    var asked = try await bodyAsync<RoleGiven>(ref ctx)
+    try hold(asked.role == "customer" || asked.role == "admin", "role")
+    if number == caller.customer {
+        return Error(refused(409, "yourself"))
+    }
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var changed = try await db.queryFirstAsync<CustomerShown>($"with c as (update customers set role = {asked.role} where id = {number} and not closed returning id, email, name, role, created), gone as (delete from sessions where customer_id in (select id from c)) select id, email, name, role, created from c", limit.token())
+    return Ok(json(200, changed ?? return Error(notFound())))
+}
+
+async Result<Reply, Failure> endSessionsAsync(read Shop shop, read HttpContext ctx, long number) {
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    return done(try await db.queryValueAsync<long>($"with gone as (delete from sessions where customer_id = {number}) select count(*) from customers where id = {number} and not closed", limit.token()))
+}

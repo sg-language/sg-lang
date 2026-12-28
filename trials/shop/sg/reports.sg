@@ -1,0 +1,124 @@
+// The reports (README.md, "The reports, 4"). Those in CSV are written as their rows are read.
+
+struct Days {
+    DateTime first
+    DateTime end
+}
+
+struct DaySold : IEncodable, IDecodable {
+    string day
+    long orders
+    long total
+}
+
+struct DaysShown : IEncodable {
+    List<DaySold> days
+}
+
+struct ProductSold : IEncodable, IDecodable {
+    long product
+    string name
+    long count
+    long total
+}
+
+struct BestShown : IEncodable {
+    List<ProductSold> products
+}
+
+Result<Days, Failure> askedDays(read HttpContext ctx) {
+    return Ok(Days { first = try askedDay(ctx, "from"), end = try askedDay(ctx, "to") })
+}
+
+Result<DateTime, Failure> askedDay(read HttpContext ctx, read string name) {
+    var text = asked(ctx, name) ?? return Error(invalid(name))
+    if Date.parse(text) is Ok(day) && day.atUtc(TimeOfDay.midnight()) is Ok(moment) {
+        return Ok(moment)
+    }
+    return Error(invalid(name))
+}
+
+// A field of CSV: in quotes when it holds a comma or a quote, each quote twice.
+void addField(ref string text, read string field) {
+    if !field.contains(',') && !field.contains('"') {
+        text.write(field)
+        return
+    }
+    text.write('"')
+    for c in field.chars() {
+        if c == '"' {
+            text.write('"')
+        }
+        text.write(c)
+    }
+    text.write('"')
+}
+
+// The bytes a report gathers before it writes them.
+const nint Gathered = 16384
+
+async Result<Reply, Failure> salesReportAsync(read Shop shop, ref HttpContext ctx) {
+    var days = try askedDays(ctx)
+    var limit = within(ctx.aborted)
+    var connection = try await shop.connectAsync(limit.token())
+    var rows = connection.reader($"select o.id, o.created, o.customer_id, i.product_id, p.name, i.count, i.price from orders o join order_items i on i.order_id = o.id join products p on p.id = i.product_id where o.status in ('paid', 'shipped') and o.created >= {days.first} and o.created < {days.end} order by o.id, i.product_id")
+    // The first row is waited for before the answer begins, so that a database that does not give it is a 503.
+    var more = try await rows.nextAsync(limit.token())
+    try await ctx.response.beginAsync(200, "text/csv; charset=utf-8")
+    var text = "order,created,customer,product,name,count,price,total\n"
+    while more {
+        var count = try rows.get<long>(5)
+        var price = try rows.get<long>(6)
+        text.write($"{try rows.get<long>(0)},{try rows.get<DateTime>(1)},{try rows.get<long>(2)},{try rows.get<long>(3)},")
+        addField(ref text, try rows.getText(4))
+        text.write($",{count},{price},{count * price}\n")
+        if text.length() >= Gathered {
+            try await ctx.response.writeAsync(text.asBytes())
+            text.clear()
+        }
+        more = try await rows.nextAsync(ctx.aborted)
+    }
+    try await ctx.response.writeAsync(text.asBytes())
+    try await ctx.response.endAsync()
+    return Ok(Reply.Written(200))
+}
+
+async Result<Reply, Failure> stockReportAsync(read Shop shop, ref HttpContext ctx) {
+    var limit = within(ctx.aborted)
+    var connection = try await shop.connectAsync(limit.token())
+    var rows = connection.reader($"select p.id, p.sku, p.name, s.count from products p join stock s on s.product_id = p.id where p.active order by p.id")
+    var more = try await rows.nextAsync(limit.token())
+    try await ctx.response.beginAsync(200, "text/csv; charset=utf-8")
+    var text = "product,sku,name,count\n"
+    while more {
+        text.write($"{try rows.get<long>(0)},")
+        addField(ref text, try rows.getText(1))
+        text.write(',')
+        addField(ref text, try rows.getText(2))
+        text.write($",{try rows.get<long>(3)}\n")
+        if text.length() >= Gathered {
+            try await ctx.response.writeAsync(text.asBytes())
+            text.clear()
+        }
+        more = try await rows.nextAsync(ctx.aborted)
+    }
+    try await ctx.response.writeAsync(text.asBytes())
+    try await ctx.response.endAsync()
+    return Ok(Reply.Written(200))
+}
+
+async Result<Reply, Failure> daysReportAsync(read Shop shop, read HttpContext ctx) {
+    var days = try askedDays(ctx)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var sold = try await db.queryAsync<DaySold>($"select to_char(created at time zone 'UTC', 'YYYY-MM-DD') as day, count(*) as orders, sum(total)::bigint as total from orders where status in ('paid', 'shipped') and created >= {days.first} and created < {days.end} group by 1 order by 1", limit.token())
+    return Ok(json(200, DaysShown { days = sold }))
+}
+
+async Result<Reply, Failure> bestReportAsync(read Shop shop, read HttpContext ctx) {
+    var days = try askedDays(ctx)
+    var limit = within(ctx.aborted)
+    var db = read shop.source
+    var best = try await db.queryAsync<ProductSold>($"select i.product_id as product, p.name, sum(i.count)::bigint as count, sum(i.count * i.price)::bigint as total from orders o join order_items i on i.order_id = o.id join products p on p.id = i.product_id where o.status in ('paid', 'shipped') and o.created >= {days.first} and o.created < {days.end} group by i.product_id, p.name order by total desc, i.product_id limit 20", limit.token())
+    return Ok(json(200, BestShown { products = best }))
+}

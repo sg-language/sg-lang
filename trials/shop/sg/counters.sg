@@ -1,0 +1,92 @@
+// What `/metrics` answers, and the line of the log of each request (README.md, "Every request").
+
+// The statuses a request of the shop may end with; another is counted with the last.
+static int[20] Statuses = int[20] { 200, 201, 204, 304, 400, 401, 402, 403, 404, 405, 408, 409, 413, 415, 422, 429, 499, 500, 502, 503 }
+
+// The upper ends of the buckets of the histogram, in microseconds, and as Prometheus reads them.
+static long[11] Ends = long[11] { 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 5000000 }
+static string[11] EndNames = string[11] { "0.001", "0.0025", "0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "5" }
+
+struct Counters {
+    // The names of the routes, `GET /cart`, and after them that of a path or a method the shop does not have.
+    List<string> names
+    // For each route one for each of `Statuses`.
+    List<atomic long> requests
+    // For each bucket the requests that ended in it and in none before, and after them those longer than the last.
+    List<atomic long> buckets
+    atomic long microseconds
+
+    Counters create(read Routes routes) {
+        var counters = Counters { names = List<string>(), requests = List<atomic long>(), buckets = List<atomic long>(), microseconds = atomic 0 }
+        for row in read routes.rows {
+            counters.names.add($"{row.method} {row.path}".toString())
+        }
+        counters.names.add("-")
+        for _ in 0..counters.names.length() * Statuses.length() {
+            counters.requests.add(atomic 0)
+        }
+        for _ in 0..Ends.length() + 1 {
+            counters.buckets.add(atomic 0)
+        }
+        return counters
+    }
+
+    void count(read this, int row, int status, long took) {
+        var at = Statuses.indexOf(status) ?? Statuses.length() - 1
+        _ = this.requests[row * Statuses.length() + at].fetchAdd(1)
+        nint bucket = 0
+        while bucket < Ends.length() && took > Ends[bucket] {
+            bucket += 1
+        }
+        _ = this.buckets[bucket].fetchAdd(1)
+        _ = this.microseconds.fetchAdd(took)
+    }
+
+    // The text Prometheus reads.
+    string text(read this) {
+        var text = "# TYPE shop_requests_total counter\n"
+        for row in 0..this.names.length() {
+            for at in 0..Statuses.length() {
+                var count = this.requests[row * Statuses.length() + at].load()
+                if count > 0 {
+                    text.write($"shop_requests_total{{route=\"{this.names[row]}\",status=\"{Statuses[at]}\"}} {count}\n")
+                }
+            }
+        }
+        text.write("# TYPE shop_request_seconds histogram\n")
+        long total = 0
+        for at in 0..Ends.length() {
+            total += this.buckets[at].load()
+            text.write($"shop_request_seconds_bucket{{le=\"{EndNames[at]}\"}} {total}\n")
+        }
+        total += this.buckets[Ends.length()].load()
+        text.write($"shop_request_seconds_bucket{{le=\"+Inf\"}} {total}\n")
+        text.write($"shop_request_seconds_sum {(double)this.microseconds.load() / 1000000.0}\nshop_request_seconds_count {total}\n")
+        return text
+    }
+}
+
+// A request being served: as it ends, answered or in a panic, it is counted and has its line of the log.
+struct Served : IDisposable {
+    shared Counters counters
+    int row
+    HttpMethod method
+    TraceId request
+    Instant begun
+    // What it was answered; 500 until then, which is what a panic is.
+    int status
+    // 0 when nobody signed in.
+    long customer
+
+    void dispose(ref this) {
+        var took = this.begun.elapsed()
+        this.counters.count(this.row, this.status, took.microseconds())
+        var method = read this.method
+        var route = read this.counters.names[this.row]
+        var status = this.status
+        var ms = (double)took.microseconds() / 1000.0
+        var customer = this.customer
+        var request = this.request
+        Log.info($"{method}: {route} {status} {ms:F3} {customer} {request}")
+    }
+}

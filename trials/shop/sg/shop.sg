@@ -1,0 +1,203 @@
+// The shop: what every request shares, and how one is served (README.md, "Every request").
+use passwords
+
+struct Shop : IHttpApplication {
+    Routes routes
+    shared Counters counters
+    shared DbSource source
+    shared HttpClient payments
+    HmacSha256 signer
+    string folder
+    // The hash of a password nobody has, worked on for an address that has no account.
+    string nobody
+    shared locked Desk desk
+    bool trial
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var found = this.routes.find(ctx.request.method(), ctx.request.path())
+        var served = Served {
+            counters = share this.counters, row = found.row ?? (int)this.routes.rows.length(), method = ctx.request.method().clone(), request = ctx.traceId,
+            begun = Instant.now(), status = 500, customer = 0
+        }
+        header(ref ctx, "cache-control", "no-store")
+        header(ref ctx, "x-content-type-options", "nosniff")
+        match await this.replyAsync(ref ctx, found, ref served) {
+            Ok(Json(status, body)) => {
+                served.status = status
+                return await ctx.response.respondAsync(status, "application/json", body.asBytes())
+            }
+            Ok(Text(contentType, body)) => {
+                served.status = 200
+                return await ctx.response.respondAsync(200, contentType, body.asBytes())
+            }
+            Ok(Nothing) => {
+                served.status = 204
+                return await ctx.response.respondAsync(204, "", "".asBytes())
+            }
+            Ok(Written(status)) => {
+                served.status = status
+                return Ok()
+            }
+            Error(Refused(status, body)) => {
+                served.status = status
+                return await ctx.response.respondAsync(status, "application/json", body.asBytes())
+            }
+            Error(Answered(status)) => {
+                served.status = status
+                return Ok()
+            }
+            Error(Client(cause)) => {
+                served.status = ctx.aborted.isCancelled() ? 499 : 500
+                return Error(cause)
+            }
+            Error(Database(cause)) => {
+                served.status = 503
+                Log.warn($"the database: {cause}")
+                if ctx.response.hasStarted() {
+                    // Cut, so that its client does not take the half for the whole.
+                    ctx.abort()
+                    return Ok()
+                }
+                return await ctx.response.respondAsync(503, "application/json", encoded(Complaint { error = "try again" }).asBytes())
+            }
+        }
+    }
+
+    async Result<Reply, Failure> replyAsync(read this, ref HttpContext ctx, Found found, ref Served served) {
+        var at = found.row ?? return Error(found.there ? refused(405, "not with this method") : notFound())
+        var access = this.routes.rows[at].access
+        var route = this.routes.rows[at].route
+        var caller = Caller { session = "", customer = 0, administrator = false }
+        if access != Access.Everybody {
+            caller = callerOf(this, ctx) ?? return Error(signIn())
+            served.customer = caller.customer
+            if access == Access.Administrator {
+                try await holdAdministratorAsync(this, caller, ctx.aborted)
+            }
+        }
+        var panics = this.trial && ctx.request.header("x-trial") is not null
+        if panics && route != Route.PlaceOrder {
+            panic("asked to, by a trial")
+        }
+        var id = found.number
+        return match route {
+            Register => await registerAsync(this, ref ctx, ref served)
+            SignIn => await signInAsync(this, ref ctx, ref served)
+            ShowSession => await showSessionAsync(this, ctx, caller)
+            Renew => await renewAsync(this, ref ctx, ref served)
+            SignOut => await signOutAsync(this, ref ctx, caller)
+            ShowAccount => await showAccountAsync(this, ctx, caller)
+            Rename => await renameAsync(this, ref ctx, caller)
+            NewPassword => await newPasswordAsync(this, ref ctx, caller)
+            CloseAccount => await closeAccountAsync(this, ref ctx, caller)
+            ListSessions => await listSessionsAsync(this, ctx, caller)
+            Export => await exportAsync(this, ref ctx, caller)
+            ListAddresses => await listAddressesAsync(this, ctx, caller)
+            AddAddress => await addAddressAsync(this, ref ctx, caller)
+            ChangeAddress => await changeAddressAsync(this, ref ctx, caller, id)
+            DropAddress => await dropAddressAsync(this, ctx, caller, id)
+            ListProducts => await listProductsAsync(this, ctx)
+            SearchProducts => await searchProductsAsync(this, ctx)
+            ShowProduct => await showProductAsync(this, ctx, id)
+            AddProduct => await addProductAsync(this, ref ctx)
+            ChangeProduct => await changeProductAsync(this, ref ctx, id)
+            DropProduct => await dropProductAsync(this, ctx, id)
+            PutImage => await putImageAsync(this, ref ctx, id)
+            GetImage => await getImageAsync(this, ref ctx, id)
+            ShowStock => await showStockAsync(this, ctx, id)
+            LowStock => await lowStockAsync(this, ctx)
+            ChangeStock => await changeStockAsync(this, ref ctx, id)
+            ShowCart => await showCartAsync(this, ctx, caller)
+            AddItem => await addItemAsync(this, ref ctx, caller)
+            ChangeItem => await changeItemAsync(this, ref ctx, caller, id)
+            DropItem => await dropItemAsync(this, ctx, caller, id)
+            EmptyCart => await emptyCartAsync(this, ctx, caller)
+            PlaceOrder => await placeOrderAsync(this, ref ctx, caller, panics)
+            ListOrders => await listOrdersAsync(this, ctx, caller)
+            ShowOrder => await showOrderAsync(this, ctx, caller, id)
+            Pay => await payAsync(this, ref ctx, caller, id)
+            Cancel => await cancelAsync(this, ctx, caller, id)
+            Ship => await shipAsync(this, ctx, id)
+            Events => await eventsAsync(this, ref ctx, caller, id)
+            Invoice => await invoiceAsync(this, ctx, caller, id)
+            SalesReport => await salesReportAsync(this, ref ctx)
+            StockReport => await stockReportAsync(this, ref ctx)
+            DaysReport => await daysReportAsync(this, ctx)
+            BestReport => await bestReportAsync(this, ctx)
+            ListCustomers => await listCustomersAsync(this, ctx)
+            AllOrders => await allOrdersAsync(this, ctx)
+            ChangeRole => await changeRoleAsync(this, ref ctx, caller, id)
+            EndSessions => await endSessionsAsync(this, ctx, id)
+            Health => Ok(json(200, State { status = "ok" }))
+            Ready => await this.readyAsync(ctx)
+            Metrics => Ok(Reply.Text("text/plain; version=0.0.4", this.counters.text()))
+        }
+    }
+
+    async Result<DbConnection, Failure> connectAsync(read this, read CancellationToken token) {
+        return Ok(try await this.source.connectAsync(token))
+    }
+
+    async Result<Reply, Failure> readyAsync(read this, read HttpContext ctx) {
+        if !ctx.stopping.isCancelled() {
+            var limit = CancellationSource.linked(ctx.aborted)
+            limit.cancelAfter(1000)
+            if await this.source.queryValueAsync<int>($"select 1", limit.token()) is Ok(_) {
+                return Ok(json(200, State { status = "ready" }))
+            }
+        }
+        return Ok(json(503, State { status = "not ready" }))
+    }
+
+    // Two passwords are worked on at a time, each on a thread of its own: it takes 19 MB and 20 ms, and the threads that serve go on.
+    async Result<string, Failure> hashedAsync(read this, read string password, read CancellationToken aborted) {
+        var turn = try await this.turnAsync(aborted)
+        var hash = await Task.run(passwords.hashed, password.clone())
+        turn.over()
+        return Ok(hash)
+    }
+
+    async Result<bool, Failure> verifiedAsync(read this, read string kept, read string password, read CancellationToken aborted) {
+        var turn = try await this.turnAsync(aborted)
+        var right = await Task.run(passwords.verified, kept.clone(), password.clone())
+        turn.over()
+        return Ok(right)
+    }
+
+    async Result<Turn, Failure> turnAsync(read this, read CancellationToken aborted) {
+        await lock (aborted) this.desk as d when d.free > 0 {
+            d.free -= 1
+        } cancelled {
+            return Error(Failure.Answered(499))
+        }
+        return Ok(Turn { desk = share this.desk })
+    }
+}
+
+// How many more passwords may be worked on now.
+struct Desk {
+    int free
+}
+
+struct Turn : IDisposable {
+    shared locked Desk desk
+
+    void over(this) {}
+
+    void dispose(ref this) {
+        lock this.desk as d {
+            d.free += 1
+        }
+    }
+}
+
+struct State : IEncodable {
+    string status
+}
+
+// A header of the answer, one the program wrote.
+void header(ref HttpContext ctx, read string name, read string value) {
+    if ctx.response.headers.set(name, value) is Error(e) {
+        panic($"a header that is none: {e}")
+    }
+}

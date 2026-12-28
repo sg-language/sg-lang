@@ -1,0 +1,199 @@
+// What a route gives, and how one that is not done ends (README.md, "Every request").
+
+// The answer of a route, written by `Shop.handleAsync`.
+union Reply {
+    Json(int status, string body)
+    Text(string contentType, string body)
+    // 204.
+    Nothing
+    // The route wrote it by itself, as a stream.
+    Written(int status)
+}
+
+union Failure {
+    // An answer of the page that is no success.
+    Refused(int status, string body)
+    // The database refused, is gone or took too long.
+    Database(DbError cause)
+    // The answer could not be written: its client is gone.
+    Client(IoError cause)
+    // The library answered: a body past its limit, or its client went.
+    Answered(int status)
+}
+
+struct Complaint : IEncodable {
+    string error
+}
+
+struct FieldComplaint : IEncodable {
+    string error
+    string field
+}
+
+struct SoldOut : IEncodable {
+    string error
+    long product
+}
+
+string encoded<T>(read T value) where T : IEncodable {
+    return Json.encode(value, JsonOptions { escapeHtml = false }) ?? panic("an answer that is not JSON")
+}
+
+Reply json<T>(int status, T value) where T : IEncodable {
+    return Reply.Json(status, encoded(value))
+}
+
+Failure refused(int status, read string error) {
+    return Failure.Refused(status, encoded(Complaint { error = error.clone() }))
+}
+
+Failure invalid(read string field) {
+    return Failure.Refused(422, encoded(FieldComplaint { error = "invalid", field = field.clone() }))
+}
+
+Failure soldOut(long product) {
+    return Failure.Refused(409, encoded(SoldOut { error = "sold out", product = product }))
+}
+
+Failure notFound() {
+    return refused(404, "not found")
+}
+
+Failure signIn() {
+    return refused(401, "sign in")
+}
+
+// The body of a request as a `T`.
+async Result<T, Failure> bodyAsync<T>(ref HttpContext ctx) where T : IDecodable, ISendable {
+    if !isJson(ctx.request.contentType()) {
+        return Error(refused(415, "not JSON"))
+    }
+    ctx.request.setMaxBodyBytes(BodyLimit)
+    match await ctx.request.readJsonAsync<T>() {
+        Ok(value) => return Ok(value)
+        Error(e) => {
+            if e.kind is Read(cause) {
+                return Error(Failure.Answered(statusOf(cause)))
+            }
+            return Error(refused(400, "not the JSON asked for"))
+        }
+    }
+}
+
+const long BodyLimit = 65536
+
+bool isJson(read string? contentType) {
+    if contentType is null {
+        return false
+    }
+    var end = contentType.indexOf(';') ?? contentType.length()
+    return contentType[0..end].trim().toLower() == "application/json"
+}
+
+// What the library answered a body with that it did not read to its end.
+int statusOf(read IoError cause) {
+    return match cause {
+        TooLong => 413
+        Cancelled(_) => 408
+        InvalidData => 400
+        _ => 499
+    }
+}
+
+// Whether a field of a body holds; the first that does not is named.
+Result<void, Failure> hold(bool fits, read string field) {
+    if fits {
+        return Ok()
+    }
+    return Error(invalid(field))
+}
+
+// One line of `least` to `most` bytes.
+bool isText(read string value, nint least, nint most) {
+    if value.length() < least || value.length() > most {
+        return false
+    }
+    for c in value.chars() {
+        var code = (uint)c
+        if code < 0x20 || (code >= 0x7F && code <= 0x9F) || code == 0x2028 || code == 0x2029 {
+            return false
+        }
+    }
+    return true
+}
+
+bool isEmail(read string value) {
+    if !isText(value, 3, 254) || value.contains(' ') {
+        return false
+    }
+    var at = value.indexOf('@') ?? return false
+    return at > 0 && at < value.length() - 1 && value.lastIndexOf('@') == at
+}
+
+bool isPassword(read string value) {
+    return isText(value, 10, 200)
+}
+
+// An `idempotency-key` or a card: 1 to 64 of `A-Z a-z 0-9 _ -`.
+bool isKey(read string value) {
+    if value.length() < 1 || value.length() > 64 {
+        return false
+    }
+    for b in value.asBytes() {
+        if !((b >= (byte)'a' && b <= (byte)'z') || (b >= (byte)'A' && b <= (byte)'Z') || (b >= (byte)'0' && b <= (byte)'9') || b == (byte)'_' || b == (byte)'-') {
+            return false
+        }
+    }
+    return true
+}
+
+// An address of mail as it is kept: `A` to `Z` alone in small letters.
+string small(read string text) {
+    var made = ""
+    for c in text.chars() {
+        made.write(c >= 'A' && c <= 'Z' ? (char)((uint)c + 32) : c)
+    }
+    return made
+}
+
+// The value of a query, or `null` when it is not given or empty.
+string? asked(read HttpContext ctx, read string name) {
+    var value = ctx.request.query(name) ?? return null
+    return value == "" ? null : value
+}
+
+Result<long, Failure> askedNumber(read HttpContext ctx, read string name, long otherwise, long least, long most) {
+    var text = asked(ctx, name) ?? return Ok(otherwise)
+    long value = 0
+    for b in text.asBytes() {
+        if b < (byte)'0' || b > (byte)'9' {
+            return Error(invalid(name))
+        }
+        value = value * 10 + (b - (byte)'0')
+        if value > most {
+            return Error(invalid(name))
+        }
+    }
+    try hold(value >= least, name)
+    return Ok(value)
+}
+
+struct Page : ICopyable {
+    long start
+    long size
+}
+
+Result<Page, Failure> askedPage(read HttpContext ctx) {
+    var page = try askedNumber(ctx, "page", 0, 0, 1000000)
+    var size = try askedNumber(ctx, "size", 20, 1, 100)
+    return Ok(Page { start = page * size, size = size })
+}
+
+// The milliseconds a request has for what it asks of the database, the wait for a connection with it.
+const int DatabaseLimit = 5000
+
+CancellationSource within(read CancellationToken aborted) {
+    var limit = CancellationSource.linked(aborted)
+    limit.cancelAfter(DatabaseLimit)
+    return limit
+}
