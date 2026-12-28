@@ -154,7 +154,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    closed too ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)): rows left unread,
    a batch not ended, a transaction begun by the text of a command. Since 28 December 2026 the tasks that wait
    for one keep a line ([choice 4508](../../decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)): what comes
-   back goes to the first of it, which alone is woken.*
+   back goes to the first of it, which alone is woken; and a connection is opened by a task of the pool, which
+   goes on when the one that asked gives up ([choice
+   4514](../../decisions/2026-12-28.md#a-connection-being-opened-is-the-pools)).*
 
    ```sg
    var db = try await DbSource.openAsync(drivers, settings.database.url, DbSourceOptions { max = 50 }, token)

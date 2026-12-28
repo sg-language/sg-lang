@@ -1234,7 +1234,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         // language uses knows, Clang on Windows too. A DLL holds itself loaded until the
         // process ends (`GET_MODULE_HANDLE_EX_FLAG_PIN`): the threads of its tasks would run on
         // in code that is gone; in a program the call does nothing.
-        None if prog.library => "#if defined(SG_LEAKS) || SG_COUNT\nstatic void sg_library_end(void) {\n#ifdef SG_STATICS\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the library\")) return;\n#endif\n#if SG_COUNT\n    (void)SG_BLOCKS_LEFT(\"the library\", 0);\n#endif\n}\n#endif\n\
+        None if prog.library => "#if defined(SG_LEAKS) || SG_COUNT\nstatic void sg_library_end(void) {\n    if (sg_left_runs()) return;\n#ifdef SG_STATICS\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the library\")) return;\n#endif\n#if SG_COUNT\n    (void)SG_BLOCKS_LEFT(\"the library\", 0);\n#endif\n}\n#endif\n\
              __attribute__((constructor)) static void sg_library_start(void) {\n#if defined(_WIN32)\n    HMODULE self;\n    (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)(void*)&sg_library_start, &self);\n#endif\n#if defined(SG_LEAKS) || SG_COUNT\n    atexit(sg_library_end);\n#endif\n}\n"
             .to_string(),
         // Without an operating system, the code that starts the machine calls the `export`
@@ -1296,6 +1296,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     let _ = writeln!(out, "#define SG_SYNC {}", u8::from(sync));
     let _ = writeln!(out, "#define SG_LOG {}", u8::from(emitter.made.contains("log")));
     let _ = writeln!(out, "#define SG_LOG_FEEDS {}", u8::from(emitter.made.contains("log feeds")));
+    let _ = writeln!(out, "#define SG_TASKS_LEFT {}", u8::from(emitter.made.contains("tasks left")));
     // A debug build counts the blocks of its values; without an operating system nothing ends
     // to report them.
     let _ = writeln!(out, "#define SG_COUNT {}", u8::from(checked && !prog.freestanding));
@@ -3175,9 +3176,10 @@ type Carried = Vec<(String, Ty, Span)>;
 const MOVED_TAG: usize = 255;
 
 /// What `main` does after it has returned and its values are gone: a `shared` value still
-/// alive holds itself up, and is reported (only a debug build keeps the list, see `sg_leaks`);
+/// alive holds itself up, and is reported (only a debug build keeps the list, see `sg_leaks`),
+/// unless a task that was left still runs (`sg_left_runs`, which gives it a moment to end);
 /// and a program in which a task of a `TaskGroup` panicked ends with 1 (choice 2634).
-const LEAKS: &str = "#if defined(SG_STATICS) && (defined(SG_LEAKS) || SG_COUNT)\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
+const LEAKS: &str = "    bool sg_left = sg_left_runs();\n    (void)sg_left;\n#if defined(SG_LEAKS) || SG_COUNT\n    if (!sg_left) {\n#ifdef SG_STATICS\n        sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n        if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n    }\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
 
 /// What computing an expression can do besides giving its value. It decides whether the
 /// order in which two expressions are computed can be seen.
@@ -9238,7 +9240,7 @@ impl<'a> Emitter<'a> {
                 };
                 format!(
                     "{head}    {ctype} result = {call};\n    if (result.tag != 0) {{\n        int out_code = sg_main_failing();\n        {shown}\
-                     sg_etold(\"error: {format}\\n\", {values});\n        sg_main_failed(out_code);\n        {drop}\n        return 1;\n    }}\n{LEAKS}    return 0;\n}}\n{MAIN_ON_STACK}"
+                     sg_etold(\"error: {format}\\n\", {values});\n        sg_main_failed(out_code);\n        {drop}\n        (void)sg_left_runs();\n        return 1;\n    }}\n{LEAKS}    return 0;\n}}\n{MAIN_ON_STACK}"
                 )
             }
             _ => format!("{head}    {call};\n{LEAKS}    return 0;\n}}\n{MAIN_ON_STACK}"),
@@ -15459,8 +15461,12 @@ impl<'a> Emitter<'a> {
                 self.made.insert("tasks".to_string());
                 ("sg_system_task_keep", vec![Ty::Task(Box::new(Ty::Void))], "return (int64_t)(intptr_t)a0;".to_string())
             }
-            SystemCall::TaskLeave => {
+            SystemCall::TaskAlone => {
                 self.made.insert("tasks".to_string());
+                ("sg_system_task_alone", Vec::new(), "sg_task_alone();".to_string())
+            }
+            SystemCall::TaskLeave => {
+                self.made.extend(["tasks", "tasks left"].map(str::to_string));
                 ("sg_system_task_leave", vec![Ty::Int(IntTy::Long)], "sg_task_leave((sg_task*)(intptr_t)a0);".to_string())
             }
             SystemCall::TaskKept => {

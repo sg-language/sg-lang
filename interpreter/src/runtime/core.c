@@ -65,6 +65,17 @@
 #ifndef SG_LOG_FEEDS
 #define SG_LOG_FEEDS 0
 #endif
+/* The program or a test ends: a task that was left to end by itself (`System.taskLeave`) and still
+   runs is given a moment. Whether one runs all the same: what it holds then is no leak, and the
+   statics it may read stay. No other task can be left after that. */
+#ifndef SG_TASKS_LEFT
+#define SG_TASKS_LEFT 0
+#endif
+#if SG_TASKS_LEFT
+static bool sg_left_runs(void);
+#else
+#define sg_left_runs() false
+#endif
 #if SG_LOG
 static void sg_log_before(void);
 static void sg_log_panic(void);

@@ -1,0 +1,59 @@
+one being opened when its task gives up is the next task's
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  task 1: cancelled
+  open 2, idle 0, busy 2, waiting 0; given 1, waited 0, timed out 0, closed 0
+  #2 opened
+  #2 > task 2
+  open 2, idle 1, busy 1, waiting 0; given 2, waited 1, timed out 0, closed 0
+one that is refused with nobody left that waited as it began is no error, and another is opened
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  task 1: cancelled
+  open 2, idle 0, busy 2, waiting 0; given 1, waited 0, timed out 0, closed 0
+  #2 refused
+  #3 is being opened
+  #3 opened
+  #3 > task 2
+  open 2, idle 1, busy 1, waiting 0; given 2, waited 1, timed out 0, closed 0
+one that is refused is the error of the first that waited as it began, and another is opened for the next
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  #2 refused
+  #3 is being opened
+  task 1: cannot connect: too many connections
+  #3 opened
+  #3 > task 2
+  open 2, idle 1, busy 1, waiting 0; given 2, waited 1, timed out 0, closed 0
+one that is refused is not opened anew while one is being opened for every task that waits
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  #3 is being opened
+  #2 refused
+  task 1: cannot connect: too many connections  open 2, idle 0, busy 2, waiting 0; given 1, waited 0, timed out 0, closed 0
+  #3 opened
+  #3 > task 2
+  open 2, idle 1, busy 1, waiting 0; given 2, waited 0, timed out 0, closed 0
+a task has the first that comes: one that comes back, and the one opened for it is idle
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  #1 > task 1
+  open 2, idle 1, busy 1, waiting 0; given 2, waited 0, timed out 0, closed 0
+  #2 opened
+  open 2, idle 2, busy 0, waiting 0; given 2, waited 0, timed out 0, closed 0
+200 tasks that give up as connections open, are refused, break and come back: none is lost
+  waiting 0, at most four open: true, as many given as had: true
+  and all 4 can be taken: 4
+a source that ends gives up what it was opening, and the program ends after that
+  #1 is being opened
+  #1 opened
+  #2 is being opened
+  task 1: cancelled
+  one that comes with a cancelled token opens nothing
+  cancelled
+  #2 given up

@@ -47,10 +47,11 @@ public struct DbSourceStats : ICopyable, IFormattable {
 // alone. Every task may use it at once; a waiter holds no thread. It ends when its owner ends: its
 // idle connections are closed then, and those taken when they come back (choice 3961).
 public struct DbSource : IDisposable {
-    IDriver* driver
-    string address
+    shared DbOpener opener
     DbSourceOptions options
     shared locked DbPool pool
+    // Ends the openings that go on when the source ends.
+    CancellationSource closing
 
     // A source of `address`, opened with the first of `drivers` whose scheme stands before its first
     // `:`. Its first connection is opened at once, so that an address or a password that is wrong is
@@ -75,12 +76,16 @@ public struct DbSource : IDisposable {
         if chosen is null {
             return Error(DbError.NoDriver(dbSchemeOf(address)))
         }
+        var closing = CancellationSource()
+        var opener = new shared DbOpener { driver = drivers.removeAt(chosen), address = address.clone(), closing = closing.token() }
         var pool = new shared locked DbPool {
-            options = options, idle = List<DbIdle>(), line = HashMap<long, shared locked DbTurn>(), firstPlace = 0, nextPlace = 0,
-            open = 1, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
+            options = options, opener = share opener, idle = List<DbIdle>(), line = HashMap<long, shared locked DbTurn>(), firstPlace = 0,
+            nextPlace = 0, open = 1, going = List<DbGoing>(), begun = 0, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
         }
-        var source = DbSource { driver = drivers.removeAt(chosen), address = address.clone(), options = options, pool = pool }
-        var first = try await source.openOneAsync(token)
+        var source = DbSource { opener = opener, options = options, pool = pool, closing = closing }
+        var limit = CancellationSource.linked(token)
+        limit.cancelAfter(options.commandTimeout)
+        var first = try await source.opener.driver.openAsync(address, limit.token())
         lock source.pool as p {
             p.idle.add(DbIdle { connection = first, born = Instant.now(), since = Instant.now(), used = false })
         }
@@ -88,47 +93,39 @@ public struct DbSource : IDisposable {
     }
 
     // A connection of the pool, which goes back to it when its owner ends: the one given back last,
-    // so that the others stay idle and are closed, or a new one while fewer than `max` are open, or
-    // the first that comes back, waited for `wait` at most, in the order the tasks asked (choice
-    // 4508). A connection taken again puts its session back before its first command (choice 3957).
+    // so that the others stay idle and are closed, or else the first that comes: one opened for it,
+    // while fewer than `max` are open, or one that comes back, waited for `wait` at most when every
+    // one is taken, in the order the tasks asked (choice 4508). One that is being opened when the
+    // task gives up goes on, and is the next task's (choice 4514). A connection taken again puts its
+    // session back before its first command (choice 3957).
     public async Result<DbConnection, DbError> connectAsync(read this, read CancellationToken token) {
         var closing = List<IConnection*>()
-        var taken = DbTake.Full
+        bool cancelled = token.isCancelled()
+        DbIdle? idle = null
         DbPlace? place = null
+        DbBegun? begun = null
         lock this.pool as p {
-            taken = p.take(ref closing)
-            if taken is Full {
+            idle = p.take(ref closing)
+            if idle is null && !(cancelled && p.open < p.options.max) {
                 place = p.join()
+                begun = p.begin()
+                if begun is null {
+                    p.waited += 1
+                }
             }
-        }
-        if place is not null {
-            taken = try await this.waitAsync(place, token)
         }
         // What was too old is closed before another is opened.
         closing.clear()
-        match taken {
-            Idle(one) => return Ok(DbConnection {
-                inner = one.connection, pool = share this.pool, born = one.born, commandTimeout = this.options.commandTimeout, reset = one.used,
-                timer = CancellationSource(), linkedTo = CancellationToken.None
-            })
-            _ => {}
+        if place is not null {
+            bool opens = begun is not null
+            dbBegin(begun, this.pool)
+            idle = try await this.waitAsync(place, opens, token)
         }
-        match await this.openOneAsync(token) {
-            Ok(opened) => return Ok(DbConnection {
-                inner = opened, pool = share this.pool, born = Instant.now(), commandTimeout = this.options.commandTimeout,
-                timer = CancellationSource(), linkedTo = CancellationToken.None
-            })
-            Error(e) => {
-                DbHanded? handed = null
-                lock this.pool as p {
-                    p.open -= 1
-                    p.given -= 1
-                    handed = p.room()
-                }
-                dbHand(handed)
-                return Error(e)
-            }
-        }
+        var one = idle ?? return Error(DbError.Cancelled)
+        return Ok(DbConnection {
+            inner = one.connection, pool = share this.pool, born = one.born, commandTimeout = this.options.commandTimeout, reset = one.used,
+            timer = CancellationSource(), linkedTo = CancellationToken.None
+        })
     }
 
     // Runs one command that gives no rows on a connection taken for it alone, and gives how many
@@ -170,19 +167,22 @@ public struct DbSource : IDisposable {
         var stats = DbSourceStats { open = 0, idle = 0, busy = 0, waiting = 0, given = 0, waited = 0, timedOut = 0, closed = 0 }
         lock this.pool as p {
             stats = DbSourceStats {
-                open = p.open, idle = p.idle.length(), busy = p.open - p.idle.length(), waiting = p.line.length(),
+                open = p.open, idle = p.idle.length(), busy = p.open - p.idle.length(), waiting = (p.line.length() - p.going.length()).max(0),
                 given = p.given, waited = p.waited, timedOut = p.timedOut, closed = p.closed
             }
         }
         return stats
     }
 
-    // What the task at `place` of the line is given, waited for `wait` at most.
-    async Result<DbTake, DbError> waitAsync(read this, read DbPlace place, read CancellationToken token) {
+    // What the task at `place` of the line is given, waited for `wait` at most unless a connection
+    // `opens` for it, which takes `commandTimeout` at most.
+    async Result<DbIdle, DbError> waitAsync(read this, read DbPlace place, bool opens, read CancellationToken token) {
         var limit = CancellationSource.linked(token)
-        limit.cancelAfter(this.options.wait)
+        if !opens {
+            limit.cancelAfter(this.options.wait)
+        }
         await lock (limit.token()) place.turn as t when t.given is not null {
-            return Ok(t.given.take() ?? DbTake.Full)
+            return t.given.take() ?? Error(DbError.Cancelled)
         } cancelled {}
         bool cancelled = token.isCancelled()
         bool left = false
@@ -197,18 +197,12 @@ public struct DbSource : IDisposable {
         }
         // Its turn came as the wait ended: what it was given is on its way, and is nobody else's.
         await lock place.turn as t when t.given is not null {
-            return Ok(t.given.take() ?? DbTake.Full)
+            return t.given.take() ?? Error(DbError.Cancelled)
         }
     }
 
-    // A new connection of the driver, opened within `commandTimeout`.
-    async Result<IConnection*, DbError> openOneAsync(read this, read CancellationToken token) {
-        var limit = CancellationSource.linked(token)
-        limit.cancelAfter(this.options.commandTimeout)
-        return await this.driver.openAsync(this.address, limit.token())
-    }
-
-    // The idle connections are closed, and those taken are when they come back.
+    // The idle connections are closed, those taken are when they come back, and those being opened are
+    // given up.
     void dispose(ref this) {
         var closing = List<IConnection*>()
         lock this.pool as p {
@@ -223,6 +217,7 @@ public struct DbSource : IDisposable {
                 p.closed += 1
             }
         }
+        this.closing.cancel()
     }
 }
 
@@ -232,14 +227,29 @@ void dbAtLeast(read string name, int value, int least) {
     }
 }
 
+// What opens the connections of a source.
+struct DbOpener {
+    IDriver* driver
+    string address
+    // Cancelled when the source ends.
+    CancellationToken closing
+}
+
+// The milliseconds an opening goes on once every task that waited as it began has gone (choice 4514).
+// One that hangs would keep the place of another that may not: where a network swallowed the packets
+// of a connection being made, the system sends them again ever more seldom, and is late to see that
+// the network is back.
+const int DbPatience = 5000
+
 // The connections of a source, under its lock.
 struct DbPool {
     DbSourceOptions options
+    shared DbOpener opener
     // The idle connections, the one given back last at the end.
     List<DbIdle> idle
     // The tasks that wait, by their places: a task is told through its `DbTurn`, so that a connection
-    // that comes back wakes the first alone, however many wait (choice 4508). While one waits, none
-    // is idle and `max` are open.
+    // that comes back wakes the first alone, however many wait (choice 4508). While one waits, none is
+    // idle, and either `max` are open or at least as many are being opened as tasks wait.
     HashMap<long, shared locked DbTurn> line
     // The first place not served yet, whose task may have left the line, and the place of the next
     // task to come.
@@ -247,6 +257,9 @@ struct DbPool {
     long nextPlace
     // Connections open or being opened, taken or idle.
     nint open
+    // Those of them being opened by a task of the pool, and how many it began, which numbers each.
+    List<DbGoing> going
+    long begun
     long given
     long waited
     long timedOut
@@ -259,47 +272,89 @@ struct DbPool {
         var turn = new shared locked DbTurn { given = null }
         long number = this.nextPlace
         this.nextPlace += 1
-        this.waited += 1
         this.line.add(number, share turn)
         return DbPlace { number = number, turn = turn }
     }
 
     // Takes a place out of the line; `false` when it was served already.
     bool leave(ref this, long number) {
-        return this.line.remove(number) is not null
+        bool left = this.line.remove(number) is not null
+        this.hasten()
+        return left
     }
 
-    // The turn of the first of the line, taken out of it, or `null` when nobody waits.
-    shared locked DbTurn? next(ref this) {
-        while this.firstPlace < this.nextPlace {
+    // The openings that nobody waits for any more who waited as they began end within `DbPatience` of
+    // their beginning.
+    void hasten(ref this) {
+        if this.going.length() == 0 || this.options.commandTimeout <= DbPatience {
+            return
+        }
+        while this.firstPlace < this.nextPlace && !this.line.contains(this.firstPlace) {
+            this.firstPlace += 1
+        }
+        for one in ref this.going {
+            if !one.hastened && one.end <= this.firstPlace {
+                one.hastened = true
+                one.limit.cancelAfter((int)(DbPatience - one.since.elapsed().milliseconds()).max(1))
+            }
+        }
+    }
+
+    // The turn of the first of the line, taken out of it, or `null` when nobody waits whose place is
+    // before `end`.
+    shared locked DbTurn? next(ref this, long end) {
+        while this.firstPlace < end {
             var turn = this.line.remove(this.firstPlace)
             this.firstPlace += 1
             if turn is not null {
-                this.given += 1
+                this.hasten()
                 return turn
             }
         }
         return null
     }
 
-    // After one connection fewer is open: the first of the line may open another.
-    DbHanded? room(ref this) {
-        var turn = this.next() ?? return null
+    // One more connection is being opened from now on, for those that wait now, or `null` while `max`
+    // are open.
+    DbBegun? begin(ref this) {
+        if this.open >= this.options.max {
+            return null
+        }
         this.open += 1
-        return DbHanded { turn = turn, take = DbTake.Open }
+        this.begun += 1
+        var limit = CancellationSource.linked(this.opener.closing)
+        limit.cancelAfter(this.options.commandTimeout)
+        var token = limit.token()
+        this.going.add(DbGoing { number = this.begun, end = this.nextPlace, since = Instant.now(), limit = limit, hastened = false })
+        return DbBegun { opener = share this.opener, number = this.begun, end = this.nextPlace, token = token }
     }
 
-    // The idle connection given back last, or room for a new one, or `Full`. Idle connections past
-    // their time, beyond `min`, or past their life, or broken, go to `closing`, to be closed out of
-    // the lock.
-    DbTake take(ref this, ref List<IConnection*> closing) {
+    // The opening `number` has ended.
+    void ends(ref this, long number) {
+        for i in 0..this.going.length() {
+            if this.going[i].number == number {
+                _ = this.going.removeAt(i)
+                return
+            }
+        }
+    }
+
+    // After one connection fewer is open: another is opened when more tasks wait than connections are
+    // being opened.
+    DbBegun? room(ref this) {
+        if this.line.length() <= this.going.length() {
+            return null
+        }
+        return this.begin()
+    }
+
+    // The idle connection given back last, or `null`. Idle connections past their time, beyond `min`,
+    // or past their life, or broken, go to `closing`, to be closed out of the lock.
+    DbIdle? take(ref this, ref List<IConnection*> closing) {
         this.sweep(ref closing)
         var life = (long)this.options.life
         while true {
-            var one = this.idle.removeLast()
-            if one is null {
-                break
-            }
+            var one = this.idle.removeLast() ?? return null
             if one.born.elapsed().milliseconds() >= life || !one.connection.isValid() {
                 closing.add(one.connection)
                 this.open -= 1
@@ -307,30 +362,50 @@ struct DbPool {
                 continue
             }
             this.given += 1
-            return DbTake.Idle(one)
+            return one
         }
-        if this.open < this.options.max {
-            this.open += 1
-            this.given += 1
-            return DbTake.Open
-        }
-        return DbTake.Full
     }
 
     // A connection come back: when it is clean, younger than its life, and the source goes on, it goes
-    // to the first of the line, or is idle again; it is to be closed otherwise, and the first of the
-    // line opens another. What the first is given is told by `dbHand`, out of the lock.
-    DbHanded? back(ref this, IConnection* connection, Instant born, bool clean, ref List<IConnection*> closing) {
+    // to the first of the line, or is idle again; it is to be closed otherwise, and another is opened
+    // when a task waits for one. What the first is given is told by `dbHand`, and the opening begun by
+    // `dbBegin`, out of the lock.
+    DbHanded? back(ref this, IConnection* connection, Instant born, bool clean, ref List<IConnection*> closing, ref DbBegun? begun) {
         if !clean || this.ended || born.elapsed().milliseconds() >= this.options.life {
             closing.add(connection)
             this.open -= 1
             this.closed += 1
-            return this.room()
+            begun = this.room()
+            return null
         }
-        var one = DbIdle { connection = connection, born = born, since = Instant.now(), used = true }
-        var turn = this.next()
+        return this.give(DbIdle { connection = connection, born = born, since = Instant.now(), used = true }, ref closing)
+    }
+
+    // A connection was opened: the first of the line has it, whoever it was opened for, or it is idle.
+    DbHanded? opened(ref this, IConnection* connection, ref List<IConnection*> closing) {
+        if this.ended {
+            closing.add(connection)
+            this.open -= 1
+            this.closed += 1
+            return null
+        }
+        return this.give(DbIdle { connection = connection, born = Instant.now(), since = Instant.now(), used = false }, ref closing)
+    }
+
+    // A connection could not be opened: the first of the line is told, when it waited as the opening
+    // began, before `end`. When all of those have gone the error is nobody's.
+    DbHanded? refused(ref this, DbError error, long end) {
+        this.open -= 1
+        var turn = this.next(end) ?? return null
+        return DbHanded { turn = turn, given = Error(error) }
+    }
+
+    // A connection for the first of the line, or an idle one.
+    DbHanded? give(ref this, DbIdle one, ref List<IConnection*> closing) {
+        var turn = this.next(this.nextPlace)
         if turn is not null {
-            return DbHanded { turn = turn, take = DbTake.Idle(one) }
+            this.given += 1
+            return DbHanded { turn = turn, given = Ok(one) }
         }
         this.idle.add(one)
         this.sweep(ref closing)
@@ -360,7 +435,7 @@ struct DbIdle {
 
 // Where a task that waits finds what it is given. Each has its own, so that nobody else is woken.
 struct DbTurn {
-    DbTake? given
+    Result<DbIdle, DbError>? given
 }
 
 // A place in the line of a pool.
@@ -372,20 +447,86 @@ struct DbPlace {
 // What the first of the line is given, to be told once the lock of the pool is let go.
 struct DbHanded {
     shared locked DbTurn turn
-    DbTake take
+    Result<DbIdle, DbError> given
 }
 
 void dbHand(DbHanded? handed) {
     if handed is not null {
         lock handed.turn as t {
-            t.given = handed.take
+            t.given = handed.given
         }
     }
 }
 
-// What `DbPool.take` found, or a task that waited was given.
-union DbTake {
-    Idle(DbIdle one)
-    Open
-    Full
+// A connection being opened, for the tasks whose places in the line are before `end`; since when, and
+// what ends it.
+struct DbGoing {
+    long number
+    long end
+    Instant since
+    CancellationSource limit
+    // Whether it was given no longer than `DbPatience`.
+    bool hastened
+}
+
+// An opening that a pool began, for the task that does it.
+struct DbBegun {
+    shared DbOpener opener
+    long number
+    long end
+    CancellationToken token
+}
+
+// Opens a connection in a task of its own, which nobody waits for: a task that asked and gave up does
+// not take the half of a connection with it, and the next has not to begin anew (choice 4514).
+void dbBegin(DbBegun? begun, read shared locked DbPool pool) {
+    if begun is not null {
+        System.taskLeave(System.taskKeep(dbOpenAsync(DbOpening { now = begun, pool = share pool, goes = true })))
+    }
+}
+
+// Opens a connection, and after one that could not be opened another while a task waits.
+async void dbOpenAsync(DbOpening opening) {
+    System.taskAlone()
+    while opening.goes {
+        var opened = await opening.now.opener.driver.openAsync(opening.now.opener.address, opening.now.token)
+        opening.told(opened)
+    }
+}
+
+// An opening of a pool that goes on. One whose driver panicked is told as one that could not be opened,
+// so that nobody waits for it for ever.
+struct DbOpening : IDisposable {
+    DbBegun now
+    shared locked DbPool pool
+    // Whether a connection is being opened.
+    bool goes
+
+    // What came of it, and whether another is opened now.
+    void told(ref this, Result<IConnection*, DbError> opened) {
+        this.goes = false
+        var closing = List<IConnection*>()
+        DbHanded? handed = null
+        lock this.pool as p {
+            p.ends(this.now.number)
+            match opened {
+                Ok(connection) => handed = p.opened(connection, ref closing)
+                Error(e) => {
+                    handed = p.refused(e, this.now.end)
+                    var next = p.room()
+                    if next is not null {
+                        this.now = next
+                        this.goes = true
+                    }
+                }
+            }
+        }
+        dbHand(handed)
+    }
+
+    void dispose(ref this) {
+        while this.goes {
+            this.told(Error(DbError.CannotConnect(DbFailure { message = "the driver panicked as it opened a connection" })))
+        }
+    }
 }

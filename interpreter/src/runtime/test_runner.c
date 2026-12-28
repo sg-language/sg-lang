@@ -38,14 +38,18 @@ static int sg_run_test(const sg_test* test) {
 #endif
     test->run();
     sg_out_flush();
-#if defined(SG_STATICS) && (defined(SG_LEAKS) || SG_COUNT)
-    sg_statics_end();
+#if defined(SG_LEAKS) || SG_COUNT
+    if (!sg_left_runs()) {
+#ifdef SG_STATICS
+        sg_statics_end();
 #endif
 #ifdef SG_LEAKS
-    if (sg_test_error == 0 && sg_leaks("the test")) return 1;
+        if (sg_test_error == 0 && sg_leaks("the test")) return 1;
 #endif
 #if SG_COUNT
-    if (sg_test_error == 0 && SG_BLOCKS_LEFT("the test", before)) return 1;
+        if (sg_test_error == 0 && SG_BLOCKS_LEFT("the test", before)) return 1;
+#endif
+    }
 #endif
 #if SG_UNWIND
     /* A task of a group panicked: told where it did, and the test fails (choice 2627). */

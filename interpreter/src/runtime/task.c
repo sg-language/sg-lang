@@ -3418,14 +3418,9 @@ static void sg_tgroup_told(sg_tgroup* g, sg_task* t) {
     sg_task_free(t);
     sg_mtx_unlock(&g->m);
 }
-/* `group.add(task)`: the group holds the task from now on, and frees it when it ends; one that
-   has ended already is freed now. */
-static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
-#if SG_UNWIND
-    /* A task started before it was given is under the group from now on (choice 2632), and so is
-       all it had started, which finds it through `starter` (choice 4086). */
-    __atomic_store_n(&t->bounded, true, __ATOMIC_RELAXED);
-#endif
+/* The group holds the task from now on, and frees it when it ends; one that has ended already is
+   freed now. */
+static void sg_tgroup_hold(sg_tgroup* g, sg_task* t) {
     sg_mtx_lock(&g->m);
     void* none = NULL;
     if (__atomic_compare_exchange_n(&t->waiter, &none, (void*)((uintptr_t)g + SG_TGROUP), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -3442,10 +3437,54 @@ static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
     (void)sg_ended_settle(t, none);
     sg_task_free(t);
 }
-/* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as the
-   `LogFeed` that kept it ended in a panic: it is freed when it ends, as a group frees its tasks. */
+/* `group.add(task)`. */
+__attribute__((unused)) static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
+#if SG_UNWIND
+    /* A task started before it was given is under the group from now on (choice 2632), and so is
+       all it had started, which finds it through `starter` (choice 4086). */
+    __atomic_store_n(&t->bounded, true, __ATOMIC_RELAXED);
+#endif
+    sg_tgroup_hold(g, t);
+}
+/* `System.taskAlone()`: this task may outlive the one that started it (`System.taskKeep`), so it
+   keeps no look at that one: it is under a group if that one is now (choice 4086). Asked before its
+   first wait, while the task that started it stands at the call. */
+__attribute__((unused)) static void sg_task_alone(void) {
+#if SG_UNWIND
+    if (!sg_task_now) return;
+    __atomic_store_n(&sg_task_now->bounded, sg_under_group(sg_task_now), __ATOMIC_RELAXED);
+    sg_task_now->starter = NULL;
+#endif
+}
+#if SG_TASKS_LEFT
+/* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as one that
+   opens a connection for the pool of a `DbSource`, or as the `LogFeed` that kept it ended in a panic:
+   it is freed when it ends, as a group frees its tasks. */
 static sg_tgroup sg_tasks_left = { .m = SG_MTX_INIT, .c = SG_CND_INIT };
-__attribute__((unused)) static void sg_task_leave(sg_task* t) { sg_tgroup_add(&sg_tasks_left, t); }
+static void sg_task_leave(sg_task* t) { sg_tgroup_hold(&sg_tasks_left, t); }
+/* A task left has been told to end by then, as the pool of a `DbSource` that ended tells those that open
+   its connections. It is waited for all the same, a second at most: as a process ends, a library of C
+   takes itself apart (OpenSSL's `atexit`), and a task still inside it then faults or hangs. */
+#define SG_LEFT_NS ((int64_t)1000000000)
+static bool sg_left_runs(void) {
+    int64_t until = 0;
+    for (;;) {
+        sg_mtx_lock(&sg_tasks_left.m);
+        bool runs = sg_tasks_left.count > 0;
+        sg_mtx_unlock(&sg_tasks_left.m);
+        if (!runs) return false;
+        int64_t now = sg_monotonic();
+        if (until == 0) until = now + SG_LEFT_NS;
+        if (now >= until) return true;
+#if defined(_WIN32)
+        Sleep(1);
+#else
+        struct timespec t = { 0, 200000 };
+        nanosleep(&t, NULL);
+#endif
+    }
+}
+#endif
 /* `group.count()`. */
 static int64_t sg_tgroup_count(sg_tgroup* g) {
     sg_mtx_lock(&g->m);

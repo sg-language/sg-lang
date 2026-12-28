@@ -515,12 +515,14 @@ public struct DbConnection : IDisposable {
         bool clean = this.open == 0 && this.begun == 0 && inner.isValid() && inner.isAtRest()
         var closing = List<IConnection*>()
         DbHanded? handed = null
+        DbBegun? begun = null
         lock pool as p {
-            handed = p.back(inner, this.born, clean, ref closing)
+            handed = p.back(inner, this.born, clean, ref closing, ref begun)
         }
-        // One that is closed is closed before the first of the line opens another.
+        // One that is closed is closed before another is opened.
         closing.clear()
         dbHand(handed)
+        dbBegin(begun, pool)
     }
 
     // The driver's connection, there until the connection ends.

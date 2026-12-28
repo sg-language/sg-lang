@@ -27734,6 +27734,7 @@ impl<'a> Checker<'a> {
             "taskKeep" => (SystemCall::TaskKeep, vec![Ty::Task(Box::new(Ty::Void))], Ty::Int(IntTy::Long)),
             "taskKept" => (SystemCall::TaskKept, vec![Ty::Int(IntTy::Long)], Ty::Task(Box::new(Ty::Void))),
             "taskLeave" => (SystemCall::TaskLeave, vec![Ty::Int(IntTy::Long)], Ty::Void),
+            "taskAlone" => (SystemCall::TaskAlone, Vec::new(), Ty::Void),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             // Answered when the function is compiled, as the whole condition of an `if`, which
             // `type_asked` takes away before the condition is read.

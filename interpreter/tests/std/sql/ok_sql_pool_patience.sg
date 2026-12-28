@@ -1,0 +1,90 @@
+// How long a `DbSource` goes on with a connection that does not open (choice 4514): once every task
+// that waited as it began has given up, five seconds from its beginning, so that one that hangs does
+// not keep the place of another; and while one of them waits, as long as `commandTimeout` allows.
+
+struct StuckDriver : IDriver {
+    // How many connections were asked for, which numbers each.
+    atomic nint asked
+
+    public read string scheme(read this) {
+        return "stuck"
+    }
+
+    // The second connection of `stuck:never` is never opened, and that of `stuck:late` in six seconds.
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        if number == 2 && await Task.delay(address == "stuck:never" ? 60000 : 6000, token) is Error(_) {
+            return Error(DbError.Cancelled)
+        }
+        return Ok(new Numbered { number = DbValue.Integer(number) })
+    }
+}
+
+// A query gives one row, the number of the connection.
+struct Numbered : IConnection {
+    DbValue number
+    bool read = false
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        this.read = false
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        bool more = !this.read
+        this.read = true
+        return Ok(more)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "n"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.number
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+// The number of the connection a command runs on while the first is taken, and whether it took from
+// `least` to `most` milliseconds, counted from the beginning of the second. With `givenUp` the task it
+// was opened for gives up at once, and another asks.
+async Result<string, DbError> tried(string address, bool givenUp, long least, long most) {
+    var drivers = List<IDriver*> { new StuckDriver { asked = atomic 0 } }
+    var db = try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 2 }, CancellationToken.None)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var begun = Instant.now()
+    if givenUp {
+        match await db.connectAsync(CancellationSource.after(1).token()) {
+            Ok(_) => return Ok("taken")
+            Error(_) => {}
+        }
+    }
+    var number = try await db.queryValueAsync<long>($"select n", CancellationToken.None)
+    var took = begun.elapsed().milliseconds()
+    try await conn.closeAsync()
+    return Ok($"connection {number}, in its time: {took >= least && took <= most}".toString())
+}
+
+async Result<void, DbError> main() {
+    var never = tried("stuck:never", true, 4900, 15000)
+    var late = tried("stuck:late", false, 5900, 15000)
+    print($"given up, and another was opened: {try await never}")
+    print($"waited for, past five seconds: {try await late}")
+    return Ok()
+}
