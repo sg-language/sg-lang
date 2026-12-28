@@ -1,0 +1,39 @@
+panic: the keeper of the goods of the shop gives up
+  --> panic_task_group_dispose_starts.sg:69:5
+ 69 |     panic($"the keeper of {keeper.name} gives up")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_dispose_starts.sg:75:19
+ 75 |         group.add(Task.run(fails, "the goods of the shop".clone(), careless))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+the goods behind the goods of the shop are still here
+the goods behind the goods of the shop are gone
+the goods in front of the goods of the shop are still here
+the goods in front of the goods of the shop are gone
+the goods of the shop are gone
+counts 103
+the program goes on
+panic: the keeper of the goods of the shop gives up
+  --> panic_task_group_dispose_starts.sg:69:5
+ 69 |     panic($"the keeper of {keeper.name} gives up")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_dispose_starts.sg:75:19
+ 75 |         group.add(Task.run(fails, "the goods of the shop".clone(), careless))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+the goods behind the goods of the shop are still here
+the goods behind the goods of the shop are gone
+the goods in front of the goods of the shop are still here
+the goods in front of the goods of the shop are gone
+the goods of the shop are gone
+counts 103
+panic: the goods of a task inside the first fall down
+  --> panic_task_group_dispose_starts.sg:45:5
+ 45 |     panic($"{goods.name} fall down")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `breaks` started here:
+  --> panic_task_group_dispose_starts.sg:50:15
+ 50 |     group.add(breaks("the goods of a task inside the first".clone()))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+the goods of a task inside the first are gone
+the program goes on

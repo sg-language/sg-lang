@@ -1,0 +1,86 @@
+// A task that panics in the middle of a transaction loses its connection, and the pool opens
+// another in its place for the task that waits, from the `dispose` that the panic runs (choice
+// 4517).
+
+struct SlowDriver : IDriver {
+    public read string scheme(read this) {
+        return "slow"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        var opened = $"a connection to {address}".toString()
+        await Task.delay(20)
+        return Ok(new Plain { opened = opened, none = DbValue.Null })
+    }
+}
+
+struct Plain : IConnection {
+    string opened
+    DbValue none
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(this.opened.length())
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+
+    public nint columns(read this) {
+        return 0
+    }
+
+    public read string name(read this, nint column) {
+        return ""
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.none
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+async Result<void, DbError> fails(shared DbSource db) {
+    var connection = try await db.connectAsync(CancellationToken.None)
+    var tx = connection.begin()
+    _ = try await tx.executeAsync($"update shelves set full = 1", CancellationToken.None)
+    await Task.delay(50)
+    panic("the task gives up in the middle of a transaction")
+}
+
+async void failing(shared DbSource db) {
+    _ = await fails(db)
+}
+
+async void waits(shared DbSource db) {
+    await Task.delay(10)
+    match await db.executeAsync($"select 1", CancellationToken.None) {
+        Ok(n) => print($"answered {n}")
+        Error(e) => print($"{e}")
+    }
+}
+
+async Result<void, DbError> main() {
+    var drivers = List<IDriver*> { new SlowDriver {} }
+    var db = new shared try await DbSource.openAsync(drivers, "slow:shop", DbSourceOptions { max = 1 }, CancellationToken.None)
+    for _ in 0..3 {
+        var group = TaskGroup()
+        group.add(failing(share db))
+        group.add(waits(share db))
+        group.add(waits(share db))
+        await group.whenAll()
+        print($"{db.stats()}")
+    }
+    return Ok()
+}
