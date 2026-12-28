@@ -144,10 +144,15 @@ static int sg_aes_form(void) {
     return found;
 }
 
-/* Writes zeros over a secret on the stack, which the compiler may not leave out. */
-static void sg_aes_wipe(void *place, size_t length) {
-    memset(place, 0, length);
-    __asm__ __volatile__("" : : "r"(place) : "memory");
+/* Writes zeros over a secret on the stack, `length` bytes, a whole number of 16, which the compiler
+   may not leave out. Nor may it make one `memset` of them: GCC writes that as an instruction that
+   takes longer to start than a short message takes to seal. */
+static inline void sg_aes_wipe(void *place, size_t length) {
+    uint8_t *at = place;
+    for (size_t done = 0; done < length; done += 16) {
+        memset(at + done, 0, 16);
+        __asm__ __volatile__("" : : "r"(at) : "memory");
+    }
 }
 
 /* How many bytes a key takes as the code of this processor holds it, or 0 where there is none here. */
