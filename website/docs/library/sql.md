@@ -826,7 +826,8 @@ What a driver keeps to:
   whole answer with the last row, and what is left of it after an error. The SQLite of the example says it when no
   statement is read, no batch goes on and SQLite is out of a transaction; the PostgreSQL one when it owes no answer
   and libpq says that no transaction is open.
-- A connection whose database is gone says so with `isValid`, so that a source does not give it again; one whose
-  database keeps a session puts it back with `resetAsync`. A statement prepared is no state of the session, and
-  stays: the PostgreSQL of the example lets go of what `discard all` does but for its statements, then sends
-  again what it set as it opened, its zone and its formats, all in one trip.
+- A connection whose database is gone says so with `isValid`, so that a source does not give it again. It is asked
+  at every use, so it makes no trip: the PostgreSQL of the example reads from the socket what has come, which finds
+  a connection the server closed. One whose database keeps a session puts it back with `resetAsync`. A statement
+  prepared is no state of the session, and stays: the PostgreSQL of the example lets go of what `discard all` does
+  but for its statements, then sends again what it set as it opened, its zone and its formats, all in one trip.

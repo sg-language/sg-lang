@@ -733,9 +733,17 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return Ok()
     }
 
-    // Whether libpq still holds the connection open.
+    // Whether the connection is still open, as its socket says without a trip (choice 4513): libpq
+    // knows that the server closed it only once it reads there. The first look reads what the server
+    // said before it closed, the second finds the end. One with an answer on its way is not looked at.
     public bool isValid(read this) {
-        return this.conn != null && unsafe PQstatus(this.conn) != ConnectionBad
+        if this.conn == null {
+            return false
+        }
+        if !this.owed && (unsafe PQconsumeInput(this.conn) == 0 || unsafe PQconsumeInput(this.conn) == 0) {
+            return false
+        }
+        return unsafe PQstatus(this.conn) != ConnectionBad
     }
 
     // At rest once the whole answer of the command was read, which `nextAsync` does with the last row,
@@ -1052,6 +1060,10 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 // asked only here.
                 _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
                 if this.steps.length() == 0 {
+                    // The sync that ends a pipeline never comes over a connection that broke (choice 4512).
+                    if unsafe PQstatus(this.conn) == ConnectionBad {
+                        return Error(this.broken())
+                    }
                     return Ok(Received { result = null })
                 }
                 var step = this.steps.removeAt(0)

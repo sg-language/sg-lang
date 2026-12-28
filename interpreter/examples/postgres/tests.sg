@@ -1072,3 +1072,51 @@ async Result<void, DbError> preparedInPool() {
 test "a connection of a source taken again keeps the statements prepared on it" {
     try preparedInPool().wait()
 }
+
+// ---- a server that goes away
+
+// Runs a command that takes five seconds in a transaction, by a statement prepared.
+async Result<void, DbError> slowly(DbConnection db) {
+    var token = CancellationToken.None
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"select pg_sleep({5.0})", token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
+async Result<void, DbError> cutInside() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var other = try await connect()
+    long cut = try await db.queryValueAsync<long>($"select pg_backend_pid()", token)
+    var work = slowly(db)
+    while try await other.queryValueAsync<long>($"select count(*) from pg_stat_activity where pid = {cut} and wait_event = 'PgSleep'", token) == 0 {
+        _ = await Task.delay(10, token)
+    }
+    assert(try await other.queryValueAsync<bool>($"select pg_terminate_backend({cut}::int)", token))
+    assert(await work is Error(Lost(_)))
+    try await other.closeAsync()
+    return Ok()
+}
+
+test "a transaction whose connection is cut ends with an error, its rollback too" {
+    try cutInside().wait()
+}
+
+async Result<void, DbError> cutWhileIdle() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    long first = try await source.queryValueAsync<long>($"select pg_backend_pid()", token)
+    var other = try await connect()
+    // It waits until the connection has ended.
+    assert(try await other.queryValueAsync<bool>($"select pg_terminate_backend({first}::int, 5000)", token))
+    long second = try await source.queryValueAsync<long>($"select pg_backend_pid()", token)
+    assert(second != first && source.stats().closed == 1)
+    try await other.closeAsync()
+    return Ok()
+}
+
+test "a connection of a source the server closed while it was idle is not given again" {
+    try cutWhileIdle().wait()
+}
