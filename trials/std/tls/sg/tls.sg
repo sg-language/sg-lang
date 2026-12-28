@@ -10,8 +10,10 @@
 //     tls stream CERTS MEGABYTES SIZE CONNECTIONS
 //                                             CONNECTIONS connections at once, each with MEGABYTES
 //                                             megabytes sent one way, SIZE bytes at a time
-//     tls idle CERTS CONNECTIONS BYTES        CONNECTIONS connections opened by 16 tasks, each sent BYTES
-//                                             bytes and then silent, all of them open at once
+//     tls idle CERTS CONNECTIONS BYTES [ASKED]
+//                                             CONNECTIONS connections opened by 16 tasks, each sent BYTES
+//                                             bytes for the ASKED it sent, 1 if not given, and then silent,
+//                                             all of them open at once
 //     tls refused CERTS COUNT CLIENTS HOW     CLIENTS tasks open COUNT connections in all that the server
 //                                             refuses: HOW is http, a request with no TLS, or protocol, a
 //                                             client that speaks none of the server's
@@ -21,7 +23,7 @@
 // (choice 1684). A wrong use is told on the standard error, with exit code 2; a failure, with 1.
 
 void usage() {
-    printError("usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | stream CERTS MEGABYTES SIZE CONNECTIONS | idle CERTS CONNECTIONS BYTES | refused CERTS COUNT CLIENTS http|protocol")
+    printError("usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | stream CERTS MEGABYTES SIZE CONNECTIONS | idle CERTS CONNECTIONS BYTES [ASKED] | refused CERTS COUNT CLIENTS http|protocol")
     exit(2)
 }
 
@@ -288,21 +290,24 @@ async Result<void, IoError> answer(ref TlsStream<TcpStream> tls, long bytes) {
     return Ok()
 }
 
-// One client: a byte of it is answered, and at the next, when all the others have come, it goes.
-async Result<void, IoError> hold(TcpStream tcp, shared TlsServerOptions options, long bytes) {
+// One client: the `asked` bytes of it are answered, and at the next, when all the others have come, it goes.
+async Result<void, IoError> hold(TcpStream tcp, shared TlsServerOptions options, long bytes, long asked) {
     var tls = try await accepted(tcp, options)
-    var asked = byte[1]
-    if try await tls.readBytesAsync(ref asked) == 1 {
+    var one = byte[1]
+    if try await tls.readBytesAsync(ref one) == 1 {
+        if asked > 1 {
+            _ = try await received(ref tls, asked - 1)
+        }
         try await answer(ref tls, bytes)
-        _ = try await tls.readBytesAsync(ref asked)
+        _ = try await tls.readBytesAsync(ref one)
     }
     return await tls.closeAsync()
 }
 
-async Result<void, IoError> holdAll(TcpListener listener, shared TlsServerOptions options, long connections, long bytes) {
+async Result<void, IoError> holdAll(TcpListener listener, shared TlsServerOptions options, long connections, long bytes, long asked) {
     var tasks = List<Task<Result<void, IoError>>>()
     for _ in 0..connections {
-        tasks.add(hold(try await listener.acceptAsync(), share options, bytes))
+        tasks.add(hold(try await listener.acceptAsync(), share options, bytes, asked))
     }
     while tasks.length() > 0 {
         try await Task.whenAny(ref tasks)
@@ -328,9 +333,9 @@ struct Held {
     Counts counts
 }
 
-async Result<Held, IoError> openHeld(string address, shared TlsClientOptions options, long count, long bytes) {
+async Result<Held, IoError> openHeld(string address, shared TlsClientOptions options, long count, long bytes, long asked) {
     var held = Held { open = List<TlsStream<TcpStream>>(), counts = Counts { bytes = 0, sum = 0, agreed = true } }
-    var hello = byte[1](1)
+    var hello = List<byte>.repeat(1, (nint)asked)
     for _ in 0..count {
         var tls = try await opened(address.clone(), share options)
         try await tls.writeBytesAsync(hello)
@@ -341,15 +346,15 @@ async Result<Held, IoError> openHeld(string address, shared TlsClientOptions opt
     return Ok(held)
 }
 
-async Result<Counts, IoError> idle(string certs, long connections, long bytes) {
+async Result<Counts, IoError> idle(string certs, long connections, long bytes, long asked) {
     var options = new shared await serverOptions(certs.clone())
     var mine = new shared try await clientOptions(certs)
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
-    var server = holdAll(listener, options, connections, bytes)
+    var server = holdAll(listener, options, connections, bytes, asked)
     var opening = List<Task<Result<Held, IoError>>>()
     for i in 0..16 {
-        opening.add(openHeld(address.clone(), share mine, connections / 16 + (i < connections % 16 ? 1 : 0), bytes))
+        opening.add(openHeld(address.clone(), share mine, connections / 16 + (i < connections % 16 ? 1 : 0), bytes, asked))
     }
     var all = Counts { bytes = 0, sum = 0, agreed = true }
     var groups = List<Held>()
@@ -485,8 +490,9 @@ async void main(List<string> args) {
         result = await echo(args[1].clone(), (nint)number(args, 2, 16777216), (int)number(args, 3, 10000), number(args, 4, 1000000000))
     } else if args.length() == 5 && args[0] == "stream" {
         result = await stream(args[1].clone(), number(args, 2, 1000000), (nint)number(args, 3, 1048576), (int)number(args, 4, 1000))
-    } else if args.length() == 4 && args[0] == "idle" {
-        result = await idle(args[1].clone(), number(args, 2, 10000), number(args, 3, 1000000000))
+    } else if (args.length() == 4 || args.length() == 5) && args[0] == "idle" {
+        long asked = args.length() == 5 ? number(args, 4, 1000000) : 1
+        result = await idle(args[1].clone(), number(args, 2, 10000), number(args, 3, 1000000000), asked)
     } else {
         usage()
     }
