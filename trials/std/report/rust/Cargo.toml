@@ -1,0 +1,20 @@
+[package]
+name = "report"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The driver of `std/postgres`, `csv`, and `flate2`, which gzip in Rust most often goes through (choice 4510). With the feature `fast`, what people
+# turn on for speed: the port of zlib-ng to Rust behind `flate2`, and Microsoft's allocator, which SG's programs have as well.
+[features]
+fast = ["flate2/zlib-rs", "dep:mimalloc"]
+
+[dependencies]
+chrono = "0.4.45"
+csv = "1.4.0"
+flate2 = "1"
+futures-util = "0.3"
+mimalloc = { version = "3.7.3", optional = true }
+rust_decimal = { version = "1.43.0", features = ["db-tokio-postgres"] }
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4"] }

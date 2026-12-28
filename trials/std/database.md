@@ -1,6 +1,6 @@
 # std: a database
 
-`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507). [Servers with a database behind them](../server/sql/README.md) have a trial of their own (choice 4509).
+`sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507), and [two programs](#load-and-report) that use it with the rest of the library (choice 4510). [Servers with a database behind them](../server/sql/README.md) have a trial of their own (choice 4509).
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md), [cryptography and TLS](crypto.md) and [the network](network.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -105,7 +105,7 @@ On Linux it has one half of the cores and the program the other, and the time of
 
 **What had been seen before.** The first inputs ran once for each build on a Mac, on 28 December 2026, to see that all of them end and say the same, and the clock was in view. Of the second ones nothing was seen but their small forms in the check.
 
-**Left out:** the [pool](#pool), which has a trial of its own; servers with a database behind them and what goes wrong with a server, whose trials are to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
+**Left out:** the [pool](#pool), which has a trial of its own; servers with a database behind them, which have [a trial](../server/sql/README.md); what goes wrong with a server, whose trial is to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
 
 ## pool
 
@@ -154,6 +154,39 @@ difference lies was not looked into; the trip that puts the session back, which 
 
 **Left out:** connections closed for their age or for being idle, which happen once in minutes; a server that goes away under the pool, whose trial is to come; and a pool outside the program, PgBouncer's.
 
+## load and report
+
+Two programs, each whole, as a shop runs them when it is closed: [`load`](load) each night and [`report`](report) at the end of the month.
+
+**Why they are here.** The operations above are measured one at a time, each with a program that does nothing else. A program does a dozen things for each row, and what they cost together may not be what each costs alone: texts that are made and let go, numbers read twice, a row that waits while another is written. So these are what a user of a language would see.
+
+| Program | What it does | First input | Second input, and why |
+|---|---|---|---|
+| `load` | A file of orders in CSV, eleven columns, read, checked and put into PostgreSQL, 1,000 commands in a trip, each trip a transaction. Files, CSV, UUIDs, moments, decimals, the batch of `std.sql`. A row that does not hold goes into a table of its own with what it was refused for, and so does an order that is there already | 250 MB, 1,382,022 orders, one row in a hundred wrong | 250 MB, one row in ten wrong and half of those an id that was there before, long notes with quotes, commas and ends of lines: what is refused costs more than what is taken, and most of the bytes are in quotes |
+| `report` | The customers read, then the sales of a month one after another, **none kept**; what each is worth and the tax on it, rounded to two digits; the sums of each customer as CSV in gzip. Rows, decimals, a map, sorting, compression | 5,000,000 sales of 20,000 customers | The same number of 500,000 customers: the map no longer fits the caches, and the file is as much work as the sales |
+
+**The memory of `load` and of the first input of `report` may not pass 40 MB**, in any build. A program that held its file or its rows would pass every other check, and fail on the first large day.
+
+**What is held to be right.** Python reads the same file, checks each row by code of its own and gives what it takes and what it refuses to PostgreSQL's own `COPY`; the two tables must be the same, row for row, as those a program left. The file that `report` writes is opened, and must be, byte for byte, what PostgreSQL writes as CSV of its own sums over the same sales. In the check `load` also meets
+a file it has loaded before, of which every order must be refused, and an empty one; and `report` customers without a sale and a month with none, whose end is the moment of the first.
+
+**The builds.** Go is `pgx`, with `encoding/csv` and `shopspring/decimal`; Rust is `tokio-postgres`, with `csv` and `rust_decimal`. `database/sql` and `sqlx`, which `postgres` has beside them, have no call for commands sent together, and are left out of both. Go has one build more for `report`, with the gzip of `klauspost/compress`, and Rust one for each, with Microsoft's
+allocator, which SG's programs have by themselves, and in `report` the port of zlib-ng; and each [tuned](../../benchmarks/method.md). All count.
+
+**Whom they favour, and what to know.**
+
+- **SG has no CSV in its library**, where Go has and Rust takes the crate `csv`: its programs cut and quote the fields themselves, in some 70 lines and 20. That is against SG in the count of lines. The code is as plain as that of `core`.
+- **What was said of [`postgres`](#postgres) holds here too**: SG speaks through libpq and gets every value as text, so in `report` it reads five numbers of each sale from their letters where the others copy bytes; Rust's `begin` and `commit` are commands beside the others in a trip, where SG and `pgx` send one end for all.
+- **The commands are sent, and not `COPY`**, also in Go and Rust. `COPY` cannot say which orders were there already: it ends at the first. A program that uses it needs a table in between and SQL that sorts them out, which is another program; what `COPY` saves is shown in [`batch`](#postgres).
+- **Each program does one thing after another**: it does not read the next rows while a trip is on its way, though each language could. Where the time goes stays readable so. The driver of Rust has a task of its own for the connection, which works beside the program.
+- **SG reads the file with `await`**: its library does not let an `async` function hold its thread for a file. Go and Rust call the system and wait, as their programs do.
+- **Go's decimals have no end to their digits**, as said above, and each sum makes a new one. A program that counted in cents would be quicker in every language, and would not show what a decimal costs.
+- **The taxes are rounded away from zero at a tie**, which is what PostgreSQL's `round` and `shopspring`'s `Round` do; SG and `rust_decimal` have it as one of several ways and are told.
+
+**What was changed of the plan.** The file was to have 1 GB. It has 250 MB: that is more than a million orders already, and four times as many would say the same in four times the time.
+
+**What had been seen before.** The first inputs ran on a Mac, on 28 December 2026, to see that all builds end and say the same. Of the second ones nothing was seen but their small forms in the check.
+
 ## Running
 
 ```sh
@@ -162,9 +195,10 @@ python3 trials/measure.py std/sql --closing  # the second inputs
 python3 trials/measure.py std/sql --check    # only that every build says the same
 python3 trials/measure.py std/postgres       # the same three ways; `--check --short` leaves the large inputs out
 python3 trials/measure.py std/pool           # as `std/postgres`
+python3 trials/measure.py std/load std/report
 ```
 
-`std/postgres` and `std/pool` need `initdb`, `postgres`, `psql` and libpq of one PostgreSQL, 17 or later: `brew install postgresql@18` on macOS, `postgresql-18` and `libpq-dev` of [PostgreSQL's repository](https://www.postgresql.org/download/) on Linux. The one that `pg_config` names is taken, or the `pg_config` that `SG_PG_CONFIG` names. The container has 18.
+`std/postgres`, `std/pool`, `std/load` and `std/report` need `initdb`, `postgres`, `psql` and libpq of one PostgreSQL, 17 or later: `brew install postgresql@18` on macOS, `postgresql-18` and `libpq-dev` of [PostgreSQL's repository](https://www.postgresql.org/download/) on Linux. The one that `pg_config` names is taken, or the `pg_config` that `SG_PG_CONFIG` names. The container has 18.
 Its databases take 3 GB with the second inputs, in memory where Linux has 8 GB free for them, and are deleted when the run ends.
 
 `std/sql` needs a compiler of C, which Go's driver needs too. Its databases lie in `trials/target/sql`, 5 GB of them with the second inputs, and may be deleted. In the container (`--linux`) its Go is left out: that driver is half C, and Go does not build that for another system.

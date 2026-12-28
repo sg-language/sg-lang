@@ -1,0 +1,134 @@
+// `report`: the sales of a month added up for each customer and written as CSV in gzip, as a program does at the end of each
+// month for whoever keeps the books (choice 4510), through `std.sql` with the driver of `interpreter/examples/postgres`, which `measure.py`
+// puts beside this file as the module `postgres`:
+//
+//     report DB FROM TO FILE    DB is the address of a database `ledger` of `trials/postgres.py`; the sales from the moment FROM
+//                               on and before TO, `2026-11-01T00:00:00Z`; FILE is what is written
+//
+// The customers are read first, and then the sales one after another, none of which is kept: the memory grows with the customers and not
+// with the sales. What a sale is worth is its price times its quantity, and the tax on it its rate in percent of that, rounded to two
+// digits with a tie away from zero, sale by sale.
+//
+// FILE has a line for each customer with a sale, by its number: the sales, their worth, the tax, both together, and the day of the last
+// one in UTC. A name is in quotes where RFC 4180 asks for them. What is printed is how many there were and the sums of all. A server that cannot be read
+// or a file that cannot be written is told on the standard error, with exit code 1; a wrong use, with 2.
+use postgres
+
+const string Usage = "usage: report DB FROM TO FILE"
+
+union ReportError : IFormattable {
+    Db(DbError cause)
+    File(IoError cause)
+
+    void format(read this, ref Formatter f) {
+        match this {
+            Db(cause) => f.write($"{cause}")
+            File(cause) => f.write($"{cause}")
+        }
+    }
+}
+
+struct Customer {
+    int id
+    string name
+    string country
+    long sales
+    decimal net
+    decimal tax
+    DateTime last
+}
+
+async Result<HashMap<int, Customer>, DbError> customersAsync(ref DbConnection db) {
+    var customers = HashMap<int, Customer>()
+    var rows = db.reader($"select id, name, country from customers")
+    while try await rows.nextAsync(CancellationToken.None) {
+        int id = try rows.get<int>(0)
+        customers.add(id, Customer {
+            id = id, name = try rows.get<string>(1), country = try rows.get<string>(2), sales = 0, net = 0, tax = 0, last = DateTime.fromUnixSeconds(0),
+        })
+    }
+    return Ok(customers)
+}
+
+async Result<long, DbError> addAsync(ref DbConnection db, ref HashMap<int, Customer> customers, DateTime from, DateTime to) {
+    var sales = db.reader($"select customer, quantity, price, rate, sold_at from sales where sold_at >= {from} and sold_at < {to}")
+    long count = 0
+    while try await sales.nextAsync(CancellationToken.None) {
+        count += 1
+        // A sale of a customer nobody knows ends the program, as an index past a list does.
+        var customer = ref customers[try sales.get<int>(0)]
+        decimal net = try sales.get<decimal>(2) * try sales.get<int>(1)
+        customer.sales += 1
+        customer.net += net
+        customer.tax += (net * try sales.get<decimal>(3) / 100).round(2, Rounding.HalfAwayFromZero)
+        var soldAt = try sales.get<DateTime>(4)
+        if soldAt > customer.last {
+            customer.last = soldAt
+        }
+    }
+    return Ok(count)
+}
+
+// A field, in quotes where it has to be.
+void writeField(ref string line, read string text) {
+    if text.indexOf('"') is null && text.indexOf(',') is null && text.indexOf('\n') is null {
+        line.write(text)
+        return
+    }
+    line.write('"')
+    nint from = 0
+    while true {
+        nint? quote = text[from..].indexOf('"')
+        if quote is null {
+            break
+        }
+        line.write($"{text[from..from + quote]}\"\"")
+        from += quote + 1
+    }
+    line.write($"{text[from..]}\"")
+}
+
+async Result<void, ReportError> reportAsync(string address, DateTime from, DateTime to, string path) {
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, CancellationToken.None)
+    var customers = try await customersAsync(ref db)
+    long count = try await addAsync(ref db, ref customers, from, to)
+    var served = List<Customer>()
+    for entry in customers {
+        if entry.value.sales > 0 {
+            served.add(entry.value)
+        }
+    }
+    served.sortBy((a, b) => a.id.compare(b.id))
+    decimal net = 0
+    decimal tax = 0
+    var file = Gzip.asyncWriter(new (try await File.createAsync(path)), 6)
+    var line = "customer,name,country,sales,net,tax,gross,last\n"
+    for customer in read served {
+        net += customer.net
+        tax += customer.tax
+        line.write($"{customer.id},")
+        writeField(ref line, customer.name)
+        line.write($",{customer.country},{customer.sales},{customer.net:F2},{customer.tax:F2},{customer.net + customer.tax:F2},{customer.last.date()}\n")
+        if line.length() >= 65536 {
+            try await file.writeBytesAsync(line.asBytes())
+            line.clear()
+        }
+    }
+    try await file.writeBytesAsync(line.asBytes())
+    try await file.closeAsync()
+    print($"sales {count}\ncustomers {served.length()}\nnet {net:F2}\ntax {tax:F2}\ngross {net + tax:F2}")
+    return Ok()
+}
+
+void main(List<string> args) {
+    if args.length() == 4 && DateTime.parse(args[1]) is Ok(from) && DateTime.parse(args[2]) is Ok(to) {
+        if reportAsync(args[0].clone(), from, to, args[3].clone()).wait() is Error(cause) {
+            printError($"report: {cause}")
+            exit(1)
+        }
+        return
+    }
+    printError(Usage)
+    exit(2)
+}

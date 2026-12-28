@@ -1,0 +1,20 @@
+[package]
+name = "load"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The driver of `std/postgres`, and `csv`, which reads CSV in nearly every program of Rust that does (choice 4510). With the feature `fast`,
+# Microsoft's allocator, which SG's programs have as well.
+[features]
+fast = ["dep:mimalloc"]
+
+[dependencies]
+chrono = "0.4.45"
+csv = "1.4.0"
+futures-util = "0.3"
+mimalloc = { version = "3.7.3", optional = true }
+rust_decimal = { version = "1.43.0", features = ["db-tokio-postgres"] }
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4", "with-uuid-1"] }
+uuid = "1.29.3"
