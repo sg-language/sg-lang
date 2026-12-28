@@ -10451,6 +10451,7 @@ impl<'a> Emitter<'a> {
             lines.push(leaves);
             return lines;
         }
+        assert!(!leaves.contains(WAY_MARK), "what leaves holds no other way out: it is written as it is");
         let way = self.ways.len();
         self.ways.push(WayOut { leaves, after });
         let (start, end) = (format!("{WAY_MARK}out {way}*/"), format!("{WAY_MARK}end {way}*/"));
@@ -13559,6 +13560,13 @@ impl<'a> Emitter<'a> {
                 };
                 lines.push(format!("{made} = {value};"));
                 self.return_line(Some(&given))
+            }
+            // One with a way out of its own in it (`return Ok(try f())`) is a line before this one: what
+            // leaves is written as it is, and that way out would never be (`ways_out_written`).
+            Some(value) if value.contains(WAY_MARK) => {
+                let (given, leaves) = self.gives_first(&value, false);
+                lines.push(given);
+                leaves
             }
             Some(value) => self.return_line(Some(&value)),
             None => self.return_line(None),

@@ -1,0 +1,144 @@
+// The value of a `return` of an async function that leaves in its middle, by a `try` or by a `?? return`: on the way with an error nothing
+// after it runs, whether the function holds anything to drop at its end or not.
+struct Order {
+    long id
+    string status
+}
+
+union Failure {
+    Refused(int status, string why)
+    Lost(int status)
+}
+
+struct Kept : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"{this.name} ends")
+    }
+}
+
+Result<Order, Failure> order(long id) {
+    if id != 1 {
+        return Error(Failure.Refused(404, "no such order"))
+    }
+    return Ok(Order { id = id, status = "placed" })
+}
+
+async Result<Order, Failure> orderAsync(long id) {
+    _ = await Task.delay(1, CancellationToken.None)
+    return order(id)
+}
+
+string? note(long id) {
+    return id == 1 ? "a note" : null
+}
+
+string shown(int status, Order order) {
+    return $"{status} {order.id} {order.status}".toString()
+}
+
+string both(Order first, Order second) {
+    return $"{first.status} and {second.status}".toString()
+}
+
+// The value of the call as it is.
+async Result<Order, Failure> givenAsync(long id) {
+    return Ok(try await orderAsync(id))
+}
+
+// Inside a call, after another argument.
+async Result<string, Failure> shownAsync(long id) {
+    return Ok(shown(200, try await orderAsync(id)))
+}
+
+// One that does not wait.
+async Result<string, Failure> plainAsync(long id) {
+    _ = await Task.delay(1, CancellationToken.None)
+    return Ok(shown(200, try order(id)))
+}
+
+// Two, of which either may leave.
+async Result<string, Failure> bothAsync(long first, long second) {
+    return Ok(both(try await orderAsync(first), try order(second)))
+}
+
+// `?? return`, alone and inside a value.
+async Result<string, Failure> noteAsync(long id) {
+    _ = await Task.delay(1, CancellationToken.None)
+    return Ok(note(id) ?? return Error(Failure.Lost(410)))
+}
+
+async Result<string, Failure> notedAsync(long id) {
+    _ = await Task.delay(1, CancellationToken.None)
+    return Ok(shown(201, Order { id = id, status = note(id) ?? return Error(Failure.Lost(411)) }))
+}
+
+// A `return` inside the value of a `return`.
+async Result<string, Failure> innerAsync(long id) {
+    _ = await Task.delay(1, CancellationToken.None)
+    return Ok(note(id) ?? return Ok(shown(202, try order(id - 1))))
+}
+
+// In an arm and in a branch.
+async Result<string, Failure> armAsync(int way, long id) {
+    return match way {
+        0 => Ok(shown(200, try await orderAsync(id)))
+        1 => Ok(note(id) ?? return Error(Failure.Lost(412)))
+        _ => Error(Failure.Lost(413))
+    }
+}
+
+// With something to drop at the end.
+async Result<string, Failure> keptAsync(long id) {
+    var kept = Kept { name = $"kept {id}".toString() }
+    return Ok(shown(200, try await orderAsync(id)))
+}
+
+// In a loop, which goes on after the rounds that did not leave.
+async Result<string, Failure> loopAsync(long last) {
+    for id in 1..last + 1 {
+        if id == last {
+            return Ok(shown(200, try await orderAsync(id)))
+        }
+        _ = try await orderAsync(id)
+    }
+    return Error(Failure.Lost(414))
+}
+
+// In a lambda that waits.
+async Result<string, Failure> runAsync(read Func<long, async Result<string, Failure>> work, long id) {
+    return await work(id)
+}
+
+void told(string name, Result<string, Failure> found) {
+    match found {
+        Ok(text) => print($"{name}: {text}")
+        Error(Refused(status, why)) => print($"{name}: refused {status}, {why}")
+        Error(Lost(status)) => print($"{name}: lost {status}")
+    }
+}
+
+async Result<string, Failure> ofGivenAsync(long id) {
+    var order = try await givenAsync(id)
+    return Ok(order.status)
+}
+
+async void main() {
+    for id in 1..3 {
+        told("given", await ofGivenAsync(id))
+        told("shown", await shownAsync(id))
+        told("plain", await plainAsync(id))
+        told("both, the first", await bothAsync(id, 1))
+        told("both, the second", await bothAsync(1, id))
+        told("note", await noteAsync(id))
+        told("noted", await notedAsync(id))
+        told("inner", await innerAsync(id))
+        for way in 0..3 {
+            told($"arm {way}".toString(), await armAsync(way, id))
+        }
+        told("kept", await keptAsync(id))
+        told("loop", await loopAsync(id))
+        told("lambda", await runAsync((n) => Ok(shown(200, try await orderAsync(n))), id))
+    }
+}
