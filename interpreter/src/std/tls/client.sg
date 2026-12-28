@@ -107,7 +107,7 @@ const ulong RecordsBeforeUpdate = 16777216
 // and gives back one or two for each long record, and a room made anew is filled with zeros first
 // (choice 4421). What lies in one is what its last connection left there: the ends beside each room
 // (`outLength`, `receivedEnd`, `plainEnd`) say how much of it is this one's.
-static locked List<List<byte>> spareRooms = List<List<byte>>()
+static locked List<List<byte>> SpareRooms = List<List<byte>>()
 const nint WholeRoomBytes = RecordHeaderBytes + MostSealedBytes
 const nint MostSpareRooms = 64
 
@@ -115,7 +115,7 @@ List<byte> roomOf(nint length) {
     if length <= FirstReadBytes || length > WholeRoomBytes {
         return List<byte>.repeat(0, length)
     }
-    lock spareRooms as spare {
+    lock SpareRooms as spare {
         var one = spare.removeLast()
         if one is not null {
             return one
@@ -126,7 +126,7 @@ List<byte> roomOf(nint length) {
 
 void letGo(List<byte> room) {
     if room.length() == WholeRoomBytes {
-        lock spareRooms as spare {
+        lock SpareRooms as spare {
             if spare.length() < MostSpareRooms {
                 spare.add(room)
             }

@@ -69,7 +69,7 @@ The types are seen from every file of a program, with no `require` line and no `
   What it is to send waits in room of its own until the stream has sent it. A side has 2 KB to read into while
   nothing of a record is here, room for a whole record once a part of one is or when the last one was longer than
   2 KB, and none once all that came is read (choice 4421), so a silent connection holds its keys and at most the room
-  of the read that waits. Up to 64 rooms that are let go wait for the next record of any connection (`spareRooms`). After the other side's `CloseNotify` a side
+  of the read that waits. Up to 64 rooms that are let go wait for the next record of any connection (`SpareRooms`). After the other side's `CloseNotify` a side
   reads nothing more, and writes on until it sends its own (RFC 8446, section 6.1).
 - `server.sg`: `TlsServerOptions`, `ICertificateSource` and `TlsHello`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
   certificate is a chain and its key, loaded once: the key checked against the first certificate, the chain
