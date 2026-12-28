@@ -14,9 +14,10 @@
 // reading every entry (choice 3786: the key 1 would add the point at infinity at all its places
 // but the last, zeros, and a processor of x86-64 runs faster where its data draw less power,
 // which no branch or read of the code makes); and a message signed by RSA-2048 with PKCS #1 v1.5
-// under one key and under another, made for the test, which times the two halves of a signature
-// by HACL*'s exponentiation with SG's blinding and the sum SG makes of them (choice 3371). Built
-// with `-DSG_NO_HARDWARE` the AES and the GHASH are the ones without tables. It is a release build
+// under one key and under another, made for the test, which times the two halves of a signature,
+// each a power by an exponent SG blinds, and the sum SG makes of them (choices 3371 and 4427). Built
+// with `-DSG_NO_HARDWARE` the AES and the GHASH are the ones without tables, and the powers of RSA
+// are made the other of their two ways. It is a release build
 // that is measured (choice 3334); the count of measurements may be given as the first word of the
 // command line.
 //
@@ -512,10 +513,10 @@ const string RsaSecond = """
     """
 
 // Times `sign` of RSA-2048 with PKCS #1 v1.5: class 0 under the first key, class 1 under the
-// second, one message. A signature takes about a millisecond, so it is measured a fiftieth as
-// often as the others. A key takes five times as long to read as to sign with, so eight of each are
-// read once, one after the other in turn, and which of the eight signs is drawn: with one of each,
-// the class would say where in memory the key is.
+// second, one message. A signature takes about half a millisecond, so it is measured a fiftieth as
+// often as the others. A key takes longer to read than to sign with, so eight of each are read once,
+// one after the other in turn, and which of the eight signs is drawn: with one of each, the class
+// would say where in memory the key is.
 void signedRsa(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
     var keys = List<PrivateKey>()
     for _ in 0..8 {

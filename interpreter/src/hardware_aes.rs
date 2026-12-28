@@ -73,6 +73,7 @@ pub fn aes_key(key: &[u8], rounds: &mut [u8]) -> bool {
 /// `text`, where it is, in counter mode under round keys (176 or 240 bytes of them), the count
 /// in the last four bytes of the 16 of `counter` left where the next block takes it, or `false`
 /// where `std` does it itself.
+#[cfg_attr(not(target_arch = "aarch64"), allow(unused_variables))]
 pub fn aes_counter(rounds: &[u8], counter: &mut [u8], text: &mut [u8]) -> bool {
     if !((rounds.len() == 176 || rounds.len() == 240) && counter.len() == 16 && has_aes()) {
         return false;

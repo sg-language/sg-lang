@@ -1,22 +1,26 @@
 // RSA (RFC 8017): the signatures of PKCS #1 v1.5 and of PSS with SHA-256, SHA-384 and SHA-512, by
-// keys read from files and never made (choices 3117 and 3368 to 3371). The arithmetic is HACL*'s
-// (`Hacl_Bignum64`, proven correct, its exponentiation of a secret free of branches and of reads
-// of memory that depend on it); the paddings, MGF1, the checks of a key, the blinding of its
-// exponents and the sum of the two halves of a signature (the Chinese remainder theorem) are SG's.
+// keys read from files and never made (choices 3117 and 3368 to 3371). The products are
+// s2n-bignum's machine code (`s2n/rsa.c`, choice 4427), proven correct and to take a time that does
+// not depend on what they multiply; on a processor it is not written for, the arithmetic is HACL*'s
+// C (choice 3115). The powers are made of them with no branch and no read of memory that depends on
+// a secret exponent; the paddings, MGF1, the checks of a key, the blinding of its exponents and the
+// sum of the two halves of a signature (the Chinese remainder theorem) are SG's.
 //
 // A number is its words of 64 bits, the lowest first; in a file and in a signature it is bytes,
-// big-endian.
+// big-endian. Its words are a multiple of 8 (`rsaCount`), as the arithmetic takes them.
 
-extern "./hacl/bignum.c" {
-    void sg_rsa_prepare(uint length, raw ulong modulus, raw ulong r2, raw ulong mu)
-    void sg_rsa_reduce(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, raw ulong out)
-    void sg_rsa_power(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, uint bits, raw ulong exponent, raw ulong out)
-    void sg_rsa_power_public(uint length, raw ulong modulus, raw ulong r2, ulong mu, raw ulong number, uint bits, raw ulong exponent, raw ulong out)
-    void Hacl_Bignum64_mul(uint length, raw ulong a, raw ulong b, raw ulong out)
-    ulong Hacl_Bignum64_add(uint length, raw ulong a, raw ulong b, raw ulong out)
-    void Hacl_Bignum64_sub_mod(uint length, raw ulong modulus, raw ulong a, raw ulong b, raw ulong out)
-    ulong Hacl_Bignum64_lt_mask(uint length, raw ulong a, raw ulong b)
-    ulong Hacl_Bignum64_eq_mask(uint length, raw ulong a, raw ulong b)
+extern "./s2n/rsa.c" {
+    ulong sg_rsa_room(ulong words, bool power)
+    void sg_rsa_prepare(ulong words, raw ulong modulus, raw ulong kept, raw ulong room)
+    void sg_rsa_reduce(ulong words, raw ulong modulus, raw ulong kept, raw ulong a, raw ulong out, raw ulong room)
+    void sg_rsa_power(ulong words, raw ulong modulus, raw ulong kept, raw ulong a, ulong bits, raw ulong exponent, raw ulong out, raw ulong room)
+    void sg_rsa_power_public(ulong words, raw ulong modulus, raw ulong kept, raw ulong a, ulong exponent, raw ulong out, raw ulong room)
+    void sg_rsa_exponent(ulong words, raw ulong prime, ulong count, raw ulong number, raw ulong out, raw ulong room)
+    void sg_rsa_mul(ulong words, raw ulong a, raw ulong b, raw ulong out, raw ulong room)
+    void sg_rsa_add(ulong words, raw ulong a, raw ulong b, raw ulong out)
+    void sg_rsa_sub(ulong words, raw ulong modulus, raw ulong a, raw ulong b, raw ulong out)
+    bool sg_rsa_below(ulong words, raw ulong a, raw ulong b)
+    bool sg_rsa_same(ulong words, raw ulong a, raw ulong b)
 }
 
 // What comes before the hash in the DigestInfo of PKCS #1 v1.5 (RFC 8017, section 9.2, note 1):
@@ -32,12 +36,11 @@ const byte[15] RsaAlgorithm = { 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 
 const nint RsaFewestBits = 2048
 const nint RsaMostBits = 8192
 
-// An odd modulus, with what HACL*'s arithmetic of Montgomery needs of it, found once when the key
-// is read (`sg_rsa_prepare`).
+// An odd modulus, with what its arithmetic needs of it, found once when the key is read
+// (`sg_rsa_prepare`).
 struct RsaModulus {
     List<ulong> n
-    List<ulong> r2
-    ulong mu
+    List<ulong> kept
 }
 
 // The numbers of a key of RSA. A public key has n and e; a private key d, the primes p and q,
@@ -56,19 +59,20 @@ struct RsaKey {
 // The modulus `n`, odd, with what its arithmetic needs.
 RsaModulus rsaModulus(List<ulong> n) {
     nint length = n.length()
-    var r2 = List<ulong>.repeat(0, length)
-    var mu = ulong[1]
-    unsafe sg_rsa_prepare((uint)length, n.pointer(), r2.pointer(), mu.pointer())
-    return RsaModulus { n = n, r2 = r2, mu = mu[0] }
+    var kept = List<ulong>.repeat(0, 2 * length + 8)
+    var room = rsaRoom(length, false)
+    unsafe sg_rsa_prepare((ulong)length, n.pointer(), kept.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
+    return RsaModulus { n = n, kept = kept }
 }
 
 // A copy of a modulus, for a public key made of a private one.
 RsaModulus rsaCopy(read RsaModulus modulus) {
     var n = List<ulong>.repeat(0, modulus.n.length())
     n.copyFrom(modulus.n)
-    var r2 = List<ulong>.repeat(0, modulus.r2.length())
-    r2.copyFrom(modulus.r2)
-    return RsaModulus { n = n, r2 = r2, mu = modulus.mu }
+    var kept = List<ulong>.repeat(0, modulus.kept.length())
+    kept.copyFrom(modulus.kept)
+    return RsaModulus { n = n, kept = kept }
 }
 
 // The public key of a key of RSA.
@@ -80,24 +84,39 @@ RsaKey rsaPublicOf(read RsaKey key) {
 void rsaWipe(ref RsaKey key) {
     Memory.zeroSecurely(ref key.d)
     Memory.zeroSecurely(ref key.p.n)
-    Memory.zeroSecurely(ref key.p.r2)
+    Memory.zeroSecurely(ref key.p.kept)
     Memory.zeroSecurely(ref key.q.n)
-    Memory.zeroSecurely(ref key.q.r2)
+    Memory.zeroSecurely(ref key.q.kept)
     Memory.zeroSecurely(ref key.dP)
     Memory.zeroSecurely(ref key.dQ)
     Memory.zeroSecurely(ref key.qInv)
-    key.p.mu = 0
-    key.q.mu = 0
 }
 
 // --- Numbers ------------------------------------------------------------------------------------
+
+// The words of a number of `bits` bits: a multiple of 8, those the arithmetic takes together.
+nint rsaCount(nint bits) {
+    return (bits + 511) / 512 * 8
+}
+
+// Room for what the arithmetic modulo a number of `length` words finds on its way, for a `power` of
+// a secret exponent or for anything else. It holds secrets after a call that is given any, and is
+// wiped then.
+List<ulong> rsaRoom(nint length, bool power) {
+    return List<ulong>.repeat(0, unsafe (nint)sg_rsa_room((ulong)length, power))
+}
 
 // The number of `bytes`, big-endian, in `count` words.
 List<ulong> rsaWords(read byte[] bytes, nint count) {
     var out = List<ulong>.repeat(0, count)
     nint length = bytes.length()
-    for i in 0..length {
-        out[i / 8] |= (ulong)bytes[length - 1 - i] << (int)(8 * (i % 8))
+    nint whole = length / 8
+    for i in 0..whole {
+        nint at = length - 8 * (i + 1)
+        out[i] = ulong.fromBigEndian(bytes[at..at + 8])
+    }
+    for i in 8 * whole..length {
+        out[whole] |= (ulong)bytes[length - 1 - i] << (int)(8 * (i % 8))
     }
     return out
 }
@@ -106,8 +125,13 @@ List<ulong> rsaWords(read byte[] bytes, nint count) {
 // is not zero.
 void rsaBytes(read ulong[] number, ref byte[] out) {
     nint length = out.length()
-    for i in 0..length {
-        out[length - 1 - i] = (byte)(number[i / 8] >> (int)(8 * (i % 8)) & 0xff)
+    nint whole = length / 8
+    for i in 0..whole {
+        nint at = length - 8 * (i + 1)
+        out[at..at + 8].copyFrom(number[i].toBigEndian())
+    }
+    for i in 8 * whole..length {
+        out[length - 1 - i] = (byte)(number[whole] >> (int)(8 * (i % 8)) & 0xff)
     }
 }
 
@@ -146,19 +170,21 @@ nint rsaBitsOfBytes(read byte[] bytes) {
 // Whether `a` and `b`, of `length` words each, are the same number, found in time that does not
 // depend on them.
 bool rsaSame(nint length, read List<ulong> a, read List<ulong> b) {
-    return unsafe Hacl_Bignum64_eq_mask((uint)length, a.pointer(), b.pointer()) != 0
+    return unsafe sg_rsa_same((ulong)length, a.pointer(), b.pointer())
 }
 
 // Whether `a` is below `b`, of `length` words each, found in time that does not depend on them.
 bool rsaBelow(nint length, read List<ulong> a, read List<ulong> b) {
-    return unsafe Hacl_Bignum64_lt_mask((uint)length, a.pointer(), b.pointer()) != 0
+    return unsafe sg_rsa_below((ulong)length, a.pointer(), b.pointer())
 }
 
 // `a` mod the modulus, `a` of twice its words.
 List<ulong> rsaReduced(read RsaModulus modulus, read List<ulong> a) {
     nint length = modulus.n.length()
     var out = List<ulong>.repeat(0, length)
-    unsafe sg_rsa_reduce((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), out.pointer())
+    var room = rsaRoom(length, false)
+    unsafe sg_rsa_reduce((ulong)length, modulus.n.pointer(), modulus.kept.pointer(), a.pointer(), out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
     return out
 }
 
@@ -167,16 +193,30 @@ List<ulong> rsaReduced(read RsaModulus modulus, read List<ulong> a) {
 List<ulong> rsaPower(read RsaModulus modulus, read List<ulong> a, nint bits, read List<ulong> exponent) {
     nint length = modulus.n.length()
     var out = List<ulong>.repeat(0, length)
-    unsafe sg_rsa_power((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), (uint)bits, exponent.pointer(), out.pointer())
+    var room = rsaRoom(length, true)
+    unsafe sg_rsa_power((ulong)length, modulus.n.pointer(), modulus.kept.pointer(), a.pointer(), (ulong)bits, exponent.pointer(), out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
     return out
 }
 
-// `a` to the power of the public exponent `e` mod the modulus: `a` is below it.
+// `a` to the power of the public exponent `e`, odd and at least 3, mod the modulus: `a` is below it.
 List<ulong> rsaPowerPublic(read RsaModulus modulus, read List<ulong> a, ulong e) {
     nint length = modulus.n.length()
     var out = List<ulong>.repeat(0, length)
-    var exponent = ulong[1] { e }
-    unsafe sg_rsa_power_public((uint)length, modulus.n.pointer(), modulus.r2.pointer(), modulus.mu, a.pointer(), 32, exponent.pointer(), out.pointer())
+    var room = rsaRoom(length, false)
+    unsafe sg_rsa_power_public((ulong)length, modulus.n.pointer(), modulus.kept.pointer(), a.pointer(), e, out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
+    return out
+}
+
+// What a power modulo the odd `prime` takes of the exponent `d`: `d` mod (prime − 1). The time does
+// not depend on either.
+List<ulong> rsaExponent(read RsaModulus prime, read List<ulong> d) {
+    nint half = prime.n.length()
+    var out = List<ulong>.repeat(0, half)
+    var room = rsaRoom(half, false)
+    unsafe sg_rsa_exponent((ulong)half, prime.n.pointer(), (ulong)d.length(), d.pointer(), out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
     return out
 }
 
@@ -184,7 +224,9 @@ List<ulong> rsaPowerPublic(read RsaModulus modulus, read List<ulong> a, ulong e)
 List<ulong> rsaProduct(read List<ulong> a, read List<ulong> b) {
     nint length = a.length()
     var out = List<ulong>.repeat(0, 2 * length)
-    unsafe Hacl_Bignum64_mul((uint)length, a.pointer(), b.pointer(), out.pointer())
+    var room = rsaRoom(length, false)
+    unsafe sg_rsa_mul((ulong)length, a.pointer(), b.pointer(), out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
     return out
 }
 
@@ -192,7 +234,7 @@ List<ulong> rsaProduct(read List<ulong> a, read List<ulong> b) {
 List<ulong> rsaSum(read List<ulong> a, read List<ulong> b) {
     nint length = a.length()
     var out = List<ulong>.repeat(0, length)
-    _ = unsafe Hacl_Bignum64_add((uint)length, a.pointer(), b.pointer(), out.pointer())
+    unsafe sg_rsa_add((ulong)length, a.pointer(), b.pointer(), out.pointer())
     return out
 }
 
@@ -408,7 +450,7 @@ Result<List<byte>, CryptoError> rsaSigned(read RsaKey key, read byte[] encoded) 
     var wide = rsaWide(m2)
     var m2p = rsaReduced(key.p, wide)
     var difference = List<ulong>.repeat(0, half)
-    unsafe Hacl_Bignum64_sub_mod((uint)half, key.p.n.pointer(), m1.pointer(), m2p.pointer(), difference.pointer())
+    unsafe sg_rsa_sub((ulong)half, key.p.n.pointer(), m1.pointer(), m2p.pointer(), difference.pointer())
     var product = rsaProduct(difference, key.qInv)
     var h = rsaReduced(key.p, product)
     var scaled = rsaProduct(h, key.q.n)
@@ -514,7 +556,7 @@ Result<RsaKey, CryptoError> rsaPublicKey(read byte[] modulus, read byte[] expone
     if e < 3 || (e & 1) == 0 {
         return Error(CryptoError.Key($"the public exponent of the RSA key is {e}, and SG reads one that is odd and at least 3".toString()))
     }
-    return Ok(RsaKey { n = rsaModulus(rsaWords(modulus, (bits + 63) / 64)), e = e })
+    return Ok(RsaKey { n = rsaModulus(rsaWords(modulus, rsaCount(bits))), e = e })
 }
 
 // The bytes a reader of DER holds.
@@ -543,9 +585,9 @@ const string RsaBelowModulus = "the private exponent of the RSA key is not below
 // A private key of RSA from PKCS #1 (RFC 8017, appendix A.1.2), whose bytes `reader` holds: its
 // version (0: two primes, choice 3370), n, e, d, p, q, dP, dQ and qInv. The key is checked before
 // it is taken: the public part as a public key's, p and q odd and their product n, d below n,
-// dP and qInv below p, dQ below q, qInv · q = 1 mod p, and a signature made with it, checked by e
-// and found again with d, so that a key whose numbers do not agree is refused here and not at
-// the first signature. Each check takes a time that does not depend on the secrets.
+// dP and qInv below p, dQ below q, qInv · q = 1 mod p, dP = d mod (p − 1), dQ = d mod (q − 1), and
+// a signature made with it and checked by e, so that a key whose numbers do not agree is refused
+// here and not at the first signature. Each check takes a time that does not depend on the secrets.
 Result<PrivateKey, CryptoError> rsaPrivateFromDer(read byte[] der, DerReader reader) {
     var top = reader
     var sequence = reader
@@ -574,7 +616,7 @@ Result<PrivateKey, CryptoError> rsaPrivateFromDer(read byte[] der, DerReader rea
     nint length = key.n.n.length()
     nint pBits = rsaBitsOfBytes(rsaHeld(der, parts[3]))
     nint qBits = rsaBitsOfBytes(rsaHeld(der, parts[4]))
-    nint half = (pBits.max(qBits) + 63) / 64
+    nint half = rsaCount(pBits.max(qBits))
     // Neither prime is 1, nor so small that n has more words than the two halves.
     if 2 * half < length || pBits < 2 || qBits < 2 {
         return Error(CryptoError.Key(RsaPrimes))
@@ -639,19 +681,19 @@ Result<void, CryptoError> rsaConsistent(read RsaKey key) {
     if !inverse {
         return Error(CryptoError.Key("the coefficient of the RSA key is not the inverse of q modulo p"))
     }
-    // A signature of PKCS #1 v1.5 over SHA-256 of no bytes, by the primes and checked by e, then
-    // found again with d.
-    nint bytes = (rsaBits(key.n.n) + 7) / 8
-    var hash = Sha256.of(List<byte>())
-    var encoded = rsaPkcs1Encoded(hash, bytes)
-    bool signs = false
-    match rsaSigned(key, encoded) {
-        Ok(signature) => {
-            var m = rsaWords(encoded, length)
-            var again = rsaPower(key.n, m, 64 * length, key.d)
-            signs = rsaSame(length, again, rsaWords(signature, length))
+    var dP = rsaExponent(key.p, key.d)
+    var dQ = rsaExponent(key.q, key.d)
+    bool signs = rsaSame(half, dP, key.dP) && rsaSame(half, dQ, key.dQ)
+    Memory.zeroSecurely(ref dP)
+    Memory.zeroSecurely(ref dQ)
+    if signs {
+        // A signature of PKCS #1 v1.5 over SHA-256 of no bytes, by the primes and checked by e.
+        nint bytes = (rsaBits(key.n.n) + 7) / 8
+        var hash = Sha256.of(List<byte>())
+        match rsaSigned(key, rsaPkcs1Encoded(hash, bytes)) {
+            Ok(_) => signs = true
+            Error(_) => signs = false
         }
-        Error(_) => signs = false
     }
     if !signs {
         return Error(CryptoError.Key("the exponents of the RSA key do not agree: a signature made with it does not check"))

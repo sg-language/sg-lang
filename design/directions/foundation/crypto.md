@@ -122,7 +122,9 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    file by file; no interface changes. *All three lost, and P-256 is done ([choice
    4420](../../decisions/2026-12-28.md#p-256-by-proven-machine-code)):* its field, its scalars and its points are
    s2n-bignum's on ARM64 and x86-64 (`src/runtime/s2n/`) and HACL\*'s on any other processor, and the checks and
-   the steps of a signature are SG's, as for P-384. RSA and Ed25519 come next.
+   the steps of a signature are SG's, as for P-384. *RSA is done too ([choice
+   4427](../../decisions/2026-12-28.md#rsa-by-proven-machine-code)):* its products, sums and comparisons are
+   s2n-bignum's, and the powers made of them are `std`'s own. Ed25519 comes next.
 
 2. **What is around the arithmetic is written in SG.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The formats of keys, the
@@ -278,14 +280,16 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 11. **RSA keys are read, never made.** *Decided before the part started ([choice
     3117](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* A modulus has 2,048 to 8,192
     bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses
-    the constant-time exponentiation of HACL\* with the key blinded.
+    a constant-time exponentiation with the key blinded.
 
     *Built with the other half of the fourth slice ([choice
     3368](../../decisions/2026-12-12.md#signatures-rsa)):* HACL\*'s `Hacl_Bignum64` and no other of its files of
     RSA; the paddings are SG's. A signature is made from the two primes apart (the Chinese remainder theorem),
     each exponent blinded as dP + r·(p − 1) with r of 64 random bits, and is checked with the public exponent
     before it is given. The numbers HACL\* works out of a modulus before each power are worked out once, when a
-    key is read, and kept with it. The public exponent is odd, at least 3 and below 2³² (choice 3370).
+    key is read, and kept with it. The public exponent is odd, at least 3 and below 2³² (choice 3370). *Since [choice
+    4427](../../decisions/2026-12-28.md#rsa-by-proven-machine-code)* this arithmetic is s2n-bignum's on ARM64 and
+    x86-64, and HACL\*'s on any other processor.
 
 12. **Key exchange:** `X25519` and `P256`, each a key made for one exchange and wiped after it; a public value
     from the other side that is not on its curve, or is the point of no value, is `Invalid`. The hybrid
@@ -320,7 +324,8 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     *Built with the other half ([choice 3370](../../decisions/2026-12-12.md#signatures-rsa)):* PKCS #1's own
     files of RSA (`RSA PRIVATE KEY`, `RSA PUBLIC KEY`), and RSA in PKCS #8 and SPKI. A key of more than two primes,
     and one that names RSASSA-PSS in place of RSA, are not read. A private key is checked as it is read: its
-    primes make its modulus, qInv·q is 1 modulo p, and a signature it makes checks. A key of RSA is written as
+    primes make its modulus, qInv·q is 1 modulo p, dP and dQ are what d is modulo p − 1 and q − 1 (choice 4427), and
+    a signature it makes checks. A key of RSA is written as
     PKCS #8 and SPKI, and is made from no parts: that comes with JWK.
 
 ## Passwords

@@ -1,4 +1,4 @@
-//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420 and 4422).
+//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420, 4422 and 4427).
 //!
 //! The files of `src/runtime/s2n/` are those of one commit of s2n-bignum, byte for byte: assembly
 //! for ARM64 and for x86-64 (its AT&T form, which every C compiler SG builds with reads), each a
@@ -190,7 +190,9 @@ fn put(body: &str, parameters: &[String], given: &[String], written: &[String]) 
 
 /// Writes the file at `path` as assembly at the level of a file of C, a line a line. Each function
 /// it gives is hidden, as those of HACL\*'s assembly are, and the note of the stack is left out:
-/// the C compiler writes one for the whole file.
+/// the C compiler writes one for the whole file. A macro of the assembler is forgotten where its
+/// file ends, since the next file, which would be assembled by itself, may define another of that
+/// name.
 pub fn written(path: &str, text: &str, out: &mut String) {
     /// The strings of a line, a name among them given by `SG_S2N`.
     fn line_of(line: &str, out: &mut String) {
@@ -204,6 +206,7 @@ pub fn written(path: &str, text: &str, out: &mut String) {
         }
     }
     let mut macros = shared(path);
+    let mut assembler = Vec::new();
     out.push_str("__asm__(\n");
     for line in lines(text) {
         match directive(&line) {
@@ -261,7 +264,13 @@ pub fn written(path: &str, text: &str, out: &mut String) {
             out.push_str("#endif\n");
             continue;
         }
+        if let Some(rest) = bare.strip_prefix(".macro ") {
+            assembler.push(rest.split([' ', '\t', ',']).find(|word| !word.is_empty()).expect("the name of a macro").to_string());
+        }
         line_of(&expand(bare, &macros, &mut Vec::new()), out);
+    }
+    for name in assembler {
+        line_of(&format!(".purgem {name}"), out);
     }
     line_of(".text", out);
     out.push_str(");\n");
@@ -373,29 +382,52 @@ pub(crate) mod tests {
         _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The forms of the arithmetic of P-256 give the same for the same numbers: the machine code for
-    /// a processor of its newer kind and for any, and HACL\*'s C (choice 4420). And its tables hold
-    /// the points they stand for. `tests/arithmetic/p256.c` is the program; `SG_P256_ROUNDS` has it go
-    /// on for longer.
-    #[test]
-    fn the_forms_of_p256_agree() {
-        let Some((dir, cc)) = place("p256") else { return };
-        let unit = crate::hacl::text(&crate::hacl::path("crypto", "./s2n/p256.c").unwrap()).unwrap();
-        let source = dir.join("p256.c");
-        std::fs::write(&source, format!("{unit}\n{}", include_str!("../tests/arithmetic/p256.c"))).unwrap();
-        let rounds = std::env::var("SG_P256_ROUNDS").unwrap_or_else(|_| "400".to_string());
-        let forms: [(&str, &[&str]); 3] = [("machine code", &["-O2"]), ("machine code of any processor", &["-O2", "-DSG_NO_HARDWARE"]), ("C", &["-O2", "-DSG_NO_ASSEMBLY"])];
+    /// The forms of the arithmetic in the C file of `std` at `unit` give the same for the same numbers: what
+    /// this processor runs, what one without its newest instructions does (`SG_NO_HARDWARE`), and HACL\*'s C
+    /// (`SG_NO_ASSEMBLY`). `program` prints a sum for each of its functions, `lines` of them, after as many
+    /// rounds as it is told, more than `rounds` where the variable of the environment `longer` says so.
+    fn forms_agree(name: &str, unit: &str, program: &str, lines: usize, rounds: u32, longer: &str) {
+        let Some((dir, cc)) = place(name) else { return };
+        let unit = crate::hacl::text(&crate::hacl::path("crypto", unit).unwrap()).unwrap();
+        let source = dir.join(format!("{name}.c"));
+        std::fs::write(&source, format!("{unit}\n{program}")).unwrap();
+        let rounds = std::env::var(longer).unwrap_or_else(|_| rounds.to_string());
+        let forms: [(&str, &[&str]); 3] = [("machine code", &["-O2"]), ("machine code of another processor", &["-O2", "-DSG_NO_HARDWARE"]), ("C", &["-O2", "-DSG_NO_ASSEMBLY"])];
         let given = std::thread::scope(|scope| {
             let running: Vec<_> = forms.iter().enumerate().map(|(i, (_, flags))| scope.spawn({
                 let (dir, cc, source, rounds) = (&dir, &cc, &source, &rounds);
-                move || printed(dir, cc, &format!("p256-{i}"), flags, std::slice::from_ref(source), &[rounds])
+                move || printed(dir, cc, &format!("{name}-{i}"), flags, std::slice::from_ref(source), &[rounds])
             })).collect();
             running.into_iter().map(|one| one.join().unwrap()).collect::<Vec<_>>()
         });
-        assert_eq!(given[0].lines().count(), 7, "{}", given[0]);
+        assert_eq!(given[0].lines().count(), lines, "{}", given[0]);
         for (i, (form, _)) in forms.iter().enumerate() {
             assert_eq!(given[0], given[i], "the {form} gives other numbers than the machine code");
         }
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The arithmetic of P-256 (choice 4420), whose tables hold the points they stand for too.
+    #[test]
+    fn the_forms_of_p256_agree() {
+        forms_agree("p256", "./s2n/p256.c", include_str!("../tests/arithmetic/p256.c"), 7, 400, "SG_P256_ROUNDS");
+    }
+
+    /// The arithmetic of RSA (choice 4427), whose functions write nowhere but where they are told to.
+    #[test]
+    fn the_forms_of_rsa_agree() {
+        forms_agree("rsa", "./s2n/rsa.c", include_str!("../tests/arithmetic/rsa.c"), 9, 20, "SG_RSA_ROUNDS");
+    }
+
+    /// Two C files of `std` that name one file of s2n-bignum give its function once in a program made of both.
+    #[test]
+    fn a_file_two_c_files_name_is_written_once() {
+        let Some((dir, cc)) = place("twice") else { return };
+        let units: Vec<String> = ["./s2n/p256.c", "./s2n/rsa.c"].iter().map(|unit| crate::hacl::text(&crate::hacl::path("crypto", unit).unwrap()).unwrap()).collect();
+        assert!(units.iter().all(|unit| unit.contains("bignum_modadd:")), "the two share no file, so this test holds nothing");
+        let source = dir.join("twice.c");
+        std::fs::write(&source, format!("{}\n#include <stdio.h>\nint main(void) {{ puts(\"once\"); return 0; }}\n", units.join("\n"))).unwrap();
+        assert_eq!(printed(&dir, &cc, "twice", &["-O0"], &[source], &[]), "once\n");
         _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -121,8 +121,8 @@ fn needs(expr: &Expr) -> Option<(Span, String)> {
                     ExprKind::Call { name, callee: Callee::Extern, .. } if ["Hacl_", "EverCrypt_", "sg_evercrypt_", "sg_chacha20poly1305_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
                         "its arithmetic is the C of HACL*, which is written over C's library".to_string()
                     }
-                    // So does the C around the machine code of s2n-bignum (choices 4420 and 4422).
-                    ExprKind::Call { name, callee: Callee::Extern, .. } if ["sg_p256_", "sg_aes_gcm_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
+                    // So does the C around the machine code of s2n-bignum (choices 4420, 4422 and 4427).
+                    ExprKind::Call { name, callee: Callee::Extern, .. } if ["sg_p256_", "sg_rsa_", "sg_aes_gcm_"].iter().any(|start| crate::ast::short_name(name).starts_with(start)) && crate::source::std_module(crate::ast::module_of(name)).is_some() => {
                         "its arithmetic is written over C's library".to_string()
                     }
                     ExprKind::Method { recv, name, callee: Callee::Plain, .. } if matches!(recv.ty, Ty::Float(_)) && (MATH.contains(&name.as_str()) || MATH_EXACT.contains(&name.as_str())) => {
