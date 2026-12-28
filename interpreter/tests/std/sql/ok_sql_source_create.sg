@@ -1,0 +1,146 @@
+// A source that is made before its database is reached, `DbSource.create` (choice 4518): it opens
+// nothing until a task asks, each task that asks meanwhile is told what went wrong, and the first
+// that asks once the database is there has its connection, from the same source.
+
+struct Place {
+    bool there
+}
+
+struct LateDriver : IDriver {
+    // How many connections were asked for.
+    shared atomic nint asked
+    shared locked Place place
+
+    public read string scheme(read this) {
+        return "late"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        await Task.delay(1)
+        bool there = false
+        lock this.place as p {
+            there = p.there
+        }
+        if !there {
+            return Error(DbError.CannotConnect(DbFailure { message = $"nobody listens at {address}".toString(), code = "", transient = true }))
+        }
+        return Ok(new Late { number = number, row = false, held = DbValue.Null })
+    }
+}
+
+// Its queries give one row, the number of the connection.
+struct Late : IConnection {
+    nint number
+    bool row
+    DbValue held
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        this.row = true
+        this.held = DbValue.Integer((long)this.number)
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        bool row = this.row
+        this.row = false
+        return Ok(row)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "number"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.held
+    }
+
+    public bool isValid(read this) {
+        return true
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+// The state of a program, made in a function that does not wait.
+struct Shop {
+    DbSource db
+}
+
+Result<Shop, DbError> made(read shared atomic nint asked, read shared locked Place place, read string address) {
+    var drivers = List<IDriver*> { new LateDriver { asked = share asked, place = share place } }
+    return Ok(Shop { db = try DbSource.create(drivers, address, DbSourceOptions { max = 3 }) })
+}
+
+async Result<long, DbError> number(shared Shop shop) {
+    return await shop.db.queryValueAsync<long>($"select number", CancellationToken.None)
+}
+
+void tell(Result<long, DbError> answer) {
+    match answer {
+        Ok(number) => print($"connection {number}")
+        Error(e) => print($"error: {e}")
+    }
+}
+
+async Result<void, DbError> main() {
+    shared atomic nint asked = new shared atomic 0
+    var place = new shared locked Place { there = false }
+
+    // Without a driver there is nothing to wait for.
+    match made(asked, place, "early:shop") {
+        Ok(_) => print("made")
+        Error(e) => print($"error: {e}")
+    }
+
+    var shop = new shared try made(asked, place, "late:shop")
+    await Task.delay(20)
+    print($"opened: {asked.load()}; {shop.db.stats()}")
+
+    // Each task that asks while the database is not there is told so, and each asks anew.
+    tell(await number(share shop))
+    tell(await number(share shop))
+    print($"asked: {asked.load()}; {shop.db.stats()}")
+
+    // More of them at once than the source may open.
+    var tasks = List<Task<Result<long, DbError>>>()
+    for _ in 0..8 {
+        tasks.add(number(share shop))
+    }
+    int refused = 0
+    for answer in await Task.whenAll(tasks) {
+        if answer is Error(CannotConnect(_)) {
+            refused += 1
+        }
+    }
+    // One that was begun for a task another has told goes on, and is refused as well.
+    while shop.db.stats().open > 0 {
+        await Task.delay(1)
+    }
+    print($"refused: {refused}; waiting {shop.db.stats().waiting}")
+
+    // The database comes, and the source is as one that was opened with it.
+    nint before = asked.load()
+    lock place as p {
+        p.there = true
+    }
+    var first = try await number(share shop)
+    var second = try await number(share shop)
+    print($"the next one asked for: {first == (long)before + 1}, and kept: {second == first}")
+    print($"open {shop.db.stats().open}, idle {shop.db.stats().idle}, given {shop.db.stats().given}")
+    return Ok()
+}

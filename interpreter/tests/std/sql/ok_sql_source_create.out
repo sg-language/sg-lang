@@ -1,0 +1,8 @@
+error: no driver for the scheme early
+opened: 0; open 0, idle 0, busy 0, waiting 0; given 0, waited 0, timed out 0, closed 0
+error: cannot connect: nobody listens at late:shop
+error: cannot connect: nobody listens at late:shop
+asked: 2; open 0, idle 0, busy 0, waiting 0; given 0, waited 0, timed out 0, closed 0
+refused: 8; waiting 0
+the next one asked for: true, and kept: true
+open 1, idle 1, given 2

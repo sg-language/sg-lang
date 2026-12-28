@@ -29,7 +29,7 @@ public struct DbSourceStats : ICopyable, IFormattable {
     public nint idle
     public nint busy
     public nint waiting
-    // Since the source was opened: connections given by `connectAsync` and by the commands of the
+    // Since the source was made: connections given by `connectAsync` and by the commands of the
     // source, those that had to wait, those that waited `wait` in vain, and those closed for being
     // idle, old, broken, or left with a command or a transaction that goes on.
     public long given
@@ -53,10 +53,11 @@ public struct DbSource : IDisposable {
     // Ends the openings that go on when the source ends.
     CancellationSource closing
 
-    // A source of `address`, opened with the first of `drivers` whose scheme stands before its first
-    // `:`. Its first connection is opened at once, so that an address or a password that is wrong is
-    // an error here, not at the first command (choice 3956). Options out of their bounds are a panic.
-    public async Result<DbSource, DbError> openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token) {
+    // A source of `address`, with the first of `drivers` whose scheme stands before its first `:`, that
+    // opens nothing yet: its first connection is opened for the task that first asks for one. A server
+    // can make it before its database is reached, and the tasks that ask meanwhile are told what went
+    // wrong, each by an opening of its own time (choice 4518). Options out of their bounds are a panic.
+    public Result<DbSource, DbError> create(List<IDriver*> drivers, read string address, DbSourceOptions options) {
         dbAtLeast("max", options.max, 1)
         dbAtLeast("min", options.min, 0)
         if options.min > options.max {
@@ -80,13 +81,20 @@ public struct DbSource : IDisposable {
         var opener = new shared DbOpener { driver = drivers.removeAt(chosen), address = address.clone(), closing = closing.token() }
         var pool = new shared locked DbPool {
             options = options, opener = share opener, idle = List<DbIdle>(), line = HashMap<long, shared locked DbTurn>(), firstPlace = 0,
-            nextPlace = 0, open = 1, going = List<DbGoing>(), begun = 0, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
+            nextPlace = 0, open = 0, going = List<DbGoing>(), begun = 0, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
         }
-        var source = DbSource { opener = opener, options = options, pool = pool, closing = closing }
+        return Ok(DbSource { opener = opener, options = options, pool = pool, closing = closing })
+    }
+
+    // The same with its first connection opened at once, so that an address or a password that is wrong
+    // is an error here, not at the first command (choice 3956).
+    public async Result<DbSource, DbError> openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token) {
+        var source = try DbSource.create(drivers, address, options)
         var limit = CancellationSource.linked(token)
         limit.cancelAfter(options.commandTimeout)
         var first = try await source.opener.driver.openAsync(address, limit.token())
         lock source.pool as p {
+            p.open = 1
             p.idle.add(DbIdle { connection = first, born = Instant.now(), since = Instant.now(), used = false })
         }
         return Ok(source)
@@ -162,7 +170,7 @@ public struct DbSource : IDisposable {
         return await connection.queryValueAsync<T>(command, token)
     }
 
-    // What the pool holds now, and has done since the source was opened.
+    // What the pool holds now, and has done since the source was made.
     public DbSourceStats stats(read this) {
         var stats = DbSourceStats { open = 0, idle = 0, busy = 0, waiting = 0, given = 0, waited = 0, timedOut = 0, closed = 0 }
         lock this.pool as p {

@@ -21,7 +21,7 @@ Every method, with a program that runs: [Databases](https://sg-lang.org/library/
 | File | What it holds |
 |---|---|
 | `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command, and runs a batch through its driver or one command at a time, writing the place of the command that failed |
-| `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open, and the line of the tasks that wait, each told alone when its turn comes (choice 4508); a connection is opened by a task of the pool, `dbOpenAsync`, which goes on when the task that asked gives up (choice 4514); `idle`, `life` and `min` are looked at when a connection is taken or given back |
+| `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open, and the line of the tasks that wait, each told alone when its turn comes (choice 4508); `openAsync` opens the first connection at once and `create` none (choice 4518); a connection is opened by a task of the pool, `dbOpenAsync`, which goes on when the task that asked gives up (choice 4514); `idle`, `life` and `min` are looked at when a connection is taken or given back |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
 | `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |
 
@@ -31,8 +31,8 @@ The types are seen from every file of a program, with no `require` line and no `
 (see [`std`](../README.md#naming-a-type)).
 
 The module holds no driver. A driver is a package or a module of its own with a type that implements `IDriver`;
-SG has no globals, so none registers itself, and the program gives `Sql.openAsync` or `DbSource.openAsync` the
-drivers it has.
+SG has no globals, so none registers itself, and the program gives `Sql.openAsync`, `DbSource.openAsync` or
+`DbSource.create` the drivers it has.
 
 ## An example
 

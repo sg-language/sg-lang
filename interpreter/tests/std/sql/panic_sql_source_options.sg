@@ -1,0 +1,17 @@
+// Options out of their bounds are a mistake of the program, told where the source is made.
+struct NoDriver : IDriver {
+    public read string scheme(read this) {
+        return "no"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        return Error(DbError.Cancelled)
+    }
+}
+
+Result<void, DbError> main() {
+    var made = try DbSource.create(List<IDriver*> { new NoDriver {} }, "no:shop", DbSourceOptions { min = 3, max = 4 })
+    print(made.stats())
+    _ = try DbSource.create(List<IDriver*> { new NoDriver {} }, "no:shop", DbSourceOptions { min = 5, max = 4 })
+    return Ok()
+}

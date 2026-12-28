@@ -7,6 +7,6 @@ panic: no connection has the number 2
  17 |             panic("no connection has the number 2")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `dbOpenAsync` started here:
-  --> <built-in>/std/sql/pool.sg:484:42
- 484 |         System.taskLeave(System.taskKeep(dbOpenAsync(DbOpening { now = begun, pool = share pool, goes = true })))
+  --> <built-in>/std/sql/pool.sg:492:42
+ 492 |         System.taskLeave(System.taskKeep(dbOpenAsync(DbOpening { now = begun, pool = share pool, goes = true })))
      |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

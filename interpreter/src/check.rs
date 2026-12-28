@@ -1333,7 +1333,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
         "SqlText" => "`SqlText command = $\"select * from orders where customer = {name}\"`, each value a parameter; or `SqlText.trusted(text)` for a text made while the program runs",
         "DbConnection" => "`await Sql.openAsync(drivers, address, token)`, or `await db.connectAsync(token)` from a `DbSource`",
-        "DbSource" => "`await DbSource.openAsync(drivers, address, DbSourceOptions {}, token)`",
+        "DbSource" => "`await DbSource.openAsync(drivers, address, DbSourceOptions {}, token)`, or `DbSource.create(drivers, address, DbSourceOptions {})`, which opens nothing yet; both give a `Result`",
         "DbReader" => "`conn.reader(command)`, lent from the connection",
         "DbTransaction" => "`conn.begin(options)`, lent from the connection, or `tx.begin()`, an inner one lent from a transaction",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
