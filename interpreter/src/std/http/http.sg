@@ -60,6 +60,13 @@ public struct HttpOptions : ICopyable {
     // Milliseconds a connection may wait for the next request; 0 for no limit. A connection of
     // HTTP/2 with no stream open is closed after it.
     public int idleTimeout = 130000
+    // Milliseconds without a byte either way after which the system asks a client of `HttpServer`
+    // over TCP whether it is still there, and between two asks, in whole seconds rounded up; 0 to
+    // not ask (choice 4521). One that answers none of them is gone, and `ctx.aborted` is
+    // cancelled: a client that lost its power or its network says nothing as it goes, and an
+    // answer that writes nothing for long would never learn of it. An `HttpConnection` over a
+    // stream of the program's own leaves the stream as it is given.
+    public int tcpKeepAlive = 15000
     // The limits of a connection of HTTP/2 (choice 3515).
     public Http2Options http2 = Http2Options {}
 
@@ -76,7 +83,7 @@ public struct HttpOptions : ICopyable {
         if this.maxBodyBytes < 0 {
             panic($"HttpOptions.maxBodyBytes is {this.maxBodyBytes}: it is not negative")
         }
-        if this.headTimeout < 0 || this.idleTimeout < 0 || this.bodyRateGrace < 0 || this.answerRateGrace < 0 {
+        if this.headTimeout < 0 || this.idleTimeout < 0 || this.bodyRateGrace < 0 || this.answerRateGrace < 0 || this.tcpKeepAlive < 0 {
             panic("HttpOptions: a time is not negative")
         }
         if this.minBodyRate < 0 || this.minAnswerRate < 0 {

@@ -1,0 +1,90 @@
+// The system asks a client of `HttpServer` whether it is still there once `HttpOptions.tcpKeepAlive`
+// has passed without a byte (choice 4521): 15 s when nothing is said, whole seconds rounded up, and
+// never for 0. Linux lists the timer of each connection in `/proc/net/tcp`, and the server looks its
+// own up there while it serves a request, when it has sent nothing yet that waits for an answer.
+// macOS and Windows give no such list, so there the program only serves, and says what Linux shows.
+
+struct Timers : IHttpApplication {
+    int seconds
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var asked = this.seconds > 0
+        if OperatingSystem.isLinux() {
+            var port = 0
+            var at = ctx.connection.local()
+            if at is not null {
+                port = at.port()
+            }
+            asked = asksWithin(try await File.readTextAsync("/proc/net/tcp"), port, this.seconds)
+        }
+        return await ctx.response.respondAsync(200, "text/plain", $"asked within {this.seconds} s: {asked}".toString().asBytes())
+    }
+}
+
+// Whether the open connection of the server at `port` has a timer that asks (`02`), with no more
+// than `seconds` left of it, in hundredths of a second.
+bool asksWithin(read string list, int port, int seconds) {
+    var here = $":{port:X4}".toString()
+    for line in list.split('\n') {
+        var parts = List<string>()
+        for part in line.split(' ') {
+            if part != "" {
+                parts.add(part.clone())
+            }
+        }
+        if parts.length() < 6 || !parts[1].endsWith(here) || parts[3] != "01" {
+            continue
+        }
+        if !parts[5].startsWith("02:") {
+            return false
+        }
+        long left = 0
+        for digit in Hex.decode(parts[5][3..]) ?? List<byte>() {
+            left = left * 256 + digit
+        }
+        return left <= (long)seconds * 100
+    }
+    return false
+}
+
+async Result<string, IoError> ask(int port) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var last = ""
+    for line in text.split("\r\n") {
+        last = line.clone()
+    }
+    return Ok(last)
+}
+
+async Result<void, IoError> asking(int port, CancellationSource stop) {
+    print(try await ask(port))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> served(HttpOptions options, int seconds) {
+    var server = HttpServer(Timers { seconds = seconds }, HttpServerOptions { connection = options, stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop)
+    try await server.runAsync(token)
+    return await client
+}
+
+async Result<void, IoError> main() {
+    try await served(HttpOptions {}, 15)
+    try await served(HttpOptions { tcpKeepAlive = 2500 }, 3)
+    return await served(HttpOptions { tcpKeepAlive = 0 }, 0)
+}

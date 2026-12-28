@@ -371,12 +371,17 @@ async void httpTakeTcp<A>(shared HttpServerCore<A> core, HttpTcpListening at) wh
 // The listener closes as this returns.
 async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening at, read TaskGroup connections) where A : IHttpApplication {
     var closing = core.closing.token()
+    var asksAfter = core.options.connection.tcpKeepAlive
     while true {
         match await at.listener.acceptAsync(closing) {
             Ok(stream) => {
                 // One past the limit closes as it goes.
                 if !httpRoom(share core) {
                     continue
+                }
+                if asksAfter > 0 {
+                    // A connection that broke off already says so when it is read.
+                    _ = stream.setKeepAlive(Duration.fromMilliseconds(asksAfter))
                 }
                 var slot = HttpSlot { core = share core }
                 var remote = stream.remoteAddress()
