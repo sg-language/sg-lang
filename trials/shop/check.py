@@ -221,12 +221,14 @@ class Shop:
         with self.lock:
             self.tally[(ask.method, route or "-", status)] += 1
 
-    def start(self):
-        env = {**os.environ, "SHOP_PORT": str(self.port), "SHOP_DATABASE": self.database.address(self.db), "SHOP_CONNECTIONS": str(CONNECTIONS),
+    def environment(self):
+        return {**os.environ, "SHOP_PORT": str(self.port), "SHOP_DATABASE": self.database.address(self.db), "SHOP_CONNECTIONS": str(CONNECTIONS),
                "SHOP_FOLDER": str(self.folder / "images"), "SHOP_PAYMENTS": f"http://127.0.0.1:{self.payments.port}",
                "SHOP_CERTIFICATE": str(OUT / "certificate.pem"), "SHOP_KEY": str(OUT / "key.pem"), "SHOP_SECRET": self.secret,
                "SHOP_LOG": str(self.log), "SHOP_DRAIN": str(DRAIN), "SHOP_TRIAL": "1"}
-        self.process = subprocess.Popen([self.program], env=env, stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "w"))
+
+    def start(self):
+        self.process = subprocess.Popen([self.program], env=self.environment(), stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "w"))
 
     def until(self, path, status, seconds=15):
         """Asks `path` until it is answered so."""
@@ -694,6 +696,53 @@ def streams(shop, admin, number):
     assert statuses == ["paid", "shipped"], f"the events were {statuses}"
 
 
+def gone(shop):
+    """A customer who leaves while the order waits for a product another session has locked: PostgreSQL ends the command, and nothing is kept."""
+    m, ask = shop.model, shop.database.ask
+    product = next(number for number, p in m.products.items() if p["active"])
+    cookie = m.cookie(100, "customer")
+    assert Client(shop).send(asked("POST", "/cart/items", {"product": product, "count": 1}, cookie)).status == 200, "no item for the cart"
+    waits = "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+
+    def until(count, what):
+        end = time.monotonic() + 4
+        while ask(shop.db, waits) != str(count):
+            assert time.monotonic() < end, what
+            time.sleep(0.01)
+
+    holds = subprocess.Popen([shop.database.bin / "psql", "-q", "-A", "-t", shop.database.address(shop.db)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        holds.stdin.write(f"begin;\nselect product_id from stock where product_id = {product} for update;\n")
+        holds.stdin.flush()
+        assert holds.stdout.readline().strip() == str(product), "the product is not locked"
+        client, ask_ = Client(shop), asked("POST", "/orders", {"address": 100}, cookie, idempotency_key="gone")
+        client.send(asked("GET", "/health"))
+        client.connection.request(ask_.method, ask_.target, ask_.body, {**ask_.headers, "cookie": f"shop={cookie}"})
+        until(1, "the order does not wait for the product")
+        client.connection.close()
+        until(0, "4 s after its client went, the database still works on the order")
+    finally:
+        holds.communicate("rollback;\n", timeout=5)
+    assert ask(shop.db, "select count(*) from orders where key = 'gone'") == "0", "an order whose client went is kept"
+    shop.count(ask_, 499)
+
+
+def refused(shop):
+    """An upload that is refused before it is read: its client is still sending, and must hear the answer and not the end of its connection."""
+    ask = asked("PUT", "/products/1/image", PNG + bytes(200_000))
+    for i in range(40):
+        connection = http.client.HTTPSConnection("127.0.0.1", shop.port, context=shop.tls, timeout=10)
+        try:
+            connection.request(ask.method, ask.target, ask.body)
+            status = connection.getresponse().status
+        except (ConnectionError, http.client.HTTPException) as e:
+            raise AssertionError(f"upload {i + 1} of 40 without a cookie heard {e!r} and not 401") from None
+        finally:
+            connection.close()
+        assert status == 401, f"an upload without a cookie is answered {status}"
+        shop.count(ask, 401)
+
+
 def lines(shop, *files):
     """How often the log has each method, route and status."""
     found = collections.Counter()
@@ -721,21 +770,31 @@ def counters(shop):
 
 
 def commands(shop):
-    """How often PostgreSQL ran each command of the shop, by its own count. A command is told by its text, whatever its values, how they are numbered
-    and where its lines break."""
+    """How often PostgreSQL ran each command of the shop, by its own count. A command is told by its text, whatever its values, how they are numbered,
+    where its lines break and which of its letters are large; a transaction begins with one of two commands that are the same."""
     rows = json.loads(shop.database.ask(shop.db, f"""select json_agg(json_build_array(query, calls)) from pg_stat_statements
                                                      where dbid = (select oid from pg_database where datname = '{shop.db}')"""))
     found = collections.Counter()
     for query, calls in rows:
-        found[" ".join(re.sub(r"\$\d+", "$", query).split())] += calls
+        text = " ".join(re.sub(r"\$\d+", "$", query).lower().split())
+        found["begin" if text == "start transaction" else text] += calls
     # How often `/ready` asked is a matter of time.
     for command in ("select $", *RESET):
         del found[command]
     return found
 
 
+def wrong_settings(shop):
+    """A setting that is missing or wrong ends the program with 2, and is named."""
+    for name, value in (("SHOP_PORT", ""), ("SHOP_PORT", "70000"), ("SHOP_DATABASE", "nothing"), ("SHOP_CONNECTIONS", "many"), ("SHOP_FOLDER", ""), ("SHOP_PAYMENTS", "nothing"),
+                        ("SHOP_KEY", str(shop.folder / "none")), ("SHOP_SECRET", "abc"), ("SHOP_LOG", str(shop.folder / "none" / "log"))):
+        ended = subprocess.run([shop.program], env={**shop.environment(), name: value}, capture_output=True, text=True, timeout=10)
+        assert ended.returncode == 2 and name in ended.stderr, f"{name}={value} ended it with {ended.returncode}: {ended.stderr[-500:]}"
+
+
 def tried(shop, short, seed):
     """All of it, on one server. The database is down when the server starts."""
+    wrong_settings(shop)
     shop.database.end()
     shop.start()
     shop.until("/health", 200)
@@ -762,6 +821,8 @@ def tried(shop, short, seed):
         held.ask(drawn.next())
     shop.commands = commands(shop)
     streams(shop, admin, many(shop, held, admin))
+    gone(shop)
+    refused(shop)
     client = Client(shop)
     assert client.send(asked("GET", "/health", x_trial="panic")).status == 500, "a panic is not 500"
     client.send(asked("GET", "/health"))

@@ -93,6 +93,7 @@ updates:
       - /trials/server/sql/rust-axum
       - /trials/server/web/rust-actix
       - /trials/server/web/rust-hyper
+      - /trials/shop/rust
       - /trials/std/backup/rust
       - /trials/std/checksum/rust
       - /trials/std/command_line/rust

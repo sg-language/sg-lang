@@ -52,6 +52,12 @@ struct Shop : IHttpApplication {
                 return Error(cause)
             }
             Error(Database(cause)) => {
+                if ctx.aborted.isCancelled() {
+                    // Its client is gone, and hears nothing of this.
+                    served.status = 499
+                    ctx.abort()
+                    return Ok()
+                }
                 served.status = 503
                 Log.warn($"the database: {cause}")
                 if ctx.response.hasStarted() {
