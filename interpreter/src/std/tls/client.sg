@@ -727,8 +727,8 @@ struct TlsSide {
 
     // ---- what is received
 
-    // Makes room for what the stream reads next, `received[receivedEnd..]`, once no text waits to be
-    // read. With nothing of a record here the connection may be silent for long, so it has the room
+    // Makes room for what the stream reads next, `received[receivedEnd..]`. No text may wait to be read:
+    // it lies in `received`, and is moved over here. With nothing of a record here the connection may be silent for long, so it has the room
     // of a first read alone, unless the last record was longer: in a run of long ones each would take
     // two reads (choice 4421). With a part of a record, the part starts the room, and the rest of it
     // fits behind it.
@@ -962,8 +962,9 @@ struct TlsSide {
         }
     }
 
-    // An alert of the other side, the `length` bytes of `received` from `start` on: its `CloseNotify` ends what it sends, its
-    // `UserCanceled` is passed over (a `CloseNotify` follows it), any other ends the connection.
+    // An alert of the other side, the `length` bytes of `received` from `start` on: its `CloseNotify`
+    // ends what it sends, its `UserCanceled` is passed over (a `CloseNotify` follows it), any other
+    // ends the connection.
     void alert(ref this, nint start, nint length) {
         if length != 2 {
             this.fail(TlsAlert.DecodeError)

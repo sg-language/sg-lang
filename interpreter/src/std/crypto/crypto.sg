@@ -2,7 +2,8 @@
 // that says nothing of it was changed, and opened only when the tag is right. The arithmetic is
 // HACL*'s, C proven correct, memory safe and free of branches and of reads of memory that depend
 // on a secret (choice 3115), in two forms, one of them for longer texts (choice 4424): its files
-// are compiled into a program that uses these types, and nothing outside this file reaches them.
+// are compiled into a program that uses these types. `std.internal` holds them, since `std.tls`
+// uses them too (choice 4425), and nothing outside `std` reaches them.
 // Each operation of `std.crypto` on a secret sets the bit of the processor for time that does not
 // depend on data while it works (`System.timingBegin`, choice 3363).
 
