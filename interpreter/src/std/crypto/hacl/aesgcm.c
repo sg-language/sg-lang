@@ -247,7 +247,9 @@ static void sg_aes_wide(bool sealing, int form, int keys, const uint8_t *held, c
     for (int i = 0; i < 16; i++) {
         tag[i] = sum[i] ^ mask[i];
     }
+    /* The sum and the tag, which everybody sees, give the mask. */
     sg_aes_wipe(mask, 16);
+    sg_aes_wipe(sum, 16);
 }
 #endif
 
