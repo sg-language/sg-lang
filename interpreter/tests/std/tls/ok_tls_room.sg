@@ -1,5 +1,5 @@
 // The room a connection of TLS reads into (choice 4421): 2 KB while nothing of a record is here, and a
-// whole record's once a part of one has come. A stream that gives what came in pieces cuts records at
+// whole record's once a part of one has come, or when the last record was longer than 2 KB. A stream that gives what came in pieces cuts records at
 // every edge of it: in the header, one byte before, at and after the 2,048th byte, and in the middle of
 // a long one. What is written comes back the same, read both ways, waiting on the thread and not, into a
 // buffer shorter than a record and one longer.

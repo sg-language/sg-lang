@@ -67,8 +67,9 @@ The types are seen from every file of a program, with no `require` line and no `
   renegotiate answered with the warning `NoRenegotiation` in TLS 1.2. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in room of its own until the stream has sent it. A side has 2 KB to read into while
-  nothing of a record is here, room for a whole record once a part of one is, and none once all that came is read
-  (choice 4421), so a silent connection holds its keys and no buffer. After the other side's `CloseNotify` a side
+  nothing of a record is here, room for a whole record once a part of one is or when the last one was longer than
+  2 KB, and none once all that came is read (choice 4421), so a silent connection holds its keys and at most the room
+  of the read that waits. Up to 64 rooms that are let go wait for the next record of any connection (`spareRooms`). After the other side's `CloseNotify` a side
   reads nothing more, and writes on until it sends its own (RFC 8446, section 6.1).
 - `server.sg`: `TlsServerOptions`, `ICertificateSource` and `TlsHello`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
   certificate is a chain and its key, loaded once: the key checked against the first certificate, the chain
@@ -130,7 +131,8 @@ The types are seen from every file of a program, with no `require` line and no `
 - `tests/std/tls/ok_tls_certificate_files`: files that change under a server: a chain before its key, a file gone or
   not PEM, both written, pairs chosen by name, a change within `lookEvery`, and clients at once while they change.
 - `tests/std/tls/ok_tls_room`: the room a side reads into, seen by a stream of the test's own that gives what came in
-  pieces, so that records are cut in their header and around the 2,048th byte; what is written comes back the same.
+  pieces, so that records are cut in their header and around the 2,048th byte, and long and short ones follow each
+  other; what is written comes back the same.
   `silent_connections_of_tls_hold_no_room_for_a_record` of `tests/cli.rs` holds 400 silent connections to 32 MB.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.

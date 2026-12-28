@@ -103,6 +103,37 @@ const long KeyUpdatesPerGigabyte = 32
 // section 5.5).
 const ulong RecordsBeforeUpdate = 16777216
 
+// Rooms for a whole record that no connection has now, for the next that needs one: a connection takes
+// and gives back one or two for each long record, and a room made anew is filled with zeros first
+// (choice 4421). What lies in one is what its last connection left there: the ends beside each room
+// (`outLength`, `receivedEnd`, `plainEnd`) say how much of it is this one's.
+static locked List<List<byte>> spareRooms = List<List<byte>>()
+const nint WholeRoomBytes = RecordHeaderBytes + MostSealedBytes
+const nint MostSpareRooms = 64
+
+List<byte> roomOf(nint length) {
+    if length <= FirstReadBytes || length > WholeRoomBytes {
+        return List<byte>.repeat(0, length)
+    }
+    lock spareRooms as spare {
+        var one = spare.removeLast()
+        if one is not null {
+            return one
+        }
+    }
+    return List<byte>.repeat(0, WholeRoomBytes)
+}
+
+void letGo(List<byte> room) {
+    if room.length() == WholeRoomBytes {
+        lock spareRooms as spare {
+            if spare.length() < MostSpareRooms {
+                spare.add(room)
+            }
+        }
+    }
+}
+
 // What one side of TLS sends: the key of its records and the records that wait to go out. It is
 // apart from what it reads, so that a connection that is split gives it to its writing half
 // (choice 4338).
@@ -152,7 +183,7 @@ struct TlsSender {
         if this.outLength + count <= this.out.length() {
             return
         }
-        var larger = List<byte>.repeat(0, (this.outLength + count).max(2 * this.out.length()))
+        var larger = roomOf((this.outLength + count).max(2 * this.out.length()))
         larger[..this.outLength].copyFrom(this.out[..this.outLength])
         this.out = larger
     }
@@ -171,7 +202,7 @@ struct TlsSender {
     }
 
     void sent(ref this) {
-        this.out = List<byte>()
+        letGo(this.out.replace(List<byte>()))
         this.outLength = 0
     }
 
@@ -248,10 +279,12 @@ struct TlsSide {
     bool hostIsAddress
     // Bytes read from the stream not yet taken as records: `received[receivedStart..receivedEnd]`.
     // It is `FirstReadBytes` long for a read that starts with none, as long as a whole record once a
-    // part of one is here, and empty when all that came is read (choice 4421).
+    // part of one is here or after a long one, and empty when all that came is read (choice 4421).
     List<byte> received
     nint receivedStart
     nint receivedEnd
+    // The last record was longer than a first read.
+    bool lastWasLong
     // The text of the last record opened; what is not read yet of application data is
     // `plain[plainStart..plainEnd]`. It has no room once all that came is read.
     List<byte> plain
@@ -351,7 +384,7 @@ struct TlsSide {
         return new TlsSide {
             step = step, server = step == Step.ClientHello, legacy = false, only13 = false, ecdsaSuite = false,
             host = host, hostIsAddress = false,
-            received = List<byte>(), receivedStart = 0, receivedEnd = 0,
+            received = List<byte>(), receivedStart = 0, receivedEnd = 0, lastWasLong = false,
             plain = List<byte>(), plainStart = 0, plainEnd = 0,
             sender = TlsSender.create(), notes = null,
             handshake = List<byte>(), handshakeAt = 0,
@@ -696,22 +729,22 @@ struct TlsSide {
     // ---- what is received
 
     // Makes room for what the stream reads next, `received[receivedEnd..]`, once no text waits to be
-    // read. With nothing of a record here the connection may be silent for long, so it keeps the
-    // room of a first read alone (choice 4421); with a part of one, the part starts the room, and
-    // the rest of the record fits behind it.
+    // read. With nothing of a record here the connection may be silent for long, so it has the room
+    // of a first read alone, unless the last record was longer: in a run of long ones each would take
+    // two reads (choice 4421). With a part of a record, the part starts the room, and the rest of it
+    // fits behind it.
     void makeRoom(ref this) {
         nint left = this.receivedEnd - this.receivedStart
+        nint wanted = left == 0 && !this.lastWasLong ? FirstReadBytes : WholeRoomBytes
         if left == 0 {
             // The text of a message of the protocol, as a ticket's, is read here and not by `give`.
-            this.plain = List<byte>()
-            if this.received.length() != FirstReadBytes {
-                this.received = List<byte>.repeat(0, FirstReadBytes)
-            }
-        } else if this.received.length() == FirstReadBytes {
-            var whole = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes)
-            whole[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
-            this.received = whole
-        } else if this.receivedStart > 0 {
+            letGo(this.plain.replace(List<byte>()))
+        }
+        if this.received.length() != wanted {
+            var room = roomOf(wanted)
+            room[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
+            letGo(this.received.replace(room))
+        } else if left > 0 && this.receivedStart > 0 {
             this.received[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
         }
         this.receivedStart = 0
@@ -767,8 +800,8 @@ struct TlsSide {
     // Nothing that came waits to be read or opened: the program may leave the connection silent for
     // long, in a pool or in a read that waits, so it holds no room for a record (choice 4421).
     void rest(ref this) {
-        this.plain = List<byte>()
-        this.received = List<byte>()
+        letGo(this.plain.replace(List<byte>()))
+        letGo(this.received.replace(List<byte>()))
         this.plainStart = 0
         this.plainEnd = 0
         this.receivedStart = 0
@@ -810,6 +843,7 @@ struct TlsSide {
                 return
             }
             this.receivedStart += RecordHeaderBytes + length
+            this.lastWasLong = RecordHeaderBytes + length > FirstReadBytes
             if kind == RecordChangeCipherSpec {
                 if length != 1 || this.received[at + RecordHeaderBytes] != 1 {
                     this.fail(TlsAlert.UnexpectedMessage)
@@ -867,7 +901,7 @@ struct TlsSide {
     // Room in `plain` for the text of a record of `length` bytes.
     void plainRoom(ref this, nint length) {
         if this.plain.length() < length {
-            this.plain = List<byte>.repeat(0, length)
+            letGo(this.plain.replace(roomOf(length)))
         }
     }
 
