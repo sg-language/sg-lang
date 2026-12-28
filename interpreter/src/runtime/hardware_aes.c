@@ -1,9 +1,11 @@
 /* AES-GCM by the processor's own instructions on ARM64 (choice 3333): the round keys of a key,
    blocks in counter mode, and the blocks of a GHASH. `std` writes the rest of AES-GCM over these
-   three, and over its own code where they answer false. Nothing here is proven, as the assembly
-   of x86-64 is: it is held to the vectors of NIST and of Wycheproof, and to the answers of the
-   proven code on the same input. The instructions take the same time whatever they are given,
-   and nothing here branches on, or reads memory by, a byte of a key or of a text. */
+   three, and over its own code where they answer false; the whole blocks of a text go through the
+   machine code of s2n-bignum (choice 4422), so these see a key made, a block alone and the end of
+   a text. Nothing here is proven, as that and the assembly of x86-64 are: it is held to the vectors
+   of NIST and of Wycheproof, and to the answers of the proven code on the same input. The
+   instructions take the same time whatever they are given, and nothing here branches on, or reads
+   memory by, a byte of a key or of a text. */
 #if defined(SG_HW_ARM)
 #if defined(__clang__)
 #define SG_HW_AES __attribute__((target("aes")))
