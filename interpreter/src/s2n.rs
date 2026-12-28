@@ -232,8 +232,11 @@ pub fn written(path: &str, text: &str, out: &mut String) {
             out.push_str("#endif\n");
             continue;
         }
-        let elf = named("S2N_BN_FUNCTION_TYPE_DIRECTIVE").map(|name| format!(".type {NAME}{name}, %function")).or_else(|| named("S2N_BN_SIZE_DIRECTIVE").map(|name| format!(".size {NAME}{name}, .-{NAME}{name}")));
-        if let Some(elf) = elf {
+        let (kind, size) = (named("S2N_BN_FUNCTION_TYPE_DIRECTIVE"), named("S2N_BN_SIZE_DIRECTIVE"));
+        if let Some(name) = kind.or(size) {
+            // A function only its own file calls has its name as it is written, with nothing before it.
+            let name = if text.contains(&format!("S2N_BN_SYMBOL({name}):")) { format!("{NAME}{name}") } else { name.to_string() };
+            let elf = if kind.is_some() { format!(".type {name}, %function") } else { format!(".size {name}, .-{name}") };
             out.push_str("#if defined(__ELF__)\n");
             line_of(&elf, out);
             out.push_str("#endif\n");
