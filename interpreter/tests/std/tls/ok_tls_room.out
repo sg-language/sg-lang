@@ -1,0 +1,39 @@
+1 bytes at a read
+  1 bytes came back, read into 2048 first
+  2025 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  2027 bytes came back, read into 2048 first
+5 bytes at a read, waiting on the thread
+  1 bytes came back, read into 2048 first
+  2025 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  2027 bytes came back, read into 2048 first
+2047 bytes at a read
+  1 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  16384 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first
+  16385 bytes came back, read into 2048 first
+  40000 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first
+2049 bytes at a read, waiting on the thread
+  1 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  16384 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first
+  16385 bytes came back, read into 2048 first
+  40000 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first
+65536 bytes at a read
+  1 bytes came back, read into 2048 first
+  2025 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  2027 bytes came back, read into 2048 first
+65536 bytes at a read
+  1 bytes came back, read into 2048 first
+  2026 bytes came back, read into 2048 first
+  16384 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first
+  16385 bytes came back, read into 2048 first
+  40000 bytes came back, read into 2048 first
+  1 bytes came back, read into 16645 first

@@ -3997,7 +3997,7 @@ fn the_trials_of_crypto_and_tls() {
     let tokens = "tokens 8\nbytes 3336\ngood 8\nthat may write 8\nrefused: signature 2, over 2, key 2, not for us 2\n";
     let carried = format!("bytes 40500\nsum 3807\n{agreed}");
     // The trial, its arguments, whether it is interpreted too, its exit code and what it prints.
-    let cases: [(&str, &[&str], bool, i32, &str); 21] = [
+    let cases: [(&str, &[&str], bool, i32, &str); 22] = [
         ("crypto", &["aead", "aes128", "65536", "1"], true, 0, "pieces 16\ntags 1816\nsum 2040\n"),
         ("crypto", &["aead", "aes256", "65536", "1"], false, 0, "pieces 16\ntags 1946\nsum 2040\n"),
         ("crypto", &["aead", "chacha20", "65536", "1"], true, 0, "pieces 16\ntags 2156\nsum 2040\n"),
@@ -4014,6 +4014,7 @@ fn the_trials_of_crypto_and_tls() {
         ("tls", &["stream", ".", "1", "4096", "1"], false, 0, &streamed),
         ("tls", &["stream", ".", "1", "1000", "2"], false, 0, &twice),
         ("tls", &["idle", ".", "20", "1000"], false, 0, &held),
+        ("tls", &["idle", ".", "20", "1000", "40000"], false, 0, &held),
         ("tls", &["refused", ".", "9", "4", "http"], true, 0, "connections 9\nrefused 9\n"),
         ("tls", &["refused", ".", "9", "4", "protocol"], false, 0, "connections 9\nrefused 9\n"),
         ("identity", &["keys.txt", "accounts.txt", "8", "2", "2"], true, 0, tokens),
@@ -8837,6 +8838,33 @@ fn a_list_let_go_takes_no_more_than_it_took() {
     let (handed, said) = run("handed.sg");
     assert_eq!(said, "2097152\n");
     assert!(let_go * 10 <= handed * 11, "a list let go took {let_go}, one handed to a `for` took {handed}");
+}
+
+/// A connection of TLS that says nothing holds its keys and 2 KB to read into, and no room for a
+/// record (choice 4421), also after 100,000 bytes went over it, on the side that waits in a read and on
+/// the one that does not read: 400 connections, both sides in one program, held 81 MB, and hold about 14.
+#[cfg(all(unix, target_pointer_width = "64"))]
+#[test]
+fn silent_connections_of_tls_hold_no_room_for_a_record() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("silent_connections_of_tls_hold_no_room_for_a_record");
+    write(&dir, "silent.sg", include_str!("large/silent_tls.sg"));
+    let pems = include_str!("std/tls/ok_tls_room.in");
+    let part = |name: &str| pems.split("== ").find_map(|one| one.strip_prefix(&format!("{name}\n"))).expect(name).to_string();
+    write(&dir, "root.pem", &part("root"));
+    write(&dir, "server.pem", &part("p256"));
+    write(&dir, "key.pem", &part("p256 key").replace("TESTING KEY", "PRIVATE KEY"));
+    assert_eq!(ran(&sg(&dir, &["build", "--release", "silent.sg"])), (0, String::new(), String::new()));
+    let megabytes = |most: i64| if cfg!(target_os = "macos") { most / (1 << 20) } else { most / (1 << 10) };
+    let held = |connections: &str| {
+        let (most, out) = most_memory(Command::new(program(&dir, "silent")).args([connections, "100000"]).current_dir(&dir));
+        assert_eq!(out, format!("{connections} connections, 100000 bytes each\n"));
+        megabytes(most)
+    };
+    let (few, many) = (held("1"), held("401"));
+    assert!(many - few < 32, "400 silent connections of TLS took {} MB, more than 80 KB each", many - few);
 }
 
 /// Numbers kept as their bytes in the interpreter take what the bytes take (choices 2658 to

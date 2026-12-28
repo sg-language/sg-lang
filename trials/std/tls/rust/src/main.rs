@@ -5,7 +5,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::process::exit;
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::rustls::client::Resumption;
 use tokio_rustls::rustls::crypto::{CryptoProvider, aws_lc_rs as provider};
@@ -16,7 +16,7 @@ use tokio_rustls::rustls::{
 use tokio_rustls::{TlsAcceptor, TlsConnector, client, server};
 
 const USAGE: &str = "usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | \
-stream CERTS MEGABYTES SIZE CONNECTIONS | idle CERTS CONNECTIONS BYTES | refused CERTS COUNT CLIENTS http|protocol";
+stream CERTS MEGABYTES SIZE CONNECTIONS | idle CERTS CONNECTIONS BYTES [ASKED] | refused CERTS COUNT CLIENTS http|protocol";
 
 type Outcome<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -255,18 +255,21 @@ async fn answer(tls: &mut server::TlsStream<TcpStream>, size: usize) -> Outcome<
     Ok(())
 }
 
-/// One client: a byte of it is answered, and at the next, when all the others have come, it goes.
-async fn hold(tcp: TcpStream, acceptor: TlsAcceptor, size: usize) -> Outcome<()> {
+/// One client: the `asked` bytes of it are answered, and at the next, when all the others have come, it goes.
+async fn hold(tcp: TcpStream, acceptor: TlsAcceptor, size: usize, asked: usize) -> Outcome<()> {
     let mut tls = accepted(tcp, &acceptor).await?;
-    let mut asked = [0u8; 1];
-    tls.read_exact(&mut asked).await?;
+    let mut one = [0u8; 1];
+    tls.read_exact(&mut one).await?;
+    if asked > 1 {
+        received(&mut tls, asked - 1).await?;
+    }
     answer(&mut tls, size).await?;
-    tls.read_exact(&mut asked).await?;
+    tls.read_exact(&mut one).await?;
     tls.shutdown().await?;
     Ok(())
 }
 
-async fn received(tls: &mut client::TlsStream<TcpStream>, size: usize) -> Outcome<()> {
+async fn received(tls: &mut (impl AsyncRead + Unpin), size: usize) -> Outcome<()> {
     let mut buffer = vec![0u8; 16384];
     let mut got = 0;
     while got < size {
@@ -278,14 +281,14 @@ async fn received(tls: &mut client::TlsStream<TcpStream>, size: usize) -> Outcom
     Ok(())
 }
 
-async fn idle(certs: &str, connections: usize, size: usize) -> Outcome<Counts> {
+async fn idle(certs: &str, connections: usize, size: usize, asked: usize) -> Outcome<Counts> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let (acceptor, connector) = (acceptor(certs)?, connector(certs)?);
     let server = tokio::spawn(async move {
         let mut tasks = tokio::task::JoinSet::new();
         for _ in 0..connections {
-            tasks.spawn(hold(listener.accept().await?.0, acceptor.clone(), size));
+            tasks.spawn(hold(listener.accept().await?.0, acceptor.clone(), size, asked));
         }
         while let Some(done) = tasks.join_next().await {
             done??;
@@ -296,11 +299,12 @@ async fn idle(certs: &str, connections: usize, size: usize) -> Outcome<Counts> {
     for i in 0..16 {
         let connector = connector.clone();
         opening.spawn(async move {
+            let hello = vec![1u8; asked];
             let mut open = Vec::new();
             let mut all = Counts { agreed: true, ..Counts::default() };
             for _ in 0..connections / 16 + (i < connections % 16) as usize {
                 let mut tls = opened(address, &connector).await?;
-                tls.write_all(&[1]).await?;
+                tls.write_all(&hello).await?;
                 tls.flush().await?;
                 received(&mut tls, size).await?;
                 all.bytes += size;
@@ -410,7 +414,10 @@ async fn main() {
         ["stream", certs, megabytes, size, connections] => {
             stream(certs, number(megabytes, 1000000), number(size, 1048576), number(connections, 1000)).await
         }
-        ["idle", certs, connections, size] => idle(certs, number(connections, 10000), number(size, 1000000000)).await,
+        ["idle", certs, connections, size] => idle(certs, number(connections, 10000), number(size, 1000000000), 1).await,
+        ["idle", certs, connections, size, asked] => {
+            idle(certs, number(connections, 10000), number(size, 1000000000), number(asked, 1000000)).await
+        }
         ["refused", certs, count, clients, how @ ("http" | "protocol")] => {
             let count = number(count, 1000000000);
             match refused(certs, count, number(clients, 1000), how == "http").await {

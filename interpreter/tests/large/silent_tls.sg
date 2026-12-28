@@ -1,0 +1,67 @@
+// Connections of TLS that take some bytes and then say nothing, both sides here: CONNECTIONS of them,
+// opened one after another, BYTES sent over each by the server, which then waits in a read. All are open
+// at the end. See `silent_connections_of_tls_hold_no_room_for_a_record` in `tests/cli.rs`.
+
+async Result<void, IoError> sends(ref TlsStream<TcpStream> tls, nint bytes) {
+    var text = List<byte>.repeat(7, bytes)
+    return await tls.writeBytesAsync(text)
+}
+
+async Result<void, IoError> holds(TcpStream tcp, shared TlsServerOptions options, nint bytes) {
+    var tls = await TlsStream.acceptAsync(tcp, options) ?? panic("the handshake of the server")
+    try await sends(ref tls, bytes)
+    var one = byte[1]
+    if try await tls.readBytesAsync(ref one) != 0 {
+        panic("nothing is said")
+    }
+    return await tls.closeAsync()
+}
+
+async Result<void, IoError> serves(TcpListener listener, shared TlsServerOptions options, int connections, nint bytes) {
+    var held = List<Task<Result<void, IoError>>>()
+    for _ in 0..connections {
+        held.add(holds(try await listener.acceptAsync(), share options, bytes))
+    }
+    while held.length() > 0 {
+        try await Task.whenAny(ref held)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> takes(ref TlsStream<TcpStream> tls, nint bytes) {
+    var buffer = List<byte>.repeat(0, 20000)
+    nint left = bytes
+    while left > 0 {
+        var count = try await tls.readBytesAsync(ref buffer[..])
+        if count == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        left -= count
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var connections = int.parse(args[0]) ?? panic("CONNECTIONS is a number")
+    var bytes = nint.parse(args[1]) ?? panic("BYTES is a number")
+    var certificate = await TlsCertificate.fromPemFilesAsync("server.pem", "key.pem") ?? panic("the certificate")
+    var options = new shared TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+    var roots = Roots.fromPem(try await File.readTextAsync("root.pem")) ?? panic("the root")
+    var mine = TlsClientOptions { roots = roots }
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = serves(listener, options, connections, bytes)
+    var open = List<TlsStream<TcpStream>>()
+    for _ in 0..connections {
+        var tcp = try await TcpStream.connectAsync(address)
+        var tls = await TlsStream.connectAsync(tcp, "server.example.com", mine) ?? panic("the handshake of the client")
+        try await takes(ref tls, bytes)
+        open.add(tls)
+    }
+    print($"{open.length()} connections, {bytes} bytes each")
+    while open.length() > 0 {
+        var tls = open.removeLast() ?? panic("there is one")
+        try await tls.closeAsync()
+    }
+    return await serving
+}

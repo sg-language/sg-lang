@@ -103,30 +103,58 @@ const long KeyUpdatesPerGigabyte = 32
 // section 5.5).
 const ulong RecordsBeforeUpdate = 16777216
 
+// Rooms for a whole record that no connection has now, for the next that needs one: a connection takes
+// and gives back one or two for each long record, and a room made anew is filled with zeros first
+// (choice 4421). What lies in one is what its last connection left there: the ends beside each room
+// (`outLength`, `receivedEnd`, `plainEnd`) say how much of it is this one's.
+static locked List<List<byte>> SpareRooms = List<List<byte>>()
+const nint WholeRoomBytes = RecordHeaderBytes + MostSealedBytes
+const nint MostSpareRooms = 64
+
+List<byte> roomOf(nint length) {
+    if length <= FirstReadBytes || length > WholeRoomBytes {
+        return List<byte>.repeat(0, length)
+    }
+    lock SpareRooms as spare {
+        var one = spare.removeLast()
+        if one is not null {
+            return one
+        }
+    }
+    return List<byte>.repeat(0, WholeRoomBytes)
+}
+
+void letGo(List<byte> room) {
+    if room.length() == WholeRoomBytes {
+        lock SpareRooms as spare {
+            if spare.length() < MostSpareRooms {
+                spare.add(room)
+            }
+        }
+    }
+}
+
 // What one side of TLS sends: the key of its records and the records that wait to go out. It is
 // apart from what it reads, so that a connection that is split gives it to its writing half
 // (choice 4338).
 struct TlsSender {
     Protection writing
-    // What waits to be sent, `out[..outLength]`, and a place to seal a record's text in.
+    // What waits to be sent, `out[..outLength]`. It has no room while nothing does (choice 4421).
     List<byte> out
     nint outLength
-    List<byte> scratch
     // This side sent its `CloseNotify` (choice 3463): nothing more is sent, and what the other
     // side sends is still read until its own.
     bool closed
 
     TlsSender create() {
         return TlsSender {
-            writing = Protection.clear(),
-            out = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), outLength = 0,
-            scratch = List<byte>.repeat(0, MostPlainBytes + 1), closed = false
+            writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = false
         }
     }
 
-    // One that sends nothing and holds no room: what is left in the place of one given away.
+    // One that sends nothing: what is left in the place of one given away.
     TlsSender none() {
-        return TlsSender { writing = Protection.clear(), out = List<byte>(), outLength = 0, scratch = List<byte>(), closed = true }
+        return TlsSender { writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = true }
     }
 
     // `text` as records of the kind `kind`, under the key of the writing direction, added to what
@@ -141,7 +169,7 @@ struct TlsSender {
         while true {
             nint count = (text.length() - at).min(MostPlainBytes)
             this.room(count + this.writing.addedBytes())
-            nint written = this.writing.seal(kind, text[at..at + count], ref this.out[this.outLength..], ref this.scratch[..])
+            nint written = this.writing.seal(kind, text[at..at + count], ref this.out[this.outLength..])
             this.outLength += written
             at += count
             if at >= text.length() {
@@ -155,7 +183,7 @@ struct TlsSender {
         if this.outLength + count <= this.out.length() {
             return
         }
-        var larger = List<byte>.repeat(0, (this.outLength + count).max(2 * this.out.length()))
+        var larger = roomOf((this.outLength + count).max(2 * this.out.length()))
         larger[..this.outLength].copyFrom(this.out[..this.outLength])
         this.out = larger
     }
@@ -174,13 +202,14 @@ struct TlsSender {
     }
 
     void sent(ref this) {
+        letGo(this.out.replace(List<byte>()))
         this.outLength = 0
     }
 
     // The stream did not take what waited, or took a part of it: a record cut short is on its way,
     // and nothing may follow it. This side sends no more, as after its `CloseNotify`.
     void cut(ref this) {
-        this.outLength = 0
+        this.sent()
         this.closed = true
     }
 
@@ -249,11 +278,15 @@ struct TlsSide {
     string host
     bool hostIsAddress
     // Bytes read from the stream not yet taken as records: `received[receivedStart..receivedEnd]`.
+    // It is `FirstReadBytes` long for a read that starts with none, as long as a whole record once a
+    // part of one is here or after a long one, and empty when all that came is read (choice 4421).
     List<byte> received
     nint receivedStart
     nint receivedEnd
+    // The last record was longer than a first read.
+    bool lastWasLong
     // The text of the last record opened; what is not read yet of application data is
-    // `plain[plainStart..plainEnd]`.
+    // `plain[plainStart..plainEnd]`. It has no room once all that came is read.
     List<byte> plain
     nint plainStart
     nint plainEnd
@@ -324,7 +357,7 @@ struct TlsSide {
 
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
     // for a name that is neither a name of DNS of ASCII nor an address.
-    Result<TlsSide, TlsError> start(read string host, read TlsClientOptions options) {
+    Result<TlsSide*, TlsError> start(read string host, read TlsClientOptions options) {
         string name = host.endsWith(".") ? host[..host.length() - 1].clone() : host.clone()
         bool isAddress = false
         match referenceOf(name) {
@@ -347,12 +380,12 @@ struct TlsSide {
     }
 
     // A side that has read and sent nothing, at `step`.
-    TlsSide blank(Step step, string host) {
-        return TlsSide {
+    TlsSide* blank(Step step, string host) {
+        return new TlsSide {
             step = step, server = step == Step.ClientHello, legacy = false, only13 = false, ecdsaSuite = false,
             host = host, hostIsAddress = false,
-            received = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), receivedStart = 0, receivedEnd = 0,
-            plain = List<byte>.repeat(0, MostSealedBytes), plainStart = 0, plainEnd = 0,
+            received = List<byte>(), receivedStart = 0, receivedEnd = 0, lastWasLong = false,
+            plain = List<byte>(), plainStart = 0, plainEnd = 0,
             sender = TlsSender.create(), notes = null,
             handshake = List<byte>(), handshakeAt = 0,
             reading = Protection.clear(), transcript = Transcript(),
@@ -695,15 +728,27 @@ struct TlsSide {
 
     // ---- what is received
 
-    // Makes the bytes read from the stream that are not records yet start the block, so that the
-    // stream reads into `received[receivedEnd..]`.
-    void compact(ref this) {
-        if this.receivedStart > 0 {
-            nint left = this.receivedEnd - this.receivedStart
-            this.received[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
-            this.receivedStart = 0
-            this.receivedEnd = left
+    // Makes room for what the stream reads next, `received[receivedEnd..]`, once no text waits to be
+    // read. With nothing of a record here the connection may be silent for long, so it has the room
+    // of a first read alone, unless the last record was longer: in a run of long ones each would take
+    // two reads (choice 4421). With a part of a record, the part starts the room, and the rest of it
+    // fits behind it.
+    void makeRoom(ref this) {
+        nint left = this.receivedEnd - this.receivedStart
+        nint wanted = left == 0 && !this.lastWasLong ? FirstReadBytes : WholeRoomBytes
+        if left == 0 {
+            // The text of a message of the protocol, as a ticket's, is read here and not by `give`.
+            letGo(this.plain.replace(List<byte>()))
         }
+        if this.received.length() != wanted {
+            var room = roomOf(wanted)
+            room[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
+            letGo(this.received.replace(room))
+        } else if left > 0 && this.receivedStart > 0 {
+            this.received[..left].copyFrom(this.received[this.receivedStart..this.receivedEnd])
+        }
+        this.receivedStart = 0
+        this.receivedEnd = left
     }
 
     // `count` bytes were read into `received[receivedEnd..]`.
@@ -746,7 +791,21 @@ struct TlsSide {
         nint count = buffer.length().min(this.plainEnd - this.plainStart)
         buffer[..count].copyFrom(this.plain[this.plainStart..this.plainStart + count])
         this.plainStart += count
+        if this.plainStart == this.plainEnd && this.receivedStart == this.receivedEnd {
+            this.rest()
+        }
         return count
+    }
+
+    // Nothing that came waits to be read or opened: the program may leave the connection silent for
+    // long, in a pool or in a read that waits, so it holds no room for a record (choice 4421).
+    void rest(ref this) {
+        letGo(this.plain.replace(List<byte>()))
+        letGo(this.received.replace(List<byte>()))
+        this.plainStart = 0
+        this.plainEnd = 0
+        this.receivedStart = 0
+        this.receivedEnd = 0
     }
 
     // Reads the records that came, while no application data waits to be read: each record
@@ -784,6 +843,7 @@ struct TlsSide {
                 return
             }
             this.receivedStart += RecordHeaderBytes + length
+            this.lastWasLong = RecordHeaderBytes + length > FirstReadBytes
             if kind == RecordChangeCipherSpec {
                 if length != 1 || this.received[at + RecordHeaderBytes] != 1 {
                     this.fail(TlsAlert.UnexpectedMessage)
@@ -815,6 +875,7 @@ struct TlsSide {
                     this.fail(TlsAlert.UnexpectedMessage)
                     return
                 }
+                this.plainRoom(length)
                 this.plain[..length].copyFrom(this.received[at + RecordHeaderBytes..at + RecordHeaderBytes + length])
                 this.inner(kind, length, options)
                 continue
@@ -825,6 +886,7 @@ struct TlsSide {
             }
             var header = byte[5]
             header.copyFrom(this.received[at..at + RecordHeaderBytes])
+            this.plainRoom(length)
             byte innerKind = 0
             match this.reading.open(header, this.received[at + RecordHeaderBytes..at + RecordHeaderBytes + length], ref this.plain[..], ref innerKind) {
                 Ok(count) => this.inner(innerKind, count, options)
@@ -833,6 +895,13 @@ struct TlsSide {
                     return
                 }
             }
+        }
+    }
+
+    // Room in `plain` for the text of a record of `length` bytes.
+    void plainRoom(ref this, nint length) {
+        if this.plain.length() < length {
+            letGo(this.plain.replace(roomOf(length)))
         }
     }
 
@@ -903,7 +972,7 @@ struct TlsSide {
             this.message(message, options)
         }
         if this.handshakeAt == this.handshake.length() {
-            this.handshake.clear()
+            this.handshake = List<byte>()
             this.handshakeAt = 0
         }
     }

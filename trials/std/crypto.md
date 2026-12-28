@@ -17,7 +17,7 @@ The modules of [text and data](README.md), those of [bytes](bytes.md) and those 
 
 **What had been seen before.** Twelve of the first inputs of `crypto` and six of those of `tls` were run in all three languages on 22 December 2026, and SG was behind in most of them. What was seen of the case of 1,000 connections then is of no use: the first of them had done all their rounds before the last was open,
 and no more than sixty were ever open at once. Those of P-384, `keys` and `chain`, those of `streams`, `idle`
-and `refused`, and the two programs are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. **The second inputs** are not run while SG is mended (choice 4057).
+and `refused`, and the two programs are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. **The second inputs** are not run while SG is mended (choice 4057). Two of `tls` were, on the Mac: `idle` after 1 MB, which led to a mend, and a shorter form of the echo of 100 KB, which led to none. So `idle` has a second one more, written after that mend and not run before the last measurement (choice 4421).
 
 ## crypto
 
@@ -70,7 +70,7 @@ The keys and the certificates are made by `openssl` the first time they are need
 | `connections` | The same on many connections in turn | A server of a site: many are open, and few speak | 1,000, with 64 bytes. **The memory is worth a look** | 4,000 |
 | `stream` | Bytes sent one way | A file, a film, a backup | 2 GB in pieces of 16 KB | 1 GB in pieces of 1,000 bytes, as a program writes that puts nothing before the connection |
 | `streams` **new** | The same on several connections at once | A server that sends many files, and a cipher on every core | 512 MB on each of 8 connections | 64 MB on each of 64, in pieces of 64 KB |
-| `idle` **new** | Connections opened that then say nothing, all of them open at once | A browser holds its connection for minutes after a page. **It is here for its memory**: what a connection keeps that does nothing | 5,000, each after one byte | 1,000, each after 1 MB: whether what was made for the bytes is given back |
+| `idle` **new** | Connections opened that then say nothing, all of them open at once | A browser holds its connection for minutes after a page. **It is here for its memory**: what a connection keeps that does nothing | 5,000, each after one byte | 1,000, each after 1 MB: whether what was made for the bytes is given back. And 2,000, each after it asked with 8 KB and was answered with 64 bytes: the server then waits in a read after long records, as one does after an upload |
 | `refused` **new** | Connections that come to nothing | What a port gets that is open to the world | 10,000 requests of HTTP with no TLS, as a wrong address and a scanner send them | 5,000 clients that speak none of the server's protocols (ALPN): a hello is read whole, and answered with an alert |
 
 **The builds.** Go has one. Rust has one, `rustls` with `aws-lc-rs`, which it comes with, and the same [tuned](../../benchmarks/method.md). Both count.
