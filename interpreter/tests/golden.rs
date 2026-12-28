@@ -3024,23 +3024,31 @@ fn compiled_with_the_other_forms_of_p256() {
     compiled_with("SG_NO_ASSEMBLY", &cases, "p256-no-assembly");
 }
 
-/// AES-GCM in every form a processor of ARM64 may run (choice 4422): the machine code of s2n-bignum that takes eight
-/// blocks together, where the processor has what it asks for; the one that takes four (`-DSG_NO_SHA3`); the runtime's
-/// functions over the instructions of AES alone (`-DSG_NO_ASSEMBLY`); and the code of `std` without them
-/// (`-DSG_NO_HARDWARE`). Each is held to what OpenSSL seals, over a text of every length up to 1,100 bytes and over
-/// longer ones, and the first ones to the vectors of Wycheproof; the last is by `compiled_without_the_instructions`. On
-/// x86-64 the first is HACL\*'s, and the last the same as here; the two between are the first there.
+/// AES-GCM in every form a processor may run, each held to what OpenSSL seals, over a text of every length up to
+/// 1,100 bytes and over longer ones, and to the vectors of Wycheproof: what the processor of the test runs by itself
+/// first, and the code of `std` without its instructions last (`-DSG_NO_HARDWARE`), whose vectors
+/// `compiled_without_the_instructions` runs.
+///
+/// Between them on ARM64 (choice 4422): the machine code of s2n-bignum that takes four blocks together
+/// (`-DSG_NO_SHA3`), where the first takes eight if the processor has what it asks for, and the runtime's functions
+/// over the instructions of AES alone (`-DSG_NO_ASSEMBLY`). On x86-64 (choice 4423): HACL\*'s proven code alone
+/// (`-DSG_NO_VAES`), BoringSSL's over registers of 32 bytes (`-DSG_NO_AVX512`), and what the processor runs with the
+/// short texts given to BoringSSL's too (`-DSG_AES_WIDE_FROM=0`); on a processor without VAES all are the first.
 #[test]
 fn compiled_with_the_other_forms_of_aes_gcm() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let lengths = root.join("tests/arithmetic/aes_gcm.sg");
     compiled_with("", std::slice::from_ref(&lengths), "aes-gcm");
     compiled_with("SG_NO_HARDWARE", std::slice::from_ref(&lengths), "aes-gcm-no-hardware");
-    if cfg!(target_arch = "aarch64") {
-        let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-        cases.push(lengths);
-        compiled_with("SG_NO_SHA3", &cases, "aes-gcm-no-sha3");
-        compiled_with("SG_NO_ASSEMBLY", &cases, "aes-gcm-no-assembly");
+    let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    cases.push(lengths);
+    let forms: &[(&str, &str)] = match std::env::consts::ARCH {
+        "aarch64" => &[("SG_NO_SHA3", "aes-gcm-no-sha3"), ("SG_NO_ASSEMBLY", "aes-gcm-no-assembly")],
+        "x86_64" => &[("SG_NO_VAES", "aes-gcm-no-vaes"), ("SG_NO_AVX512", "aes-gcm-no-avx512"), ("SG_AES_WIDE_FROM=0", "aes-gcm-wide")],
+        _ => &[],
+    };
+    for (define, folder) in forms {
+        compiled_with(define, &cases, folder);
     }
 }
 
@@ -3083,7 +3091,7 @@ fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
         let stem = case.file_stem().unwrap().to_string_lossy().into_owned();
         let sources = if in_library(case) { sg::load(case, false).unwrap() } else { sg::Sources::single(&std::fs::read_to_string(case).unwrap(), &format!("{stem}.sg")) };
         let code = sg::emit_c_sources(&sources, true).unwrap_or_else(|_| panic!("{stem}.sg is not compiled"));
-        assert!(code.contains(define), "{stem}.sg has nothing that looks at `{define}`: built with it, it tests what the others test");
+        assert!(code.contains(define.split('=').next().unwrap_or("")), "{stem}.sg has nothing that looks at `{define}`: built with it, it tests what the others test");
         std::fs::write(work.join(format!("{stem}.c")), &code).unwrap();
         builds.push((case, false));
         if sanitizers {

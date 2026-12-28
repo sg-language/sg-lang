@@ -42,7 +42,8 @@
 #define SG_AES_WIDE 0
 #endif
 
-/* A text of fewer bytes goes through the proven code on every processor: it takes no longer there. */
+/* A text of fewer bytes goes through the proven code on every processor: it takes no longer there.
+   The tests give the other code every text. */
 #ifndef SG_AES_WIDE_FROM
 #define SG_AES_WIDE_FROM 128
 #endif
@@ -280,7 +281,7 @@ static void sg_evercrypt_take(sg_evercrypt_copy *copy, int keys, const uint8_t *
 uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *plain, uint32_t plain_length, uint8_t *sealed, uint8_t *tag) {
 #if SG_AES_WIDE
     int form = sg_aes_form();
-    if (plain_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
+    if ((int64_t)plain_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
         sg_aes_wide(true, form, keys, held, nonce, extra, extra_length, plain, sealed, plain_length, tag);
         return EverCrypt_Error_Success;
     }
@@ -297,7 +298,7 @@ uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
 uint8_t sg_evercrypt_open(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *sealed, uint32_t sealed_length, uint8_t *tag, uint8_t *plain) {
 #if SG_AES_WIDE
     int form = sg_aes_form();
-    if (sealed_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
+    if ((int64_t)sealed_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
         uint8_t expected[16];
         sg_aes_wide(false, form, keys, held, nonce, extra, extra_length, sealed, plain, sealed_length, expected);
         uint8_t other = 0;
