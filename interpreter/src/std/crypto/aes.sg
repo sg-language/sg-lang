@@ -1,11 +1,13 @@
-// AES-GCM (choices 3330 to 3333, and 4422): a message sealed under a key of AES with a tag that says nothing
+// AES-GCM (choices 3330 to 3333, 4422 and 4423): a message sealed under a key of AES with a tag that says nothing
 // of it was changed, and opened only when the tag is right (NIST SP 800-38D, with a nonce of 12
 // bytes and a tag of 16). Three pieces of code do the arithmetic, by the processor a program
 // runs on:
 //
 // - x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: HACL*'s, assembly proven correct, memory safe
 //   and free of branches and of reads of memory that depend on a secret, behind the C of
-//   EverCrypt taken in as it is (choice 3331).
+//   EverCrypt taken in as it is (choice 3331). Where the processor has the same instructions over
+//   registers of 32 or 64 bytes, BoringSSL's does a text of 128 bytes or more in its place, twice
+//   to three times as fast (choice 4423).
 // - ARM64 with its AES instructions: s2n-bignum's for the whole blocks of a text (choice 4422),
 //   machine code proven to give the right bytes, memory safe and free of branches and of reads of
 //   memory that depend on a secret; three functions of the runtime over the instructions for the
@@ -14,9 +16,9 @@
 //   the processor lacks (choice 3332), after the design of BearSSL's `aes_ct64` and
 //   `ghash_ctmul64` (Thomas Pornin, under the MIT licence, whose notice is below).
 //
-// The runtime's functions and what is written here are not proven: they are held to the vectors of
-// NIST and of Wycheproof, to the answers of the proven code on the same input, and to a test that
-// their time does not depend on a key or a text.
+// The runtime's functions, BoringSSL's code and what is written here are not proven: they are held
+// to the vectors of NIST and of Wycheproof, to the answers of the proven code on the same input, and
+// to a test that their time does not depend on a key or a text.
 //
 // The notice of BearSSL, for what follows its design:
 //
@@ -37,13 +39,14 @@
 // DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-// `sg_evercrypt_seal` and `sg_evercrypt_open` are EverCrypt's `EverCrypt_AEAD_encrypt_expand`
-// and `EverCrypt_AEAD_decrypt_expand`, with a nonce of 12 bytes and an address for a place that
-// holds nothing, which EverCrypt copies from with `memcpy` (see `hacl/aesgcm.c`).
+// A key made, a message sealed and one opened on x86-64, by EverCrypt's functions or BoringSSL's as
+// the message is long (see `hacl/aesgcm.c`), with a nonce of 12 bytes. `sg_evercrypt_room` is how many
+// bytes a key takes as they hold it, and 0 where they do not run.
 extern "./hacl/aesgcm.c" {
-    int sg_evercrypt_ready()
-    byte sg_evercrypt_seal(byte algorithm, raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte plain, uint plainLength, raw byte sealed, raw byte tag)
-    byte sg_evercrypt_open(byte algorithm, raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte sealed, uint sealedLength, raw byte tag, raw byte plain)
+    int sg_evercrypt_room()
+    void sg_evercrypt_key(int keys, raw byte secret, raw byte held)
+    byte sg_evercrypt_seal(int keys, raw byte held, raw byte nonce, raw byte extra, uint extraLength, raw byte plain, uint plainLength, raw byte sealed, raw byte tag)
+    byte sg_evercrypt_open(int keys, raw byte held, raw byte nonce, raw byte extra, uint extraLength, raw byte sealed, uint sealedLength, raw byte tag, raw byte plain)
 }
 
 // The whole blocks of a text, encrypted or decrypted and taken into the sum of GHASH at once, by the
@@ -156,16 +159,16 @@ const byte ProvenDone = 0
 const byte ProvenWrongTag = 3
 
 // A key of 16 or 32 bytes as the code of this processor takes it, whose round keys are `keys` bytes.
-// Where EverCrypt's code runs, the bytes themselves: it works its round keys out at each use.
-// Elsewhere the round keys; after them the 16 bytes of the key of GHASH, which is the cipher of a
-// block of zeros; and after it, where the machine code of s2n-bignum runs, the powers of that key
-// (`ghashPowers`). The three are told apart by their lengths.
+// On x86-64, where EverCrypt's code runs, what `sg_evercrypt_key` writes: the round keys and the
+// powers of the key of GHASH as it and BoringSSL's read them. Elsewhere the round keys; after them
+// the 16 bytes of the key of GHASH, which is the cipher of a block of zeros; and after it, where the
+// machine code of s2n-bignum runs, the powers of that key (`ghashPowers`), which the length tells.
 List<byte> aesHeld(read byte[] secret, nint keys) {
-    nint length = secret.length()
-    if unsafe sg_evercrypt_ready() != 0 {
-        var bytes = List<byte>.repeat(0, length)
-        bytes.copyFrom(secret)
-        return bytes
+    int room = unsafe sg_evercrypt_room()
+    if room > 0 {
+        var held = List<byte>.repeat(0, room)
+        unsafe sg_evercrypt_key((int)keys, secret.pointer(), held.pointer())
+        return held
     }
     int powers = System.aesHardware() ? unsafe sg_aes_gcm_powers() : 0
     var held = List<byte>.repeat(0, keys + 16 + powers * PowerLength)
@@ -222,17 +225,6 @@ void ghashPowers(read byte[] hashKey, ref byte[] table) {
     Memory.zeroSecurely(ref power)
 }
 
-// Whether a key is held as its own bytes, for the proven code.
-bool aesProven(read List<byte> held) {
-    return held.length() <= 32
-}
-
-// The name EverCrypt has for the algorithm of a key held as its own bytes: AES-128-GCM is 0,
-// AES-256-GCM is 1.
-byte aesProvenName(read List<byte> held) {
-    return held.length() == 16 ? 0 : 1
-}
-
 void aesGcmSeal(read List<byte> held, nint keys, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
     nint length = plain.length()
     if sealed.length() != length + TagLength {
@@ -241,8 +233,8 @@ void aesGcmSeal(read List<byte> held, nint keys, read byte[12] nonce, read byte[
     fits(length, extra.length())
     // The tag through a place of its own: a C function is given one address of `sealed`.
     var tag = byte[16]
-    if aesProven(held) {
-        byte answer = unsafe sg_evercrypt_seal(aesProvenName(held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
+    if unsafe sg_evercrypt_room() > 0 {
+        byte answer = unsafe sg_evercrypt_seal((int)keys, held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
         if answer != ProvenDone {
             panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
         }
@@ -264,8 +256,8 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, nint keys, read byte[
     fits(length, extra.length())
     var tag = byte[16]
     tag.copyFrom(sealed[length..])
-    if aesProven(held) {
-        byte answer = unsafe sg_evercrypt_open(aesProvenName(held), held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
+    if unsafe sg_evercrypt_room() > 0 {
+        byte answer = unsafe sg_evercrypt_open((int)keys, held.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
         if answer == ProvenWrongTag {
             Memory.zeroSecurely(ref plain)
             return Error(CryptoError.Invalid)

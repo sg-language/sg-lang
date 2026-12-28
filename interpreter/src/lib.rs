@@ -19,6 +19,7 @@ macro_rules! tell_line {
 }
 
 pub mod ast;
+pub mod boring;
 pub mod calls;
 pub mod cc;
 pub mod complete;

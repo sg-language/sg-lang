@@ -50,6 +50,7 @@ fn main() {
     system_names(&root);
     hacl_files(&root);
     s2n_files(&root);
+    boring_files(&root);
     mimalloc_files(&root);
 }
 
@@ -152,6 +153,26 @@ fn s2n_files(root: &str) {
     }
     code.push_str("];\n");
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("s2n_files.rs"), code).unwrap();
+}
+
+/// The files of BoringSSL in `src/runtime/boring/` (choice 4423), each by `boring/` and its name, and
+/// its text, for `src/boring.rs`. `README.md`, `SHA256SUMS` and `LICENSE` are not assembly.
+fn boring_files(root: &str) {
+    println!("cargo:rerun-if-changed=src/runtime/boring");
+    let folder = Path::new(root).join("src").join("runtime").join("boring");
+    let mut files: Vec<(String, String)> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "S"))
+        .map(|path| (format!("boring/{}", path.file_name().unwrap().to_str().unwrap()), path.to_str().unwrap().to_string()))
+        .collect();
+    files.sort();
+    let mut code = String::from("/// The files of BoringSSL `std` carries, by `boring/` and their names in `src/runtime/boring/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
+    for (name, path) in &files {
+        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    }
+    code.push_str("];\n");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("boring_files.rs"), code).unwrap();
 }
 
 /// `src/c_system_names.txt`, a name a line in the order of their bytes, written as a byte for
