@@ -3997,7 +3997,7 @@ fn the_trials_of_crypto_and_tls() {
     let tokens = "tokens 8\nbytes 3336\ngood 8\nthat may write 8\nrefused: signature 2, over 2, key 2, not for us 2\n";
     let carried = format!("bytes 40500\nsum 3807\n{agreed}");
     // The trial, its arguments, whether it is interpreted too, its exit code and what it prints.
-    let cases: [(&str, &[&str], bool, i32, &str); 21] = [
+    let cases: [(&str, &[&str], bool, i32, &str); 22] = [
         ("crypto", &["aead", "aes128", "65536", "1"], true, 0, "pieces 16\ntags 1816\nsum 2040\n"),
         ("crypto", &["aead", "aes256", "65536", "1"], false, 0, "pieces 16\ntags 1946\nsum 2040\n"),
         ("crypto", &["aead", "chacha20", "65536", "1"], true, 0, "pieces 16\ntags 2156\nsum 2040\n"),
@@ -4014,6 +4014,7 @@ fn the_trials_of_crypto_and_tls() {
         ("tls", &["stream", ".", "1", "4096", "1"], false, 0, &streamed),
         ("tls", &["stream", ".", "1", "1000", "2"], false, 0, &twice),
         ("tls", &["idle", ".", "20", "1000"], false, 0, &held),
+        ("tls", &["idle", ".", "20", "1000", "40000"], false, 0, &held),
         ("tls", &["refused", ".", "9", "4", "http"], true, 0, "connections 9\nrefused 9\n"),
         ("tls", &["refused", ".", "9", "4", "protocol"], false, 0, "connections 9\nrefused 9\n"),
         ("identity", &["keys.txt", "accounts.txt", "8", "2", "2"], true, 0, tokens),

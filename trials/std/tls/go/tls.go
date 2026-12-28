@@ -14,7 +14,7 @@ import (
 )
 
 const usage = "usage: tls handshakes CERTS COUNT CLIENTS | echo CERTS SIZE CLIENTS ROUNDS | stream CERTS MEGABYTES SIZE CONNECTIONS | " +
-	"idle CERTS CONNECTIONS BYTES | refused CERTS COUNT CLIENTS http|protocol"
+	"idle CERTS CONNECTIONS BYTES [ASKED] | refused CERTS COUNT CLIENTS http|protocol"
 
 func fail(code int, args ...any) {
 	fmt.Fprintln(os.Stderr, args...)
@@ -309,21 +309,26 @@ func answer(conn net.Conn, size int) error {
 	return nil
 }
 
-// One client: a byte of it is answered, and at the next, when all the others have come, it goes.
-func hold(conn net.Conn, size int) error {
+// One client: the `asked` bytes of it are answered, and at the next, when all the others have come, it goes.
+func hold(conn net.Conn, size, asked int) error {
 	defer conn.Close()
-	var asked [1]byte
-	if _, err := conn.Read(asked[:]); err != nil {
+	var one [1]byte
+	if _, err := conn.Read(one[:]); err != nil {
 		return err
+	}
+	if asked > 1 {
+		if err := received(conn, asked-1); err != nil {
+			return err
+		}
 	}
 	if err := answer(conn, size); err != nil {
 		return err
 	}
-	_, err := conn.Read(asked[:])
+	_, err := conn.Read(one[:])
 	return err
 }
 
-func received(conn *tls.Conn, size int) error {
+func received(conn net.Conn, size int) error {
 	buffer := make([]byte, 16384)
 	for got := 0; got < size; {
 		n, err := conn.Read(buffer)
@@ -335,14 +340,15 @@ func received(conn *tls.Conn, size int) error {
 	return nil
 }
 
-func openHeld(address string, config *tls.Config, count, size int) (open []*tls.Conn, all counts, err error) {
+func openHeld(address string, config *tls.Config, count, size, asked int) (open []*tls.Conn, all counts, err error) {
 	all.agreed = true
+	hello := bytes.Repeat([]byte{1}, asked)
 	for range count {
 		conn, err := tls.Dial("tcp", address, config)
 		if err != nil {
 			return nil, all, err
 		}
-		if _, err := conn.Write([]byte{1}); err != nil {
+		if _, err := conn.Write(hello); err != nil {
 			return nil, all, err
 		}
 		if err := received(conn, size); err != nil {
@@ -355,7 +361,7 @@ func openHeld(address string, config *tls.Config, count, size int) (open []*tls.
 	return open, all, nil
 }
 
-func idle(certs string, connections, size int) outcome {
+func idle(certs string, connections, size, asked int) outcome {
 	server, err := serverConfig(certs)
 	if err != nil {
 		return outcome{err: err}
@@ -376,7 +382,7 @@ func idle(certs string, connections, size int) outcome {
 				done <- err
 				return
 			}
-			go func() { done <- hold(conn, size) }()
+			go func() { done <- hold(conn, size, asked) }()
 		}
 	}()
 	type held struct {
@@ -390,7 +396,7 @@ func idle(certs string, connections, size int) outcome {
 			mine++
 		}
 		go func() {
-			open, all, err := openHeld(listener.Addr().String(), client, mine, size)
+			open, all, err := openHeld(listener.Addr().String(), client, mine, size, asked)
 			opening <- held{open, outcome{all, err}}
 		}()
 	}
@@ -535,8 +541,12 @@ func main() {
 		result = echo(args[1], number(args[2], 16777216), number(args[3], 10000), number(args[4], 1000000000))
 	case len(args) == 5 && args[0] == "stream":
 		result = stream(args[1], number(args[2], 1000000), number(args[3], 1048576), number(args[4], 1000))
-	case len(args) == 4 && args[0] == "idle":
-		result = idle(args[1], number(args[2], 10000), number(args[3], 1000000000))
+	case (len(args) == 4 || len(args) == 5) && args[0] == "idle":
+		asked := 1
+		if len(args) == 5 {
+			asked = number(args[4], 1000000)
+		}
+		result = idle(args[1], number(args[2], 10000), number(args[3], 1000000000), asked)
 	case len(args) == 5 && args[0] == "refused" && (args[4] == "http" || args[4] == "protocol"):
 		count := number(args[2], 1000000000)
 		turned, err := refused(args[1], count, number(args[3], 1000), args[4] == "http")
