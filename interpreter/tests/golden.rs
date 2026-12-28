@@ -1785,17 +1785,9 @@ fn feed_after_cancel(errors: impl std::io::Read + Send + 'static, mut input: imp
     first
 }
 
-/// A program of one file compiled into `target/compiled` as `stem`, held to the warnings.
-/// A task that keeps its thread of the pool for long does not hold up the sockets on that thread's
-/// loop of the network: the clock's thread looks at a loop nobody has looked at for a while, and
-/// another thread runs the task it wakes (choice 1711). `hold` waits once on a shared datagram
-/// socket, which puts the socket on the loop of its thread, and then keeps that thread until `hear`
-/// has had a second datagram on the same socket; were nobody to look at that loop, the program
-/// would never end. A pool of two threads; compiled code alone, since the interpreter runs every
-/// task on one thread.
-#[test]
-fn compiled_long_task_leaves_its_loop() {
-    const PROGRAM: &str = r#"
+/// `hold` waits once on a shared datagram socket, which puts the socket on the loop of its thread, and then keeps that
+/// thread until `hear` has had a second datagram on the same socket.
+const LONG_TASK_HOLDS: &str = r#"
 struct Flag {
     bool holding
     bool heard
@@ -1854,8 +1846,34 @@ async Result<void, IoError> main() {
     return Ok()
 }
 "#;
-    ends_on_two_threads(PROGRAM, "long-task-leaves-its-loop", "heard 6 bytes while a task held its thread with 3\n", "the sockets of a thread busy with one task were not looked at");
+
+/// A task that keeps its thread of the pool for long does not hold up the sockets on that thread's
+/// loop of the network: the clock's thread looks at a loop nobody has looked at for a while, and
+/// another thread runs the task it wakes (choice 1711). In `LONG_TASK_HOLDS`, were nobody to look at that
+/// loop, the program would never end. A pool of two threads; compiled code alone, since the interpreter runs every
+/// task on one thread.
+#[test]
+fn compiled_long_task_leaves_its_loop() {
+    ends_on_two_threads(LONG_TASK_HOLDS, "long-task-leaves-its-loop", "heard 6 bytes while a task held its thread with 3\n", "the sockets of a thread busy with one task were not looked at");
 }
+
+/// Where the tasks are long the threads with nothing to do sleep on all the loops of the network together, and one of
+/// them takes what comes for a socket on the loop of a thread that computes (choice 4426). The clock's thread is made to
+/// look at no loop here, and to take any task for a long one, so that only the thread asleep can end the program.
+/// Linux alone has that sleep.
+#[test]
+#[cfg(target_os = "linux")]
+fn compiled_long_tasks_share_a_sleep() {
+    const LOOKS: &str = "if (rounds == w->watched && sg_pool_round(w, false) ";
+    let c = sg::emit_c(LONG_TASK_HOLDS, "long-tasks-share-a-sleep.sg", true).unwrap();
+    assert_eq!(c.matches(LOOKS).count(), 1, "the look of the clock's thread at a loop is not where this test leaves it out");
+    let c = format!("{ALWAYS_LONG}{}", c.replace(LOOKS, &LOOKS.replace("(rounds", "(false && rounds")));
+    c_ends_on_two_threads(&c, "long-tasks-share-a-sleep", "heard 6 bytes while a task held its thread with 3\n", "no thread slept on the loop of a thread busy with one task");
+}
+
+/// Any task is a long one (`sg_pool_lengths`), from the first the clock's thread sees.
+#[cfg(target_os = "linux")]
+const ALWAYS_LONG: &str = "#define SG_LONG_TASK 0\n#define SG_LONG_SURE 1\n";
 
 /// What a task asked the ring of io_uring of its thread for (choice 4419) is not held up by the task that
 /// thread runs next, however long that takes: the kernel is told of it, and the answer taken, by the clock's
@@ -2386,6 +2404,7 @@ fn c_ends_on_threads(c: &str, threads: usize, stem: &str, prints: &str, why: &st
     assert_eq!(out, prints);
 }
 
+/// A program of one file compiled into `target/compiled` as `stem`, held to the warnings.
 fn build_compiled(source: &str, stem: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("compiled");
@@ -2440,7 +2459,8 @@ fn interpreted_input_cancel() {
 /// thread (`ok_pool_queues`). Under the thread sanitizer when it is there. Then once more
 /// with the pauses of `-DSG_PAUSE_WAKES` (see `ok_wake_races`), under the thread sanitizer and
 /// under the address sanitizer: a task freed while the thread that ended its wait still wakes
-/// it is seen there.
+/// it is seen there. And on Linux those with a loop of the network so that any task is a long one, and so that they
+/// are now long and now not (choice 4426): the threads then sleep on all the loops together, or go from the one sleep to the other.
 #[test]
 fn compiled_small_pools() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2453,7 +2473,10 @@ fn compiled_small_pools() {
     let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_cancel_loses_nothing", "ok_net_reader_fill", "ok_net_slots", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
     // Those with the most tasks also as a release build has them, with the blocks of ended tasks kept for the next ones.
     let kept_stems = ["ok_pool_queues", "ok_async_results", "ok_wake_races", "ok_channel_async", "ok_select_async", "ok_limits_on_every_thread"];
-    // (the program, the most threads of the pool, the pauses, the address sanitizer in place of the thread one, the blocks kept)
+    // How long a long task is, how much more it takes than that to be sure (`sg_pool_lengths`), and the most events a round of
+    // a loop takes: with one, what is left on the loop has to be told of again.
+    let lengths = if cfg!(target_os = "linux") { &[Some(("long", 0, 1, 1)), Some(("long-or-not", 1_000_000, 1, 64))][..] } else { &[] };
+    // (the program, the most threads of the pool, the pauses, the address sanitizer in place of the thread one, the blocks kept, the lengths)
     let mut builds = Vec::new();
     for stem in stems {
         let source = std::fs::read_to_string(root.join("tests/cases").join(format!("{stem}.sg"))).unwrap();
@@ -2465,13 +2488,17 @@ fn compiled_small_pools() {
             if paused && !sanitizers || kept && !kept_stems.contains(&stem) {
                 continue;
             }
-            builds.push((stem, most, paused, address, kept));
+            builds.push((stem, most, paused, address, kept, None));
+            if most == 2 && !kept && ["ok_net", "ok_udp", "ok_process"].iter().any(|on_loop| stem.starts_with(on_loop)) {
+                builds.extend(lengths.iter().map(|&length| (stem, most, paused, address, kept, length)));
+            }
         }
     }
-    let failures: Vec<String> = in_parallel(&builds, |&(stem, most, paused, address, kept)| {
+    let failures: Vec<String> = in_parallel(&builds, |&(stem, most, paused, address, kept, length)| {
         let expected = std::fs::read_to_string(root.join("tests/cases").join(format!("{stem}.out"))).unwrap();
         let c_file = work.join(format!("{stem}{}.c", if kept { "-kept" } else { "" }));
         let label = format!("{stem}-{most}{}{}{}", if paused { "-paused" } else { "" }, if address { "-address" } else { "" }, if kept { "-kept" } else { "" });
+        let label = length.map_or(label.clone(), |(name, ..)| format!("{label}-{name}"));
         let binary = program_at(&work, &label);
         let mut cc = c_command();
         cc.args(["-std=c11", "-O1", "-g"]).arg(format!("-DSG_POOL_MOST={most}"));
@@ -2480,6 +2507,9 @@ fn compiled_small_pools() {
         }
         if paused {
             cc.arg("-DSG_PAUSE_WAKES");
+        }
+        if let Some((_, task, sure, events)) = length {
+            cc.args([format!("-DSG_LONG_TASK={task}"), format!("-DSG_LONG_SURE={sure}"), format!("-DSG_LOOP_EVENTS={events}")]);
         }
         // As in `compiled`, the thread sanitizer's build is not held to the warnings: gcc warns
         // that it does not follow `atomic_thread_fence`, which the counts of `shared` use.

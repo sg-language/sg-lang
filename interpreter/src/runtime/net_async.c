@@ -155,7 +155,7 @@ static void sg_slot_forget(int fd) {
     sg_mtx* m = sg_slot_lock(fd);
     sg_mtx_lock(m);
     s->gen++;
-    s->on = 0;
+    __atomic_store_n(&s->on, 0, __ATOMIC_RELAXED);
     s->ready = 0;
     __atomic_store_n(&s->nb, 0, __ATOMIC_RELAXED);
 #if defined(_WIN32)
@@ -504,13 +504,17 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
 #if defined(__linux__)
 /* The event of the ring of io_uring beside the loop: no wait is at that address. */
 #define SG_LOOP_RING 2
+/* The most events a round takes. A test takes one, so that something is left on the loop at every chance. */
+#ifndef SG_LOOP_EVENTS
+#define SG_LOOP_EVENTS 64
+#endif
 static void sg_epoll_round(int i, bool wait) {
 #else
 static void sg_loop_round(int i, bool wait) {
 #endif
 #if defined(__linux__)
-    struct epoll_event events[64];
-    int n = epoll_wait(sg_loops[i].fd, events, 64, wait ? -1 : 0);
+    struct epoll_event events[SG_LOOP_EVENTS];
+    int n = epoll_wait(sg_loops[i].fd, events, SG_LOOP_EVENTS, wait ? -1 : 0);
 #else
     struct kevent events[64];
     struct timespec now = { 0, 0 };
@@ -598,7 +602,7 @@ static void sg_loop_round(int i, bool wait) {
    and the thread sleep on the ring; but a ring that two threads enter (see `sg_ring_round`) is not safe
    with those on every kernel.
    `state`: 0 until its thread opens it, 1 open, -1 none, and its thread goes on with epoll. `rounds`:
-   those of its thread since it last looked at the epoll. */
+   those of its thread since it last looked at the epoll. Where the tasks are long nothing goes to the rings (`sg_pool_long`). */
 typedef struct { sg_uring u; int state; uint32_t rounds; } sg_ring_of;
 static void sg_loop_open(const char* loc);
 static sg_ring_of* sg_rings = NULL;
@@ -658,6 +662,8 @@ static void sg_ring_cut(sg_delay* d) {
 static int sg_ring_wait(sg_wait* w, sg_uring_ask ask, sg_cancel* token, const char* loc) {
     if (sg_cancelled(token) || sg_job_cut()) return SG_CANCELLED;
     sg_loop_open(loc);
+    /* An answer in the ring of a thread that computes is seen by no other before that one is in the kernel again. */
+    if (__atomic_load_n(&sg_pool_long, __ATOMIC_RELAXED)) return SG_NO_RING;
     sg_ring_of* r = sg_ring_mine();
     if (!r) return SG_NO_RING;
     sg_uring_ask* e = sg_uring_room(&r->u);
@@ -684,8 +690,23 @@ static int sg_ring_wait(sg_wait* w, sg_uring_ask ask, sg_cancel* token, const ch
     if (token) sg_mtx_unlock(&token->lock);
     return SG_WAITING;
 }
+/* A socket that the ring receives from, and whose task waited for it on its loop while the tasks were long, comes off the
+   loop: every byte that came would be told of there, to nobody. */
+static void sg_slot_off(int fd) {
+    sg_slot* s = sg_slot_at(fd);
+    if (!s || !(__atomic_load_n(&s->on, __ATOMIC_RELAXED) & 1)) return;
+    sg_mtx* m = sg_slot_lock(fd);
+    sg_mtx_lock(m);
+    if ((s->on & 1) && !s->waits[0] && !s->waits[1] && !s->hang && epoll_ctl(sg_loops[s->owner - 1].fd, EPOLL_CTL_DEL, fd, NULL) == 0) {
+        __atomic_store_n(&s->on, 0, __ATOMIC_RELAXED);
+        s->ready = 0;
+    }
+    sg_mtx_unlock(m);
+}
 static int sg_ring_receive(sg_wait* w, int fd, uint8_t* to, int64_t len, sg_cancel* token, const char* loc) {
-    return sg_ring_wait(w, (sg_uring_ask){ .op = SG_URING_RECEIVE, .fd = fd, .at = (uint64_t)(uintptr_t)to, .len = (uint32_t)sg_call_most(len) }, token, loc);
+    int st = sg_ring_wait(w, (sg_uring_ask){ .op = SG_URING_RECEIVE, .fd = fd, .at = (uint64_t)(uintptr_t)to, .len = (uint32_t)sg_call_most(len) }, token, loc);
+    if (st == SG_WAITING) sg_slot_off(fd);
+    return st;
 }
 /* Whether what the ring answered is no answer to the call: it was called off without a cancel (the
    thread that told the kernel of it has ended), or a signal came. */
@@ -729,6 +750,29 @@ static void sg_loop_round(int i, bool wait) {
     if (r && __atomic_load_n(&r->state, __ATOMIC_ACQUIRE) > 0) sg_ring_round(r, i, wait);
     else sg_epoll_round(i, wait);
 }
+/* All the loops in one epoll, for threads that sleep on them together (choice 4426, see `sg_pool_long`): the loop of
+   each is on it once, and told of at the edge, so what comes to one wakes one of them. They are put on it as they are first
+   needed, and stay. It is opened with the loops, so that a server holds as many descriptors under load as before. */
+static int sg_loops_all = -1;
+static bool sg_loops_put(int i, int how) {
+    struct epoll_event e = { .events = EPOLLIN | EPOLLET, .data.u64 = (uint64_t)i };
+    return epoll_ctl(sg_loops_all, how, sg_loops[i].fd, &e) == 0;
+}
+static bool sg_loops_join(void) {
+    static bool joined = false;
+    for (int i = 0; !joined && i < sg_pool.most; i++) {
+        if (!sg_loops_put(i, EPOLL_CTL_ADD)) return false;
+    }
+    joined = true;
+    return true;
+}
+static int sg_loops_sleep(void) {
+    struct epoll_event e;
+    int n = epoll_wait(sg_loops_all, &e, 1, -1);
+    return n == 1 ? (int)e.data.u64 : -1;
+}
+/* Loop `i`, which `sg_loops_sleep` told of, is told of again if anything is left on it. */
+static void sg_loops_again(int i) { (void)sg_loops_put(i, EPOLL_CTL_MOD); }
 /* Whether the loops have rings: the system gives one, and nobody said `SG_IO_URING=off`. */
 static bool sg_rings_given(void) {
     const char* how = getenv("SG_IO_URING");
@@ -784,6 +828,12 @@ static void sg_loop_open(const char* loc) {
             if (!sg_rings) abort();
             SG_KEPT(1);
         }
+        sg_loops_all = most > 1 ? epoll_create1(EPOLL_CLOEXEC) : -1;
+        if (sg_loops_all >= 0) {
+            sg_pool_join = sg_loops_join;
+            sg_pool_sleep = sg_loops_sleep;
+            sg_pool_again = sg_loops_again;
+        }
 #endif
         for (int i = 0; i < SG_SLOT_LOCKS; i++) sg_mtx_init(&sg_slot_locks[i]);
         __atomic_store_n(&sg_net_forget, sg_slot_forget, __ATOMIC_RELEASE);
@@ -811,7 +861,7 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
     int want = s->on | bit | 4;
     struct epoll_event e = { .events = (want & 1 ? EPOLLIN : 0) | (want & 2 ? EPOLLOUT : 0) | EPOLLRDHUP | EPOLLET, .data.u64 = tag };
     if (epoll_ctl(loop, s->on ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, fd, &e) != 0 && (errno != EEXIST || epoll_ctl(loop, EPOLL_CTL_MOD, fd, &e) != 0)) return sg_os_error();
-    s->on = (uint8_t)want;
+    __atomic_store_n(&s->on, (uint8_t)want, __ATOMIC_RELAXED);
 #else
     struct kevent k;
     EV_SET(&k, fd, bit == 1 ? EVFILT_READ : EVFILT_WRITE, EV_ADD | EV_CLEAR, 0, 0, (void*)(uintptr_t)tag);

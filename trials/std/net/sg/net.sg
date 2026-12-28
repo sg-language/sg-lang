@@ -1,4 +1,4 @@
-// `net`: the network measured (choices 1553, 1629-1637, 1678-1682, 4400). Everything runs in one program,
+// `net`: the network measured (choices 1553, 1629-1637, 1678-1682, 4400, 4426). Everything runs in one program,
 // over the loopback: the server and its clients are tasks of it. MODE is `async` (async functions,
 // awaited, the sockets waited for on the loop of the network) or `blocking` (functions that hold
 // their thread while they wait, each task on a thread of `Task.run`):
@@ -19,13 +19,15 @@
 //                                          `kept`, 30 s that nobody needs, or `passed`, where a client
 //                                          says nothing every other round, until the server has waited
 //                                          for 10 ms and asks with a byte whether it is there
+//     net work CLIENTS ROUNDS TURNS        `echo` of 64 bytes, async, where the server computes TURNS
+//                                          steps for each message, and answers with what came of them
 //     net idle CONNECTIONS BYTES           CONNECTIONS connections, async, opened by 16 tasks, each sent
 //                                          BYTES bytes and then silent, all of them open at once
 //     net address FILE                     each line of FILE read as an address with its port and
 //                                          written back into a text kept from one to the next
 //     net print FILE OUT                   the same, each address written into OUT on a line
 //
-// The connections of `echo` and `limit` are all open before the first of them says a word. The server
+// The connections of `echo`, `limit` and `work` are all open before the first of them says a word. The server
 // closes each connection once it has sent back all that a client sends, and the client sees it close, so the
 // wait of TCP after a close (TIME_WAIT) is on the server's side and the ports of the clients are
 // free again (choice 1684). What is printed is counted from what came back: the last byte of each
@@ -514,6 +516,65 @@ async Result<Limited, IoError> limitAsync(nint size, int clients, int rounds, bo
     return Ok(all)
 }
 
+// ---- work: an echo whose server computes for each message
+
+const nint Question = 64
+
+// `turns` steps of a xorshift from `seed`, each of which needs the one before it.
+byte computed(byte seed, long turns) {
+    ulong value = (ulong)seed | 1
+    for _ in 0..turns {
+        value ^= value << 13
+        value ^= value >> 7
+        value ^= value << 17
+    }
+    return (byte)(value >> 56)
+}
+
+async Result<void, IoError> workBack(TcpStream conn, int rounds, long turns) {
+    var buffer = List<byte>.repeat(0, Question)
+    for _ in 0..rounds {
+        nint got = 0
+        while got < Question {
+            var n = try await conn.readBytesAsync(ref buffer[got..Question])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        buffer[Question - 1] = computed(buffer[Question - 1], turns)
+        try await conn.writeBytesAsync(buffer[0..Question])
+    }
+    return Ok()
+}
+
+async Result<void, IoError> serveWork(TcpListener listener, int clients, int rounds, long turns) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..clients {
+        tasks.add(workBack(try await listener.acceptAsync(), rounds, turns))
+    }
+    for done in await Task.whenAll(tasks) {
+        try done
+    }
+    return Ok()
+}
+
+async Result<long, IoError> workAsync(int clients, int rounds, long turns) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var server = serveWork(listener, clients, rounds, turns)
+    var asking = List<Task<Result<long, IoError>>>()
+    for conn in try await openAll(address, clients) {
+        asking.add(ask(conn, Question, rounds))
+    }
+    long sum = 0
+    for one in await Task.whenAll(asking) {
+        sum += try one
+    }
+    try await server
+    return Ok(sum)
+}
+
 // ---- idle: many connections that say nothing
 
 // What a client asked for, `bytes` bytes. The buffer is gone before the connection is silent.
@@ -811,7 +872,7 @@ Result<void, IoError> printAddresses(read string path, read string out) {
 // ---- the command line
 
 void usage() {
-    printError("usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | idle CONNECTIONS BYTES | address FILE | print FILE OUT")
+    printError("usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | work CLIENTS ROUNDS TURNS | idle CONNECTIONS BYTES | address FILE | print FILE OUT")
     printError("       MODE is async or blocking")
     exit(2)
 }
@@ -863,6 +924,14 @@ void main(List<string> args) {
         var rounds = (int)number(args, 3, 1000000000)
         var all = done(limitAsync(size, clients, rounds, args[4] == "passed").wait())
         print($"connections {clients}\nmessages {all.messages}\nbytes {all.messages * size}\nsum {all.sum}\npassed {all.passed}")
+        return
+    }
+    if command == "work" && args.length() == 4 {
+        var clients = (int)number(args, 1, 10000)
+        var rounds = (int)number(args, 2, 1000000000)
+        var sum = done(workAsync(clients, rounds, number(args, 3, 1000000000)).wait())
+        long messages = (long)clients * rounds
+        print($"connections {clients}\nmessages {messages}\nbytes {messages * Question}\nsum {sum}")
         return
     }
     if command == "idle" && args.length() == 3 {

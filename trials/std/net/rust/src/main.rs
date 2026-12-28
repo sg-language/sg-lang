@@ -19,13 +19,15 @@
 //!                                          `kept`, 30 s that nobody needs, or `passed`, where a client
 //!                                          says nothing every other round, until the server has waited
 //!                                          for 10 ms and asks with a byte whether it is there
+//!     net work CLIENTS ROUNDS TURNS        `echo` of 64 bytes, async, where the server computes TURNS
+//!                                          steps for each message, and answers with what came of them
 //!     net idle CONNECTIONS BYTES           CONNECTIONS connections, async, opened by 16 tasks, each sent
 //!                                          BYTES bytes and then silent, all of them open at once
 //!     net address FILE                     each line of FILE read as an address with its port and
 //!                                          written back into a text kept from one to the next
 //!     net print FILE OUT                   the same, each address written into OUT on a line
 //!
-//! The connections of `echo` and `limit` are all open before the first of them says a word. The server
+//! The connections of `echo`, `limit` and `work` are all open before the first of them says a word. The server
 //! closes each connection once it has sent back all that a client sends, and the client sees it close, so the
 //! wait of TCP after a close (TIME_WAIT) is on the server's side and the ports of the clients are
 //! free again (choice 1684). What is printed is counted from what came back: the last byte of each
@@ -44,7 +46,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
-const USAGE: &str = "usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | idle CONNECTIONS BYTES | address FILE | print FILE OUT\n       MODE is async or blocking";
+const USAGE: &str = "usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | work CLIENTS ROUNDS TURNS | idle CONNECTIONS BYTES | address FILE | print FILE OUT\n       MODE is async or blocking";
 
 const KEPT: Duration = Duration::from_secs(30);
 const PASSED: Duration = Duration::from_millis(10);
@@ -509,6 +511,60 @@ async fn limit(size: usize, clients: usize, rounds: usize, passing: bool) -> io:
     Ok(all)
 }
 
+// ---- work: an echo whose server computes for each message
+
+const QUESTION: usize = 64;
+
+/// `turns` steps of a xorshift from `seed`, each of which needs the one before it.
+fn computed(seed: u8, turns: usize) -> u8 {
+    let mut value = seed as u64 | 1;
+    for _ in 0..turns {
+        value ^= value << 13;
+        value ^= value >> 7;
+        value ^= value << 17;
+    }
+    (value >> 56) as u8
+}
+
+async fn work_back(mut conn: tokio::net::TcpStream, rounds: usize, turns: usize) -> io::Result<()> {
+    conn.set_nodelay(true)?;
+    let mut buffer = [0u8; QUESTION];
+    for _ in 0..rounds {
+        conn.read_exact(&mut buffer).await?;
+        buffer[QUESTION - 1] = computed(buffer[QUESTION - 1], turns);
+        conn.write_all(&buffer).await?;
+    }
+    Ok(())
+}
+
+async fn serve_work(listener: tokio::net::TcpListener, clients: usize, rounds: usize, turns: usize) -> io::Result<()> {
+    let mut tasks = JoinSet::new();
+    for _ in 0..clients {
+        let (conn, _) = listener.accept().await?;
+        tasks.spawn(work_back(conn, rounds, turns));
+    }
+    while let Some(done) = tasks.join_next().await {
+        done??;
+    }
+    Ok(())
+}
+
+async fn work(clients: usize, rounds: usize, turns: usize) -> io::Result<i64> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = tokio::spawn(serve_work(listener, clients, rounds, turns));
+    let mut asking = JoinSet::new();
+    for conn in open_all(address, clients).await? {
+        asking.spawn(ask(conn, QUESTION, rounds));
+    }
+    let mut sum = 0;
+    while let Some(one) = asking.join_next().await {
+        sum += one??;
+    }
+    server.await??;
+    Ok(sum)
+}
+
 // ---- idle: many connections that say nothing
 
 /// What a client asked for, `size` bytes. The buffer is gone before the connection is silent.
@@ -819,6 +875,13 @@ fn main() {
             let (messages, passed) = (all.messages, all.passed);
             let bytes = messages * size as i64;
             println!("connections {clients}\nmessages {messages}\nbytes {bytes}\nsum {}\npassed {passed}", all.sum);
+            return;
+        }
+        ["work", clients, rounds, turns] => {
+            let (clients, rounds, turns) = (number(clients, 10000), number(rounds, 1000000000), number(turns, 1000000000));
+            let sum = done(runtime().block_on(work(clients, rounds, turns)));
+            let messages = clients * rounds;
+            println!("connections {clients}\nmessages {messages}\nbytes {}\nsum {sum}", messages * QUESTION);
             return;
         }
         ["idle", connections, size] => {

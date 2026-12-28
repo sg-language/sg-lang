@@ -1383,6 +1383,10 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
    many threads sleep. What a thread still holds when it has been in one task from one look to the
    next goes to another thread. Told of each task put in a slot, as Go does, a thread was woken
    for nothing nearly every time: a sieve of 2,000 tasks in a chain took over three times as long.
+   On the network a thread that has not slept from one look to the next and still holds a task has one more
+   woken too, however short its tasks are (4426): both ends of a stream had come to one thread, whose ring
+   gave them their answers, and stayed there while the others slept. And where the tasks are long the threads
+   with nothing to do sleep on all the loops together (`sg_pool_long`).
    Threads are woken by Tokio's rule: while there is work, one thread at most is woken to look for
    it (it searches), the one that finds it wakes the next, and half the threads at most search at
    once. One that finds nothing while the tasks are very short rests for a moment before it goes to
@@ -1394,6 +1398,14 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
 #define SG_POOL_EVERY 61
 #define SG_SHARE_AT 1
 #define SG_LOOK_SKIP 4
+/* How long the tasks of a program on the network take where they are long, for each turn; by how much more than that the
+   threads must have been in them before they are taken to be; and what a thread found in one by a look of the watch counts
+   for, the time between two looks (`sg_pool_lengths`; nanoseconds). A test gives the first two. */
+#ifndef SG_LONG_TASK
+#define SG_LONG_TASK 40000
+#define SG_LONG_SURE 8000000
+#endif
+#define SG_LONG_LOOK 1000000
 /* For how many nanoseconds a thread rests (`sg_pool_rest`; Linux makes it some 50,000 more), and how
    long the tasks take where it does. A test gives its own; 0 is a pool where none rests. */
 #ifndef SG_POOL_REST
@@ -1439,16 +1451,17 @@ typedef struct sg_worker {
     _Alignas(64) uint32_t tail;
     sg_task* slot;
     sg_task* ring[SG_RING];
-    /* Under `sg_pool.lock`: the thread is asleep (on `sg_pool.asleep`; read atomically by the
-       watch), waiting on its loop of the network, and woken to search. */
+    /* Under `sg_pool.lock`: the thread is asleep (on `sg_pool.asleep`), waiting on its loop of the
+       network, or on all the loops together, and woken to search. The watch reads them atomically. */
     _Alignas(64) sg_cnd wake;
     struct sg_worker* next_asleep;
     bool asleep;
     bool driving;
+    bool together;
     bool notified;
     uint32_t rand;
-    /* Its loop of the network: whether a thread is in a round of it (one at a time), the rounds
-       it has had, those the watch saw last (the clock's thread alone), and its sockets. */
+    /* Its loop of the network: whether a thread is in a round of it (one at a time; 2: it may sleep in
+       it), the rounds it has had, those the watch saw last (the clock's thread alone), and its sockets. */
     _Alignas(64) int polling;
     uint32_t rounds;
     uint32_t watched;
@@ -1458,6 +1471,9 @@ typedef struct sg_worker {
     /* The tasks it has run, and how many it had when the watch looked last. */
     uint32_t ran;
     uint32_t ran_seen;
+    /* How often it went to sleep, and how often it had when the watch looked last (the clock's thread alone). */
+    uint32_t slept;
+    uint32_t slept_seen;
 #if SG_POOL_REST
     /* How long this thread has run tasks; while it runs them less the time they began, so below zero. In
        one number, for the others to read: from two they counted a time twice. */
@@ -1527,6 +1543,20 @@ static inline void sg_drive_woke(bool wait, unsigned long n) {
    (waiting or not), and the call that wakes the thread waiting in it. */
 static void (*sg_pool_poll)(int i, bool wait) = NULL;
 static void (*sg_pool_kick)(int i) = NULL;
+/* The loops together (`net_async.c`; NULL where the system does not have it): put so, false if they cannot be; a sleep on
+   all of them, until one has something: which, or -1 where the sleep was cut short; and that one is to be told of again if
+   something is left on it, which it is not by itself. */
+static bool (*sg_pool_join)(void) = NULL;
+static int (*sg_pool_sleep)(void) = NULL;
+static void (*sg_pool_again)(int i) = NULL;
+/* Whether the tasks of a program on the network are long (choice 4426), so that a thread with nothing to do sleeps on
+   all the loops together, and nothing is asked of the rings of io_uring. A socket is on the loop of one thread, and what
+   came for it waited while that one computed, up to a millisecond, however many others slept: a server that computed for
+   half a millisecond for each question took twice the time of Go's and Tokio's for two connections on four cores. Now one of
+   those takes it. But where the tasks are short a thread is through with its own before another has woken, and an echo over
+   one or two connections took up to three times as long when its ends no longer met on one thread; so it is only for tasks of
+   `SG_LONG_TASK` and more. */
+static bool sg_pool_long = false;
 /* The thread of the pool this is, whether a task it wakes goes in its slot, and whether it is in
    a round of a loop (the tasks it wakes go on its ring, and nobody is woken meanwhile). */
 static _Thread_local sg_worker* sg_worker_now = NULL;
@@ -1839,7 +1869,7 @@ static void sg_pool_notify(const char* at) {
         sg_pool.asleep = w->next_asleep;
         __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
         __atomic_store_n(&w->notified, true, __ATOMIC_RELEASE);
-        bool driving = w->driving;
+        bool driving = __atomic_load_n(&w->driving, __ATOMIC_RELAXED);
         if (!driving) sg_cnd_signal(&w->wake);
         sg_mtx_unlock(&sg_pool.lock);
         if (driving) sg_pool_kick((int)(w - sg_pool.workers));
@@ -1893,7 +1923,7 @@ static sg_task* sg_pool_steal(sg_worker* w, bool* searching) {
    the shared queue. */
 static bool sg_pool_round(sg_worker* l, bool wait) {
     int none = 0;
-    if (!__atomic_compare_exchange_n(&l->polling, &none, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return false;
+    if (!__atomic_compare_exchange_n(&l->polling, &none, wait ? 2 : 1, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return false;
     /* A thread that waits on its own loop looks, once it holds the loop, whether it was woken:
        the clock's short round, which held the loop a moment ago, may have taken the wake that
        `sg_pool_notify` sent after it set the flag, and nothing else would come. Once the loop is
@@ -1902,6 +1932,9 @@ static bool sg_pool_round(sg_worker* l, bool wait) {
     bool was = sg_driving_now;
     sg_driving_now = true;
     sg_pool_poll((int)(l - sg_pool.workers), wait);
+    /* In the tests a pause here gives more time to come to the loop while this thread is still in its round (see
+       `sg_pool_wait_any`). */
+    if (wait) SG_LINGER();
     sg_driving_now = was;
     __atomic_add_fetch(&l->rounds, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&l->polling, 0, __ATOMIC_RELEASE);
@@ -1960,10 +1993,44 @@ __attribute__((noinline)) static sg_task* sg_pool_rest(sg_worker* w, bool* searc
     return rests ? sg_pool_steal(w, searching) : NULL;
 }
 #endif
-/* A thread with nothing to do waits on its loop of the network, or sleeps on its condition in a
-   program without one, until it is woken to search or its loop wakes tasks for it. It says
+/* Thread `w` sleeps on all the loops together (`sg_pool_long`), and has a round of the one that has something: which that
+   is, or its own. One whose own thread may sleep in it is left to that one. */
+static sg_worker* sg_pool_wait_any(sg_worker* w) {
+    if (__atomic_load_n(&w->notified, __ATOMIC_ACQUIRE)) return w;
+    /* In the tests a pause here gives the clock's watch time to take the wake meant for this thread (see `sg_pool_watch`). */
+    SG_LINGER();
+    int i = sg_pool_sleep();
+    if (i < 0) return w;
+    sg_drive_woke(true, 1);
+    sg_worker* l = &sg_pool.workers[i];
+    while (!sg_pool_round(l, false) && __atomic_load_n(&l->polling, __ATOMIC_RELAXED) != 2) sg_pause();
+    /* It was told of once. What is left on it, more than a round takes, or what came while its thread was still in a round
+       of its own, would be heard of by nobody if that thread now slept here too. */
+    sg_pool_again(i);
+    return l;
+}
+/* Under the lock: what thread `w` took on loop `l` may be the wake of the thread of that loop, which sleeps on all of them
+   too, and sleeps on. `w` is awake, so it goes in its place; or, woken itself, it passes the wake on. */
+static void sg_pool_swap(sg_worker* w, sg_worker* l) {
+    if (l == w || !l->notified || !l->driving) return;
+    if (w->notified) {
+        sg_pool_kick((int)(l - sg_pool.workers));
+        return;
+    }
+    __atomic_store_n(&l->notified, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&l->asleep, true, __ATOMIC_SEQ_CST);
+    sg_worker** p = &sg_pool.asleep;
+    while (*p != w) p = &(*p)->next_asleep;
+    *p = l;
+    l->next_asleep = w->next_asleep;
+    __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&w->notified, true, __ATOMIC_RELEASE);
+}
+/* A thread with nothing to do waits on its loop of the network, or on all of them together, or sleeps on
+   its condition in a program without one, until it is woken to search or a loop wakes tasks for it. It says
    whether it searches. */
 static bool sg_pool_park(sg_worker* w, bool searching) {
+    __atomic_store_n(&w->slept, w->slept + 1, __ATOMIC_RELAXED);
     sg_mtx_lock(&sg_pool.lock);
     uint64_t before = __atomic_fetch_sub(&sg_pool.state, (searching ? SG_SEARCHING : 0) + 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&w->asleep, true, __ATOMIC_RELAXED);
@@ -1986,18 +2053,25 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             return true;
         }
         if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) {
-            w->driving = true;
+            /* What it asked its ring for is given to the kernel in a round of its own loop alone. */
+            bool together = __atomic_load_n(&sg_pool_long, __ATOMIC_ACQUIRE) && !sg_pool_owes;
+            sg_worker* l = w;
+            __atomic_store_n(&w->together, together, __ATOMIC_RELAXED);
+            __atomic_store_n(&w->driving, true, __ATOMIC_RELEASE);
             sg_mtx_unlock(&sg_pool.lock);
             /* In the tests a pause here gives the clock's watch time to be in a round of this
                loop when the thread is woken (see `sg_pool_round`). */
             SG_LINGER();
             /* The clock's thread may be in a short round of this loop (it read the thread awake
                before it slept): it is soon done. */
-            while (!sg_pool_round(w, true)) sg_pause();
+            if (together) l = sg_pool_wait_any(w);
+            else while (!sg_pool_round(w, true)) sg_pause();
             bool up = sg_drive_up;
             sg_drive_up = false;
             sg_mtx_lock(&sg_pool.lock);
-            w->driving = false;
+            __atomic_store_n(&w->driving, false, __ATOMIC_RELAXED);
+            __atomic_store_n(&w->together, false, __ATOMIC_RELAXED);
+            sg_pool_swap(w, l);
             if (w->notified || !sg_worker_has(w)) {
                 /* Counted by whoever told it, or asleep again: the count the answer of the loop
                    gave is let go. */
@@ -2253,9 +2327,25 @@ static int sg_pool_place(void) {
     return best;
 }
 static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_pool.workers[i].sockets, 1, __ATOMIC_RELAXED); }
-/* The watch, on the clock's thread (1711, 4091): a thread that has begun no task since the watch
-   looked last, and holds others in its slot or its ring, has one more thread woken to take them;
-   and the loop of one that is awake and has had no round since is looked at without waiting, and
+/* A look of the watch at how long the tasks of a program on the network take (`sg_pool_long`): `running` threads are in one
+   now, and `begun` were begun since the last look. The time in them, less what as many of `SG_LONG_TASK` take, is added up,
+   never below nothing: with `SG_LONG_SURE` of it the tasks are long, until none is left. So a thread found by chance in a
+   short task does not count, and no task pays for a look at the clock. */
+static void sg_pool_lengths(int running, uint32_t begun) {
+    static int64_t over = 0;
+    over += (int64_t)running * SG_LONG_LOOK - (int64_t)begun * SG_LONG_TASK;
+    if (over > 2 * (int64_t)SG_LONG_SURE) over = 2 * (int64_t)SG_LONG_SURE;
+    if (over < 0) over = 0;
+    bool was = sg_pool_long;
+    bool is = over >= (was ? 1 : SG_LONG_SURE);
+    if (is == was) return;
+    /* Tried once: where they cannot be put together each thread goes on with its own. */
+    if (is && !sg_pool_join()) sg_pool_join = NULL;
+    else __atomic_store_n(&sg_pool_long, is, __ATOMIC_RELEASE);
+}
+/* The watch, on the clock's thread (1711, 4091, 4426): a thread that has begun no task since the watch
+   looked last, or on the network has not slept since, and holds others in its slot or its ring, has one
+   more thread woken to take them; and the loop of one that is awake and has had no round since is looked at without waiting, and
    the tasks it wakes go on the shared queue, for another thread. Whether any thread was awake, or
    in a program without the network whether any held a task that waits: the clock's thread looks
    again soon if so, later and later if not. */
@@ -2267,21 +2357,37 @@ static bool sg_pool_watch(void) {
 #else
     bool awake = false;
 #endif
+    int running = 0, asleep = 0, together = 0;
+    uint32_t begun = 0;
     for (int i = 0; i < n; i++) {
         sg_worker* w = &sg_pool.workers[i];
-        uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED);
+        uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED), ran_seen = __atomic_load_n(&w->ran_seen, __ATOMIC_RELAXED);
+        uint32_t slept = __atomic_load_n(&w->slept, __ATOMIC_RELAXED);
         if (sg_worker_has(w)) {
             awake = true;
-            if (ran == __atomic_load_n(&w->ran_seen, __ATOMIC_RELAXED)) sg_pool_notify(NULL);
+            if (ran == ran_seen || (driven && slept == w->slept_seen)) sg_pool_notify(NULL);
         }
         __atomic_store_n(&w->ran_seen, ran, __ATOMIC_RELAXED);
+        w->slept_seen = slept;
         if (!driven) continue;
+        begun += ran - ran_seen;
         uint32_t rounds = __atomic_load_n(&w->rounds, __ATOMIC_ACQUIRE);
         if (!__atomic_load_n(&w->asleep, __ATOMIC_SEQ_CST)) {
             awake = true;
-            if (rounds == w->watched) (void)sg_pool_round(w, false);
+            if (__atomic_load_n(&w->polling, __ATOMIC_RELAXED) == 0) running++;
+            /* It may have gone to sleep on all the loops meanwhile, and been woken: this round may have taken that wake,
+               which is given again. */
+            if (rounds == w->watched && sg_pool_round(w, false) && __atomic_load_n(&w->together, __ATOMIC_ACQUIRE) && __atomic_load_n(&w->notified, __ATOMIC_ACQUIRE)) sg_pool_kick(i);
+        } else {
+            asleep++;
+            if (__atomic_load_n(&w->together, __ATOMIC_RELAXED)) together++;
         }
         w->watched = __atomic_load_n(&w->rounds, __ATOMIC_ACQUIRE);
+    }
+    if (driven && sg_pool_join) {
+        sg_pool_lengths(running, begun);
+        /* All that sleep do so on their own loops: one is woken, and goes to sleep on all of them. */
+        if (sg_pool_long && asleep > 0 && together == 0) sg_pool_notify(NULL);
     }
     return awake;
 }
