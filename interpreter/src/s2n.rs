@@ -322,14 +322,16 @@ mod tests {
         let mut ours = String::from(NAMES);
         let (mut names, mut rows) = (String::new(), String::new());
         let mut sources = Vec::new();
-        let edge = |name: &str| format!("__asm__(\".text\\n.p2align 4\\n.globl \" SG_S2N \"{name}\\n\" SG_S2N \"{name}:\\n\");\n");
+        // As far apart as a file of the two processors asks for (`.balign 32`): where it starts is then
+        // the same in both, and none is given bytes to fill it up that the other has not.
+        let edge = |name: &str| format!("__asm__(\".text\\n.p2align 5\\n.globl \" SG_S2N \"{name}\\n\" SG_S2N \"{name}:\\n\");\n");
         for (i, (path, text)) in files.iter().enumerate() {
             ours.push_str(&edge(&format!("ours_{i}")));
             written(path, text, &mut ours);
             ours.push_str(&edge(&format!("ours_end_{i}")));
             // The macros of a file are its own, so each is assembled by itself.
             let source = dir.join(format!("theirs_{i}.S"));
-            let label = |name: &str| format!(".text\n.p2align 4\n.globl EDGE({name})\nEDGE({name}):\n");
+            let label = |name: &str| format!(".text\n.p2align 5\n.globl EDGE({name})\nEDGE({name}):\n");
             std::fs::write(&source, format!("#ifdef __APPLE__\n#define EDGE(name) _##name\n#else\n#define EDGE(name) name\n#endif\n{}#include \"{path}\"\n{}#if defined(__ELF__)\n.section .note.GNU-stack,\"\",%progbits\n#endif\n", label(&format!("theirs_{i}")), label(&format!("theirs_end_{i}")))).unwrap();
             sources.push(source);
             names.push_str(&format!("extern const unsigned char sg_s2n_ours_{i}[], sg_s2n_ours_end_{i}[], theirs_{i}[], theirs_end_{i}[];\n"));
