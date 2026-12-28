@@ -1,8 +1,8 @@
 # kv
 
 A store of keys and values held in memory, every change written first to a log, so that what it answered
-`OK` is there again when it starts after a crash: written in SG, in Rust and in Zig, the same algorithm each
-time (choices 1844-1853). Redis's append-only file is the same idea. The three write the same log, byte for
+`OK` is there again when it starts after a crash: written in SG, in Go, in Rust and in Zig, the same algorithm each
+time (choices 1844-1853, 4523). Redis's append-only file is the same idea. The four write the same log, byte for
 byte, and each reads the others'.
 
 ```
@@ -46,9 +46,10 @@ asks is answered once that block's records are where `--sync` says:
   a machine that loses its power may not.
 
 A sync is `fdatasync` on Linux and `F_FULLFSYNC` on macOS, in each language: macOS's `fsync` leaves the bytes in
-the disk's own cache. SG calls `writer.syncData()` and Rust `File::sync_data`, which are those; Zig's library
-has only `File.sync`, `fsync`, so the Zig version asks for the same two itself, since what reaches the disk is
-the algorithm here and not a way of writing (choice 1819).
+the disk's own cache. SG calls `writer.syncData()` and Rust `File::sync_data`, which are those. Go's library has
+only `File.Sync`, which is `F_FULLFSYNC` on macOS and `fsync` on Linux, and Zig's only `File.sync`, `fsync`; so the Go
+version asks for `fdatasync` itself, and the Zig version for both, since what reaches the disk is the algorithm
+here and not a way of writing (choice 1819).
 
 **Starting.** The log is read from its start into the map. A record cut off at the end (a crash in the middle of
 a write) is cut away (`setLength`), told on the standard error, and the store starts with what came before it.
@@ -70,20 +71,31 @@ first made. With `--sync never` none of these syncs is made.
 
 ## How it is written
 
-The same in the three: the map holds a copy of each key and value; a set looks its key up once and copies the
-key only when it is new (`getOrAdd` in SG, `get_mut` then `insert` in Rust, `getOrPut` in Zig); the lines of a
+The same in the four: the map holds a copy of each key and value; a set looks its key up once and copies the
+key only when it is new (`getOrAdd` in SG, `get_mut` then `insert` in Rust, `getOrPut` in Zig; Go's map is from `string` to `string` and
+is asked twice, which took less of the processor than a map of pointers asked once); the lines of a
 block are read where they lie in it, and only a line that goes on into the next block is copied. The answers of
 a block go into a buffer of their own, written once the block's records are on the disk, so that no `OK` leaves
 before its record is there. A compaction sorts the entries by their keys: Rust sorts references to them, Zig
-pointers, SG moves them out of the map into a list and back, a list of keys not being `IComparable`.
+pointers, Go the texts, which are two words each, SG moves them out of the map into a list and back, a list of keys not being `IComparable`.
 
 SG needed two things it did not have (choices 1852 and 1853): a writer put on the disk and cut to a length
 (`syncData`, `sync`, `setLength`, `Directory.sync`), and a `List<byte>` as the key of a map, looked up by a
 slice of the buffer the line lies in. Before them the store of the server lane kept text keys only.
 
+## Opening a log of 1 GB
+
+How long a store that fell is away is how long it reads its log, and that grows with the log. So the store is started on one of 1 GB, and what counts is the time until
+its first answer, with the processor and the memory it took. It has two inputs, and the second is not run while SG is mended (choice 4057):
+
+- **Records that are alike:** a million keys, values of 100 bytes, a record in twenty a delete; 8.1 million records. Counters, sessions and what a user chose look so. Most of the work is
+  finding a key in a large map, which waits for the memory of the machine, and a small block given and taken back for each record.
+- **Records of every length:** half a million keys, values of 1 to 10,000 bytes, as many of them between 10 and 100 as between 1,000 and 10,000, a record in four a delete; 1.2 million
+  records. Pages and pictures kept for a while look so. Most of the work is copying and the CRC-32, and blocks of every size come and go, so that memory is left in pieces.
+
 ## Tests
 
-- `python3 trials/measure.py --check kv` builds the five builds and holds them to each other on the commands at
+- `python3 trials/measure.py --check kv` builds the six builds and holds them to each other on the commands at
   their edges, on logs Python wrote (read back, cut in the last record, a bit turned in the middle, zeros after
   the last record, empty, a `log.new` left over), on a folder whose parent is missing and on options it does not
   know: the same output, exit code and log.
