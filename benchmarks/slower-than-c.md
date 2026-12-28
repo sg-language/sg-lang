@@ -561,8 +561,9 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   comes to the loop of a thread that is busy, or asleep in a core of the virtual machine that takes about a
   millisecond to wake, waits, where with one loop any thread awake took it. Neither a look at the loops of the
   other threads before sleeping, nor a look at its own for 50 µs more, nor the watch taken out mended it (each
-  measured, the first two worse). To be measured on a machine of its own before more; a candidate is a loop
-  whose ready sockets a thread with nothing to do hears of at once (an epoll of the loops' epolls).
+  measured, the first two worse). Since 28 December 2026 a thread with nothing to do hears of the ready sockets of
+  every loop where the tasks take 40 µs or more (an epoll of the loops' epolls, choice 4426). With tasks as short as
+  these it made things worse, so they are as they were; to be measured on a machine of its own before more.
 - **100,000 idle connections are not quite idle** (the server lane): in 10 seconds with every connection silent
   SG spends 0.42 s of the processor, `tokio` 0.32 s and C 0.21 s. Not looked into yet.
 - **The breaking point of the store** (the server lane, the 160th slice, choice 1760): with two cores for the

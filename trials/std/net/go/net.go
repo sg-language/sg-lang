@@ -18,7 +18,7 @@ import (
 
 const usage = "usage: net echo MODE SIZE CLIENTS ROUNDS | connect MODE COUNT CLIENTS SIZE | stream MODE MEGABYTES BUFFER | " +
 	"both MODE MEGABYTES BUFFER CONNECTIONS | lines MODE FILE | udp MODE SIZE CLIENTS ROUNDS | limit SIZE CLIENTS ROUNDS kept|passed | " +
-	"idle CONNECTIONS BYTES | address FILE | print FILE OUT\n       MODE is async or blocking"
+	"work CLIENTS ROUNDS TURNS | idle CONNECTIONS BYTES | address FILE | print FILE OUT\n       MODE is async or blocking"
 
 const (
 	kept   = 30 * time.Second
@@ -171,6 +171,11 @@ func echo(size, clients, rounds int) (*group, error) {
 	if err != nil {
 		return nil, err
 	}
+	return askAll(address, served, size, clients, rounds)
+}
+
+// `rounds` messages on each of `clients` connections to a server that was started, until it has ended.
+func askAll(address string, served chan error, size, clients, rounds int) (*group, error) {
 	open, err := openAll(address, clients)
 	if err != nil {
 		return nil, err
@@ -494,6 +499,44 @@ func limit(size, clients, rounds int, passing bool) (*group, error) {
 	return &asking, errors.Join(asking.wait(), <-served)
 }
 
+// ---- work: an echo whose server computes for each message
+
+const question = 64
+
+// `turns` steps of a xorshift from `seed`, each of which needs the one before it.
+func computed(seed byte, turns int) byte {
+	value := uint64(seed) | 1
+	for range turns {
+		value ^= value << 13
+		value ^= value >> 7
+		value ^= value << 17
+	}
+	return byte(value >> 56)
+}
+
+func workBack(conn net.Conn, rounds, turns int) error {
+	defer conn.Close()
+	buffer := make([]byte, question)
+	for range rounds {
+		if _, err := io.ReadFull(conn, buffer); err != nil {
+			return err
+		}
+		buffer[question-1] = computed(buffer[question-1], turns)
+		if _, err := conn.Write(buffer); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func work(clients, rounds, turns int) (*group, error) {
+	address, served, err := started(clients, func(conn net.Conn) error { return workBack(conn, rounds, turns) })
+	if err != nil {
+		return nil, err
+	}
+	return askAll(address, served, question, clients, rounds)
+}
+
 // ---- idle: many connections that say nothing
 
 // What a client asked for, `size` bytes. The buffer is gone before the connection is silent.
@@ -665,6 +708,10 @@ func main() {
 		clients := number(args[2], 10000)
 		all := done(limit(number(args[1], 16777216), clients, number(args[3], 1000000000), args[4] == "passed"))
 		fmt.Printf("connections %d\nmessages %d\nbytes %d\nsum %d\npassed %d\n", clients, all.messages, all.bytes, all.sum, all.passed)
+	case command == "work" && len(args) == 4:
+		clients := number(args[1], 10000)
+		all := done(work(clients, number(args[2], 1000000000), number(args[3], 1000000000)))
+		fmt.Printf("connections %d\nmessages %d\nbytes %d\nsum %d\n", clients, all.messages, all.bytes, all.sum)
 	case command == "idle" && len(args) == 3:
 		all := done(idle(number(args[1], 10000), number(args[2], 1000000000)))
 		fmt.Printf("connections %d\nbytes %d\n", all.messages, all.bytes)

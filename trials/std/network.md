@@ -1,6 +1,6 @@
 # std: the network
 
-`net`, the connections and the datagrams every server and client stands on, alone, and [`http_client`](#http_client), a client of HTTP, in SG, Go and Rust (choices 1678-1682, 4400, 4402).
+`net`, the connections and the datagrams every server and client stands on, alone, and [`http_client`](#http_client), a client of HTTP, in SG, Go and Rust (choices 1678-1682, 4400, 4402, 4426).
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md) and [cryptography and TLS](crypto.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -32,10 +32,11 @@ In the case of 1,000 connections the first had done their rounds before the last
 | `lines` | A log sent over a connection and read line by line | Mail, Redis and most old protocols speak in lines, and so does a collector of logs | 100 MB, lines of about 110 bytes | 100 MB in lines of about 10 bytes, most of them past ASCII: ten times as many |
 | `udp` | Datagrams there and back | Names looked up, metrics sent, games | 64 bytes, 1 KB and 8 KB, 8 sockets | 1,400 bytes, what fits into a packet of most networks, 64 sockets |
 | `limit` **new** | `echo` with a limit of time on each read | No server that is open to the world reads without one, so the clock is set with each read and nearly never rings | 64 bytes, 8 connections, 20,000 times, 30 s that nobody needs | 1,000 connections, and every other read waits in vain for 10 ms: the server then asks with a byte whether the client is there, as WebSocket and SSH do |
+| `work` **new** | `echo` where the server computes for each message, 300,000 steps that each need the one before | An answer with a picture made smaller, a hash of a password, a page put together. **Whoever computes keeps a core, and what comes for another connection meanwhile is to find a free one** | 64 bytes, 2 connections, 2,000 times: more cores than connections, so nobody has to wait | 64 connections, 500 times, 30,000 steps: more connections than cores, and little for each |
 | `idle` **new** | Connections opened that then say nothing, all of them open at once | Chats, notices and the pools of clients. **It is here for its memory**: what a connection keeps that does nothing | 10,000, each after one byte | 1,000, each after 1 MB: whether what was made for the bytes is given back |
 | `address` | Addresses with their ports read, and written back | A log, a list of who may come in, what a proxy passes on | 10,000,000, half of them v6 in four ways of writing | 10,000,000, one line in four no address: no port, a port of 65536, a part too large, a line cut off, a word |
 
-`echo`, `connect`, `stream`, `both`, `lines` and `udp` run twice, `async` and `blocking`, but for the many connections, which nobody holds with a thread for each.
+`echo`, `connect`, `stream`, `both`, `lines` and `udp` run twice, `async` and `blocking`, but for the many connections, which nobody holds with a thread for each. `work` is async alone: with a thread for each connection the system finds the free core.
 
 **The builds.** Go has one. Rust has one, and the same [tuned](../../benchmarks/method.md); its program has `tokio` where the case is async and `std::net` with a thread for each task where it is blocking. Both count.
 
@@ -51,7 +52,8 @@ In the case of 1,000 connections the first had done their rounds before the last
 - **A limit of time is said in three ways.** Go sets a moment on the connection before each read. Tokio puts a length of time around the read. SG has a source that cancels itself, set anew for each read; once it has rung it is spent and another is made.
   SG's calls that block take no limit, so the case is async alone.
 - **The clock on the wall says little in the second input of `limit`**: a hundred waits of 10 ms are a second in every language. Tokio counts whole milliseconds, and may wait one longer. The processor and the memory are what is to be read.
-- **Every connection of `echo`, `connections` and `limit` is open before the first says a word.** In `idle` they are counted once all are open.
+- **`work` was written with a mended SG in hand.** Its first input is the case in which SG took up to twice as long as the others ([choice 4426](../../design/decisions/2026-12-28.md#a-thread-that-sleeps-hears-for-one-that-computes)); the steps are the same in all three, and no compiler can leave one out.
+- **Every connection of `echo`, `connections`, `limit` and `work` is open before the first says a word.** In `idle` they are counted once all are open.
 - **`idle` gives back its own buffer** before a connection is silent, in all three. What is measured is what the library keeps, together with what a waiting task or goroutine does.
 - **10,000 connections are 20,000 open files here**, since both sides are one program, and many a system allows 1,024. Go raises that by itself; `measure.py` raises it for the others.
 - **The server closes first**, so that the ports of the clients are free again.
