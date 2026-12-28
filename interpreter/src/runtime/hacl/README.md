@@ -25,7 +25,7 @@ this text with its masks hidden from the optimizer ([below](#the-masks)).
 Two files that the C names are not here, since HACL\* does not publish them:
 
 - `config.h`, which its `configure` writes for the machine it runs on. `std` writes it for every machine a
-  program is built for ([`std/crypto/hacl/config.h`](../../std/crypto/hacl/config.h), [choice
+  program is built for ([`std/internal/hacl/config.h`](../../std/internal/hacl/config.h), [choice
   3331](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)): the assembly is compiled on x86-64, and
   none of the code for vectors by it: the C file of `std` for ChaCha20-Poly1305 says for its own files where they are.
 - `libintvector_debug.h`, named only where there is one (`__has_include`): a line that names it gives nothing.
@@ -33,7 +33,7 @@ Two files that the C names are not here, since HACL\* does not publish them:
 ## What uses them
 
 A file of `std` names a C file beside it (`extern "./hacl/chacha20poly1305.c"` in
-[`std/crypto/`](../../std/crypto/README.md)), a few `#include` lines that say which files of HACL\* it is made
+[`std/internal/`](../../std/internal/README.md)), a few `#include` lines that say which files of HACL\* it is made
 of. `src/hacl.rs` writes that C file out whole: each `#include "..."` replaced by the text of its file, found
 as the C compiler finds it (beside the file that names it, then in the three folders above). A header with a
 guard is written once where it is read for certain; one named inside a condition is written there each time,
@@ -76,7 +76,7 @@ files.
 | Files | Algorithm | Who uses it |
 |---|---|---|
 | `Hacl_Chacha20.c`, `Hacl_MAC_Poly1305.c`, `Hacl_AEAD_Chacha20Poly1305.c`, and the headers they include | ChaCha20-Poly1305 (RFC 8439), the portable code of 32 bits ([choice 3328](../../../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)) | `ChaCha20Poly1305` |
-| `Hacl_Chacha20_Vec256.c`, `Hacl_MAC_Poly1305_Simd256.c`, `Hacl_AEAD_Chacha20Poly1305_Simd256.c`, `libintvector.h`, and the headers they include | The same over vectors of 32 bytes, for longer texts: compiled for AVX2 on x86-64, whether the program is or not, and run where the processor has it; on ARM64 over [`std/crypto/hacl/neon256.h`](../../std/crypto/hacl/neon256.h), which makes each vector of two registers of NEON ([choice 4424](../../../../design/decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes)) | `ChaCha20Poly1305` |
+| `Hacl_Chacha20_Vec256.c`, `Hacl_MAC_Poly1305_Simd256.c`, `Hacl_AEAD_Chacha20Poly1305_Simd256.c`, `libintvector.h`, and the headers they include | The same over vectors of 32 bytes, for longer texts: compiled for AVX2 on x86-64, whether the program is or not, and run where the processor has it; on ARM64 over [`std/internal/hacl/neon256.h`](../../std/internal/hacl/neon256.h), which makes each vector of two registers of NEON ([choice 4424](../../../../design/decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes)) | `ChaCha20Poly1305` |
 | `aesgcm-x86_64-*.S`, `cpuid-x86_64-*.S`, `EverCrypt_AEAD.c`, `EverCrypt_AutoConfig2.c`, `EverCrypt_Chacha20Poly1305.c`, the three files above, and the headers they include | AES-128-GCM and AES-256-GCM on x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: the proven assembly, and the C of EverCrypt that calls it, as it is ([choice 3331](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)). `std` asks once whether the processor runs it, and seals with its own code where it does not | `Aes128Gcm`, `Aes256Gcm` |
 | `Hacl_Curve25519_51.c` and the headers it includes | X25519 (RFC 7748), the portable code of 51-bit limbs on every processor ([choice 3340](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)) | `X25519` |
 | `Hacl_P256.c`, `Hacl_Hash_SHA2.c`, and the headers they include | The field, the scalars and the points of P-256 (FIPS 186-5, SP 800-56A) on a processor that is neither ARM64 nor x86-64, where [s2n-bignum](../s2n/README.md) has machine code ([choice 4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code)); the checks and the steps of a signature are SG's | `P256`, `PrivateKey`, `PublicKey` |

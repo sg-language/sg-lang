@@ -1,5 +1,5 @@
-/* AES-GCM on x86-64: what `std/crypto/aes.sg` calls to make a key and to seal and open a message
-   (choices 3331 and 4423). Two pieces of code do it. HACL*'s assembly behind the C of EverCrypt is
+/* AES-GCM on x86-64: what `std/internal/aes.sg` calls to make a key and to seal and open a message
+   (choices 3331, 4423 and 4425). Two pieces of code do it. HACL*'s assembly behind the C of EverCrypt is
    proven to give the right bytes, to keep to its memory and to take a time that does not depend on
    a secret; it does every message on a processor with AES-NI, PCLMULQDQ, AVX and MOVBE, and the
    short ones on any. BoringSSL's assembly does a longer message where the processor has the same
@@ -291,8 +291,18 @@ static void sg_evercrypt_take(sg_evercrypt_copy *copy, int keys, const uint8_t *
     memcpy(copy->bytes + keys, held + SG_AES_POWERS, 128);
 }
 
-/* Seals `plain` with a nonce of 12 bytes under a key `sg_evercrypt_key` made: 0 where it is done. */
+/* `SG_SEALED_IN_PLACE` builds a program that seals and opens every message in the place it is written
+   to, as TLS does: for the tests, which hold it to the same answers. */
+#if defined(SG_SEALED_IN_PLACE)
+#define SG_AES_FROM(from, to, length) (from = (length) > 0 ? memmove(to, from, length) : (to))
+#else
+#define SG_AES_FROM(from, to, length) ((void)0)
+#endif
+
+/* Seals `plain` into `sealed`, which may be the same place, with a nonce of 12 bytes under a key
+   `sg_evercrypt_key` made: 0 where it is done. */
 uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *plain, uint32_t plain_length, uint8_t *sealed, uint8_t *tag) {
+    SG_AES_FROM(plain, sealed, plain_length);
 #if SG_AES_WIDE
     int form = sg_aes_form();
     if (SG_AES_LONG(plain_length) && form >= SG_AES_32) {
@@ -307,9 +317,11 @@ uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
     return answer;
 }
 
-/* Opens what `sg_evercrypt_seal` made: 0 where the tag is right, and 3 (`EverCrypt_Error_AuthenticationFailure`)
-   where it is not, with `plain` for the caller to wipe. */
+/* Opens what `sg_evercrypt_seal` made into `plain`, which may be the same place: 0 where the tag is
+   right, and 3 (`EverCrypt_Error_AuthenticationFailure`) where it is not, with `plain` for the caller to
+   wipe. */
 uint8_t sg_evercrypt_open(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *sealed, uint32_t sealed_length, uint8_t *tag, uint8_t *plain) {
+    SG_AES_FROM(sealed, plain, sealed_length);
 #if SG_AES_WIDE
     int form = sg_aes_form();
     if (SG_AES_LONG(sealed_length) && form >= SG_AES_32) {
@@ -328,4 +340,13 @@ uint8_t sg_evercrypt_open(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
     uint8_t answer = EverCrypt_AEAD_decrypt(&copy.state, nonce, 12, sg_evercrypt_place(extra), extra_length, sg_evercrypt_place(sealed), sealed_length, tag, sg_evercrypt_place(plain));
     sg_aes_wipe(copy.bytes, sg_evercrypt_taken(keys));
     return answer;
+}
+
+/* The two in the place where the text is: a function of SG gives one address of it. */
+uint8_t sg_evercrypt_seal_in_place(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *text, uint32_t length, uint8_t *tag) {
+    return sg_evercrypt_seal(keys, held, nonce, extra, extra_length, text, length, text, tag);
+}
+
+uint8_t sg_evercrypt_open_in_place(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *text, uint32_t length, uint8_t *tag) {
+    return sg_evercrypt_open(keys, held, nonce, extra, extra_length, text, length, tag, text);
 }

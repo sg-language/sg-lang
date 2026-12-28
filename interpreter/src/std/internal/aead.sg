@@ -1,0 +1,35 @@
+// What the two ciphers of `std.internal` that seal a message with a tag share (choice 4425): how long the
+// tag is, and the lengths a program may give.
+
+// How many bytes the tag of a sealed message is: what is sealed is the text and its tag.
+const nint TagLength = 16
+
+// A place for a sealed message has 16 bytes more than its text: any other length is a mistake of the
+// program.
+void sealedFits(nint plain, nint extra, nint sealed) {
+    if sealed != plain + TagLength {
+        panic($"`seal` writes the text and a tag of 16 bytes: a text of {plain} bytes needs a place of {plain + TagLength}, and is given one of {sealed}")
+    }
+    fits(plain, extra)
+}
+
+// Whether a sealed message has room for a tag. A place for its text has 16 bytes fewer than it: any
+// other length is a mistake of the program.
+bool openedFits(nint sealed, nint extra, nint plain) {
+    nint length = sealed - TagLength
+    if length < 0 {
+        return false
+    }
+    if plain != length {
+        panic($"`open` gives the text without its tag of 16 bytes: {sealed} sealed bytes need a place of {length}, and are given one of {plain}")
+    }
+    fits(length, extra)
+    return true
+}
+
+// The proven code counts the bytes of a text and of what goes with it in 32 bits.
+void fits(nint text, nint extra) {
+    if text > 4294967295 || extra > 4294967295 {
+        panic($"one message is sealed up to 4,294,967,295 bytes: this one has {text}, with {extra} beside it")
+    }
+}

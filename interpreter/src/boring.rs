@@ -3,7 +3,7 @@
 //! The files of `src/runtime/boring/` are those of one commit of BoringSSL, byte for byte: assembly
 //! in its AT&T form, as its scripts write it for Linux. It encrypts and takes a text into its tag
 //! over registers of 32 or 64 bytes, for which no proven code is known; so it is the one
-//! cryptography of `std` that is not proven, and `std/crypto/hacl/aesgcm.c`, which takes it in
+//! cryptography of `std` that is not proven, and `std/internal/hacl/aesgcm.c`, which takes it in
 //! (`#include "boring/..."`), has the proven code beside it for every message.
 //!
 //! `src/hacl.rs` has `written` write a file into the one file of C of a program, as assembly at the

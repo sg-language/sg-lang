@@ -1,5 +1,5 @@
-/* ChaCha20-Poly1305: what `std/crypto/crypto.sg` calls to seal and open a message (choices 3328 and
-   4424). Two pieces of HACL*'s C do it, both proven: the portable one, which takes a block of the
+/* ChaCha20-Poly1305: what `std/internal/chacha20poly1305.sg` calls to seal and open a message (choices
+   3328, 4424 and 4425). Two pieces of HACL*'s C do it, both proven: the portable one, which takes a block of the
    cipher at a time, for a short text and on any processor, and one over registers of 32 bytes, which
    takes eight blocks of the cipher and four of the tag together, for a longer text on x86-64 with
    AVX2 and on ARM64. Those registers are the processor's own on x86-64; on ARM64 `neon256.h` makes
@@ -101,8 +101,18 @@ static bool sg_chacha20_wide(void) {
 #endif
 }
 
-/* Seals `plain` into `sealed`, which has as many bytes, and its tag of 16 bytes into `tag`. */
+/* `SG_SEALED_IN_PLACE` builds a program that seals and opens every message in the place it is written
+   to, as TLS does: for the tests, which hold it to the same answers. */
+#if defined(SG_SEALED_IN_PLACE)
+#define SG_CHACHA20_FROM(from, to, length) (from = (length) > 0 ? memmove(to, from, length) : (to))
+#else
+#define SG_CHACHA20_FROM(from, to, length) ((void)0)
+#endif
+
+/* Seals `plain` into `sealed`, which has as many bytes and may be the same place, and its tag of 16
+   bytes into `tag`. */
 void sg_chacha20poly1305_seal(uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *plain, uint32_t length, uint8_t *sealed, uint8_t *tag) {
+    SG_CHACHA20_FROM(plain, sealed, length);
 #if SG_CHACHA20_WIDE
     if (SG_CHACHA20_LONG(length) && sg_chacha20_wide()) {
         Hacl_AEAD_Chacha20Poly1305_Simd256_encrypt(sealed, tag, plain, length, extra, extra_length, key, nonce);
@@ -112,13 +122,23 @@ void sg_chacha20poly1305_seal(uint8_t *key, uint8_t *nonce, uint8_t *extra, uint
     Hacl_AEAD_Chacha20Poly1305_encrypt(sealed, tag, plain, length, extra, extra_length, key, nonce);
 }
 
-/* Opens what `sg_chacha20poly1305_seal` made: 0 where the tag is right, and 1 where it is not, with
-   nothing written to `plain`. */
+/* Opens what `sg_chacha20poly1305_seal` made into `plain`, which may be the same place: 0 where the tag
+   is right, and 1 where it is not, with nothing written to `plain`. */
 uint32_t sg_chacha20poly1305_open(uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *sealed, uint32_t length, uint8_t *tag, uint8_t *plain) {
+    SG_CHACHA20_FROM(sealed, plain, length);
 #if SG_CHACHA20_WIDE
     if (SG_CHACHA20_LONG(length) && sg_chacha20_wide()) {
         return Hacl_AEAD_Chacha20Poly1305_Simd256_decrypt(plain, sealed, length, extra, extra_length, key, nonce, tag);
     }
 #endif
     return Hacl_AEAD_Chacha20Poly1305_decrypt(plain, sealed, length, extra, extra_length, key, nonce, tag);
+}
+
+/* The two in the place where the text is: a function of SG gives one address of it. */
+void sg_chacha20poly1305_seal_in_place(uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *text, uint32_t length, uint8_t *tag) {
+    sg_chacha20poly1305_seal(key, nonce, extra, extra_length, text, length, text, tag);
+}
+
+uint32_t sg_chacha20poly1305_open_in_place(uint8_t *key, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *text, uint32_t length, uint8_t *tag) {
+    return sg_chacha20poly1305_open(key, nonce, extra, extra_length, text, length, tag, text);
 }

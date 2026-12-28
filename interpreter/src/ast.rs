@@ -1612,8 +1612,8 @@ pub enum SystemCall {
     /// choice 3333), interpreted too (`hardware_aes.rs`); `false`, with nothing done, where there
     /// are none.
     AesKeyHardware,
-    /// `System.aesCounterHardware(rounds, ref counter, input, ref output)`: the bytes of
-    /// `input` in counter mode under round keys, the count in the last four bytes of the 16 of
+    /// `System.aesCounterHardware(rounds, ref counter, ref text)`: the bytes of `text`, where they
+    /// are, in counter mode under round keys, the count in the last four bytes of the 16 of
     /// `counter` left where the next block takes it; `false` as above.
     AesCounterHardware,
     /// `System.ghashHardware(h, ref y, blocks)`: whole blocks of 16 bytes taken into the

@@ -54,8 +54,10 @@ The types are seen from every file of a program, with no `require` line and no `
 - `records.sg`: the records and their keys. The hash of the handshake (SHA-256 and SHA-384 both, until the
   server's hello names its suite), the schedule of secrets by HKDF-Expand-Label, TLS 1.2's PRF, and a
   direction's protection: its key of AES-GCM or ChaCha20-Poly1305, its nonce made of the sequence number (and in
-  TLS 1.2 the explicit nonce of GCM, RFC 5288), and the next secret of a key update. A record is sealed and opened in room made for it and let go after it; every secret is wiped where it
-  ends.
+  TLS 1.2 the explicit nonce of GCM, RFC 5288), and the next secret of a key update. A record is sealed where it waits to be sent and opened where it was read, by
+  the ciphers of [`std.internal`](../internal/README.md)
+  ([choice 4425](../../../../design/decisions/2026-12-28.md#a-record-of-tls-in-one-place)); every secret is wiped where
+  it ends.
 - `client.sg`: a side of a connection without its stream, `TlsSide`, the client's and the server's: the records
   and what both read the same. The client without its stream. It writes its hello (X25519's share, P-256 or P-384 when the server
   asks again; TLS 1.2's suites and extensions unless `lowest` is `Tls13`), takes the bytes the stream read, and

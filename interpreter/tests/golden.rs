@@ -3034,14 +3034,18 @@ fn compiled_with_the_other_forms_of_p256() {
 /// over the instructions of AES alone (`-DSG_NO_ASSEMBLY`). On x86-64 (choice 4423): HACL\*'s proven code alone
 /// (`-DSG_NO_VAES`), BoringSSL's over registers of 32 bytes (`-DSG_NO_AVX512`), and what the processor runs with the
 /// short texts given to BoringSSL's too (`-DSG_AES_WIDE_FROM=0`); on a processor without VAES all are the first.
+///
+/// The machine code of each runs a second time with every text in the place it is written to, as TLS has its records
+/// (`-DSG_SEALED_IN_PLACE`, choice 4425).
 #[test]
 fn compiled_with_the_other_forms_of_aes_gcm() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let lengths = root.join("tests/arithmetic/aes_gcm.sg");
     compiled_with("", std::slice::from_ref(&lengths), "aes-gcm");
     compiled_with("SG_NO_HARDWARE", std::slice::from_ref(&lengths), "aes-gcm-no-hardware");
+    compiled_with("SG_SEALED_IN_PLACE", std::slice::from_ref(&lengths), "aes-gcm-in-place");
     let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-    cases.push(lengths);
+    cases.push(lengths.clone());
     let forms: &[(&str, &str)] = match std::env::consts::ARCH {
         "aarch64" => &[("SG_NO_SHA3", "aes-gcm-no-sha3"), ("SG_NO_ASSEMBLY", "aes-gcm-no-assembly")],
         "x86_64" => &[("SG_NO_VAES", "aes-gcm-no-vaes"), ("SG_NO_AVX512", "aes-gcm-no-avx512"), ("SG_AES_WIDE_FROM=0", "aes-gcm-wide")],
@@ -3049,21 +3053,26 @@ fn compiled_with_the_other_forms_of_aes_gcm() {
     };
     for (define, folder) in forms {
         compiled_with(define, &cases, folder);
+        if *define != "SG_NO_ASSEMBLY" {
+            compiled_with(&format!("{define} SG_SEALED_IN_PLACE"), std::slice::from_ref(&lengths), &format!("{folder}-in-place"));
+        }
     }
 }
 
 /// ChaCha20-Poly1305 in every form a processor may run (choice 4424), each held to what OpenSSL seals over a text of
 /// every length up to 1,100 bytes and over longer ones, and to the vectors of the RFC and of Wycheproof: as the processor
 /// of the test runs it, with every text given to the code over registers of 32 bytes (`-DSG_CHACHA20_WIDE_FROM=0`), and
-/// with the portable code alone (`-DSG_NO_HARDWARE`). On an x86-64 processor without AVX2 all are the last.
+/// with the portable code alone (`-DSG_NO_HARDWARE`). On an x86-64 processor without AVX2 all are the last. The last two
+/// run again with every text in the place it is written to, as TLS has its records (`-DSG_SEALED_IN_PLACE`, choice 4425).
 #[test]
 fn compiled_with_the_other_forms_of_chacha20poly1305() {
     let lengths = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/arithmetic/chacha20poly1305.sg");
     compiled_with("", std::slice::from_ref(&lengths), "chacha20");
     let mut cases: Vec<PathBuf> = ["ok_chacha20poly1305", "ok_chacha20poly1305_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
-    cases.push(lengths);
+    cases.push(lengths.clone());
     for (define, folder) in [("SG_CHACHA20_WIDE_FROM=0", "chacha20-wide"), ("SG_NO_HARDWARE", "chacha20-no-hardware")] {
         compiled_with(define, &cases, folder);
+        compiled_with(&format!("{define} SG_SEALED_IN_PLACE"), std::slice::from_ref(&lengths), &format!("{folder}-in-place"));
     }
 }
 
@@ -3090,7 +3099,7 @@ fn compiled_with_digits_by_dragon() {
     compiled_with("SG_FLOATS_BY_DRAGON", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_double_digits.sg")], "digits-by-dragon");
 }
 
-/// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for (none where it is empty), and
+/// Builds each of `cases` with `-D` and `define`, words the runtime they carry looks for (none where it is empty), and
 /// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3106,7 +3115,9 @@ fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
         let stem = case.file_stem().unwrap().to_string_lossy().into_owned();
         let sources = if in_library(case) { sg::load(case, false).unwrap() } else { sg::Sources::single(&std::fs::read_to_string(case).unwrap(), &format!("{stem}.sg")) };
         let code = sg::emit_c_sources(&sources, true).unwrap_or_else(|_| panic!("{stem}.sg is not compiled"));
-        assert!(code.contains(define.split('=').next().unwrap_or("")), "{stem}.sg has nothing that looks at `{define}`: built with it, it tests what the others test");
+        for word in define.split(' ') {
+            assert!(code.contains(word.split('=').next().unwrap_or("")), "{stem}.sg has nothing that looks at `{word}`: built with it, it tests what the others test");
+        }
         std::fs::write(work.join(format!("{stem}.c")), &code).unwrap();
         builds.push((case, false));
         if sanitizers {
@@ -3122,9 +3133,7 @@ fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
         let binary = program_at(&work, &label);
         let mut cc = c_command();
         cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off"]);
-        if !define.is_empty() {
-            cc.arg(format!("-D{define}"));
-        }
+        cc.args(define.split(' ').filter(|word| !word.is_empty()).map(|word| format!("-D{word}")));
         if sanitized {
             cc.args(sanitizer_flags(&work));
         } else {

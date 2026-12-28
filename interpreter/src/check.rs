@@ -27764,7 +27764,7 @@ impl<'a> Checker<'a> {
             "aesKeyHardware" => (SystemCall::AesKeyHardware, vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Bool),
             "aesCounterHardware" => (
                 SystemCall::AesCounterHardware,
-                vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))), bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))],
+                vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))],
                 Ty::Bool,
             ),
             "ghashHardware" => (SystemCall::GhashHardware, vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte))))), bytes()], Ty::Bool),

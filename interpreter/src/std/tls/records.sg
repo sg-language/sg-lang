@@ -195,9 +195,24 @@ void hmac12(bool wide, read byte[] key, read byte[] data, ref byte[48] into) {
 // The key of one direction's records.
 union RecordKey {
     Clear
-    Aes128(Aes128Gcm key)
-    Aes256(Aes256Gcm key)
-    ChaCha(ChaCha20Poly1305 key)
+    Aes(AesGcmKey key)
+    ChaCha(ChaCha20Poly1305Key key)
+}
+
+// The key of a suite's cipher from the bytes at the start of `secret`, 16 of them for AES-128 and all 32
+// for the two others, which are wiped.
+RecordKey recordKey(Suite suite, ref byte[32] secret) {
+    var key = match suite {
+        Aes128GcmSha256 => RecordKey.Aes(AesGcmKey.of(secret[..16]))
+        Aes256GcmSha384 => RecordKey.Aes(AesGcmKey.of(secret))
+        ChaCha20Poly1305Sha256 => RecordKey.ChaCha(ChaCha20Poly1305Key.of(secret))
+    }
+    Memory.zeroSecurely(ref secret)
+    return key
+}
+
+nint keyBytes(Suite suite) {
+    return suite == Suite.Aes128GcmSha256 ? 16 : 32
 }
 
 // What protects the records of one direction: the key and the nonce of its traffic secret, the
@@ -229,29 +244,9 @@ struct Protection {
         var held = Secret.none()
         held.bytes.copyFrom(traffic.bytes)
         held.length = traffic.length
-        match suite {
-            Aes128GcmSha256 => {
-                var secret = byte[16]
-                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
-                var key = Aes128Gcm(secret)
-                Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.Aes128(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
-            }
-            Aes256GcmSha384 => {
-                var secret = byte[32]
-                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
-                var key = Aes256Gcm(secret)
-                Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.Aes256(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
-            }
-            ChaCha20Poly1305Sha256 => {
-                var secret = byte[32]
-                expandLabel(wide, traffic, "key", List<byte>(), ref secret)
-                var key = ChaCha20Poly1305(secret)
-                Memory.zeroSecurely(ref secret)
-                return Protection { key = RecordKey.ChaCha(key), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
-            }
-        }
+        var secret = byte[32]
+        expandLabel(wide, traffic, "key", List<byte>(), ref secret[..keyBytes(suite)])
+        return Protection { key = recordKey(suite, ref secret), iv = iv, sequence = 0, suite = suite, traffic = held, legacy = false }
     }
 
     // The protection of TLS 1.2 of the suite, from its key and its nonce of the key block (4 bytes
@@ -259,29 +254,9 @@ struct Protection {
     Protection of12(Suite suite, read byte[] secret, read byte[] iv) {
         var nonce = byte[12]
         nonce[..iv.length()].copyFrom(iv)
-        match suite {
-            Aes128GcmSha256 => {
-                var bytes = byte[16]
-                bytes.copyFrom(secret)
-                var key = Aes128Gcm(bytes)
-                Memory.zeroSecurely(ref bytes)
-                return Protection { key = RecordKey.Aes128(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
-            }
-            Aes256GcmSha384 => {
-                var bytes = byte[32]
-                bytes.copyFrom(secret)
-                var key = Aes256Gcm(bytes)
-                Memory.zeroSecurely(ref bytes)
-                return Protection { key = RecordKey.Aes256(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
-            }
-            ChaCha20Poly1305Sha256 => {
-                var bytes = byte[32]
-                bytes.copyFrom(secret)
-                var key = ChaCha20Poly1305(bytes)
-                Memory.zeroSecurely(ref bytes)
-                return Protection { key = RecordKey.ChaCha(key), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
-            }
-        }
+        var bytes = byte[32]
+        bytes[..secret.length()].copyFrom(secret)
+        return Protection { key = recordKey(suite, ref bytes), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
     }
 
     bool isClear(read this) {
@@ -320,58 +295,60 @@ struct Protection {
         }
         nint sealedLength = length + 1 + TagBytes
         writeHeader(RecordApplicationData, sealedLength, ref out)
-        // The text and its kind in one piece, wiped once they are sealed.
-        var inner = List<byte>.withCapacity(length + 1)
-        inner.addAll(text)
-        inner.add(kind)
+        // The text and its kind where the record goes, and sealed there (choice 4425).
+        out[RecordHeaderBytes..RecordHeaderBytes + length].copyFrom(text)
+        out[RecordHeaderBytes + length] = kind
         var header = byte[5]
         header.copyFrom(out[..RecordHeaderBytes])
-        var nonce = this.nonce()
-        match read this.key {
-            Clear => {}
-            Aes128(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
-            Aes256(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
-            ChaCha(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
-        }
-        Memory.zeroSecurely(ref inner)
+        this.sealInPlace(this.nonce(), header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
         this.sequence += 1
         return RecordHeaderBytes + sealedLength
     }
 
-    // Opens the sealed record `sealed` under `header` into `plain`, and gives the length of the
-    // text it holds, at the start of `plain`, its kind put in `kind`. A record that does not open
-    // is `BadRecordMac`; one that holds no kind, or more text than a record holds,
+    // Seals what `sealed` starts with where it is, its last 16 bytes for the tag.
+    void sealInPlace(read this, read byte[12] nonce, read byte[] additional, ref byte[] sealed) {
+        match read this.key {
+            Clear => {}
+            Aes(key) => key.sealInPlace(nonce, additional, ref sealed)
+            ChaCha(key) => key.sealInPlace(nonce, additional, ref sealed)
+        }
+    }
+
+    // Opens `sealed` where it is: whether its tag, the last 16 bytes, is right. What is before the tag is
+    // zeros where it is not.
+    bool openInPlace(read this, read byte[12] nonce, read byte[] additional, ref byte[] sealed) {
+        match read this.key {
+            Clear => return false
+            Aes(key) => return key.openInPlace(nonce, additional, ref sealed)
+            ChaCha(key) => return key.openInPlace(nonce, additional, ref sealed)
+        }
+    }
+
+    // Opens the sealed record `sealed` under `header` where it is (choice 4425), and gives where the
+    // text it holds is in it, `start` and the length, its kind put in `kind`. A record that does not
+    // open is `BadRecordMac`; one that holds no kind, or more text than a record holds,
     // `UnexpectedMessage` and `RecordOverflow`.
-    Result<nint, TlsAlert> open(ref this, read byte[] header, read byte[] sealed, ref byte[] plain, ref byte kind) {
+    Result<nint, TlsAlert> open(ref this, read byte[] header, ref byte[] sealed, ref nint start, ref byte kind) {
         if this.legacy {
             kind = header[0]
-            return this.open12(header, sealed, ref plain)
+            start = this.explicitBytes()
+            return this.open12(header, ref sealed)
         }
-        if sealed.length() < TagBytes + 1 {
-            return Error(TlsAlert.BadRecordMac)
-        }
+        start = 0
         nint length = sealed.length() - TagBytes
-        var nonce = this.nonce()
-        Result<void, CryptoError> opened = Ok()
-        match read this.key {
-            Clear => return Error(TlsAlert.InternalError)
-            Aes128(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
-            Aes256(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
-            ChaCha(key) => opened = key.open(nonce, sealed, header, ref plain[..length])
-        }
-        if opened is Error(_) {
+        if length < 1 || !this.openInPlace(this.nonce(), header, ref sealed) {
             return Error(TlsAlert.BadRecordMac)
         }
         this.sequence += 1
         // The kind is the last byte that is not 0: the zeros after it are padding.
         nint end = length
-        while end > 0 && plain[end - 1] == 0 {
+        while end > 0 && sealed[end - 1] == 0 {
             end -= 1
         }
         if end == 0 {
             return Error(TlsAlert.UnexpectedMessage)
         }
-        kind = plain[end - 1]
+        kind = sealed[end - 1]
         // The text, its kind and its padding together are 2^14 + 1 bytes at most (RFC 8446
         // section 5.4).
         if length > MostPlainBytes + 1 {
@@ -429,35 +406,22 @@ struct Protection {
         writeHeader(kind, sealedLength, ref out)
         var additional = this.additional12(kind, length)
         out[RecordHeaderBytes..RecordHeaderBytes + prefix].copyFrom(additional[..prefix])
-        var nonce = this.nonce12(additional[..prefix])
         nint from = RecordHeaderBytes + prefix
-        nint to = RecordHeaderBytes + sealedLength
-        match read this.key {
-            Clear => {}
-            Aes128(key) => key.seal(nonce, text, additional, ref out[from..to])
-            Aes256(key) => key.seal(nonce, text, additional, ref out[from..to])
-            ChaCha(key) => key.seal(nonce, text, additional, ref out[from..to])
-        }
+        out[from..from + length].copyFrom(text)
+        this.sealInPlace(this.nonce12(additional[..prefix]), additional, ref out[from..RecordHeaderBytes + sealedLength])
         this.sequence += 1
         return RecordHeaderBytes + sealedLength
     }
 
-    Result<nint, TlsAlert> open12(ref this, read byte[] header, read byte[] sealed, ref byte[] plain) {
+    Result<nint, TlsAlert> open12(ref this, read byte[] header, ref byte[] sealed) {
         nint prefix = this.explicitBytes()
-        if sealed.length() < prefix + TagBytes {
+        nint length = sealed.length() - prefix - TagBytes
+        if length < 0 {
             return Error(TlsAlert.BadRecordMac)
         }
-        nint length = sealed.length() - prefix - TagBytes
         var additional = this.additional12(header[0], length)
         var nonce = this.nonce12(sealed[..prefix])
-        Result<void, CryptoError> opened = Ok()
-        match read this.key {
-            Clear => return Error(TlsAlert.InternalError)
-            Aes128(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
-            Aes256(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
-            ChaCha(key) => opened = key.open(nonce, sealed[prefix..], additional, ref plain[..length])
-        }
-        if opened is Error(_) {
+        if !this.openInPlace(nonce, additional, ref sealed[prefix..]) {
             return Error(TlsAlert.BadRecordMac)
         }
         this.sequence += 1

@@ -1,0 +1,88 @@
+// ChaCha20-Poly1305 (RFC 8439; choices 3322 to 3328, 4424 and 4425): a message sealed with a tag that says
+// nothing of it was changed, and opened only when the tag is right. `std.crypto` gives it to programs as
+// `ChaCha20Poly1305`, and `std.tls` seals and opens its records with it. The arithmetic is HACL*'s, C
+// proven correct, memory safe and free of branches and of reads of memory that depend on a secret, in two
+// forms, one of them for longer texts.
+extern "./hacl/chacha20poly1305.c" {
+    void sg_chacha20poly1305_seal(raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte plain, uint length, raw byte sealed, raw byte tag)
+    uint sg_chacha20poly1305_open(raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte sealed, uint length, raw byte tag, raw byte plain)
+    void sg_chacha20poly1305_seal_in_place(raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte text, uint length, raw byte tag)
+    uint sg_chacha20poly1305_open_in_place(raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte text, uint length, raw byte tag)
+}
+
+// A key of ChaCha20-Poly1305, made from 32 secret bytes. Wiped where it ends.
+//
+// `seal` and `open` read one place and write another. `sealInPlace` and `openInPlace` have the text and
+// the sealed bytes in the same place, which the proofs allow (choice 4425).
+public struct ChaCha20Poly1305Key : IDisposable {
+    // The 32 bytes, in memory of their own (choice 3329): a key that moves takes the place of
+    // its bytes with it and copies none of them, so they are in one place, which `dispose` wipes.
+    List<byte> secret
+
+    public ChaCha20Poly1305Key of(read byte[] secret) {
+        var held = List<byte>.repeat(0, 32)
+        held.copyFrom(secret)
+        return ChaCha20Poly1305Key { secret = held }
+    }
+
+    // Seals `plain` into `sealed`, the text encrypted and then a tag of 16 bytes over it and over
+    // `extra`.
+    public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+        nint length = plain.length()
+        sealedFits(length, extra.length(), sealed.length())
+        // The tag through a place of its own: a C function is given one address of `sealed`.
+        var tag = byte[16]
+        bool was = System.timingBegin()
+        unsafe sg_chacha20poly1305_seal(this.secret.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), plain.pointer(), (uint)length, sealed.pointer(), tag.pointer())
+        System.timingEnd(was)
+        sealed[length..].copyFrom(tag)
+    }
+
+    // Seals the text at the start of `record` where it is; the last 16 bytes of `record` are for the
+    // tag.
+    public void sealInPlace(read this, read byte[12] nonce, read byte[] extra, ref byte[] record) {
+        nint length = record.length() - TagLength
+        var tag = byte[16]
+        bool was = System.timingBegin()
+        unsafe sg_chacha20poly1305_seal_in_place(this.secret.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), record.pointer(), (uint)length, tag.pointer())
+        System.timingEnd(was)
+        record[length..].copyFrom(tag)
+    }
+
+    // Opens what `seal` made into `plain`: whether the tag is right. `plain` is zeros where it is not.
+    public bool open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+        if !openedFits(sealed.length(), extra.length(), plain.length()) {
+            Memory.zeroSecurely(ref plain)
+            return false
+        }
+        nint length = plain.length()
+        var tag = byte[16]
+        tag.copyFrom(sealed[length..])
+        bool was = System.timingBegin()
+        uint wrong = unsafe sg_chacha20poly1305_open(this.secret.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), sealed.pointer(), (uint)length, tag.pointer(), plain.pointer())
+        System.timingEnd(was)
+        if wrong != 0 {
+            Memory.zeroSecurely(ref plain)
+        }
+        return wrong == 0
+    }
+
+    // Opens what `seal` made where it is, the text at the start of `record`: whether the tag, its last
+    // 16 bytes, is right. The text is zeros where it is not. `record` has 16 bytes or more.
+    public bool openInPlace(read this, read byte[12] nonce, read byte[] extra, ref byte[] record) {
+        nint length = record.length() - TagLength
+        var tag = byte[16]
+        tag.copyFrom(record[length..])
+        bool was = System.timingBegin()
+        uint wrong = unsafe sg_chacha20poly1305_open_in_place(this.secret.pointer(), nonce.pointer(), extra.pointer(), (uint)extra.length(), record.pointer(), (uint)length, tag.pointer())
+        System.timingEnd(was)
+        if wrong != 0 {
+            Memory.zeroSecurely(ref record[..length])
+        }
+        return wrong == 0
+    }
+
+    void dispose(ref this) {
+        Memory.zeroSecurely(ref this.secret)
+    }
+}

@@ -299,8 +299,14 @@ pub static STD_MODULES: &[StdModule] = &[
     StdModule {
         name: "internal",
         module: "std.internal",
-        files: &[("internal/der.sg", include_str!("std/internal/der.sg"), &["DerReader"]), ("internal/pem.sg", include_str!("std/internal/pem.sg"), &["Pem"])],
-        types: &["DerReader", "Pem"],
+        files: &[
+            ("internal/der.sg", include_str!("std/internal/der.sg"), &["DerReader"]),
+            ("internal/pem.sg", include_str!("std/internal/pem.sg"), &["Pem"]),
+            ("internal/aead.sg", include_str!("std/internal/aead.sg"), &["AesGcmKey", "ChaCha20Poly1305Key"]),
+            ("internal/aes.sg", include_str!("std/internal/aes.sg"), &["AesGcmKey"]),
+            ("internal/chacha20poly1305.sg", include_str!("std/internal/chacha20poly1305.sg"), &["ChaCha20Poly1305Key"]),
+        ],
+        types: &["AesGcmKey", "ChaCha20Poly1305Key", "DerReader", "Pem"],
     },
 ];
 
@@ -1511,6 +1517,26 @@ test \"random bytes as the draft puts them, over P-384\" {
         let said = String::from_utf8(out).expect("text");
         assert!(passed, "{said}");
         assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.crypto: ")).count(), 6, "{said}");
+    }
+
+    /// The ciphers of `std.internal` seal and open a text where it is, as `std.tls` has its records
+    /// (choice 4425), and no program names them: `tests/probes/aead.sg` is added to the module and its
+    /// tests run.
+    #[test]
+    fn a_message_is_sealed_and_opened_where_it_is() {
+        let probe = include_str!("../tests/probes/aead.sg");
+        let mut sources = Sources::single("void main() {\n    _ = Aes128Gcm(byte[16])\n    _ = ChaCha20Poly1305(byte[32])\n    _ = Sha256.of(byte[1])\n}\n", "probe.sg");
+        let internal = STD_MODULES.iter().find(|inner| inner.name == "internal").expect("std has internal");
+        sources.add("<built-in>/std/internal/probe.sg".to_string(), internal.module, probe, true, std_module_map(internal));
+        let mut out = Vec::new();
+        let passed = match crate::test_sources(&sources, &mut out) {
+            Ok(passed) => passed,
+            Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
+            Err(_) => panic!("the tests stop"),
+        };
+        let said = String::from_utf8(out).expect("text");
+        assert!(passed, "{said}");
+        assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.internal: ")).count(), 3, "{said}");
     }
 
     /// The frames of HTTP/2 and HPACK are `std.http`'s own, which no program names (choice 3509):
