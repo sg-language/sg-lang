@@ -1120,3 +1120,66 @@ async Result<void, DbError> cutWhileIdle() {
 test "a connection of a source the server closed while it was idle is not given again" {
     try cutWhileIdle().wait()
 }
+
+// A message of PostgreSQL's protocol: its letter, its length, and `body`.
+void say(ref List<byte> to, char letter, read List<byte> body) {
+    to.add((byte)letter)
+    nint length = body.length() + 4
+    for shift in 0..4 {
+        to.add((byte)(length >> (24 - 8 * shift) & 255))
+    }
+    for b in body {
+        to.add(b)
+    }
+}
+
+// Greets the first that connects as PostgreSQL does one that needs no password, and says nothing more,
+// until it is left. Whoever else connects is never taken, as by a server that hangs.
+async Result<void, IoError> greetOnly(TcpListener listener) {
+    var conn = try await listener.acceptAsync(CancellationToken.None)
+    var buffer = byte[4096]
+    _ = try await conn.readBytesAsync(ref buffer)
+    var hello = List<byte>()
+    say(ref hello, 'R', List<byte> { 0, 0, 0, 0 })
+    for setting in (List<string> { "server_version|18.0", "client_encoding|UTF8", "DateStyle|ISO, MDY", "TimeZone|UTC" }) {
+        var body = List<byte>()
+        for b in setting.asBytes() {
+            body.add(b == (byte)'|' ? (byte)0 : b)
+        }
+        body.add(0)
+        say(ref hello, 'S', body)
+    }
+    say(ref hello, 'K', List<byte> { 0, 0, 0, 1, 0, 0, 0, 1 })
+    say(ref hello, 'Z', List<byte> { (byte)'I' })
+    try await conn.writeBytesAsync(hello[..])
+    while try await conn.readBytesAsync(ref buffer) > 0 {}
+    return Ok()
+}
+
+// Listens at a port of this machine that is free.
+TcpListener listening() {
+    match TcpListener.bind("127.0.0.1:0") {
+        Ok(listener) => return listener
+        Error(_) => panic("no port of this machine to listen at")
+    }
+}
+
+async Result<void, DbError> silence() {
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var greeted = greetOnly(listener)
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, CancellationToken.None)
+    db.commandTimeout = 200
+    var begun = Instant.now()
+    assert(await slowly(db) is Error(Cancelled))
+    // The limit of the command, and half a second for the request to stop it, which nobody takes.
+    assert(begun.elapsed().milliseconds() < 4000)
+    // The connection was let go of.
+    assert(await greeted is Ok)
+    return Ok()
+}
+
+test "a command of a server that hangs ends soon after its limit, and its connection with it" {
+    try silence().wait()
+}
