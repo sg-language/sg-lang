@@ -787,6 +787,11 @@ impl Sources {
         self.files.get(self.files.partition_point(|file| file.end < offset)).unwrap_or_else(|| self.files.last().expect("a program has a file"))
     }
 
+    /// Whether a byte of the program is in the language's own module or in a module inside it.
+    pub fn in_std(&self, offset: usize) -> bool {
+        names_std(&self.file_at(offset).module)
+    }
+
     /// The file a byte of the program is in, as messages write it, and its line, counted from 1.
     pub fn file_line(&self, offset: usize) -> (&str, usize) {
         let file = self.file_at(offset);

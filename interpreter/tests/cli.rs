@@ -3958,6 +3958,35 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     assert!(taken.0 == 0 && taken.1.starts_with(&format!("lines {lines}\n")), "{taken:?}");
 }
 
+/// A call of C that a file of `std` makes, a step of a cipher or of an agreement, keeps the turn in the interpreter, while one the program makes
+/// itself gives it away, since that one may wait (choice 4519). `Task.run` starts its task where the turn is first given away, so what is printed
+/// tells the two apart. Interpreted alone: compiled, the task runs on a thread of its own at once.
+#[test]
+fn the_c_of_std_keeps_the_turn() {
+    let dir = work("the_c_of_std_keeps_the_turn");
+    let source = "extern {
+    int abs(int value)
+}
+
+void say(string line) {
+    print(line)
+}
+
+async void main() {
+    var first = Task.run(say, \"the first task\")
+    var secret = byte[32]
+    secret[0] = 7
+    var mine = X25519.create(secret)
+    print($\"a key of {mine.publicValue().length()} bytes\")
+    print($\"C gave {unsafe abs(-3)}\")
+    await first
+}
+";
+    let program = write(&dir, "turn.sg", source);
+    let (exit, printed, error) = ran(&sg(&dir, &[program.to_str().unwrap()]));
+    assert_eq!((exit, printed.as_str(), error.as_str()), (0, "a key of 32 bytes\nthe first task\nC gave 3\n", ""));
+}
+
 /// The trials of `std.crypto` and `std.tls` and their two programs, the tokens and the tunnel (choices 4042, 4046, 4333 to 4335, 4350),
 /// run small, compiled, and the quick ones interpreted: each prints what its versions in Go and in Rust print. The keys and the
 /// certificates are those of `ok_tls_cut_write`.
