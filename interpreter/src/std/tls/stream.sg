@@ -123,8 +123,9 @@ const int CloseMilliseconds = 5000
 // other side's `CloseNotify` gives 0, the end. The stream under it is closed when it is.
 public struct TlsStream<S> : IStream where S : IStream {
     S stream
-    TlsSide side
-    // A read that finds nothing gives the end once the other side said so.
+    // In a place of its own (choice 4421), so that a task that holds or hands on a connection has the
+    // address of its state in its frame, and not the 2 KB of it at each step of the way.
+    TlsSide* side
 
     // Opens TLS over `stream` to `host`, a name of DNS or an address, checked as `options` say,
     // within 10 seconds when no token is given. A handshake that fails closes `stream`, and gives
@@ -183,7 +184,7 @@ public struct TlsStream<S> : IStream where S : IStream {
                 }
                 continue
             }
-            client.compact()
+            client.makeRoom()
             match await stream.readBytesAsync(ref client.received[client.receivedEnd..], limit.token()) {
                 Ok(count) => {
                     if count == 0 {
@@ -245,7 +246,7 @@ public struct TlsStream<S> : IStream where S : IStream {
                 await answerHello(ref side, options, limit.token())
                 continue
             }
-            side.compact()
+            side.makeRoom()
             match await stream.readBytesAsync(ref side.received[side.receivedEnd..], limit.token()) {
                 Ok(count) => {
                     if count == 0 {
@@ -336,7 +337,7 @@ public struct TlsStream<S> : IStream where S : IStream {
             if this.side.closed() {
                 return Ok(0)
             }
-            this.side.compact()
+            this.side.makeRoom()
             var count = try await this.stream.readBytesAsync(ref this.side.received[this.side.receivedEnd..], token)
             if count == 0 {
                 this.side.ended()
@@ -366,7 +367,7 @@ public struct TlsStream<S> : IStream where S : IStream {
             if this.side.closed() {
                 return Ok(0)
             }
-            this.side.compact()
+            this.side.makeRoom()
             var count = try this.stream.readBytes(ref this.side.received[this.side.receivedEnd..])
             if count == 0 {
                 this.side.ended()
@@ -522,7 +523,7 @@ public struct TlsStream<S> : IStream where S : IStream {
 // does and sends nothing, leaving a note for the writing half instead.
 struct TlsReadHalf : IReadHalf {
     IReadHalf* stream
-    TlsSide side
+    TlsSide* side
     shared TlsNotes notes
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
@@ -545,7 +546,7 @@ struct TlsReadHalf : IReadHalf {
             if this.side.closed() {
                 return Ok(0)
             }
-            this.side.compact()
+            this.side.makeRoom()
             var count = try await this.stream.readBytesAsync(ref this.side.received[this.side.receivedEnd..], token)
             if count == 0 {
                 this.side.ended()
@@ -575,7 +576,7 @@ struct TlsReadHalf : IReadHalf {
             if this.side.closed() {
                 return Ok(0)
             }
-            this.side.compact()
+            this.side.makeRoom()
             var count = try this.stream.readBytes(ref this.side.received[this.side.receivedEnd..])
             if count == 0 {
                 this.side.ended()

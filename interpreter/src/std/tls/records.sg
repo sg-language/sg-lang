@@ -15,6 +15,9 @@ const nint MostPlainBytes = 16384
 const nint MostSealedBytes = 16640
 const nint RecordHeaderBytes = 5
 const nint TagBytes = 16
+// How much is read of a stream while nothing of the next record is here (choice 4421): enough for a
+// request and most answers to one. Once a part of a record has come there is room for a whole one.
+const nint FirstReadBytes = 2048
 
 // The suites of TLS 1.3 SG speaks (RFC 8446 appendix B.4).
 enum Suite : ICopyable, IEquatable {
@@ -304,9 +307,8 @@ struct Protection {
 
     // Writes `text` as one record of the kind `kind` at the start of `out`, and gives its length:
     // as it is while the direction has no key, else sealed, with its kind after it and the header
-    // as what is sealed with it. `scratch` is a place for the text and its kind. `out` has room
-    // for the record, `addedBytes()` more than the text.
-    nint seal(ref this, byte kind, read byte[] text, ref byte[] out, ref byte[] scratch) {
+    // as what is sealed with it. `out` has room for the record, `addedBytes()` more than the text.
+    nint seal(ref this, byte kind, read byte[] text, ref byte[] out) {
         nint length = text.length()
         if this.isClear() {
             writeHeader(kind, length, ref out)
@@ -318,19 +320,20 @@ struct Protection {
         }
         nint sealedLength = length + 1 + TagBytes
         writeHeader(RecordApplicationData, sealedLength, ref out)
-        scratch[..length].copyFrom(text)
-        scratch[length] = kind
+        // The text and its kind in one piece, wiped once they are sealed.
+        var inner = List<byte>.withCapacity(length + 1)
+        inner.addAll(text)
+        inner.add(kind)
         var header = byte[5]
         header.copyFrom(out[..RecordHeaderBytes])
         var nonce = this.nonce()
-        var inner = scratch[..length + 1]
         match read this.key {
             Clear => {}
             Aes128(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
             Aes256(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
             ChaCha(key) => key.seal(nonce, inner, header, ref out[RecordHeaderBytes..RecordHeaderBytes + sealedLength])
         }
-        Memory.zeroSecurely(ref scratch[..length + 1])
+        Memory.zeroSecurely(ref inner)
         this.sequence += 1
         return RecordHeaderBytes + sealedLength
     }

@@ -1,0 +1,241 @@
+// The room a connection of TLS reads into (choice 4421): 2 KB while nothing of a record is here, and a
+// whole record's once a part of one has come. A stream that gives what came in pieces cuts records at
+// every edge of it: in the header, one byte before, at and after the 2,048th byte, and in the middle of
+// a long one. What is written comes back the same, read both ways, waiting on the thread and not, into a
+// buffer shorter than a record and one longer.
+
+// How much the stream gives at a read, and the room it was given: at the first read of a message, and
+// the most.
+struct Reads {
+    nint piece
+    nint first
+    nint most
+}
+
+struct Pieces : IStream {
+    TcpStream inner
+    shared locked Reads reads
+
+    // How many of `room` bytes the stream fills.
+    nint fills(ref this, nint room) {
+        nint piece = 0
+        lock this.reads as r {
+            if r.first == 0 {
+                r.first = room
+            }
+            r.most = r.most.max(room)
+            piece = r.piece.min(room)
+        }
+        return piece
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var piece = this.fills(buffer.length())
+        return this.inner.readBytes(ref buffer[..piece])
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var piece = this.fills(buffer.length())
+        return await this.inner.readBytesAsync(ref buffer[..piece], token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.inner.closeSending()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+byte letter(nint at) {
+    return (byte)('a' + at % 23)
+}
+
+// Reads a message of `size` bytes, all of it as it was written.
+async Result<bool, IoError> takesAsync(ref TlsStream<Pieces> tls, nint size, nint room) {
+    var buffer = List<byte>.repeat(0, room)
+    nint total = 0
+    bool same = true
+    while total < size {
+        var count = try await tls.readBytesAsync(ref buffer[..])
+        if count == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        for i in 0..count {
+            same = same && buffer[i] == letter(total + i)
+        }
+        total += count
+    }
+    return Ok(same && total == size)
+}
+
+Result<bool, IoError> takes(ref TlsStream<Pieces> tls, nint size, nint room) {
+    var buffer = List<byte>.repeat(0, room)
+    nint total = 0
+    bool same = true
+    while total < size {
+        var count = try tls.readBytes(ref buffer[..])
+        if count == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        for i in 0..count {
+            same = same && buffer[i] == letter(total + i)
+        }
+        total += count
+    }
+    return Ok(same && total == size)
+}
+
+List<byte> written(nint size) {
+    var text = List<byte>.withCapacity(size)
+    for i in 0..size {
+        text.add(letter(i))
+    }
+    return text
+}
+
+// What the other side does: it takes the bytes asked for and sends them back, until the end.
+async Result<void, IoError> answers(TcpListener listener, TlsServerOptions options, shared locked Reads reads, List<nint> sizes, bool waiting) {
+    var stream = Pieces { inner = try await listener.acceptAsync(), reads = share reads }
+    var tls = await TlsStream.acceptAsync(stream, options) ?? panic("the handshake of the server")
+    if waiting {
+        return await Task.run(answersWaiting, tls, sizes)
+    }
+    for size in sizes {
+        if !try await takesAsync(ref tls, size, 20000) {
+            print($"the server got other bytes than were sent, of {size}")
+        }
+        try await tls.writeBytesAsync(written(size))
+    }
+    return await tls.closeAsync()
+}
+
+Result<void, IoError> answersWaiting(TlsStream<Pieces> tls, List<nint> sizes) {
+    for size in sizes {
+        if !try takes(ref tls, size, 20000) {
+            print($"the server got other bytes than were sent, of {size}")
+        }
+        try tls.writeBytes(written(size))
+    }
+    return tls.close()
+}
+
+Result<void, IoError> asksWaiting(TlsStream<Pieces> tls, List<nint> sizes, shared locked Reads reads) {
+    for size in sizes {
+        lock reads as r {
+            r.first = 0
+            r.most = 0
+        }
+        try tls.writeBytes(written(size))
+        var same = try takes(ref tls, size, 1000)
+        say(size, same, share reads)
+    }
+    return tls.close()
+}
+
+void say(nint size, bool same, shared locked Reads reads) {
+    lock reads as r {
+        // How much more than the first room is asked for goes by what TCP has brought by then.
+        print($"  {size} bytes {(same ? "came back" : "came back otherwise")}, read into {r.first} first{(r.most > 5 + 16640 ? " and into more than a record" : "")}")
+    }
+}
+
+async Result<void, IoError> run(nint piece, List<nint> sizes, bool waiting, read HashMap<string, string> pems) {
+    print($"{piece} bytes at a read{(waiting ? ", waiting on the thread" : "")}")
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
+    var theirs = new shared locked Reads { piece = piece, first = 0, most = 0 }
+    var answering = answers(listener, TlsServerOptions { certificates = List<TlsCertificate> { certificate } }, theirs, sizes.clone(), waiting)
+    var options = TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") }
+    var mine = new shared locked Reads { piece = piece, first = 0, most = 0 }
+    var tcp = try await TcpStream.connectAsync(address)
+    var tls = await TlsStream.connectAsync(Pieces { inner = tcp, reads = share mine }, "server.example.com", options) ?? panic("the handshake")
+    if waiting {
+        try await Task.run(asksWaiting, tls, sizes, share mine)
+    } else {
+        for size in sizes {
+            lock mine as r {
+                r.first = 0
+                r.most = 0
+            }
+            try await tls.writeBytesAsync(written(size))
+            var same = try await takesAsync(ref tls, size, 1000)
+            say(size, same, share mine)
+        }
+        try await tls.closeAsync()
+    }
+    try await answering
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    // A record of 2,026 bytes of text is 2,048 with its header, its kind and its tag.
+    var short = List<nint> { 1, 2025, 2026, 2027 }
+    var long = List<nint> { 1, 2026, 16384, 1, 16385, 40000, 1 }
+    try await run(1, short.clone(), false, pems)
+    try await run(5, short.clone(), true, pems)
+    try await run(2047, long.clone(), false, pems)
+    try await run(2049, long.clone(), true, pems)
+    try await run(65536, short, false, pems)
+    try await run(65536, long, false, pems)
+    return Ok()
+}
