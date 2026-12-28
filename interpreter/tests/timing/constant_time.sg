@@ -517,23 +517,38 @@ const string RsaSecond = """
 
 // Times `sign` of RSA-2048 with PKCS #1 v1.5: class 0 under the first key, class 1 under the
 // second, one message. A signature takes about half a millisecond, so it is measured a fiftieth as
-// often as the others. A key takes longer to read than to sign with, so eight of each are read once,
-// one after the other in turn, and which of the eight signs is drawn: with one of each, the class
-// would say where in memory the key is.
+// often as the others. Where in memory a key lies shows in the time of its signatures: of two sets
+// of copies of one key, read once, one signed 1.7 µs in 930 sooner than the other on Arm's
+// Neoverse N2 (|t| = 10.9), and no two keys are as far apart. So the keys are read again for each
+// batch, four of each, each at a place drawn for it, and which of the four signs is drawn too: a
+// place in memory is then no more the one class's than the other's (choice 4429).
 void signedRsa(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    string firstKey = RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY")
+    string secondKey = RsaSecond.replaceAll("TESTING KEY", "PRIVATE KEY")
     var keys = List<PrivateKey>()
-    for _ in 0..8 {
-        keys.add(PrivateKey.fromPem(RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the first key of RSA is read"))
-        keys.add(PrivateKey.fromPem(RsaSecond.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the second key of RSA is read"))
-    }
+    // Where in `keys` the four keys of class 0 are, and then the four of class 1.
+    var places = List<nint>.repeat(0, 8)
     var signing = List<nint>()
     var message = "a message".asBytes()
     while times.length() < count {
         nint first = times.length()
         nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        nint ofFirst = 0
+        for place in 0..8 {
+            // One of the keys still to be read, each as likely as another.
+            if random.nextInt(0, 8 - place) < 4 - ofFirst {
+                keys.add(PrivateKey.fromPem(firstKey) ?? panic("the first key of RSA is read"))
+                places[ofFirst] = place
+                ofFirst += 1
+            } else {
+                keys.add(PrivateKey.fromPem(secondKey) ?? panic("the second key of RSA is read"))
+                places[4 + place - ofFirst] = place
+            }
+        }
         signing.clear()
         for i in 0..many {
-            signing.add(2 * random.nextInt(0, 8) + classes[first + i])
+            signing.add(places[4 * classes[first + i] + random.nextInt(0, 4)])
         }
         settle(ref random)
         for i in 0..many {

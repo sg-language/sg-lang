@@ -1298,10 +1298,37 @@ static inline void sg_counted_free(void* p) {
 static int64_t sg_kept;
 #define SG_KEPT(n) ((void)__atomic_fetch_add(&sg_kept, (n), __ATOMIC_RELAXED))
 static inline int64_t sg_blocks_now(void) { return __atomic_load_n(&sg_blocks, __ATOMIC_RELAXED) - __atomic_load_n(&sg_kept, __ATOMIC_RELAXED); }
+/* For how long a count at the end that is not 0 is taken again (`sg_blocks_left`). The tests set
+   it to 0 to see what one look finds. */
+#ifndef SG_COUNT_AGAIN_NS
+#define SG_COUNT_AGAIN_NS 100000000
+#endif
+#if !defined(_WIN32)
+#include <time.h>
+#endif
+/* This thread sleeps `ns`, on Windows the whole milliseconds that hold them. */
+static void sg_count_pause(int64_t ns) {
+#if defined(_WIN32)
+    Sleep((DWORD)((ns + 999999) / 1000000));
+#else
+    nanosleep(&(struct timespec){ (time_t)(ns / 1000000000), (long)(ns % 1000000000) }, NULL);
+#endif
+}
 /* The blocks still taken when the program, a test or a library ends, against those taken
-   before it began. True if there were any. */
+   before it began. True if there were any.
+   A count that is not 0 is taken again, after 0.1 ms and then after twice as long each time, for a
+   tenth of a second in all (choice 4524): a thread of the runtime may hold a block a moment longer
+   than the program does. The thread of a loop of the network that sees a connection hang up cancels
+   the source it was given for that and lets it go only then (`sg_slot_hang_up`); the cancel wakes
+   the task that waited, and the program may have ended before the thread lets go. A thread may
+   also stand between giving a block back and saying that the runtime keeps one fewer (`SG_KEPT`).
+   What is still counted after that time is a leak. */
 static bool sg_blocks_left(const char* ended, int64_t before) {
     int64_t left = sg_blocks_now() - before;
+    for (int64_t pause = 100000, waited = 0; left != 0 && waited < SG_COUNT_AGAIN_NS; waited += pause, pause *= 2) {
+        sg_count_pause(pause);
+        left = sg_blocks_now() - before;
+    }
     if (left == 0) return false;
     sg_out_flush();
     if (left > 0) fprintf(stderr, "leak: %s ended with %lld %s of memory never given back\n", ended, (long long)left, left == 1 ? "block" : "blocks");
