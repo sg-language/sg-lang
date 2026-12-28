@@ -162,7 +162,9 @@ static void sg_wait_cut_now(sg_wait* w) {
     sg_mtx_lock(&sg_clock_lock);
     sg_cancel* token = w->told_by;
     if (token) sg_mtx_lock(&token->lock);
-    if (w->d.state == SG_WAITING) {
+    /* The answer of a ring may end the wait meanwhile, without the clock's lock (`sg_ring_done`): then the
+       call is called off for nothing, and its answer is taken all the same. */
+    if (__atomic_load_n(&w->d.state, __ATOMIC_ACQUIRE) == SG_WAITING) {
         if (w->d.at >= 0) sg_heap_remove(&w->d);
         sg_delay_end_listed(&w->d, SG_CANCELLED);
     }
