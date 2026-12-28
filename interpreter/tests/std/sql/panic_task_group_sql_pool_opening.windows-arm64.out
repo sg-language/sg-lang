@@ -1,13 +1,8 @@
-cannot connect: the driver panicked as it opened a connection
-open 1, idle 0, busy 1, waiting 0; given 1, waited 0, timed out 0, closed 0
-taken
-open 2, idle 1, busy 1, waiting 0; given 2, waited 0, timed out 0, closed 0
 panic: no connection has the number 2
-  --> sql/panic_sql_pool_opening.sg:17:13
+  --> sql/panic_task_group_sql_pool_opening.sg:17:13
  17 |             panic("no connection has the number 2")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `dbOpenAsync` started here:
   --> <built-in>/std/sql/pool.sg:484:42
  484 |         System.taskLeave(System.taskKeep(dbOpenAsync(DbOpening { now = begun, pool = share pool, goes = true })))
      |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-Panicked

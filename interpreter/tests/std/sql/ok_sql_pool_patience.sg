@@ -62,23 +62,35 @@ struct Numbered : IConnection {
 }
 
 // The number of the connection a command runs on while the first is taken, and whether it took from
-// `least` to `most` milliseconds, counted from the beginning of the second. With `givenUp` the task it
-// was opened for gives up at once, and another asks.
-async Result<string, DbError> tried(string address, bool givenUp, long least, long most) {
+// `least` to `most` milliseconds. Another task asks as well and gives up at once: before the command
+// does, with `before`, so that the second connection was being opened for it, and after it otherwise.
+async Result<string, DbError> tried(string address, bool before, long least, long most) {
     var drivers = List<IDriver*> { new StuckDriver { asked = atomic 0 } }
-    var db = try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 2 }, CancellationToken.None)
+    var db = new shared try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 2 }, CancellationToken.None)
     var conn = try await db.connectAsync(CancellationToken.None)
     var begun = Instant.now()
-    if givenUp {
-        match await db.connectAsync(CancellationSource.after(1).token()) {
-            Ok(_) => return Ok("taken")
-            Error(_) => {}
-        }
+    long number = 0
+    if before {
+        await givesUp(db)
+        number = try await asking(share db)
+    } else {
+        var asked = asking(share db)
+        await givesUp(db)
+        number = try await asked
     }
-    var number = try await db.queryValueAsync<long>($"select n", CancellationToken.None)
     var took = begun.elapsed().milliseconds()
     try await conn.closeAsync()
     return Ok($"connection {number}, in its time: {took >= least && took <= most}".toString())
+}
+
+async Result<long, DbError> asking(shared DbSource db) {
+    return await db.queryValueAsync<long>($"select n", CancellationToken.None)
+}
+
+async void givesUp(read DbSource db) {
+    if await db.connectAsync(CancellationSource.after(1).token()) is Ok(_) {
+        panic("a connection was taken")
+    }
 }
 
 async Result<void, DbError> main() {

@@ -138,6 +138,6 @@ structs, several results, a source and its pool) is tested on the three drivers 
 interpreter/examples/sql`. `ok_sql_pool.sg` tests the pool on a driver of the test: what is taken, given back,
 waited for, reset and closed, and when. `ok_sql_pool_line.sg` tests the line of the tasks that wait: its order, one
 that gives up, a connection closed as it comes back, one that cannot be opened, and one given just as a wait ends.
-`ok_sql_pool_opening.sg`, `ok_sql_pool_patience.sg` and `panic_sql_pool_opening.sg` test the connections it opens:
+`ok_sql_pool_opening.sg`, `ok_sql_pool_patience.sg` and `panic_task_group_sql_pool_opening.sg` test the connections it opens:
 one whose task gave up, one refused, one that a connection given back overtakes, a source that ends meanwhile, one
 that hangs, and a driver that panics.
