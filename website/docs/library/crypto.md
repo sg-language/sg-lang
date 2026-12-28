@@ -168,9 +168,12 @@ AES-GCM is three pieces of code, and a program runs the one its processor has:
 | Processor | The code |
 |---|---|
 | x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE (2013 and later) | The assembly of HACL\*, proven as its C is |
-| ARM64 with its AES instructions | Those instructions, under a GCM written in SG |
+| ARM64 with its AES instructions | The machine code of [s2n-bignum](https://github.com/awslabs/s2n-bignum), proven too, for the whole blocks of 16 bytes of a text; the same instructions called from C for the key and for what is left of the text; the GCM around them in SG |
 | Any other | An AES without tables and the GCM, written in SG after the design of [BearSSL](https://bearssl.org)'s |
 
-The second and the third are not proven. They are held to the vectors of NIST and of Wycheproof, to the
-answers of the proven code on the same input, and to a test that their time does not depend on a key or a
-text. A program run with `sg file.sg` runs the proven assembly on x86-64 and the third piece elsewhere.
+What is neither HACL\*'s nor s2n-bignum's is not proven. It is held to the vectors of NIST and of Wycheproof, to
+the answers of the proven code on the same input, and to a test that its time does not depend on a key or a
+text. A program run with `sg file.sg` runs the same three.
+
+The machine code for ARM64 comes from OpenSSL's and is under the Apache-2.0 licence alone: a program that names
+`Aes128Gcm` or `Aes256Gcm`, or speaks TLS, and is given to others for ARM64 goes with a copy of that licence.

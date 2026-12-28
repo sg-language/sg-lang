@@ -3024,6 +3024,26 @@ fn compiled_with_the_other_forms_of_p256() {
     compiled_with("SG_NO_ASSEMBLY", &cases, "p256-no-assembly");
 }
 
+/// AES-GCM in every form a processor of ARM64 may run (choice 4422): the machine code of s2n-bignum that takes eight
+/// blocks together, where the processor has what it asks for; the one that takes four (`-DSG_NO_SHA3`); the runtime's
+/// functions over the instructions of AES alone (`-DSG_NO_ASSEMBLY`); and the code of `std` without them
+/// (`-DSG_NO_HARDWARE`). Each is held to what OpenSSL seals, over a text of every length up to 1,100 bytes and over
+/// longer ones, and the first ones to the vectors of Wycheproof; the last is by `compiled_without_the_instructions`. On
+/// x86-64 the first is HACL\*'s, and the last the same as here; the two between are the first there.
+#[test]
+fn compiled_with_the_other_forms_of_aes_gcm() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lengths = root.join("tests/arithmetic/aes_gcm.sg");
+    compiled_with("", std::slice::from_ref(&lengths), "aes-gcm");
+    compiled_with("SG_NO_HARDWARE", std::slice::from_ref(&lengths), "aes-gcm-no-hardware");
+    if cfg!(target_arch = "aarch64") {
+        let mut cases: Vec<PathBuf> = ["ok_aes_gcm", "ok_aes_gcm_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+        cases.push(lengths);
+        compiled_with("SG_NO_SHA3", &cases, "aes-gcm-no-sha3");
+        compiled_with("SG_NO_ASSEMBLY", &cases, "aes-gcm-no-assembly");
+    }
+}
+
 /// The random bytes of the system taken from the vDSO of Linux by the runtime itself (choice 4346),
 /// which it leaves to glibc from 2.41 on: `-DSG_OWN_RANDOM` has it do so whatever the C library, so
 /// that this code is run on every Linux. Elsewhere the flag changes nothing.
@@ -3047,8 +3067,8 @@ fn compiled_with_digits_by_dragon() {
     compiled_with("SG_FLOATS_BY_DRAGON", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_double_digits.sg")], "digits-by-dragon");
 }
 
-/// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for, and holds what it writes to
-/// its `.out` file, alone and under the sanitizers.
+/// Builds each of `cases` with `-D` and `define`, a word the runtime they carry looks for (none where it is empty), and
+/// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Err(error) = sg::cc::compiler() {
@@ -3078,7 +3098,10 @@ fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
         let label = format!("{stem}{}", if sanitized { "-san" } else { "" });
         let binary = program_at(&work, &label);
         let mut cc = c_command();
-        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off", &format!("-D{define}")]);
+        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off"]);
+        if !define.is_empty() {
+            cc.arg(format!("-D{define}"));
+        }
         if sanitized {
             cc.args(sanitizer_flags(&work));
         } else {

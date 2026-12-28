@@ -1,0 +1,87 @@
+// AES-GCM over a text of every length from nothing to 1,100 bytes and over ten longer ones, under a key of
+// 16 bytes and one of 32: the test `compiled_with_the_other_forms_of_aes_gcm` of `tests/golden.rs` builds this
+// program once for each form of the code a processor may run (choice 4422), and holds each to the same file. The
+// keys, nonces, texts and what goes beside them are drawn from one number, so each form seals the same ones. A
+// line has the SHA-256 of all that was sealed, which OpenSSL has worked out for the same messages; how many of
+// them opened to their text; and how many, with one bit of them changed, were refused and left zeros.
+
+struct Drawn {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9e37_79b9_7f4a_7c15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xbf58_476d_1ce4_e5b9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94d0_49bb_1331_11eb)
+        return z ^ (z >> 31)
+    }
+
+    void fill(ref this, ref byte[] place) {
+        for i in 0..place.length() {
+            place[i] = (byte)(this.next() >> 56)
+        }
+    }
+}
+
+bool zeros(read byte[] bytes) {
+    byte all = 0
+    for b in bytes {
+        all |= b
+    }
+    return all == 0
+}
+
+nint lengthOf(nint round) {
+    var longer = nint[10] { 2048, 2063, 4096, 4111, 8192, 16384, 16385, 16399, 65551, 100000 }
+    return round <= 1100 ? round : longer[round - 1101]
+}
+
+void main() {
+    var drawn = Drawn { state = 4422 }
+    var sizes = nint[2] { 16, 32 }
+    for size in sizes {
+        var all = Sha256()
+        nint opened = 0
+        nint refused = 0
+        for round in 0..1111 {
+            nint length = lengthOf(round)
+            var secret = byte[32]
+            var nonce = byte[12]
+            var beside = List<byte>.repeat(0, round % 37)
+            var text = List<byte>.repeat(0, length)
+            drawn.fill(ref secret)
+            drawn.fill(ref nonce)
+            drawn.fill(ref beside)
+            drawn.fill(ref text)
+            var sealed = List<byte>.repeat(0, length + 16)
+            var back = List<byte>.repeat(0xAA, length)
+            nint bit = (nint)(drawn.next() % (ulong)(sealed.length() * 8))
+            if size == 16 {
+                var short = byte[16]
+                short.copyFrom(secret[0..16])
+                var key = Aes128Gcm(short)
+                key.seal(nonce, text, beside, ref sealed)
+                all.update(sealed)
+                if key.open(nonce, sealed, beside, ref back) is Ok && back == text {
+                    opened += 1
+                }
+                sealed[bit / 8] ^= (byte)(1 << (bit % 8))
+                if key.open(nonce, sealed, beside, ref back) is Error(Invalid) && zeros(back) {
+                    refused += 1
+                }
+            } else {
+                var key = Aes256Gcm(secret)
+                key.seal(nonce, text, beside, ref sealed)
+                all.update(sealed)
+                if key.open(nonce, sealed, beside, ref back) is Ok && back == text {
+                    opened += 1
+                }
+                sealed[bit / 8] ^= (byte)(1 << (bit % 8))
+                if key.open(nonce, sealed, beside, ref back) is Error(Invalid) && zeros(back) {
+                    refused += 1
+                }
+            }
+        }
+        print($"a key of {size} bytes: {Hex.encode(all.finish())}, {opened} of 1111 opened, {refused} of 1111 refused")
+    }
+}

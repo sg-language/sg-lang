@@ -133,6 +133,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    the proven x86-64 code on the same input. A processor without those instructions gets a constant-time AES without
    tables, slower, and TLS on it prefers ChaCha20-Poly1305, as Go's does.
 
+   *There is such code since December 2026, in s2n-bignum, and `std` runs it ([choice
+   4422](../../decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code)):* the whole blocks of a text are encrypted or
+   decrypted and taken into the tag by its machine code, with a proof of what it gives, of the memory it touches and
+   of its time. What follows is for the rest: a key made, a block alone, the end of a text.
+
    *Built with the second slice ([choices 3332 and 3333](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the instructions are reached
    through three functions of the runtime (the round keys, blocks in counter mode, the blocks of a GHASH), which
    only `std` calls, and GCM is SG over them. The AES without tables and its GHASH are SG too, after the design of

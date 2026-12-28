@@ -1,4 +1,4 @@
-//! The machine code of s2n-bignum that `std` carries (choices 3115 and 4420).
+//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420 and 4422).
 //!
 //! The files of `src/runtime/s2n/` are those of one commit of s2n-bignum, byte for byte: assembly
 //! for ARM64 and for x86-64 (its AT&T form, which every C compiler SG builds with reads), each a
@@ -16,8 +16,9 @@
 
 include!(concat!(env!("OUT_DIR"), "/s2n_files.rs"));
 
-/// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, which goes with the
-/// compiler as HACL\*'s does.
+/// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, but for the files of
+/// AES-GCM, which come from OpenSSL's and are under the first alone; it goes with the compiler as
+/// HACL\*'s does.
 pub const LICENSE: &str = include_str!("runtime/s2n/LICENSE");
 
 /// What stands before the assembly: how a name of C is written in it. Each name is given
@@ -127,8 +128,8 @@ fn expand(text: &str, macros: &[(String, Macro)], open: &mut Vec<String>) -> Str
                 let (given, end) = arguments(inner);
                 assert_eq!(given.len(), parameters.len(), "`{name}` is given {given:?}");
                 rest = &inner[end..];
-                let given: Vec<String> = given.iter().map(|one| expand(one, macros, open)).collect();
-                put(&found.body, parameters, &given)
+                let written: Vec<String> = given.iter().map(|one| expand(one, macros, open)).collect();
+                put(&found.body, parameters, &given, &written)
             }
         };
         open.push(name.to_string());
@@ -163,15 +164,26 @@ fn arguments(inner: &str) -> (Vec<String>, usize) {
     panic!("what a macro is given has no end: {inner}");
 }
 
-/// `body` with each of `parameters` replaced by what is `given` for it.
-fn put(body: &str, parameters: &[String], given: &[String]) -> String {
+/// `body` with each of `parameters` replaced by what is given for it, its macros `written` out, but
+/// beside a `##`, which joins the two words on its sides as they were `given`.
+fn put(body: &str, parameters: &[String], given: &[String], written: &[String]) -> String {
     let mut out = String::new();
     let mut rest = body;
+    let mut joins = false;
     while let Some(first) = rest.chars().next() {
+        if let Some(after) = rest.trim_start().strip_prefix("##") {
+            out.truncate(out.trim_end().len());
+            rest = after.trim_start();
+            joins = true;
+            continue;
+        }
         let word = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len()).max(first.len_utf8());
         let (name, after) = rest.split_at(word);
-        out.push_str(parameters.iter().position(|one| one == name).map_or(name, |at| given[at].as_str()));
+        let one = parameters.iter().position(|one| one == name);
+        let own = if joins || after.trim_start().starts_with("##") { given } else { written };
+        out.push_str(one.map_or(name, |at| own[at].as_str()));
         rest = after;
+        joins = false;
     }
     out
 }
@@ -184,7 +196,7 @@ pub fn written(path: &str, text: &str, out: &mut String) {
     fn line_of(line: &str, out: &mut String) {
         for line in line.split('\n') {
             let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(!["S2N_", "CFI_", "__LF"].iter().any(|macro_| line.contains(macro_)), "a macro of s2n-bignum is left: {line}");
+            assert!(!["S2N_", "CFI_", "__LF", "##"].iter().any(|macro_| line.contains(macro_)), "a macro of s2n-bignum is left: {line}");
             let parts: Vec<String> = line.split(NAME).map(|part| format!("\"{}\"", part.replace('\\', "\\\\").replace('"', "\\\""))).collect();
             let strings = parts.join(" SG_S2N ");
             out.push_str(&strings[..strings.len() - 1]);
@@ -219,6 +231,13 @@ pub fn written(path: &str, text: &str, out: &mut String) {
             None => {}
         }
         let bare = line.trim();
+        // A file says for which processor it is written, and the assembler would hold what comes after it in
+        // the one file of C to that; it is told of the instructions alone, beside those it knows.
+        if let Some(extension) = bare.strip_prefix(".arch armv8-a+") {
+            line_of(&format!(".arch_extension {extension}"), out);
+            continue;
+        }
+        assert!(!bare.starts_with(".arch"), "a processor `written` does not know: {bare}");
         let named = |macro_: &str| bare.strip_prefix(macro_).and_then(|rest| rest.strip_prefix('(')).and_then(|rest| rest.strip_suffix(')'));
         if bare.starts_with(".section") && bare.contains(".note.GNU-stack") || named("S2N_BN_SYM_PRIVACY_DIRECTIVE").is_some() {
             continue;

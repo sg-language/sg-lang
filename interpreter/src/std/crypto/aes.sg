@@ -1,4 +1,4 @@
-// AES-GCM (choices 3330 to 3333): a message sealed under a key of AES with a tag that says nothing
+// AES-GCM (choices 3330 to 3333, and 4422): a message sealed under a key of AES with a tag that says nothing
 // of it was changed, and opened only when the tag is right (NIST SP 800-38D, with a nonce of 12
 // bytes and a tag of 16). Three pieces of code do the arithmetic, by the processor a program
 // runs on:
@@ -6,15 +6,17 @@
 // - x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE: HACL*'s, assembly proven correct, memory safe
 //   and free of branches and of reads of memory that depend on a secret, behind the C of
 //   EverCrypt taken in as it is (choice 3331).
-// - ARM64 with its AES instructions: three functions of the runtime over them (choice 3333),
-//   and the rest of AES-GCM here.
+// - ARM64 with its AES instructions: s2n-bignum's for the whole blocks of a text (choice 4422),
+//   machine code proven to give the right bytes, memory safe and free of branches and of reads of
+//   memory that depend on a secret; three functions of the runtime over the instructions for the
+//   round keys, a block alone and the end of a text (choice 3333); and the rest of AES-GCM here.
 // - Any other processor: this file alone, an AES without tables and a GHASH without the product
 //   the processor lacks (choice 3332), after the design of BearSSL's `aes_ct64` and
 //   `ghash_ctmul64` (Thomas Pornin, under the MIT licence, whose notice is below).
 //
-// The second and third are not proven: they are held to the vectors of NIST and of Wycheproof,
-// to the answers of the proven code on the same input, and to a test that their time does not
-// depend on a key or a text.
+// The runtime's functions and what is written here are not proven: they are held to the vectors of
+// NIST and of Wycheproof, to the answers of the proven code on the same input, and to a test that
+// their time does not depend on a key or a text.
 //
 // The notice of BearSSL, for what follows its design:
 //
@@ -44,6 +46,18 @@ extern "./hacl/aesgcm.c" {
     byte sg_evercrypt_open(byte algorithm, raw byte key, raw byte nonce, raw byte extra, uint extraLength, raw byte sealed, uint sealedLength, raw byte tag, raw byte plain)
 }
 
+// The whole blocks of a text, encrypted or decrypted and taken into the sum of GHASH at once, by the
+// machine code of s2n-bignum (choice 4422, see `s2n/aesgcm.c`).
+extern "./s2n/aesgcm.c" {
+    int sg_aes_gcm_powers()
+    void sg_aes_gcm_whole(int sealing, int powers, int keys, raw byte held, raw byte counter, raw byte sum, raw byte input, raw byte output, long length)
+}
+
+// The bytes of the round keys of a key of 16 bytes, 16 for each of the 11, and of one of 32, for each
+// of the 15.
+const nint Keys128 = 176
+const nint Keys256 = 240
+
 // A key of AES-128-GCM, made from 16 secret bytes. It is not copied, not compared, written as
 // `***`, and wiped where it ends.
 //
@@ -59,7 +73,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes128Gcm create(read byte[16] secret) {
         bool was = System.timingBegin()
-        var held = aesHeld(secret)
+        var held = aesHeld(secret, Keys128)
         System.timingEnd(was)
         return Aes128Gcm { held = held }
     }
@@ -70,7 +84,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // mistake of the program, and a panic.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
         bool was = System.timingBegin()
-        aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
+        aesGcmSeal(this.held, Keys128, nonce, plain, extra, ref sealed)
         System.timingEnd(was)
     }
 
@@ -80,7 +94,7 @@ public struct Aes128Gcm : IDisposable, IFormattable {
     // `sealed` is shorter than a tag, the answer is `CryptoError.Invalid` and `plain` is zeros.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
         bool was = System.timingBegin()
-        var opened = aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        var opened = aesGcmOpen(this.held, Keys128, nonce, sealed, extra, ref plain)
         System.timingEnd(was)
         return opened
     }
@@ -105,7 +119,7 @@ public struct Aes256Gcm : IDisposable, IFormattable {
     // (`Memory.zeroSecurely(ref secret)`).
     public Aes256Gcm create(read byte[32] secret) {
         bool was = System.timingBegin()
-        var held = aesHeld(secret)
+        var held = aesHeld(secret, Keys256)
         System.timingEnd(was)
         return Aes256Gcm { held = held }
     }
@@ -114,7 +128,7 @@ public struct Aes256Gcm : IDisposable, IFormattable {
     // `extra`, as `Aes128Gcm.seal` does.
     public void seal(read this, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
         bool was = System.timingBegin()
-        aesGcmSeal(this.held, nonce, plain, extra, ref sealed)
+        aesGcmSeal(this.held, Keys256, nonce, plain, extra, ref sealed)
         System.timingEnd(was)
     }
 
@@ -122,7 +136,7 @@ public struct Aes256Gcm : IDisposable, IFormattable {
     // with `plain` zeros, where the tag is wrong.
     public Result<void, CryptoError> open(read this, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
         bool was = System.timingBegin()
-        var opened = aesGcmOpen(this.held, nonce, sealed, extra, ref plain)
+        var opened = aesGcmOpen(this.held, Keys256, nonce, sealed, extra, ref plain)
         System.timingEnd(was)
         return opened
     }
@@ -141,19 +155,20 @@ public struct Aes256Gcm : IDisposable, IFormattable {
 const byte ProvenDone = 0
 const byte ProvenWrongTag = 3
 
-// A key of 16 or 32 bytes as the code of this processor takes it. Where the proven code runs,
-// the bytes themselves: it works its round keys out at each use. Elsewhere the round keys, 16
-// bytes for each of the 11 or 15, and after them the 16 bytes of the key of GHASH, which is the
-// cipher of a block of zeros. The two are told apart by their lengths.
-List<byte> aesHeld(read byte[] secret) {
+// A key of 16 or 32 bytes as the code of this processor takes it, whose round keys are `keys` bytes.
+// Where EverCrypt's code runs, the bytes themselves: it works its round keys out at each use.
+// Elsewhere the round keys; after them the 16 bytes of the key of GHASH, which is the cipher of a
+// block of zeros; and after it, where the machine code of s2n-bignum runs, the powers of that key
+// (`ghashPowers`). The three are told apart by their lengths.
+List<byte> aesHeld(read byte[] secret, nint keys) {
     nint length = secret.length()
     if unsafe sg_evercrypt_ready() != 0 {
         var bytes = List<byte>.repeat(0, length)
         bytes.copyFrom(secret)
         return bytes
     }
-    nint keys = length == 16 ? 176 : 240
-    var held = List<byte>.repeat(0, keys + 16)
+    int powers = System.aesHardware() ? unsafe sg_aes_gcm_powers() : 0
+    var held = List<byte>.repeat(0, keys + 16 + powers * PowerLength)
     if !System.aesKeyHardware(secret, ref held[0..keys]) {
         aesRoundKeys(secret, ref held[0..keys])
     }
@@ -161,9 +176,50 @@ List<byte> aesHeld(read byte[] secret) {
     var zeros = byte[16]
     var hashKey = byte[16]
     aesCounter(held[0..keys], ref counter, zeros, ref hashKey)
-    held[keys..].copyFrom(hashKey)
+    held[keys..keys + 16].copyFrom(hashKey)
+    if powers > 0 {
+        ghashPowers(hashKey, ref held[keys + 16..])
+    }
     Memory.zeroSecurely(ref hashKey)
     return held
+}
+
+// The bytes of `ghashPowers` for each power: its own 16, and 8 for the sum of its halves.
+const nint PowerLength = 24
+
+// The first powers of the key of GHASH as the machine code of s2n-bignum reads them, 8 or 4 as the
+// length of `table` says: for each two of them, 48 bytes, the first, the sum of the halves of the
+// first and of the second, and the second. A power is the number `ghash` has for it moved up by one
+// bit and taken modulo the polynomial of the field, which spares the machine code the move at every
+// product; the half of its highest bits comes first.
+void ghashPowers(read byte[] hashKey, ref byte[] table) {
+    var power = byte[16]
+    power.copyFrom(hashKey)
+    var none = byte[16]
+    nint count = table.length() / PowerLength
+    for i in 0..count {
+        if i > 0 {
+            ghash(hashKey, ref power, none)
+        }
+        ulong high = ulong.fromBigEndian(power[0..8])
+        ulong low = ulong.fromBigEndian(power[8..16])
+        ulong carried = high >> 63
+        high = ((high << 1) | (low >> 63)) ^ (carried << 63) ^ (carried << 62) ^ (carried << 57)
+        low = (low << 1) ^ carried
+        nint pair = i / 2 * 48
+        nint own = pair + i % 2 * 32
+        nint both = pair + 16 + i % 2 * 8
+        var highBytes = high.toLittleEndian()
+        var lowBytes = low.toLittleEndian()
+        var sumBytes = (high ^ low).toLittleEndian()
+        table[own..own + 8].copyFrom(highBytes)
+        table[own + 8..own + 16].copyFrom(lowBytes)
+        table[both..both + 8].copyFrom(sumBytes)
+        Memory.zeroSecurely(ref highBytes)
+        Memory.zeroSecurely(ref lowBytes)
+        Memory.zeroSecurely(ref sumBytes)
+    }
+    Memory.zeroSecurely(ref power)
 }
 
 // Whether a key is held as its own bytes, for the proven code.
@@ -177,7 +233,7 @@ byte aesProvenName(read List<byte> held) {
     return held.length() == 16 ? 0 : 1
 }
 
-void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
+void aesGcmSeal(read List<byte> held, nint keys, read byte[12] nonce, read byte[] plain, read byte[] extra, ref byte[] sealed) {
     nint length = plain.length()
     if sealed.length() != length + TagLength {
         panic($"`seal` writes the text and a tag of 16 bytes: a text of {length} bytes needs a place of {length + TagLength}, and is given one of {sealed.length()}")
@@ -191,18 +247,12 @@ void aesGcmSeal(read List<byte> held, read byte[12] nonce, read byte[] plain, re
             panic($"the proven code of AES-GCM does not run on the processor it said it runs on (it answers {answer})")
         }
     } else {
-        nint keys = held.length() - 16
-        var counter = byte[16]
-        var mask = byte[16]
-        gcmStart(held[0..keys], nonce, ref counter, ref mask)
-        aesCounter(held[0..keys], ref counter, plain, ref sealed[0..length])
-        gcmTag(held[keys..], extra, sealed[0..length], mask, ref tag)
-        Memory.zeroSecurely(ref mask)
+        gcmMessage(true, held, keys, nonce, extra, plain, ref sealed[0..length], ref tag)
     }
     sealed[length..].copyFrom(tag)
 }
 
-Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
+Result<void, CryptoError> aesGcmOpen(read List<byte> held, nint keys, read byte[12] nonce, read byte[] sealed, read byte[] extra, ref byte[] plain) {
     nint length = sealed.length() - TagLength
     if length < 0 {
         Memory.zeroSecurely(ref plain)
@@ -225,22 +275,55 @@ Result<void, CryptoError> aesGcmOpen(read List<byte> held, read byte[12] nonce, 
         }
         return Ok()
     }
-    // The tag is worked out over the sealed text and compared before a byte of it is opened.
-    nint keys = held.length() - 16
-    var counter = byte[16]
-    var mask = byte[16]
+    // The text is opened as its tag is worked out, and wiped where the tag is another.
     var expected = byte[16]
-    gcmStart(held[0..keys], nonce, ref counter, ref mask)
-    gcmTag(held[keys..], extra, sealed[0..length], mask, ref expected)
+    gcmMessage(false, held, keys, nonce, extra, sealed[0..length], ref plain, ref expected)
     bool right = Bytes.equalInConstantTime(expected, tag)
-    Memory.zeroSecurely(ref mask)
     Memory.zeroSecurely(ref expected)
     if !right {
         Memory.zeroSecurely(ref plain)
         return Error(CryptoError.Invalid)
     }
-    aesCounter(held[0..keys], ref counter, sealed[0..length], ref plain)
     return Ok()
+}
+
+// A message of GCM, encrypted (`sealing`) or decrypted from `input` to `output` of the same length,
+// and its tag: the GHASH of what goes beside the text and of the encrypted text, each filled with
+// zeros to whole blocks, then of the two lengths in bits, and the cipher of the first counter block
+// added to it.
+void gcmMessage(bool sealing, read List<byte> held, nint keys, read byte[12] nonce, read byte[] extra, read byte[] input, ref byte[] output, ref byte[] tag) {
+    nint length = input.length()
+    var counter = byte[16]
+    var mask = byte[16]
+    var sum = byte[16]
+    gcmStart(held[0..keys], nonce, ref counter, ref mask)
+    ghashFilled(held[keys..keys + 16], ref sum, extra)
+    // The whole blocks by the machine code, where the key has the powers it reads.
+    nint done = 0
+    int powers = (int)((held.length() - keys - 16) / PowerLength)
+    if powers > 0 && length >= 16 {
+        done = length / 16 * 16
+        unsafe sg_aes_gcm_whole(sealing ? 1 : 0, powers, (int)keys, held.pointer(), counter.pointer(), sum.pointer(), input.pointer(), output.pointer(), done)
+    }
+    if done < length {
+        if !sealing {
+            ghashFilled(held[keys..keys + 16], ref sum, input[done..length])
+        }
+        aesCounter(held[0..keys], ref counter, input[done..length], ref output[done..length])
+        if sealing {
+            ghashFilled(held[keys..keys + 16], ref sum, output[done..length])
+        }
+    }
+    var lengths = byte[16]
+    var extraBits = ((ulong)extra.length() << 3).toBigEndian()
+    var textBits = ((ulong)length << 3).toBigEndian()
+    lengths[0..8].copyFrom(extraBits)
+    lengths[8..16].copyFrom(textBits)
+    ghash(held[keys..keys + 16], ref sum, lengths)
+    for i in 0..16 {
+        tag[i] = sum[i] ^ mask[i]
+    }
+    Memory.zeroSecurely(ref mask)
 }
 
 // The start of a message: the counter block is the nonce and a count of 32 bits that starts at
@@ -254,24 +337,6 @@ void gcmStart(read byte[] rounds, read byte[12] nonce, ref byte[] counter, ref b
     counter[15] = 1
     var zeros = byte[16]
     aesCounter(rounds, ref counter, zeros, ref mask)
-}
-
-// The tag of a message: the GHASH, under `hashKey`, of what goes beside the text and of the
-// encrypted text, each filled with zeros to whole blocks, then of the two lengths in bits; and
-// `mask` added to it.
-void gcmTag(read byte[] hashKey, read byte[] extra, read byte[] text, read byte[] mask, ref byte[] tag) {
-    var sum = byte[16]
-    ghashFilled(hashKey, ref sum, extra)
-    ghashFilled(hashKey, ref sum, text)
-    var lengths = byte[16]
-    var extraBits = ((ulong)extra.length() << 3).toBigEndian()
-    var textBits = ((ulong)text.length() << 3).toBigEndian()
-    lengths[0..8].copyFrom(extraBits)
-    lengths[8..16].copyFrom(textBits)
-    ghash(hashKey, ref sum, lengths)
-    for i in 0..16 {
-        tag[i] = sum[i] ^ mask[i]
-    }
 }
 
 // `data` taken into a GHASH, its last block filled with zeros.

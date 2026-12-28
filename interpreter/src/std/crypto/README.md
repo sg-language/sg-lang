@@ -24,7 +24,7 @@ The types are seen from every file of a program, with no `require` line and no `
 
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
 block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
-does the same with `extern "./hacl/aesgcm.c"`, `x25519.sg` with `x25519.c`,
+does the same with `extern "./hacl/aesgcm.c"` and `extern "./s2n/aesgcm.c"`, `x25519.sg` with `x25519.c`,
 `signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, `p256.sg` with `extern "./s2n/p256.c"`, and `p384.sg`
 with `extern "./fiat/p384.c"`. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum or of
 fiat-crypto it is made of; those are in [`src/runtime/hacl/`](../../runtime/hacl/README.md),
@@ -44,16 +44,17 @@ has those.
 ## AES-GCM
 
 Three pieces of code do its arithmetic, and a key is held in the form of the one its processor runs, asked
-once when the key is made ([choices 3330 to 3334](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm)):
+once when the key is made ([choices 3330 to 3334](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm) and
+[4422](../../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code)):
 
 | Processor | The code | The key is held as |
 |---|---|---|
 | x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE | The assembly of HACL\*, proven, behind the C of EverCrypt (`hacl/aesgcm.c`) | Its 16 or 32 bytes |
-| ARM64 with its AES instructions | Three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`, under the GCM of `aes.sg`; interpreted, the same three written in Rust (`src/hardware_aes.rs`) | The round keys, then the key of GHASH |
-| Any other | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file) | The same |
+| ARM64 with its AES instructions | The whole blocks of a text by the machine code of s2n-bignum, proven (`s2n/aesgcm.c`), in one of two forms: eight blocks together with the instructions of SHA-3, four without. The round keys, a block alone and the end of a text by three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`; interpreted, the same three written in Rust (`src/hardware_aes.rs`). The GCM of `aes.sg` around them | The round keys, the key of GHASH, and its first 8 or 4 powers |
+| Any other | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file), under the same GCM | The round keys, then the key of GHASH |
 
-The second and the third are not proven. They are held to the vectors of NIST and of Wycheproof and to the
-answers of the proven code, and their time to not depending on a key or a text:
+The functions of the runtime, and what `aes.sg` writes itself, are not proven. They are held to the vectors of
+NIST and of Wycheproof and to the answers of the proven code, and their time to not depending on a key or a text:
 [`tests/timing/constant_time.sg`](../../../tests/timing/constant_time.sg) measures it as dudect does, in a
 release build, with and without the instructions, over keys, texts and tags made before any of them is timed. A
 debug build makes no such promise. The tests of the
@@ -195,6 +196,7 @@ Each file is read for a program that names one of its types.
   `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, the checks of a point and of a scalar, and ECDSA over P-256.
+- `s2n/aesgcm.c`: the whole blocks of AES-GCM on ARM64, by s2n-bignum, and which of its two forms the processor runs.
 - `s2n/p256.c`: the arithmetic of P-256, of s2n-bignum and of HACL\*. `s2n/p256_table.h`: the multiples of the
   generator.
 - `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the number of RFC 6979, and DER.
@@ -216,6 +218,6 @@ v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again 
 odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
-those of AES-GCM once more without the instructions of the processor and those of P-256 with each of its other
-forms, and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA and of RSA, the
+those of AES-GCM and those of P-256 once more with each of the other forms a processor may run, AES-GCM also over a
+text of every length up to 1,100 bytes against what OpenSSL seals (`tests/arithmetic/aes_gcm.sg`), and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA and of RSA, the
 public key of P-384 and the exchange over P-256 too.
