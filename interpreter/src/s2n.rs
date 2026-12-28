@@ -293,7 +293,8 @@ mod tests {
     /// What a program built from `sources` prints; the C compiler and the program have to be content.
     fn printed(dir: &Path, cc: &str, name: &str, flags: &[&str], sources: &[PathBuf], words: &[&str]) -> String {
         let program = dir.join(crate::cc::program_file(name));
-        let built = Command::new(cc).current_dir(dir).arg("-std=c11").args(flags).arg("-o").arg(&program).args(sources).output().unwrap();
+        // `_GNU_SOURCE` as every program has it on Linux: HACL\*'s C asks for what C11 alone has not there.
+        let built = Command::new(cc).current_dir(dir).args(["-std=c11", "-D_GNU_SOURCE"]).args(flags).arg("-o").arg(&program).args(sources).output().unwrap();
         assert!(built.status.success(), "the C compiler did not take {name}:\n{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&program).args(words).output().unwrap();
         let said = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
