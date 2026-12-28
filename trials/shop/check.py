@@ -77,13 +77,16 @@ class Payments:
     """The service that takes payments. A card whose name begins with `refused` is refused; `lost` is charged and its answer breaks off in the
     middle (with not a byte of it, a client may send a request that has an `idempotency-key` again by itself, as Go's and SG's do), `late` is
     charged and answered after 4 seconds, `broken` is answered 500 and not charged, the first two when the card is charged and `broken` when its key is new. A key that was charged is
-    answered with its charge. `expected` says the same to the model, from what the model asked."""
+    answered with its charge. `expected` says the same to the model, from what the model asked. Every answer comes `wait` seconds later."""
     def __init__(self):
+        self.wait = 0
         self.lock, self.charges, self.theirs, self.seen, self.broken = threading.Lock(), {}, {}, set(), set()
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            # An answer leaves in one piece. In two, the second would wait 40 ms for the other side to say that it has the first.
+            wbufsize, disable_nagle_algorithm = -1, True
 
             def do_POST(self):
                 said = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -101,8 +104,7 @@ class Payments:
                             status = 500
                         else:
                             outer.charges[key], made = (said["order"], said["amount"], outer.name(key)), True
-                if made and said["card"].startswith("late"):
-                    time.sleep(4)
+                time.sleep(4 if made and said["card"].startswith("late") else outer.wait)
                 if made and said["card"].startswith("lost"):
                     self.wfile.write(b"HTTP/1.1 200 OK\r\ncontent-type: appli")
                     self.close_connection = True
@@ -663,14 +665,18 @@ def many(shop, held, admin):
     stock = dict(map(int, line.split("|")) for line in shop.database.ask(shop.db, "select product_id || '|' || count from stock").split())
     wrong = {n: (before[n], sold.get(n, 0), stock[n]) for n in stock if before.get(n, m.products[n]["stock"]) - sold.get(n, 0) != stock[n]}
     assert not wrong, f"the stock before, what was sold and the stock now: {wrong}"
+    books(shop, {o["id"] for o in m.orders.values() if o["status"] == "paying"})
+    return number
+
+
+def books(shop, waits):
+    """Holds the orders in the database to their lines and to what the other service took. One of WAITS, the orders that wait for an answer, may have been
+    charged; every other charge is of an order that is paid."""
     says = shop.database.ask(shop.db, "select count(*) from orders o where total <> (select sum(count * price) from order_items where order_id = o.id)")
     assert says == "0", f"{says} orders whose total is not that of their lines"
     paid = {tuple(line.split("|")) for line in shop.database.ask(shop.db, "select id || '|' || total || '|' || payment from orders where payment like 'ch_%'").split()}
-    # An order that waits for an answer may have been charged; every other charge is of an order that is paid.
-    waits = {o["id"] for o in m.orders.values() if o["status"] == "paying"}
     charged = [(str(order), str(total), name) for order, total, name in shop.payments.charges.values() if order not in waits]
     assert sorted(charged) == sorted(paid), f"charged and not paid, paid and not charged: {set(charged) ^ paid}"
-    return number
 
 
 def streams(shop, admin, number):
@@ -873,11 +879,23 @@ def built(name):
         folders = [postgres.pg_config("--libdir"), sodium or "/opt/homebrew/opt/libsodium/lib"]
         measure.run([measure.SG, "build", source, "--release", *(word for folder in folders for word in ("-L", folder)), "-o", program])
     elif name == "go":
-        measure.run(["go", "build", "-o", program, "."], cwd=HERE / "go")
+        # Go is not in the image, so there the program was built outside for it (`measure.on_linux`).
+        if shutil.which("go") or not program.exists():
+            measure.run(["go", "build", "-o", program, "."], cwd=HERE / "go")
     else:
         measure.run(["cargo", "build", "--release", "--target-dir", OUT / "rust"], cwd=HERE / "rust")
         shutil.copy(OUT / "rust" / "release" / "shop", program)
     return program
+
+
+def programs(names):
+    """The servers, built, and beside them the certificate each of them shows."""
+    if "sg" in names:
+        measure.build_sg()
+    made = {name: built(name) for name in names}
+    measure.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj", "/CN=shop",
+                 "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", OUT / "key.pem", "-out", OUT / "certificate.pem"])
+    return made
 
 
 def main():
@@ -887,15 +905,10 @@ def main():
     parser.add_argument("--short", action="store_true")
     parser.add_argument("--seed", type=int, default=1)
     options = parser.parse_args()
-    names = options.servers.split(",")
-    if "sg" in names:
-        measure.build_sg()
-    programs = {name: built(name) for name in names}
-    measure.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj", "/CN=shop",
-                 "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", OUT / "key.pem", "-out", OUT / "certificate.pem"])
+    tried_ones = programs(options.servers.split(","))
     database = postgres.Postgres(OUT)
     failed, asked_first = 0, None
-    for name, program in programs.items():
+    for name, program in tried_ones.items():
         shop = None
         try:
             shop = Shop(name, program, database, Payments(), options.seed, (200, 400, 600))

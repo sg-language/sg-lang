@@ -47,3 +47,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-18 libpq-dev libsodium-dev \
  && rm -rf /var/lib/apt/lists/*
 USER sg
+
+# `k6`, which does what the customers of `trials/shop` do (choice 4522).
+USER root
+COPY load/k6.sh /opt/load/k6.sh
+RUN sh /opt/load/k6.sh /opt/load
+USER sg
