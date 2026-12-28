@@ -358,6 +358,8 @@ KV_INPUTS = {
     "kv-commands": "kv-commands.txt",
     "kv-log-1g": "kv-log-1000.bin",
     "kv-log-10m": "kv-log-10000000.bin",
+    "kv-log-uneven": "kv-log-uneven.bin",
+    "kv-gets-uneven": "kv-gets-uneven.txt",
     "kv-log-small": "kv-log-small.bin",
     "kv-log-cut": "kv-log-cut.bin",
     "kv-log-flipped": "kv-log-flipped.bin",
@@ -1040,10 +1042,10 @@ def kv_input(placeholder):
             for _ in range(100):
                 f.write(pool)
             f.write(b"\nGET big\n")
-        elif placeholder in ("kv-gets", "kv-small-gets"):
-            count = 1000 if placeholder == "kv-gets" else 200
+        elif placeholder in ("kv-gets", "kv-small-gets", "kv-gets-uneven"):
+            count, keys = {"kv-gets": (1000, 1_000_000), "kv-small-gets": (200, 300), "kv-gets-uneven": (1000, 500_000)}[placeholder]
             for _ in range(count):
-                f.write(b"GET " + key(rng.randrange(1_000_000 if placeholder == "kv-gets" else 300)) + b"\n")
+                f.write(b"GET " + key(rng.randrange(keys)) + b"\n")
         elif placeholder == "kv-compact":
             f.write(b"COMPACT\n")
             for _ in range(1000):
@@ -1062,13 +1064,21 @@ def kv_input(placeholder):
             lines += [b"DEL hot%d" % n for n in range(3)]
             lines.append(b"GET b")
             f.write(b"\n".join(lines))
-        elif placeholder in ("kv-log-1g", "kv-log-10m", "kv-log-small", "kv-log-cut", "kv-log-flipped", "kv-log-zeros"):
+        elif placeholder in ("kv-log-1g", "kv-log-10m", "kv-log-uneven", "kv-log-small", "kv-log-cut", "kv-log-flipped", "kv-log-zeros"):
             if placeholder == "kv-log-1g":
                 # About 1 GB: sets over a million keys, a twentieth deletes.
                 written = 0
                 while written < 1_000_000_000:
                     n = rng.randrange(1_000_000)
                     record = kv_record(2, key(n), b"") if rng.random() < 0.05 else kv_record(1, key(n), kv_value(rng, pool))
+                    f.write(record)
+                    written += len(record)
+            elif placeholder == "kv-log-uneven":
+                # About 1 GB over half a million keys, a quarter deletes: values of 1 to 10,000 bytes, as many of 10 to 100 as of 1,000 to 10,000.
+                written = 0
+                while written < 1_000_000_000:
+                    n = rng.randrange(500_000)
+                    record = kv_record(2, key(n), b"") if rng.random() < 0.25 else kv_record(1, key(n), kv_value(rng, pool, round(10 ** (4 * rng.random()))))
                     f.write(record)
                     written += len(record)
             elif placeholder == "kv-log-10m":
@@ -1826,6 +1836,9 @@ TRIALS_CASES = {
             ("a value of 100 MB", ["--sync", "batch", "{kvdir}"], "{kv-big}", "kv", "fresh"),
             ("a log of 1 GB read back", ["{kvdir}"], "{kv-gets}", "kv", "log:kv-log-1g"),
             ("ten million keys read and compacted", ["{kvdir}"], "{kv-compact}", "kv", "log:kv-log-10m"),
+        ],
+        "closing": [
+            ("a log of 1 GB read back, its values of 1 to 10,000 bytes", ["{kvdir}"], "{kv-gets-uneven}", "kv", "log:kv-log-uneven"),
         ],
     },
     # Each case runs in the folder of the inputs; `{hs:NAME}` is every file of its folder `NAME`.

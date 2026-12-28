@@ -65,7 +65,7 @@ FULL = args[args.index("--full") + 1] if "--full" in args else None
 binaries = [a for a in args if not a.startswith("-") and a not in (ONLY, FULL)]
 if not binaries:
     binaries = [os.path.join(BUILT, name) for name in
-                ("kv-sg", "kv-sg-checked", "kv-rust", "kv-zig-ReleaseFast", "kv-zig-ReleaseSafe")]
+                ("kv-sg", "kv-sg-checked", "kv-go", "kv-rust", "kv-zig-ReleaseFast", "kv-zig-ReleaseSafe")]
     missing = [b for b in binaries if not os.path.exists(b)]
     if missing:
         sys.exit(f"not built: {', '.join(missing)}; run `python3 trials/measure.py --check kv` first")
