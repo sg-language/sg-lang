@@ -109,8 +109,8 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py` and `web_sql.py` in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last two, whose servers may have more files open (524,288 and 65,536) and
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py`, `web_sql.py` and `outage.py` in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last three, whose servers may have more files open (524,288, and 65,536 for the two with a database) and
 as many clients waiting to be taken as they ask for.
 
 - **Servers, where a page names them.** [The tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
@@ -146,6 +146,9 @@ rounds count, and the tables show the median. The processor and the memory are t
 
 **What a server with a database behind it answers** is measured by `trials/web_sql.py` (choice 4509) in the same way, on Linux with four processors or more: PostgreSQL has half of them, the server a quarter and what asks it a quarter. What PostgreSQL took for an answer has a row of its own, a table whose database had no time left
 says so, and PostgreSQL counts what was read and changed, to which the answers are held. Its [page](../trials/server/sql/README.md) says what is asked and why, and whom each case favours.
+
+**What a service does when its database goes wrong** is tried by `trials/outage.py` (choice 4511), on Linux and on macOS. The load is small and the same in every case, and goes on while PostgreSQL falls, hangs, loses connections or has no room for more. A table says first whether the service stood: every request over in time, all well again before the end, and no
+money lost. How many requests were not served, and how long after the trouble the last of them came, is counted beside that. Its [page](../trials/server/outage/README.md) says what each case is for.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
@@ -206,5 +209,6 @@ python3 trials/memory.py                # what a service that lives long holds o
 python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
 python3 trials/web.py --linux           # what a server of HTTP answers, how late, and what that costs
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
+python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room; --linux for Linux
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```

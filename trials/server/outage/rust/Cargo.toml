@@ -1,0 +1,20 @@
+[package]
+name = "outage"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# axum, with `deadpool-postgres`, the pool most servers of Rust have around `tokio-postgres`, or with `sqlx`, which has one of its own.
+# A build has one of the two (choice 4511).
+[features]
+default = ["deadpool"]
+deadpool = ["dep:deadpool-postgres", "dep:tokio-postgres"]
+sqlx = ["dep:sqlx"]
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+deadpool-postgres = { version = "0.15.0", optional = true }
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.9.1", optional = true, default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1.55.1", features = ["full"] }
+tokio-postgres = { version = "0.7.19", optional = true }

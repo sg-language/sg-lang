@@ -74,7 +74,7 @@ Each of the four is asked in three ways, since a server may do well in one and n
 
 **What had been seen before.** One round of `query-rate`, at 200 a second, and of `updates-50`, with SG and `net/http` alone, in a container on a Mac on 28 December 2026, to see that a run ends and makes its tables. Of the other cases nothing was seen but their small forms in the check.
 
-**Left out:** TechEmpower's *fortunes*, a page of HTML whose texts must be made harmless: `std` has nothing for that yet, and a few lines written for this trial would do less than the libraries they were held to. TLS to the database, SQLite, and a server of the database that goes away, whose trial is to come.
+**Left out:** TechEmpower's *fortunes*, a page of HTML whose texts must be made harmless: `std` has nothing for that yet, and a few lines written for this trial would do less than the libraries they were held to. TLS to the database, and SQLite. What becomes of a service whose database goes away has [a trial of its own](../outage/README.md).
 
 ## Running
 

@@ -105,7 +105,7 @@ On Linux it has one half of the cores and the program the other, and the time of
 
 **What had been seen before.** The first inputs ran once for each build on a Mac, on 28 December 2026, to see that all of them end and say the same, and the clock was in view. Of the second ones nothing was seen but their small forms in the check.
 
-**Left out:** the [pool](#pool), which has a trial of its own; servers with a database behind them, which have [a trial](../server/sql/README.md); what goes wrong with a server, whose trial is to come; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
+**Left out:** the [pool](#pool), which has a trial of its own; servers with a database behind them, which have [a trial](../server/sql/README.md); what a service does when its server goes wrong, which has [a trial](../server/outage/README.md) as well; TLS to the database, which is OpenSSL's work inside libpq; MySQL, for which there is no driver; and libraries that write the SQL themselves.
 
 ## pool
 

@@ -1,5 +1,5 @@
-"""The server of PostgreSQL that `std/postgres` (choice 4505), `std/pool` (choice 4507), `std/load` and `std/report` (choice 4510) and the servers of
-`web_sql.py` (choice 4509) ask: one of its own, made anew when `measure.py` begins such a trial and gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
+"""The server of PostgreSQL that `std/postgres` (choice 4505), `std/pool` (choice 4507), `std/load` and `std/report` (choice 4510), the servers of
+`web_sql.py` (choice 4509) and the service of `outage.py` (choice 4511) ask: one of its own, made anew when `measure.py` begins such a trial and gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
 memory measured are the program's alone, and what the server took is shown in a table of its own, on Linux.
 
 A case names the database it asks by a word, which becomes its address:
@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -109,6 +110,11 @@ DATABASES = {
                    select i, {drawn_word("d >> 4", ITEM_NAMES)} || ' ' || i, {drawn_word("d >> 7", ITEM_KINDS)}, (d >> 3) % 500 + 1, (d >> 5) % 1000 + 1, d >> 9 & 1 = 0,
                           (select jsonb_agg({drawn_word("d >> k * 5", ITEM_LABELS)} order by k) from generate_series(1, (d >> 11)::int % 4 + 1) k), (d >> 6) % 50 + 1, (d >> 8) % 500 + 1
                    from (select i, {DRAWN} as d from generate_series(1::bigint, {{1}}) i) as drawn;""",
+    # What the service of `outage.py` keeps: so many accounts with 1,000 each, and every transfer between them, by the key its request gave it.
+    "bank": """create table accounts (id bigint primary key, balance bigint not null);
+               create table ledger (key bigint primary key, source bigint not null, target bigint not null, amount bigint not null);
+               insert into accounts select i, 1000 from generate_series(1::bigint, {0}) i;
+               grant select, insert, update on accounts, ledger to service;""",
     # Where rows are put in: `events`, and `orders`, whose numbers the server gives.
     "empty": f"""{EVENTS}
                  create table orders (id bigint generated always as identity primary key, customer integer not null, amount double precision not null,
@@ -172,14 +178,14 @@ def pg_config(what):
 class Postgres:
     """The server, running from the moment it is made until `stop`."""
 
-    def __init__(self, out, cores=None):
-        """`cores` are those it runs on, and what else runs is then the caller's to place. Without them it has the second half of those there
+    def __init__(self, out, cores=None, name="postgres"):
+        """NAME is that of its folder, where several run at once. `cores` are those it runs on, and what else runs is then the caller's to place. Without them it has the second half of those there
         are on Linux, and the programs the first."""
         version = int(re.search(r"\d+", pg_config("--version")).group())
         self.bin = Path(pg_config("--bindir"))
         if version < OLDEST or not (self.bin / "initdb").exists():
             sys.exit(f"this trial asks a server of PostgreSQL {OLDEST} or later, and `pg_config` names {version} in {self.bin}")
-        self.folder = self.place(out)
+        self.folder = self.place(out, name)
         shutil.rmtree(self.folder, ignore_errors=True)
         self.folder.mkdir(parents=True, mode=0o700)
         self.password = secrets.token_hex(16)
@@ -202,27 +208,50 @@ class Postgres:
         half = len(both) // 2
         # The cores to give back when it ends, where it is what took them.
         self.cores = None if cores else before
-        if cores or half:
-            os.sched_setaffinity(0, cores or both[half:])
+        # Those of the server, and those of what else runs here.
+        self.placed = (cores or both[half:], before if cores else both[:half]) if cores or half else None
         self.log = self.folder / "log"
-        self.process = subprocess.Popen([self.bin / "postgres", "-D", data], stdout=subprocess.DEVNULL, stderr=open(self.log, "w"))
-        if cores or half:
-            os.sched_setaffinity(0, before if cores else both[:half])
-        for _ in range(200):
-            if self.process.poll() is None and subprocess.run([self.bin / "pg_isready", "-q", "-h", "127.0.0.1", "-p", str(self.port), "-U", "sg"]).returncode == 0:
-                break
-            time.sleep(0.05)
-        else:
-            sys.exit(f"PostgreSQL does not answer: {self.log.read_text(errors='replace')[-2000:]}")
+        self.start()
         self.version = self.ask("postgres", "show server_version")
 
+    def start(self, **settings):
+        """Starts the server, with SETTINGS over those it was made with, waits until it takes connections, and says when that was."""
+        if self.placed:
+            os.sched_setaffinity(0, self.placed[0])
+        with open(self.log, "a") as log:
+            self.process = subprocess.Popen([self.bin / "postgres", "-D", self.folder / "data", *(w for name, value in settings.items() for w in ("-c", f"{name}={value}"))],
+                                            stdout=subprocess.DEVNULL, stderr=log)
+        if self.placed:
+            os.sched_setaffinity(0, self.placed[1])
+        # Its first line is the process, its eighth how far that is: what `pg_ctl` waits for too.
+        status, until = self.folder / "data" / "postmaster.pid", time.monotonic() + 30
+        while time.monotonic() < until and self.process.poll() is None:
+            lines = status.read_text().splitlines() if status.exists() else []
+            if len(lines) > 7 and lines[0] == str(self.process.pid) and lines[7].strip() == "ready":
+                return time.monotonic()
+            time.sleep(0.002)
+        sys.exit(f"PostgreSQL does not answer: {self.log.read_text(errors='replace')[-2000:]}")
+
+    def end(self, how=signal.SIGINT):
+        """Ends the server, whoever is connected; with `SIGQUIT` at once, as when its machine fails: it finds what it had from its log when it is
+        started again."""
+        self.process.send_signal(how)
+        self.process.wait(30)
+
+    def running(self):
+        """The processes of the server, itself first."""
+        here = self.process.pid
+        if Path(f"/proc/{here}").is_dir():
+            return [here, *map(int, Path(f"/proc/{here}/task/{here}/children").read_text().split())]
+        return [here, *map(int, subprocess.run(["pgrep", "-P", str(here)], capture_output=True, text=True).stdout.split())]
+
     @staticmethod
-    def place(out):
+    def place(out, name):
         """Memory where Linux has 8 GB of it for files, or `trials/target`."""
         memory = Path("/dev/shm")
         if memory.is_dir() and shutil.disk_usage(memory).free > 8 << 30:
-            return memory / f"sg-postgres-{os.getuid()}"
-        return out / "postgres"
+            return memory / f"sg-{name}-{os.getuid()}"
+        return out / name
 
     def tool(self, name, *words, **more):
         done = subprocess.run([self.bin / name, *map(str, words)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}, **more)
@@ -255,8 +284,8 @@ class Postgres:
         name = word[4:-1]
         return self.address(CHANGED if name == CHANGED else self.database(name))
 
-    def address(self, database):
-        return f"postgres://sg@127.0.0.1:{self.port}/{database}?sslmode=disable"
+    def address(self, database, role="sg"):
+        return f"postgres://{role}@127.0.0.1:{self.port}/{database}?sslmode=disable"
 
     def renew(self, name, copy=CHANGED):
         """The database COPY, `changed`, made anew, a copy of NAME. PostgreSQL writes all it holds as it copies one, so each run finds an empty log."""
@@ -334,10 +363,9 @@ class Postgres:
 
     def stop(self):
         if self.process and self.process.poll() is None:
-            # Not `terminate`, which waits for whoever is connected.
-            self.process.send_signal(2)
             try:
-                self.process.wait(30)
+                # Not `SIGTERM`, which waits for whoever is connected.
+                self.end()
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()

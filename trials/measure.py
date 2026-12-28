@@ -3273,7 +3273,7 @@ GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
 GO_WITH_C = {"std/sql"}
 # The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
 SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"},
-              **dict.fromkeys((*sorted(postgres.USED_BY), "server/sql"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
+              **dict.fromkeys((*sorted(postgres.USED_BY), "server/sql", "server/outage"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
