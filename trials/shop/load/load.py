@@ -85,7 +85,7 @@ GROUPS = {
     "refused": ["refused"],
 }
 GROUPS["rest"] = [route for route in ROUTES if not any(route in names for names in GROUPS.values())]
-VISITS = {"look": 8, "buy": 7, "fill": 7, "follow": 4, "account": 6, "sign": 3, "life": 6, "admin": 17, "ops": 1, "wrong": 1}
+VISITS = {"look": 8, "buy": 7, "fill": 7, "follow": 4, "account": 6, "sign": 3, "life": 6, "admin": 13, "catalog": 4, "ops": 1, "wrong": 1}
 # The shares of the requests in the hundred, of the first input and of the second.
 MIX = {"browse": 55, "product": 22, "cart": 12, "order": 5, "image": 3, "refused": 2, "rest": 1}
 ORDERS = {"browse": 27, "product": 17, "cart": 20, "order": 30, "image": 3, "refused": 2, "rest": 1}
@@ -100,7 +100,10 @@ def visits_of(shares):
     visits = {"follow": 0.16 * each["order"] / 4, "buy": 0.84 * each["order"] / 3, "wrong": each["refused"],
               # One request in 200,000 works on a password, one of `sign` and three of `life`. It takes thirty milliseconds, in which hundreds of others come: were it
               # one in 20,000, the 99 in a hundred would tell of it.
-              "account": 0.5658 * each["rest"] / 6, "sign": 0.0006 * each["rest"] / 3, "life": 0.0006 * each["rest"] / 6, "admin": 0.24 * each["rest"] / 17, "ops": 0.193 * each["rest"]}
+              "account": 0.6219 * each["rest"] / 6, "sign": 0.0006 * each["rest"] / 3, "life": 0.0006 * each["rest"] / 6, "admin": 0.1835 * each["rest"] / 13, "ops": 0.193 * each["rest"],
+              # A product is put in once in a million requests. PostgreSQL looks at each new one in every search until it cleans up: were there two a second, it would work
+              # half as long again on each request after ten minutes.
+              "catalog": 0.0004 * each["rest"] / 4}
     visits["fill"] = (each["cart"] - 2 * visits["buy"]) / 5
     # Whoever buys or fills a cart looks at a list and at a product first.
     look = {"browse": each["browse"] - visits["buy"] - visits["fill"], "product": each["product"] - visits["buy"] - visits["fill"], "image": each["image"]}
@@ -255,6 +258,17 @@ class Shop(check.Shop):
         self.gone, size = self.gone + self.lines(aside), aside.stat().st_size
         aside.unlink()
         return size
+
+    def archive(self):
+        """Takes away what was ordered and put in, once it is counted, as a shop moves old orders elsewhere: a day has millions of them, and its last hour would tell of
+        long tables."""
+        orders, products = self.ends["orders"], self.ends["products"]
+        self.database.ask(self.db, f"delete from order_items where order_id > {orders};\ndelete from orders where id > {orders};\n"
+                          + "".join(f"delete from {rows} where {key} > {products};\n" for rows, key in (("images", "product_id"), ("stock", "product_id"), ("products", "id")))
+                          + f"update stock set count = {STOCK};\nvacuum analyze;")
+        with self.payments.lock:
+            for kept in (self.payments.charges, self.payments.theirs, self.payments.seen):
+                kept.clear()
 
 
 @contextlib.contextmanager
@@ -672,21 +686,21 @@ def lane():
     database.end()
     database.start(autovacuum="on")
     desk = Desk({name: setting["program"]}, database, cores, small=setting["small"], beside="_day")
-    runs = []
     with serving(desk, name) as shop:
         watchers = Watchers(shop, desk.few(EVENTS, 5))
         print(json.dumps({"ready": True}), flush=True)
         for line in sys.stdin:
             told = json.loads(line)
             part = desk.few(PART, 1)
-            seen = whole([desk.mix(shop, told["rate"], min(part, told["seconds"]), desk.few(CUSTOMERS // 4, 20), cores=cores[2]) for _ in range(max(1, told["seconds"] // part))])
-            runs.append({key: seen[key] for key in ("placed", "unserved")})
+            runs = [desk.mix(shop, told["rate"], min(part, told["seconds"]), desk.few(CUSTOMERS // 4, 20), cores=cores[2]) for _ in range(max(1, told["seconds"] // part))]
+            seen = whole(runs)
             seen["holds"] = shop.holds()
             seen["log"] = shop.rotate()
             seen["kept"] = int(database.ask(shop.db, f"select pg_database_size('{shop.db}')"))
+            settled(shop, runs)
+            shop.archive()
             print(json.dumps(seen), flush=True)
         watchers.end(shop)
-        settled(shop, runs)
     database.stop()
 
 
@@ -899,7 +913,7 @@ def self_test():
         visits, look = visits_of(shares)
         got = {"browse": visits["buy"] + visits["fill"] + look["browse"], "product": visits["buy"] + visits["fill"] + look["product"], "cart": 2 * visits["buy"] + 5 * visits["fill"],
                "order": 3 * visits["buy"] + 4 * visits["follow"], "image": look["image"], "refused": visits["wrong"],
-               "rest": sum(visits[one] * VISITS[one] for one in ("account", "sign", "life", "admin", "ops"))}
+               "rest": sum(visits[one] * VISITS[one] for one in ("account", "sign", "life", "admin", "catalog", "ops"))}
         assert all(abs(got[group] - 10 * share) < 1e-9 for group, share in shares.items()), got
         assert abs(sum(visits[one] * VISITS[one] for one in visits) - 1000) < 1e-9
     for closing in (False, True):

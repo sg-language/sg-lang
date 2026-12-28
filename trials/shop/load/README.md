@@ -22,16 +22,18 @@ A visit is drawn from the seed and its own number, so that each server is sent t
 | `follow` | The orders, one of them, its invoice, its events, which end at once since it was sent long ago | 8 |
 | `wrong` | One that must be refused: an old link, a scanner, a form of another site, JSON that breaks off, an order with no key | 20 |
 | `account` | Looks at the account and at the addresses, adds one, changes and deletes it | 6 |
-| `admin` | Seventeen of those who run the shop: orders sent, the stock, four reports, a product with its picture from its first day to its last | 2 |
+| `admin` | Thirteen of those who run the shop: an order sent, the stock, four reports, what a customer may do and where they are signed in | 2 |
 | `ops` | `/health`, `/ready` or `/metrics` | 2 |
 | `sign` | Signs in with the password, renews the cookie, signs out | 0.006 |
 | `life` | An account opened, renamed, given another password, exported and closed | 0.006 |
+| `catalog` | A product put in, changed, given its picture and taken out again | 0.004 |
 
 By what is asked for, that is 55 lists and searches in a hundred, 22 products, 12 of the cart, 5 of orders, 3 pictures, 2 that are refused and 1 of all the rest. Most people look and few buy: of a hundred visits to a shop
 [one ends in an order, and in the best fifth of the shops three](https://www.shopify.com/blog/ecommerce-benchmarks). Here it is ten, so that what an order costs is seen. All 50 routes are asked for. The second input has 30 requests about orders in a hundred, as on the day of a sale.
 
 - **A few products are asked for far more often than the rest,** one request in five for one of the first hundredth. So orders meet at the same rows of the stock.
 - **One request in 200,000 works on a password.** Argon2 takes 30 ms of a processor for it, whatever the language, and with one core for the server all who come meanwhile share it: a few hundred. So the 95 and the 99 in a hundred say how long the shop takes, and the 999 in a thousand how well a server goes on beside such work. Were it one in 20,000, the 99 would be about Argon2.
+- **A product is put in once in a million requests.** PostgreSQL looks at each new one in every search until it cleans up. Were there two a second, it would work half as long again on each request after ten minutes, and the tables would tell of that.
 - **One picture in three is had already,** and is asked for with its `etag`. A picture has 20 to 120 KB.
 - **The rows:** 12,000 customers, 2,000 products and the 50,000 orders of a year. All of it fits into the memory of PostgreSQL: a disk would be the same for the three.
 - Beside the steady loads 100 customers wait at an order for its state to change, each with a stream of events that stays open, and for each the server asks the database once a second.
@@ -52,7 +54,7 @@ By what is asked for, that is 55 lists and searches in a hundred, 22 products, 1
 
 - **Each case has a server started for it and a database filled anew.** In `steady` and `payments` ten seconds of the same load come before those that count, and in `ramp` ten seconds of a light one. In `sale`, `morning` and `start`
   nothing comes before: how a server bears what comes all at once is what they ask. Where visits come at a steady rate, the connections of the customers are open before they begin. PostgreSQL does not write to a disk before it answers (`fsync` off), as in the other trials: the disk of the machine is not what
-  is compared. In the `day` its cleaning runs (`autovacuum`), and an hour is asked in six parts: k6 keeps every time it took in memory until it ends. The table has the middle one of the six, and the longest of all.
+  is compared. In the `day` its cleaning runs (`autovacuum`), and an hour is asked in six parts: k6 keeps every time it took in memory until it ends. The table has the middle one of the six, and the longest of all. After each hour its orders are counted and taken away, as a shop moves old ones elsewhere: with millions of them the last hour would tell of long tables.
 - **The server has an eighth of the cores, PostgreSQL two thirds of the others, and k6 with the service that takes payments the rest:** one, four and three of eight, one, seven and four of twelve. PostgreSQL works on a request two to four times as long as the server in Go does. With as many
   cores for each, those of PostgreSQL would be full first, and the tables would tell how fast PostgreSQL is. `ramp` wants twelve: the four of eight are full at 20,000 requests a second, as soon as the one of the server in Go is. `--cores 2,3,3` splits them another way. In `morning` k6 has those of PostgreSQL as well, which has little to do then: a handshake costs k6 more than a server.
 - **Over HTTP/1.1 in the first inputs,** as a balancer in front of a service asks it, and over HTTP/2 in two of the second.

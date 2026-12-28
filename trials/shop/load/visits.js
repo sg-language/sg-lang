@@ -10,7 +10,7 @@ import { Counter, Gauge, Trend } from 'k6/metrics'
 const plan = JSON.parse(open(__ENV.PLAN))
 const secret = new Uint8Array(plan.secret.match(/../g).map(pair => parseInt(pair, 16))).buffer
 const KINDS = (plan.visits ?? []).map(([kind]) => kind)
-const picture = KINDS.includes('admin') ? open(plan.picture, 'b') : null
+const picture = KINDS.includes('catalog') ? open(plan.picture, 'b') : null
 
 // An answer that is not what it must be; one that did not come in time or was 503; and those that came within `plan.intime`.
 const wrong = new Counter('wrong'), unserved = new Counter('unserved'), intime = new Counter('intime')
@@ -205,7 +205,7 @@ const VISITS = {
 
     // Somebody who runs the shop.
     admin(d) {
-        const admin = d.below(plan.admins.length), target = plan.kept[0] + d.number % plan.kept[1], id = d.product(), key = `${plan.run}-${d.number}`
+        const admin = d.below(plan.admins.length), target = plan.kept[0] + d.number % plan.kept[1], id = d.product()
         signed(admin + 1, 'admin', plan.admins[admin])
         ask('POST /session/renew', 'POST', '/session/renew', 200, { begins: `{"id":${admin + 1},` })
         ask('GET /admin/customers', 'GET', `/admin/customers?email=customer${1 + d.below(99)}`, 200, { begins: '{"total":' })
@@ -222,13 +222,18 @@ const VISITS = {
         ask('GET /reports/best', 'GET', `/reports/best?${days}`, 200, { begins: '{"products":[' })
         ask('GET /reports/sales.csv', 'GET', `/reports/sales.csv?${days}`, 200, { begins: 'order,created,customer,product,name,count,price,total\n' })
         ask('GET /reports/stock.csv', 'GET', '/reports/stock.csv', 200, { begins: 'product,sku,name,count\n' })
-        const thing = { name: 'A new lamp', description: 'made by hand', category: 'new', price: 1990 }
-        const made = ask('POST /products', 'POST', '/products', 201, { body: { sku: key, ...thing, stock: 5 } }).json('id')
+        ask('PUT /admin/customers/{id}/role', 'PUT', `/admin/customers/${target}/role`, 200, { body: { role: 'customer' }, begins: `{"id":${target},` })
+        ask('DELETE /admin/customers/{id}/sessions', 'DELETE', `/admin/customers/${target}/sessions`, 204)
+    },
+
+    // Somebody who runs the shop puts a product in, changes it, gives it a picture and takes it out again.
+    catalog(d) {
+        const admin = d.below(plan.admins.length), thing = { name: 'A new lamp', description: 'made by hand', category: 'new', price: 1990 }
+        signed(admin + 1, 'admin', plan.admins[admin])
+        const made = ask('POST /products', 'POST', '/products', 201, { body: { sku: `${plan.run}-${d.number}`, ...thing, stock: 5 } }).json('id')
         ask('PUT /products/{id}', 'PUT', `/products/${made}`, 200, { body: { ...thing, price: 2990, active: true }, begins: `{"id":${made},` })
         ask('PUT /products/{id}/image', 'PUT', `/products/${made}/image`, 200, { body: picture, type: 'image/png', begins: '{"sha256":"' })
         ask('DELETE /products/{id}', 'DELETE', `/products/${made}`, 204)
-        ask('PUT /admin/customers/{id}/role', 'PUT', `/admin/customers/${target}/role`, 200, { body: { role: 'customer' }, begins: `{"id":${target},` })
-        ask('DELETE /admin/customers/{id}/sessions', 'DELETE', `/admin/customers/${target}/sessions`, 204)
     },
 
     // What looks after the service itself.
