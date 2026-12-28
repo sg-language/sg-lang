@@ -334,8 +334,10 @@ async Result<Reply, Failure> eventsAsync(read Shop shop, ref HttpContext ctx, re
     var db = read shop.source
     var first = within(ctx.aborted)
     var status = try await statusAsync(db, number, caller.customer, first.token())
-    var ends = CancellationSource.linked(ctx.stopping)
-    var stopping = ends.token()
+    // Told to stop, the server still takes requests for the time of `SHOP_DRAIN`, and the stream goes on until that is over.
+    var stopping = ctx.stopping.clone()
+    var drained = CancellationSource()
+    var told = false
     var events = ctx.response.events()
     var on = true
     while on {
@@ -346,7 +348,10 @@ async Result<Reply, Failure> eventsAsync(read Shop shop, ref HttpContext ctx, re
         var now = status.clone()
         while on && now == status {
             if await Task.delay(1000, stopping) is Error(_) {
-                on = false
+                on = !told
+                told = true
+                drained.cancelAfter(shop.drain)
+                stopping = drained.token()
                 continue
             }
             var limit = within(ctx.aborted)

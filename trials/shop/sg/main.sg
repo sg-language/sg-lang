@@ -46,7 +46,7 @@ async void main() {
         counters = new shared Counters(routes), routes = routes, source = new shared source,
         payments = new shared HttpClient(HttpClientOptions { base = settings.payments, addresses = AddressPolicy.Any, timeout = 3000 }),
         signer = HmacSha256(settings.secret[..]), folder = settings.folder, nobody = passwords.hashed(SecureRandom.hexString(32)),
-        desk = new shared locked Desk { free = 2 }, trial = settings.trial
+        desk = new shared locked Desk { free = 2 }, drain = settings.drain, trial = settings.trial
     }
     var server = HttpServer(shop, HttpServerOptions { drainDelay = settings.drain, shutdownTimeout = 25000 })
     if server.listen($"127.0.0.1:{settings.port}".toString(), ListenOptions { tls = TlsServerOptions { source = new certificate } }) is Error(e) {

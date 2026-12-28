@@ -25,13 +25,14 @@ database afterwards. The loads and the failures come after it, on servers that a
 | Which route | by hand: `std` has no router (choice 3838) | `ServeMux` | axum's `Router` |
 | PostgreSQL | `DbSource`, the driver of `interpreter/examples/postgres` | pgx, `pgxpool` | tokio-postgres, deadpool |
 | The other service | `HttpClient` | `net/http` | reqwest |
-| JSON | `IEncodable`, `IDecodable` | `encoding/json` | serde |
+| JSON | `IEncodable`, `IDecodable` | `encoding/json/v2` | serde |
 | The log | `Log` | `log/slog` | `tracing` |
 | Argon2 | libsodium, as [the page of `hash`](../../website/docs/library/hash.md) says | `golang.org/x/crypto/argon2` | the crate `argon2` |
 
 The commands sent to PostgreSQL are the same in the three, one for one, so that the database does the same work for each. The routes, the
 fields, the errors and the bytes are the same too; what a person of that language would write otherwise, how the program is cut into files,
-how an error is carried, is theirs.
+how an error is carried, is theirs. So is `HEAD`, which the routers of Go and Rust answer by themselves wherever there is a `GET`, and which
+nothing here sends.
 
 ## The settings
 
@@ -256,6 +257,11 @@ are the model's. What the model cannot know it takes from the answer once and ho
 larger than those before, a moment, which must be now, and the cookie, whose parts are read and whose tag is made again. The status alone is
 held where the library of the language answers by itself: a path that is not there, 405, 413, 415 for a type that is not JSON, and 500.
 
+The database counts too (`pg_stat_statements`): where two servers were asked the same requests, it ran each command as often for the one as for
+the other. What a pool sends by itself is not counted, and there the three differ: SG's puts a connection back as a new one is before it gives it
+again (`reset all` and six more, in a trip of their own), and those of Go and Rust give it as the last request left it.
+
 Then many ask at once, where the order of things is not known, and the database is asked what came of it: the stock that is left and what was
 sold are what there was, every total is that of its lines, no order was made twice for one key, and the payments the other service took are the
-orders that are paid, one each. The log has one line for each request, and `/metrics` counts as many.
+orders that are paid, one each. The log has one line for each request, and `/metrics` counts as many. A stream of events that is open when the
+server is told to stop goes on for `SHOP_DRAIN` milliseconds and then ends.
