@@ -3014,6 +3014,16 @@ fn compiled_without_the_instructions() {
     compiled_with("SG_NO_HARDWARE", &cases, "no-hardware");
 }
 
+/// P-256 on a processor with none of what its fast machine code asks for (choice 4420): on x86-64 the form of
+/// s2n-bignum for any processor (`-DSG_NO_HARDWARE`; ARM64 has one form), and on both, as on a processor of
+/// another kind, HACL\*'s C (`-DSG_NO_ASSEMBLY`). The vectors of Wycheproof are among the cases.
+#[test]
+fn compiled_with_the_other_forms_of_p256() {
+    let cases: Vec<PathBuf> = ["ok_ecdsa_p256", "ok_ecdsa_p256_wycheproof", "ok_p256_ecdh", "ok_p256_ecdh_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_NO_HARDWARE", &cases, "p256-no-hardware");
+    compiled_with("SG_NO_ASSEMBLY", &cases, "p256-no-assembly");
+}
+
 /// The random bytes of the system taken from the vDSO of Linux by the runtime itself (choice 4346),
 /// which it leaves to glibc from 2.41 on: `-DSG_OWN_RANDOM` has it do so whatever the C library, so
 /// that this code is run on every Linux. Elsewhere the flag changes nothing.

@@ -144,8 +144,9 @@ way, a loop of epoll (with io_uring where Linux allows it), kqueue or an I/O com
 folder each bring their own part. A release build then leaves out every function of them that nothing calls.
 A program that seals with [`ChaCha20Poly1305` or a key of AES-GCM](../../library/crypto.md), or signs or
 exchanges keys with [the types of signatures and key exchange](../../library/signatures.md), carries the C of
-HACL\* its arithmetic is, under the MIT licence of HACL\*, and one that signs or checks over P-384 that of
-fiat-crypto, under its MIT licence; a program that does not carries none of it. That C is the same in every
+HACL\* its arithmetic is, under the MIT licence of HACL\*, for P-256 also the machine code of s2n-bignum, under
+its MIT-0 licence, and one that signs or checks over P-384 the C of fiat-crypto, under its MIT licence; a program
+that does not carries none of it. That C is the same in every
 program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
 holds the packages too); the C of `sg emit-c` carries it whole and builds alone.
 

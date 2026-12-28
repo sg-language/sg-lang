@@ -21,17 +21,18 @@
 //!
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
-//! none of them is given another, and a C file of `std` calls them by their own.
+//! none of them is given another, and a C file of `std` calls them by their own. Those of
+//! s2n-bignum in `src/runtime/s2n/` (choice 4420) are named `s2n/...` and written by `src/s2n.rs`.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/hacl/p256.c", include_str!("std/crypto/hacl/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
+pub(crate) static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
 
 /// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
 /// for the machine it runs on, and which says here on which processors the proven assembly is
 /// compiled (choice 3331).
-static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h"))];
+static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h"))];
 
 /// The files HACL\* names only where they are (`__has_include`), and does not have: a line that
 /// names one gives nothing, so the C compiler looks for none beside the program.
@@ -64,7 +65,10 @@ pub fn text(path: &str) -> Option<String> {
     let name = path.strip_prefix(BUILT_IN)?;
     let (_, unit) = *UNITS.iter().find(|(unit, _)| *unit == name)?;
     let mut out = String::from(HIDDEN);
-    expand("", unit, true, &mut Written::default(), &mut out);
+    if unit.contains("#include \"s2n/") {
+        out.push_str(crate::s2n::NAMES);
+    }
+    expand("", unit, &mut Written::default(), &mut out);
     Some(out)
 }
 
@@ -129,13 +133,15 @@ fn plain(path: &str) -> String {
 }
 
 /// The file an `#include "name"` in a file of `folder` names: beside that file, then in the
-/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto.
+/// folders HACL\* is compiled with; `fiat/...` is a file of fiat-crypto, and `s2n/...` one of
+/// s2n-bignum.
 fn find(folder: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
     let places = std::iter::once(folder).chain(FOLDERS).map(|base| plain(&format!("{base}/{name}")));
     places
         .filter_map(|place| FILES.iter().find(|(path, _)| *path == place))
         .next()
         .or_else(|| FIAT.iter().find(|(path, _)| *path == name))
+        .or_else(|| crate::s2n::find(name))
         .or_else(|| OURS.iter().find(|(ours, _)| *ours == name))
 }
 
@@ -237,13 +243,19 @@ fn guarded(text: &str) -> bool {
     }
 }
 
-/// What a line of the preprocessor does to how deep in conditions the lines after it are.
-fn deeper(line: &str) -> isize {
-    let Some(word) = line.trim_start().strip_prefix('#').map(str::trim_start) else { return 0 };
-    match word {
-        _ if word.starts_with("if") => 1,
-        _ if word.starts_with("endif") => -1,
-        _ => 0,
+/// Goes past a line of the preprocessor: what was read under a condition is forgotten where its
+/// branch ends, since only the C compiler knows whether it was read. `branches` holds, for each
+/// condition the line is in, how many headers had been read before it, and none for the guard of
+/// the file itself: the first condition of a file that has one (`own`), whose headers are read
+/// wherever the file is.
+fn past(line: &str, own: &mut bool, branches: &mut Vec<Option<usize>>, read: &mut Vec<&'static str>) {
+    let Some(word) = line.trim_start().strip_prefix('#').map(str::trim_start) else { return };
+    if word.starts_with("if") {
+        branches.push((!std::mem::take(own)).then_some(read.len()));
+    } else if word.starts_with("el") {
+        read.truncate(branches.last().copied().flatten().unwrap_or(read.len()));
+    } else if word.starts_with("endif") {
+        read.truncate(branches.pop().flatten().unwrap_or(read.len()));
     }
 }
 
@@ -252,24 +264,22 @@ fn deeper(line: &str) -> isize {
 struct Written {
     /// The files being written out, the innermost last.
     open: Vec<&'static str>,
-    /// The headers with a guard that were written out where the C compiler reads them whatever
-    /// is defined: their guards are defined from there on.
+    /// The headers with a guard that the C compiler has read if it reads what is written now:
+    /// their guards are defined.
     read: Vec<&'static str>,
 }
 
 /// Writes `text`, the file at `path`, with each `#include "..."` line replaced by its file.
 ///
 /// A header is written out once where that changes nothing for the C compiler: one with a guard
-/// that was read for certain (named outside every condition but the guards of the files that
-/// lead to it) has its guard defined, so a later line that names it gives nothing. The headers
-/// also include each other in rings, which their guards end the same way: a file named again
-/// while it is being written out gives nothing. A file named inside a condition is written out
-/// there each time, since only the C compiler knows whether it is read. `certain` says whether
-/// this file is read for certain.
-fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut Written, out: &mut String) {
+/// that was read before has its guard defined, so a later line that names it gives nothing. The
+/// headers also include each other in rings, which their guards end the same way: a file named
+/// again while it is being written out gives nothing. What is named under a condition is read for
+/// the rest of that branch only (`past`), and written out again after it.
+fn expand(path: &'static str, text: &'static str, written: &mut Written, out: &mut String) {
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let own = isize::from(guarded(text));
-    let mut depth = 0;
+    let mut own = guarded(text);
+    let mut branches = Vec::new();
     // A C file of HACL\* gives its own names to what it keeps to itself, from after the files it
     // includes (all at its top) to its end. One of fiat-crypto keeps its names, which carry the
     // name of its file, so that the C file of `std` that includes it calls them.
@@ -291,7 +301,7 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             continue;
         }
         let Some(name) = included(line) else {
-            depth += deeper(line);
+            past(line, &mut own, &mut branches, &mut written.read);
             out.push_str(&hidden(line));
             continue;
         };
@@ -299,17 +309,20 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             continue;
         }
         let (inner, file) = *find(folder, name).unwrap_or_else(|| panic!("`{name}`, which `{path}` includes, is not in `src/runtime/hacl/` or `src/runtime/fiat/`"));
+        if inner.starts_with("s2n/") {
+            crate::s2n::written(inner, file, out);
+            continue;
+        }
         if inner.ends_with(".S") {
             assembly(inner, file, out);
             continue;
         }
         if inner.ends_with(".c") {
             // Read once in the one file of C of a program, whichever C file of `std` names it
-            // first. Where it is not read here it was read before, and its headers with it, so a
-            // header it reads for certain is read for certain.
+            // first. Where it is not read here it was read before, and its headers with it.
             let name = once(inner);
             out.push_str(&format!("#ifndef {name}\n#define {name}\n"));
-            expand(inner, file, certain && depth <= own, written, out);
+            expand(inner, file, written, out);
             if !out.ends_with('\n') {
                 out.push('\n');
             }
@@ -323,12 +336,11 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
             assert!(guarded(file) || once_only(file), "`{inner}` includes itself and has no guard");
             continue;
         }
-        let sure = certain && depth <= own;
-        expand(inner, file, sure, written, out);
+        expand(inner, file, written, out);
         if !out.ends_with('\n') {
             out.push('\n');
         }
-        if sure && (guarded(file) || once_only(file)) {
+        if guarded(file) || once_only(file) {
             written.read.push(inner);
         }
     }
@@ -425,6 +437,9 @@ mod tests {
             let path = path(folder, &format!("./{name}")).expect("a C file of `std`");
             let text = text(&path).unwrap();
             assert!(text.lines().all(|line| included(line).is_none()), "{unit} still includes a file by its name");
+            // Every program that uses it hands this to the C compiler: headers written out again and again
+            // under a condition once made it 10 MB (choice 4420).
+            assert!(text.len() < 1_500_000, "{unit} is {} bytes written out", text.len());
             all.push_str(&text);
         }
         for (path, file) in FILES.iter().chain(FIAT) {

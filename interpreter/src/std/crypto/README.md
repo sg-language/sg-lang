@@ -4,8 +4,9 @@ The module `std.crypto`, inside the language's own module (see [`std`](../README
 key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
 (NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032), ECDSA
 over P-256 and P-384 (FIPS 186-5), and RSA with PKCS #1 v1.5 and PSS (RFC 8017). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH
-over P-256. The arithmetic is HACL\*'s where there is some, and fiat-crypto's for P-384, both proven correct
-([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from) and
+over P-256. The arithmetic is HACL\*'s, s2n-bignum's for P-256 and fiat-crypto's for P-384, all proven correct
+([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
+[4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code) and
 [3344](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)); what is around it (the lengths,
 the key as a type, the errors, the DER of a signature, the points of P-384, the paddings of RSA, the files of
 keys) is SG. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
@@ -23,10 +24,11 @@ The types are seen from every file of a program, with no `require` line and no `
 
 `crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
 block declares the two functions it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
-does the same with `extern "./hacl/aesgcm.c"`, `x25519.sg` with `x25519.c`, `p256.sg` with `p256.c`,
-`signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, and `p384.sg` with `extern "./fiat/p384.c"`. A C file
-is a few `#include` lines that name the files of HACL\* or of fiat-crypto it is made of; those are in
-[`src/runtime/hacl/`](../../runtime/hacl/README.md) and [`src/runtime/fiat/`](../../runtime/fiat/README.md),
+does the same with `extern "./hacl/aesgcm.c"`, `x25519.sg` with `x25519.c`,
+`signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, `p256.sg` with `extern "./s2n/p256.c"`, and `p384.sg`
+with `extern "./fiat/p384.c"`. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum or of
+fiat-crypto it is made of; those are in [`src/runtime/hacl/`](../../runtime/hacl/README.md),
+[`src/runtime/s2n/`](../../runtime/s2n/README.md) and [`src/runtime/fiat/`](../../runtime/fiat/README.md),
 byte for byte as their commits have them. No such file is on
 a disk where a program is built: `sg` carries them, and writes the C file out whole into the one file of C of a
 compiled program, and into the wrappers the interpreter builds before a program runs
@@ -86,21 +88,42 @@ functions that check its bytes, and is never another kind than the one it was ma
 the algorithms of its kind, and gives `Invalid` for another. `ISigner` is what signs with a key that may be
 somewhere else ([choice 4032](../../../../design/decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)),
 and `PrivateKey` is one. A private key of Ed25519 holds the 96 bytes HACL\*
-makes of a seed, so a signature does not hash the seed again. `agree` takes the secret of an exchange and wipes
+makes of a seed, so a signature does not hash the seed again. One of P-256 or P-384 read from a file that holds its
+public key too, as most do, keeps that once it is held to the scalar, so `publicKey` does not work it out a second
+time. `agree` takes the secret of an exchange and wipes
 it.
 
 ## Signatures
 
-`signature.sg` writes what is around HACL\*'s arithmetic of ECDSA: the hash of the message (SG's `Sha256`, or
+`signature.sg` writes what is around the arithmetic of ECDSA: the hash of the message (SG's `Sha256`, or
 `Sha384` over P-384), the number of each signature, made as RFC 6979 makes it with as many bytes of
 `SecureRandom` as the key has (32, or 48 over P-384) mixed into its steps d and f as
 draft-irtf-cfrg-det-sigs-with-noise has them ([choice
 3338](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)),
-and the DER of a signature, written with the fewest bytes and read with nothing looser. HACL\* refuses a number
-that is not below the order of the curve, or that gives an r or an s of zero, and RFC 6979 then takes the next
-one; over P-384 `p384.sg` does, and whether the number is below the order is found in time that does not
-depend on it. A test of `src/source.rs` reaches the steps without the random bytes, to hold them to the vectors
+and the DER of a signature, written with the fewest bytes and read with nothing looser. `p256.sg` and
+`p384.sg` refuse a number that is not below the order of the curve, or that gives an r or an s of zero, and RFC
+6979 then takes the next one; whether the number is below the order is found in time that does not depend on it. A test of `src/source.rs` reaches the steps without the random bytes, to hold them to the vectors
 of the RFC.
+
+## P-256
+
+`s2n/p256.c` gives `p256.sg` the arithmetic of the field, of the scalars and of the points ([choice
+4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code)): machine code of s2n-bignum on ARM64
+and x86-64, and the C of HACL\* on any other processor, behind the same functions. That machine code checks
+nothing it is given, so `p256.sg` does: a point is on the curve and its x and y are below the prime, a scalar is
+above zero and below the order. The steps of a signature and of its check are SG's too.
+
+- A multiple of the generator, for a signature or a public key, comes from a table of 52 KB,
+  `s2n/p256_table.h`, every entry of a row read for each digit. `tools/p256_table.py` writes it.
+- A check multiplies both points at once, with a digit only where one is not zero (`p256Digits`): its time depends
+  on the signature and the key, which are public.
+- The sum of two points is proven for any two that are not one point, and `sg_p256_sum` finds the case that is
+  left out by its result. Only a check calls it.
+
+`tests/arithmetic/p256.c` holds the forms of this arithmetic to each other over the same numbers, the ends of
+their ranges among them, and the tables to points added up without them. A program built with
+`-DSG_NO_ASSEMBLY` runs the C of HACL\*, and on x86-64 one with `-DSG_NO_HARDWARE` the machine code that asks
+nothing of the processor.
 
 ## P-384
 
@@ -171,7 +194,9 @@ Each file is read for a program that names one of its types.
   functions of `std`'s own after them: `sg_evercrypt_ready`, which asks the processor once, and
   `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
-- `x25519.sg`: `X25519`. `p256.sg`: `P256`, and the functions of C over P-256 the signatures call too.
+- `x25519.sg`: `X25519`. `p256.sg`: `P256`, the checks of a point and of a scalar, and ECDSA over P-256.
+- `s2n/p256.c`: the arithmetic of P-256, of s2n-bignum and of HACL\*. `s2n/p256_table.h`: the multiples of the
+  generator.
 - `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the number of RFC 6979, and DER.
 - `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
 - `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `hacl/bignum.c`: `Hacl_Bignum64` and the
@@ -179,8 +204,8 @@ Each file is read for a program that names one of its types.
 - `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, ECDSA over it, and `P384`, ECDH over it (choice 3386).
 - `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
   of `std` over them.
-- `hacl/x25519.c`, `hacl/p256.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519, of P-256 and of Ed25519,
-  with the SHA-2 of HACL\* that the last two hash with. `ed25519.c` has two functions of `std`'s own after
+- `hacl/x25519.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519 and of Ed25519, with the SHA-2 of HACL\* that
+  the second hashes with. `ed25519.c` has two functions of `std`'s own after
   them, `sg_ed25519_sign` and `sg_ed25519_verify`, which give HACL\* an address for a message that holds
   nothing, as `aesgcm.c` does for EverCrypt.
 - `hacl/config.h`: where the assembly of HACL\* is compiled.
@@ -191,5 +216,6 @@ v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again 
 odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
-those of AES-GCM once more without the instructions of the processor, and `tests/constant_time.rs` the test of
-time, which measures the signatures of ECDSA and of RSA and the public key of P-384 too.
+those of AES-GCM once more without the instructions of the processor and those of P-256 with each of its other
+forms, and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA and of RSA, the
+public key of P-384 and the exchange over P-256 too.

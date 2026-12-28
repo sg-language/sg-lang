@@ -115,7 +115,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
    If P-256, RSA or Ed25519 lose to aws-lc at the last measurement, the arithmetic of s2n-bignum, assembly for
    x86-64 and ARM64 proven correct, under Apache-2.0, ISC or MIT-0, which aws-lc carries, can take their place
-   file by file; no interface changes.
+   file by file; no interface changes. *All three lost, and P-256 is done ([choice
+   4420](../../decisions/2026-12-28.md#p-256-by-proven-machine-code)):* its field, its scalars and its points are
+   s2n-bignum's on ARM64 and x86-64 (`src/runtime/s2n/`) and HACL\*'s on any other processor, and the checks and
+   the steps of a signature are SG's, as for P-384. RSA and Ed25519 come next.
 
 2. **What is around the arithmetic is written in SG.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The formats of keys, the

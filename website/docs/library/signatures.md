@@ -369,18 +369,20 @@ sets the processor's bit for time that does not depend on data (DIT) while it wo
 
 ## Where the arithmetic comes from
 
-The arithmetic of the curves is the C of [HACL\*](https://hacl-star.github.io), proven to be memory safe, to
-compute what the standards say, and to take a time that does not depend on a secret: Curve25519 for `X25519`
-and for Ed25519, P-256 for ECDSA and for `P256`, its SHA-512 inside Ed25519, and its arithmetic of large numbers
-for RSA, which raises a number to a power modulo another. The paddings of RSA, its blinding and the sum of its
-two halves are SG's own. HACL\* has no P-384: its
-field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
+The arithmetic is code that others wrote and proved: to be memory safe, to compute what the standards say, and
+to take a time that does not depend on a secret. Most of it is the C of [HACL\*](https://hacl-star.github.io):
+Curve25519 for `X25519` and for Ed25519, the SHA-512 inside Ed25519, and the arithmetic of large numbers for RSA,
+which raises a number to a power modulo another. The paddings of RSA, its blinding and the sum of its two halves
+are SG's own. P-256, for ECDSA and for `P256`, is the machine code of
+[s2n-bignum](https://github.com/awslabs/s2n-bignum) on ARM64 and x86-64, which AWS's own cryptography runs too,
+and the C of HACL\* on any other processor; that a point is on the curve, and the steps of a signature, are SG's.
+Neither has P-384: its field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
 correct and free of branches on what it computes, as Go and RustCrypto take it, and its points are SG's own, by
 the complete formulas of Renes, Costello and Batina, which add any two points with no branch. A program that
 signs or checks over P-384 works out the multiples of the generator the first time it does, about 203 KB it then
 keeps. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
-with [encryption](crypto.md), a program that uses a key of this page carries that C, under the MIT licence of
-HACL\* and of fiat-crypto; one that does not carries none of it, and a program built with `--freestanding`
+with [encryption](crypto.md), a program that uses a key of this page carries that code, under the MIT licence of
+HACL\* and of fiat-crypto and the MIT-0 licence of s2n-bignum; one that does not carries none of it, and a program built with `--freestanding`
 cannot sign, check or exchange with these keys. A key of RSA works out a few numbers of its modulus and its primes
 once, as it is read, and keeps them.
 

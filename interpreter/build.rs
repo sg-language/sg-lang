@@ -49,6 +49,7 @@ fn main() {
     std_names(&root);
     system_names(&root);
     hacl_files(&root);
+    s2n_files(&root);
     mimalloc_files(&root);
 }
 
@@ -123,6 +124,34 @@ fn hacl_files(root: &str) {
     }
     code.push_str("];\n");
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("hacl_files.rs"), code).unwrap();
+}
+
+/// The files of s2n-bignum in `src/runtime/s2n/` (choice 4420), each by `s2n/` and its path from
+/// there, and its text, for `src/s2n.rs`. `README.md`, `SHA256SUMS` and `LICENSE` at the top are
+/// not assembly.
+fn s2n_files(root: &str) {
+    println!("cargo:rerun-if-changed=src/runtime/s2n");
+    let top = Path::new(root).join("src").join("runtime").join("s2n");
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut folders = vec![(top, String::from("s2n/"))];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if path.is_dir() {
+                folders.push((path, format!("{name}/")));
+            } else if prefix != "s2n/" {
+                files.push((name, path.to_str().unwrap().to_string()));
+            }
+        }
+    }
+    files.sort();
+    let mut code = String::from("/// The files of s2n-bignum `std` carries, by `s2n/` and their paths in `src/runtime/s2n/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
+    for (name, path) in &files {
+        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    }
+    code.push_str("];\n");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("s2n_files.rs"), code).unwrap();
 }
 
 /// `src/c_system_names.txt`, a name a line in the order of their bytes, written as a byte for
