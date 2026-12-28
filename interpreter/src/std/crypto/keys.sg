@@ -297,19 +297,17 @@ Result<PrivateKey, CryptoError> fromSec1(read byte[] der, DerReader reader, KeyK
         made = PrivateKey.ecdsaP384(bytes)
         Memory.zeroSecurely(ref bytes)
     }
-    match made {
-        Ok(signer) => {
-            if hasPublic {
-                var whole = List<byte> { 0x04 }
-                whole.addAll(signer.publicKey().held[..])
-                if !point.holds(der, whole[..]) {
-                    return Error(CryptoError.Key(NotItsPublicKey))
-                }
-            }
-            return Ok(signer)
+    var signer = made ?? return Error(CryptoError.Key("the private key is zero, or not below the order of its curve"))
+    if hasPublic {
+        // Worked out here, and kept with the key for whoever asks.
+        signer.open = signer.publicKey().held
+        var whole = List<byte> { 0x04 }
+        whole.addAll(signer.open[..])
+        if !point.holds(der, whole[..]) {
+            return Error(CryptoError.Key(NotItsPublicKey))
         }
-        Error(_) => return Error(CryptoError.Key("the private key is zero, or not below the order of its curve"))
     }
+    return Ok(signer)
 }
 
 const string CurveByNumbers = "the key gives its curve by its numbers, and SG reads P-256 and P-384 by their names"

@@ -68,7 +68,9 @@ ciphers of `std.crypto`, as the files of one commit, byte for byte. That C is no
 name: a file of `std` names it as a program names a C file of its own (`extern "./hacl/chacha20poly1305.c"`,
 `extern "./hacl/aesgcm.c"`), and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
 ([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), its files of assembly as
-assembly at the level of the file (choice 3312).
+assembly at the level of the file (choice 3312). Nor are [`fiat/`](fiat/README.md) and [`s2n/`](s2n/README.md), the C of
+fiat-crypto for P-384 and the machine code of s2n-bignum for P-256, which get into a program the same way ([choice
+4420](../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code)).
 
 Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release build, whose files are carried byte for
 byte too, and compiled on their own by `src/cc.rs`. `mimalloc_pages.h` is SG's part of it: on Linux it is compiled in front of

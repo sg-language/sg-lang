@@ -81,14 +81,13 @@ public struct PublicKey : IClonable {
     // each (SEC 1). Bytes that do not start with `0x04` or are not a point of the curve are
     // `CryptoError.Invalid`.
     public Result<PublicKey, CryptoError> ecdsaP256(read byte[65] point) {
-        var held = List<byte>.repeat(0, 64)
-        bool right = unsafe Hacl_P256_uncompressed_to_raw(point.pointer(), held.pointer())
-        if right {
-            right = unsafe Hacl_P256_validate_public_key(held.pointer())
-        }
-        if !right {
+        var pair = byte[64]
+        pair.copyFrom(point[1..])
+        if point[0] != 0x04 || p256Point(pair) is null {
             return Error(CryptoError.Invalid)
         }
+        var held = List<byte>.repeat(0, 64)
+        held.copyFrom(pair)
         return Ok(PublicKey { kind = KeyKind.EcdsaP256, held = held })
     }
 
@@ -164,8 +163,7 @@ public struct PublicKey : IClonable {
                 var r = byte[32]
                 var s = byte[32]
                 if this.kind == KeyKind.EcdsaP256 && fromDer(signature, ref r, ref s) {
-                    var hash = Sha256.of(message)
-                    right = unsafe Hacl_P256_ecdsa_verif_without_hash(32, hash.pointer(), this.held.pointer(), r.pointer(), s.pointer())
+                    right = p256Verify(this.held[..], Sha256.of(message), r, s)
                 }
             }
             EcdsaP384Sha384 => {
@@ -181,8 +179,11 @@ public struct PublicKey : IClonable {
                 var r = byte[32]
                 var s = byte[32]
                 if this.kind == KeyKind.EcdsaP256 && fromDer(signature, ref r, ref s) {
-                    var hash = Sha384.of(message)
-                    right = unsafe Hacl_P256_ecdsa_verif_without_hash(32, hash.pointer(), this.held.pointer(), r.pointer(), s.pointer())
+                    // The first 32 bytes of the hash, as many as the order has.
+                    var whole = Sha384.of(message)
+                    var hash = byte[32]
+                    hash.copyFrom(whole[..32])
+                    right = p256Verify(this.held[..], hash, r, s)
                 }
             }
             EcdsaP384Sha256 => {
@@ -261,6 +262,9 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
     // memory of their own, as a key's are (choice 3329).
     List<byte> held
+    // P-256 and P-384: x and y of the public key where a file gave it, which was held to the scalar
+    // as it was read; else empty, and `publicKey` works them out.
+    List<byte> open
     // RSA: n, e, d, p, q, dP, dQ and qInv (`rsa.sg`).
     RsaKey rsa
 
@@ -346,7 +350,7 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     // once in 2³² tries, and are drawn again.
     public Result<PrivateKey, CryptoError> ecdsaP256(read byte[32] secret) {
         bool was = System.timingBegin()
-        bool right = unsafe Hacl_P256_validate_private_key(secret.pointer())
+        bool right = p256InRange(secret)
         System.timingEnd(was)
         if !right {
             return Error(CryptoError.Invalid)
@@ -373,6 +377,9 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
 
     // The public key that checks what this key signs.
     public PublicKey publicKey(read this) {
+        if this.open.length() > 0 {
+            return PublicKey { kind = this.kind, held = this.open.clone() }
+        }
         match this.kind {
             Ed25519 => {
                 var held = List<byte>.repeat(0, 32)
@@ -382,7 +389,7 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
             EcdsaP256 => {
                 var held = List<byte>.repeat(0, 64)
                 bool was = System.timingBegin()
-                _ = unsafe Hacl_P256_dh_initiator(held.pointer(), this.held.pointer())
+                p256PublicKey(this.held[..], ref held)
                 System.timingEnd(was)
                 return PublicKey { kind = KeyKind.EcdsaP256, held = held }
             }
@@ -531,8 +538,8 @@ void messageFits(nint length) {
 // `noise` has its 32 random bytes they go into steps d and f as draft-irtf-cfrg-det-sigs-with-noise
 // (version 5) puts them, each part padded to a block of the hash so that the scalar is hashed in
 // a block of its own; empty, the steps are the RFC's, whose vectors the tests check. A nonce
-// that is zero or not below the order of the curve, or gives an r or an s of zero, is refused by
-// HACL*, and the next is taken (step h.3). The key, the value and what they are made of are
+// that is zero or not below the order of the curve, or gives an r or an s of zero, is passed over
+// for the next (step h.3). The key, the value and what they are made of are
 // wiped.
 List<byte> signP256(read List<byte> secret, read byte[32] hash, read byte[] noise) {
     var key = byte[32]
@@ -567,7 +574,7 @@ List<byte> signP256(read List<byte> secret, read byte[32] hash, read byte[] nois
     var pair = byte[64]
     while true {
         value = Hmac.sha256(key, value)
-        bool right = unsafe Hacl_P256_ecdsa_sign_p256_without_hash(pair.pointer(), 32, hash.pointer(), secret.pointer(), value.pointer())
+        bool right = p256Sign(secret[..], hash, value, ref pair)
         if right {
             break
         }
@@ -634,19 +641,13 @@ List<byte> signP384(read List<byte> secret, read byte[48] hash, read byte[] nois
     return der(pair)
 }
 
-// The order of P-256, big-endian.
-byte[32] p256Order() {
-    return byte[32] { 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51 }
-}
-
 // A hash of 32 bytes taken below the order of the curve, as bits2octets does (RFC 6979, section
 // 2.3.4): it is less than twice the order, so the order is taken away once if it is not below
 // it. The hash is not secret.
 void belowOrder(ref byte[32] number) {
-    var order = p256Order()
     for i in 0..32 {
-        if number[i] != order[i] {
-            if number[i] < order[i] {
+        if number[i] != P256Order[i] {
+            if number[i] < P256Order[i] {
                 return
             }
             break
@@ -655,7 +656,7 @@ void belowOrder(ref byte[32] number) {
     int borrow = 0
     for j in 0..32 {
         nint i = 31 - j
-        int difference = (int)number[i] - order[i] - borrow
+        int difference = (int)number[i] - P256Order[i] - borrow
         borrow = difference < 0 ? 1 : 0
         number[i] = (byte)(difference + 256 * borrow)
     }

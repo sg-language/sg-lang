@@ -1,0 +1,16 @@
+// The arithmetic of P-256 is reached through C of `std`'s own (choice 4420), which is written over C's library: a
+// program without an operating system is told so where it asks.
+extern {
+    void board_write(raw byte text, nuint length)
+}
+
+export void start() {
+    var secret = byte[32]
+    secret[31] = 7
+    var mine = P256.create(secret) ?? panic("a secret of P-256")
+    var value = mine.publicValue()
+    unsafe board_write(value.pointer(), 65)
+}
+
+void onPanic(read string message) {
+}
