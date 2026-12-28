@@ -3431,7 +3431,7 @@ def on_linux(script, argv, programs, results, settings=(), files=None, share=Non
     left = " ".join(f"--exclude=./{folder}" for folder in ("interpreter/target", "trials/target", "fuzz/target", "graphify-out"))
     inner = (f"cd /src && tar --warning=no-file-changed {left} -cf - . | tar -xf - -C ~/work && cd ~/work && mkdir -p trials/target/{results} && "
              f"cp -r /go/. trials/target/ && python3 {script} {' '.join(argv)}; code=$?; "
-             f"cp trials/target/{results}/*.json /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
+             f"cp trials/target/{results}/*.json trials/target/{results}/*.html /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
     network = [word for one in settings for word in ("--sysctl", one)] + (["--ulimit", f"nofile={files}:{files}"] if files else [])
     if share:
         there = int(subprocess.run(["podman", "info", "--format", "{{.Host.MemTotal}}"], capture_output=True, text=True, check=True).stdout)

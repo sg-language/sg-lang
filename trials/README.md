@@ -25,7 +25,7 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 | [tasks](tasks) | The ordinary operations of tasks, channels, the clock and values shared between tasks, 23 of them, each alone; the log of 1 GB summed up on every core; and a service asked at a steady rate, whose answers [`service.py`](service.py) times; why each is there is on [its page](tasks/README.md); SG, Go and Rust | choices 4093-4095 |
 | [public](public) | Thirteen programs of a public benchmark, most of them from The Computer Language Benchmarks Game, the Go and Rust ones as they are published; which and why is on [its page](public/README.md); SG, Go and Rust | choices 4060, 4096, 4313, 4403 |
 | [depot](depot) | A store of items and files over HTTP: its server and its client in SG, Go and Rust, each client sending the requests of a scenario made from a seed to each server, every answer held to a model in Python (choices 3444-3450) | choice 3444 |
-| [shop](shop) | A shop of 50 routes over HTTPS with PostgreSQL behind it: customers, carts, orders and their payment, pictures, reports, a log and counters; every answer held to a model in Python, and the money and the stock counted in the database afterwards; SG, Go and Rust | choice 4516 |
+| [shop](shop) | A shop of 50 routes over HTTPS with PostgreSQL behind it: customers, carts, orders and their payment, pictures, reports, a log and counters; every answer held to a model in Python, and the money and the stock counted in the database afterwards; SG, Go and Rust. [Its customers](shop/load/README.md): how long they wait and whether an order or a piece of the stock is lost, asked by k6 | choices 4516, 4522 |
 
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
 and their tables are in [The library against Rust and Zig](../benchmarks/library.md). `std/json`,
@@ -83,6 +83,7 @@ C, under one load written in C, on Linux, with their tables in
 one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500), and
 [`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
 [`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
+[`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522).
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
@@ -168,6 +169,7 @@ python3 trials/service.py               # how long a service asked at a steady r
 python3 trials/web.py --linux           # a server of HTTP: what it answers, how long it lets its clients wait, what that costs
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room (--linux too)
+python3 trials/shop/load/load.py --linux # the shop: how long its customers wait, and whether a sale or a day loses anything
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
 
