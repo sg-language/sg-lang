@@ -4725,6 +4725,93 @@ fn block_sites_tell_where() {
     assert!(seen.as_deref().is_some_and(|told| told.contains("1 leak for ") || told.contains("LeakSanitizer: detected")), "{seen:?}");
 }
 
+/// The count of blocks at the end of a program on its own (`tests/runtime/count.c`, choice 4524), after the C of a small
+/// program with tasks. A block that a thread gives back a moment after the count began, and one that the runtime says a
+/// moment later it keeps no more, are no leak: the count looks again and finds none. A block nobody gives back is told as
+/// before. Built to look once (`-DSG_COUNT_AGAIN_NS=0`), as the count did, it has to tell of all three: a count that did not
+/// see the first two would prove nothing of the looks that follow.
+#[test]
+fn compiled_count_looks_again() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-count");
+    std::fs::create_dir_all(&work).unwrap();
+    let program = "int one() {\n    return 1\n}\n\nvoid main() {\n    print(Task.run(one).wait())\n}\n";
+    let runtime = sg::emit_c(program, "count.sg", true).unwrap();
+    let own = std::fs::read_to_string(root.join("tests/runtime/count.c")).unwrap();
+    let c_file = work.join("count.c");
+    std::fs::write(&c_file, format!("#define main sg_program_main\n{runtime}\n{own}")).unwrap();
+    let (taken, given) = ("leak: the program ended with 1 block of memory never given back", "leak: the program gave back 1 block of memory more than it took");
+    // (the label, the flag, the leaks it tells of)
+    let builds = [("again", None, vec![taken]), ("once", Some("-DSG_COUNT_AGAIN_NS=0"), vec![taken, given, taken])];
+    let failures: Vec<String> = in_parallel(&builds, |(label, flag, leaks)| {
+        let binary = program_at(&work, &format!("count-{label}"));
+        let mut cc = c_command();
+        let built = cc.args(["-std=c11", "-O1", "-g"]).args(warnings("count")).args(flag).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected count.c ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("count-{label}"));
+        let (out, said) = (String::from_utf8_lossy(&run.stdout).replace('\r', ""), String::from_utf8_lossy(&run.stderr).replace('\r', ""));
+        let told: Vec<&str> = said.lines().filter(|line| line.starts_with("leak: ")).collect();
+        (out != "ok\n" || told != *leaks || !run.status.success()).then(|| format!("--- the count of blocks ({label}), {}\n{out}{said}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A connection that hangs up, and a program that ends because it did (`tests/runtime/hangs_up.sg`, choice 4524). The
+/// thread of the loop of the network that sees the close cancels the source the server gave it for that, which wakes the
+/// page, and lets the source go after the cancel. The C is made to wait 10 ms between the two, as a thread taken off its
+/// core there does, so the program ends while that thread still holds the source: one block more than the runtime keeps.
+/// The count at the end finds it, looks again and finds none, in each of five runs. Built to look once
+/// (`-DSG_COUNT_AGAIN_NS=0`), as the count did, the same program is told to have left a block in at least one run of
+/// five: so programs of HTTP ended five times, four of them on CI, and never when they were run again.
+#[test]
+fn compiled_hang_up_as_the_program_ends() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-hang-up");
+    std::fs::create_dir_all(&work).unwrap();
+    let source = std::fs::read_to_string(root.join("tests/runtime/hangs_up.sg")).unwrap();
+    let code = sg::emit_c(&source, "hangs_up.sg", true).unwrap();
+    let (lets_go, waits) = ("    sg_cancel_now(hang);\n    sg_cancel_less(hang);\n", "    sg_cancel_now(hang);\n    sg_count_pause(10000000);\n    sg_cancel_less(hang);\n");
+    assert_eq!(code.matches(lets_go).count(), 1, "the place where the thread of the loop lets go of the source it cancelled is not in the C");
+    let code = code.replacen(lets_go, waits, 1);
+    let c_file = work.join("hangs_up.c");
+    std::fs::write(&c_file, &code).unwrap();
+    let leak = "leak: the program ended with 1 block of memory never given back";
+    // (the label, the flag)
+    let builds = [("again", None), ("once", Some("-DSG_COUNT_AGAIN_NS=0"))];
+    let failures: Vec<String> = in_parallel(&builds, |&(label, flag)| {
+        let binary = program_at(&work, &format!("hangs_up-{label}"));
+        // Not optimized: the C of a program of HTTP is large (see `address_level`).
+        let mut cc = c_command();
+        cc.args(["-std=c11", "-O0"]).args(flag).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
+        let built = built(cc, &code);
+        assert!(built.status.success(), "the C compiler rejected hangs_up.sg ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let mut told = 0;
+        for round in 1..=5 {
+            let run = output_within(std::process::Command::new(&binary).current_dir(&work).env("PATH", tool_path()), &format!("hangs_up-{label}"));
+            let (out, said) = (String::from_utf8_lossy(&run.stdout).replace('\r', ""), String::from_utf8_lossy(&run.stderr).replace('\r', ""));
+            if flag.is_some() {
+                told += usize::from(said.contains(leak) && !run.status.success());
+            } else if out != "the client went: true\nstopped\n" || !said.is_empty() || !run.status.success() {
+                return Some(format!("--- hangs_up ({label}), run {round}, {}\n{out}{said}", exit_line(run.status.code())));
+            }
+        }
+        (flag.is_some() && told == 0).then(|| format!("--- hangs_up ({label}): the thread of the loop held the source for 10 ms after the program went on, and one look never found it in five runs: this test would not see the count stop looking again"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A `CancellationSource` set to cancel itself later and then let go is seen by nobody, so the
 /// clock does not keep it until its time: a server that sets one for each connection to a minute
 /// would otherwise hold every connection's source, and its place on the clock, for that minute

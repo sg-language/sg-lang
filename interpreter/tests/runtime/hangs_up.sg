@@ -1,0 +1,54 @@
+// A connection that hangs up, and a program that ends because it did (`compiled_hang_up_as_the_
+// program_ends` in tests/golden.rs). The page begins its answer, so that the client knows its
+// request is there, and then waits for the client to go: the token of the request is cancelled
+// when the other side closes the connection (`System.hangUpCancels`). The client reads the start
+// of the answer and closes. The page, woken by the cancel, stops the server, and `main` ends.
+//
+// The cancel is made by the thread of the loop of the network that saw the close, which lets the
+// source go only after it; the test makes it wait between the two, so the program ends while that
+// thread still holds the source. The count of blocks at the end finds it at its first look, and
+// none when it looks again.
+//
+// Compiled only: the interpreter has no count of blocks.
+
+struct Page : IHttpApplication {
+    CancellationSource stop
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.beginAsync(200, "text/plain")
+        try await ctx.response.writeAsync("here".asBytes())
+        // No client that stays is waited for longer than the tests let a program run.
+        _ = await Task.delay(60000, ctx.aborted)
+        print($"the client went: {ctx.aborted.isCancelled()}")
+        this.stop.cancel()
+        return Ok()
+    }
+}
+
+// Asks, reads until the answer has begun, and closes the connection as it returns.
+async Result<void, IoError> asking(int port) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("GET / HTTP/1.1\r\nHost: here\r\n\r\n".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while !(string.fromUtf8(got) ?? "").contains("here") {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        got.addAll(buffer[0..n])
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var server = HttpServer(Page { stop = stop }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var client = asking(server.ports()[0])
+    try await server.runAsync(token)
+    try await client
+    print("stopped")
+    return Ok()
+}
