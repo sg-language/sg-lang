@@ -32,7 +32,7 @@ They are the four pools of [`std/pool`](../../std/database.md#pool), since each 
 - `sqlx` asks each connection whether it is there before it gives it, a trip every time. Where none can be opened, PostgreSQL away or full, it tries again until the time is over.
 - `pgx`, in both builds of Go, asks those that were idle for more than a second.
 - `deadpool` looks whether a connection is known to be closed. `tokio-postgres` knows that at once, since a task of its own reads each connection.
-- SG looks at what libpq knows, and libpq knows of a connection that was closed only when it next reads from it.
+- SG reads from the socket of each connection before it gives it, without a trip: it finds one the server closed, and not one whose server fell silent.
 
 ## The cases
 
