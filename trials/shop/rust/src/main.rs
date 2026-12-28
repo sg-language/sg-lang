@@ -54,7 +54,7 @@ async fn main() -> ExitCode {
     let (port, drain) = (settings.port, settings.drain);
     let shop = Arc::new(shop::Shop::new(settings, db));
     let handle = axum_server::Handle::new();
-    // A client that vanished without a word, its power gone, is found by asking for it; Go's library does so by itself, with these numbers.
+    // A client that vanished without a word, its power gone, is found by asking for it; the servers of Go and SG do so by themselves, with these numbers.
     let every = Duration::from_secs(15);
     let sockets = TcpSocketConfig::new().nodelay(true).keepalive(TcpKeepaliveConfig::new().time(every).interval(every).retries(9));
     let mut server = axum_server::bind_rustls(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), certificate)

@@ -1335,6 +1335,7 @@ its whole body may still lose it to the reset when it sends more than that, as s
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
 | `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to |
 | `int idleTimeout` | 130000 | Milliseconds a connection may wait for the next request, one of HTTP/2 with no stream open; 0 for none |
+| `int tcpKeepAlive` | 15000 | Milliseconds with no byte either way after which the system asks a client of `HttpServer` over TCP whether it is still there, and between two asks, in whole seconds rounded up; 0 to not ask |
 | `Http2Options http2` | the defaults | The limits of a connection of [HTTP/2](#http2), those of [`Http2Options`](#http2options) |
 
 A rate is counted over the time the reads of a body, or the writes of an answer, wait for the client, not over
@@ -1354,6 +1355,14 @@ and let go of until it closes, for 2 s at most, and it reads the answer whenever
 a client takes an answer in slower than `minAnswerRate`, the connection is closed with no answer. Then the next call gives
 `false`, or an answer that could not be sent is let go of. When the token a call is given is cancelled, the
 call gives `IoError.Cancelled`, so the program can tell the server being stopped from a slow client.
+
+A client that lost its power or its network says nothing as it goes. When an answer writes nothing for long, as a
+stream of events may, only `tcpKeepAlive` finds that out: the system asks, and after as many asks without an
+answer as it allows, nine on Linux, the connection is broken and `ctx.aborted` is cancelled, a little over two
+minutes later with 15 s. While something that was written waits to be taken in the system does not ask, and gives
+up by its own rule, after about a quarter of an hour on Linux. The option is of the connections `HttpServer` takes over
+TCP; an `HttpConnection` over a stream of the program's own leaves the stream as it is, and a `TcpStream` has
+[`setKeepAlive`](./network.md#tcpstream).
 
 A call made without a token keeps the connection's own source of cancellation and sets it again before each
 wait that has a time limit, which costs one atomic write; a call given a token links a source to it for that call
