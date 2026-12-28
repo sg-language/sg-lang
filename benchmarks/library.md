@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
+Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
