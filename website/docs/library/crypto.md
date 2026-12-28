@@ -167,13 +167,14 @@ AES-GCM is three pieces of code, and a program runs the one its processor has:
 
 | Processor | The code |
 |---|---|
-| x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE (2013 and later) | The assembly of HACL\*, proven as its C is |
+| x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE (2013 and later) | The assembly of HACL\*, proven as its C is; for a text of 128 bytes or more on newer ones, which have VAES and VPCLMULQDQ, the machine code of [BoringSSL](https://github.com/google/boringssl) on Linux and Windows |
 | ARM64 with its AES instructions | The machine code of [s2n-bignum](https://github.com/awslabs/s2n-bignum), proven too, for the whole blocks of 16 bytes of a text; the same instructions called from C for the key and for what is left of the text; the GCM around them in SG |
 | Any other | An AES without tables and the GCM, written in SG after the design of [BearSSL](https://bearssl.org)'s |
 
-What is neither HACL\*'s nor s2n-bignum's is not proven. It is held to the vectors of NIST and of Wycheproof, to
+What is neither HACL\*'s nor s2n-bignum's is not proven, the code of BoringSSL among it: no proven code is known for
+the registers of 32 and 64 bytes it works in, which make a long text two to three times as fast. It is held to the vectors of NIST and of Wycheproof, to
 the answers of the proven code on the same input, and to a test that its time does not depend on a key or a
 text. A program run with `sg file.sg` runs the same three.
 
-The machine code for ARM64 comes from OpenSSL's and is under the Apache-2.0 licence alone: a program that names
-`Aes128Gcm` or `Aes256Gcm`, or speaks TLS, and is given to others for ARM64 goes with a copy of that licence.
+The machine code for ARM64 comes from OpenSSL's, and it and BoringSSL's are under the Apache-2.0 licence alone: a
+program that names `Aes128Gcm` or `Aes256Gcm`, or speaks TLS, and is given to others goes with a copy of that licence.

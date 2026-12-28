@@ -3,7 +3,7 @@
 //! that `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware` answer
 //! as they do in a compiled program; the whole blocks of a text go through the machine code of
 //! s2n-bignum there and here (choice 4422). They take the same lengths and refuse the same others,
-//! so `std` falls back to its own code in the same cases. Elsewhere (x86-64, where the proven code
+//! so `std` falls back to its own code in the same cases. Elsewhere (x86-64, where what is compiled
 //! runs interpreted too, and any other processor) each answers `false` with nothing done, as it
 //! does where `SG_HARDWARE=none` is set: the tests run every program a second time that way,
 //! so that the code of `std` without the instructions is still run on a processor that has them.

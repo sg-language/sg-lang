@@ -90,7 +90,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    PCLMULQDQ; an x86-64 processor without them gets the AES without tables of item 3 ([choice
    3313](../../decisions/2026-12-11.md#the-ground-of-cryptography)). *Built with the second slice ([choice
    3331](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the C between a program and that assembly is EverCrypt's, taken in as it is, with a
-   `config.h` that `std` writes.
+   `config.h` that `std` writes. *Changed on 28 December 2026 ([choice
+   4423](../../decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers)):* a key holds its round keys, and a text of
+   128 bytes or more goes through BoringSSL's code on a processor with the instructions of AES over registers of 32 or
+   64 bytes, for which there is no proven code: the one exception to what this page says first, that the arithmetic of
+   secrets is proven wherever there is proof.
 
    *Built with the third slice ([choices 3335 to
    3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):* the C of
