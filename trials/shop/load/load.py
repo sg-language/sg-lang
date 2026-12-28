@@ -11,7 +11,8 @@ and no piece of the stock is lost on the way. README.md beside this file says wh
     python3 trials/shop/load/load.py --self-test        only the shares of the visits and the arithmetic
     python3 trials/shop/load/load.py --list             the cases, both inputs, nothing started
     python3 trials/shop/load/load.py --slowest 6000     the requests a second the steady rates are shares of, instead of finding them
-    python3 trials/shop/load/load.py --cores 2,3,3      two cores for the server, three for PostgreSQL and three for k6
+    python3 trials/shop/load/load.py --cores 2,3,3      two cores for the server, three for PostgreSQL and three for k6; of the four each server has in
+                                                        the day, 1,2,1, with `ramp`, tells what the rate of the day is half of
     python3 trials/shop/load/load.py --tables FILE      the tables again from the numbers of a run, nothing measured
     SG_COMPILER=path python3 trials/shop/load/load.py   the same with another build of sg
 
@@ -28,6 +29,7 @@ import html
 import http.client
 import io
 import json
+import math
 import os
 import random
 import re
@@ -98,9 +100,9 @@ def visits_of(shares):
     """How many visits of each kind a thousand requests are made of, and how often a step of `look` is which, so that the requests come out as SHARES."""
     each = {group: 10 * share for group, share in shares.items()}
     visits = {"follow": 0.16 * each["order"] / 4, "buy": 0.84 * each["order"] / 3, "wrong": each["refused"],
-              # One request in 200,000 works on a password, one of `sign` and three of `life`. It takes thirty milliseconds, in which hundreds of others come: were it
-              # one in 20,000, the 99 in a hundred would tell of it.
-              "account": 0.6219 * each["rest"] / 6, "sign": 0.0006 * each["rest"] / 3, "life": 0.0006 * each["rest"] / 6, "admin": 0.1835 * each["rest"] / 13, "ops": 0.193 * each["rest"],
+              # One request in 300,000 works on a password, one of `sign` and three of `life`. It takes thirty milliseconds and more, in which hundreds of others come:
+              # so two to five in a thousand of all wait beside one, which the 999 in a thousand tell of and the 99 in a hundred do not.
+              "account": 0.6223 * each["rest"] / 6, "sign": 0.0004 * each["rest"] / 3, "life": 0.0004 * each["rest"] / 6, "admin": 0.1835 * each["rest"] / 13, "ops": 0.193 * each["rest"],
               # A product is put in once in a million requests. PostgreSQL looks at each new one in every search until it cleans up: were there two a second, it would work
               # half as long again on each request after ten minutes.
               "catalog": 0.0004 * each["rest"] / 4}
@@ -352,7 +354,7 @@ class Desk:
         self.programs, self.database, self.cores, self.small, self.beside = programs, database, cores, small, beside
         self.seconds, self.steady, self.sizes, self.k6 = seconds, steady, SMALL if small else SIZES, k6()
         self.warm, self.stage, self.pause = (1, 1, 0.2) if small else (WARM, STAGE, 1)
-        self.slowest, self.reports, self.round = None, None, 0
+        self.slowest = None
 
     def few(self, wanted, small):
         return small if self.small else wanted
@@ -366,11 +368,11 @@ class Desk:
             "summary": str(shop.folder / "summary.json"), "customers": [4, customers - kept - 3], "kept": [customers - kept + 1, kept], "products": shop.sizes[1],
             "admins": shop.admins, "pictures": [sha for sha, _ in shop.pictures], "picture": str(shop.folder / "picture"), "password": PASSWORD, "categories": KINDS,
             "words": [w.lower() for w in (*KIND_OF, *THING)], "intime": INTIME, "pause": self.pause, "turns": self.few(0, 4), "cancels": self.few(0.05, 0.5), "payment": 200, "scenarios": scenarios, "options": {},
-            "thresholds": {"wrong": ["count==0"], "unserved": ["count==0"], "dropped_iterations": ["count==0"], f"{TIMES}{{scenario:mix}}": ["max>=0"], "iterations{scenario:mix}": ["count>=0"],
-                           **{f"http_req_duration{{part:{part}}}": ["max>=0"] for part in ("rest", "payment", "first")},
-                           **{f"http_req_duration{{name:{name}}}": [f"p(95)<{most}", f"p(99)<{longest}"] for name, (most, longest) in LIMITS.items()}}, **more}
+            # What is told apart has no limit here: k6 would sort all the times it has every two seconds, and after some minutes it would be late itself.
+            "thresholds": {"wrong": ["count==0"], "unserved": ["count==0"], "dropped_iterations": ["count==0"], "iterations{scenario:mix}": [],
+                           **{f"{TIMES}{{{which}}}": [] for which in ("scenario:mix", "part:rest", "part:payment", "part:first", *(f"name:{name}" for name in LIMITS))}}, **more}
 
-    def ask(self, shop, plan, seconds, report=None, cores=None, burst=False):
+    def ask(self, shop, plan, seconds, cores=None, burst=False):
         """Runs k6 on a plan for as long as SECONDS: what it tells, the share of their time the cores of what asks were at work while it asked, of a BURST in the
         busiest half second, and the seconds of the processor the server took from then on. What comes before the load is none of it."""
         file = shop.folder / "plan.json"
@@ -379,8 +381,6 @@ class Desk:
         env = {**os.environ, "K6_COMPATIBILITY_MODE": "base", "PLAN": str(file)}
         # The keys of a connection are agreed on with X25519 alone: SG's library does not have X25519MLKEM768 yet, and those that have it would do more.
         env["GODEBUG"] = "tlsmlkem=0" + (",http2client=0" if plan["proto"] == "HTTP/1.1" else "")
-        if report:
-            env |= {"K6_WEB_DASHBOARD": "true", "K6_WEB_DASHBOARD_PORT": "-1", "K6_WEB_DASHBOARD_EXPORT": str(report)}
         began, used, served, over = time.monotonic(), [], [], threading.Event()
         with open(shop.folder / "k6", "w") as to:
             process = subprocess.Popen([*pinned(cores), self.k6, "run", "--quiet", "--no-usage-report", "--log-format", "raw", HERE / "visits.js"], env=env, stdout=to, stderr=to)
@@ -400,7 +400,7 @@ class Desk:
         over.set()
         looking.join()
         took, said = time.monotonic() - began, (shop.folder / "k6").read_text()
-        # 99 is a limit that was passed, which the table tells.
+        # 99 is a count that is not 0, which is looked at here or told by the table.
         if code not in (0, 99) or not Path(plan["summary"]).exists():
             shop.fail(f"is not asked: k6 ended with {code} after {took:.0f} s\n{said[-3000:]}")
         seen = json.loads(Path(plan["summary"]).read_text())["metrics"]
@@ -418,7 +418,7 @@ class Desk:
         spent = {} if database is None else {"database": (self.database.spent(quiet=False) - database) * 1e6 / answers}
         return seen, {"processor": processor * 1e6 / answers, **spent, "peak": shop.holds("VmHWM"), "share": share, "answered": answers}
 
-    def mix(self, shop, rate, seconds, clients, shares=MIX, http2=False, report=None, cores=None, **more):
+    def mix(self, shop, rate, seconds, clients, shares=MIX, http2=False, cores=None, **more):
         """RATE requests a second in the visits of SHARES. The visits come when they are due, whether those before them are over or not."""
         visits, look = visits_of(shares)
         starts = rate / a_visit(shares)
@@ -429,20 +429,23 @@ class Desk:
                     "preAllocatedVUs": clients, "maxVUs": clients, "gracefulStop": "15s", "startTime": f"{opening}s"}
         plan = self.plan(shop, {"connect": connect, "mix": scenario}, http2, visits=fractions(visits), look=fractions(look), rate=scenario["rate"] / 10,
                          apart=(opening - 0.5) / clients, **more)
-        seen, cost = self.counted(shop, lambda: self.ask(shop, plan, seconds, report, cores))
+        minutes = [f"{TIMES}{{minute:{n}}}" for n in range(math.ceil(seconds / 60))]
+        plan["thresholds"] |= {one: [] for one in minutes}
+        seen, cost = self.counted(shop, lambda: self.ask(shop, plan, seconds, cores))
         dropped = count(seen, "dropped_iterations")
         # A visit that was still on its way when k6 ended was cut off in the middle of a request.
         unserved = count(seen, "unserved") + count(seen, "late") - count(seen, "iterations{scenario:mix}")
         if not unserved:
             shares_held(shop, seen, shares)
         came = cost["answered"] / seconds
+        names = {name: times(seen[key]) for name in LIMITS if count(seen, key := f"{TIMES}{{name:{name}}}")}
         return {**times(asked(seen)), **cost, "asked": rate, "came": came, "dropped": dropped, "unserved": unserved,
                 # The share of their time the cores of PostgreSQL were at work.
                 "database_share": cost.get("database", 0) * came / 1e6 / len(self.cores[1] or range(os.cpu_count())),
                 "late": seen["late"]["values"]["p(99)"] if "late" in seen else 0, "intime": count(seen, "intime") / seconds,
-                "names": {name: times(seen[key]) for name in LIMITS if (key := f"http_req_duration{{name:{name}}}") in seen and count(seen, key)},
-                "parts": {part: times(seen[key]) for part in ("rest", "payment", "first") if (key := f"http_req_duration{{part:{part}}}") in seen and count(seen, key)},
-                "crossed": crossed(seen), "placed": count(seen, "placed"), "paid": count(seen, "paid")}
+                "names": names, "parts": {part: times(seen[key]) for part in ("rest", "payment", "first") if count(seen, key := f"{TIMES}{{part:{part}}}")},
+                "minutes": [times(seen[one]) for one in minutes if count(seen, one)],
+                "crossed": crossed(names), "placed": count(seen, "placed"), "paid": count(seen, "paid")}
 
 
 def count(seen, name):
@@ -461,14 +464,10 @@ def times(metric):
                                          (("middle", "med"), ("95%", "p(95)"), ("99%", "p(99)"), ("99.9%", "p(99.9)"), ("longest", "max"))}}
 
 
-def crossed(seen):
+def crossed(names):
     """The limits that were passed: the route -> the limits."""
-    found = {}
-    for name, metric in seen.items():
-        for limit, state in metric.get("thresholds", {}).items():
-            if not state["ok"]:
-                found.setdefault(name.removeprefix("http_req_duration{name:").removesuffix("}") if "{name:" in name else name, []).append(limit)
-    return found
+    found = {route: [f"{share} within {most} ms" for share, most in zip(("95%", "99%"), LIMITS[route]) if seen[share] >= 1000 * most] for route, seen in names.items()}
+    return {route: limits for route, limits in found.items() if limits}
 
 
 def shares_held(shop, seen, shares):
@@ -506,13 +505,11 @@ def settled(shop, runs, stock=None, more=0):
 def steady(share, **more):
     """A share of what the slowest answers in time, for ten minutes."""
     def run(desk, name):
-        rate, report = desk.slowest * share, None
-        if desk.reports and desk.round == 0:
-            report = desk.reports / f"steady-{round(share * 100)}-{name}.html"
+        rate = desk.slowest * share
         with serving(desk, name) as shop:
             watchers = Watchers(shop, desk.few(EVENTS, 5))
             first = desk.mix(shop, rate, desk.warm, desk.few(CUSTOMERS, 20), **more)
-            seen = desk.mix(shop, rate, desk.steady, desk.few(CUSTOMERS, 20), report=report, **more)
+            seen = desk.mix(shop, rate, desk.steady, desk.few(CUSTOMERS, 20), **more)
             watchers.end(shop)
             settled(shop, [first, seen])
         return seen
@@ -554,7 +551,7 @@ def ramp(large=False):
             double = stage(2 * rate, 2 * desk.stage if not desk.small else desk.stage, pile)
             settled(shop, runs, more=sum(one["unserved"] for one in runs))
             return {"intime": best["intime"], "bends": rate, "double": double["intime"], "doubleall": double["came"], "processor": best["processor"], **({"database": best["database"]} if "database" in best else {}),
-                    "peak": double["peak"], **{what: max(one[what] for one in runs[1:-1]) for what in ("share", "database_share")}, "stages": [{k: v for k, v in one.items() if k != "names"} for one in runs]}
+                    "peak": double["peak"], **{what: max(one[what] for one in runs[1:-1]) for what in ("share", "database_share")}, "stages": [{k: v for k, v in one.items() if k not in ("names", "minutes")} for one in runs]}
     return run
 
 
@@ -828,7 +825,7 @@ def report_day(seen):
 
 
 def page(result, to):
-    """The steady rates as a page of HTML: each route with the five times that count, which k6's own page, linked beside them, does not have."""
+    """The steady rates as a page of HTML: each route and each minute with the five times that count."""
     out = ["<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>The shop at a steady rate</title><style>"
            ":root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;max-width:80rem;padding:0 1rem}table{border-collapse:collapse;display:block;overflow-x:auto;margin:1rem 0 2rem}"
            "th,td{padding:.2rem .7rem;text-align:right;border-bottom:1px solid #8884;font-variant-numeric:tabular-nums;white-space:nowrap}th:first-child,td:first-child{text-align:left}</style>"
@@ -840,13 +837,14 @@ def page(result, to):
         runs = [r[name] for r in result["rounds"]]
         out.append(f"<h2>{html.escape(what)}</h2>")
         for build in runs[0]:
-            short = next(k for k, v in NAMES.items() if v == build)
-            rows = [("All of them", [r[build] for r in runs])] + [(route, [r[build]["names"][route] for r in runs]) for route in LIMITS if all(route in r[build]["names"] for r in runs)]
+            routes = [("All of them", [r[build] for r in runs])] + [(route, [r[build]["names"][route] for r in runs]) for route in LIMITS if all(route in r[build]["names"] for r in runs)]
+            minutes = [(str(n), seen) for n, seen in enumerate(zip(*(r[build]["minutes"] for r in runs)), 1)]
             out.append(f"<h3>{build}</h3>" + ("" if all(valid(r[build]) for r in runs) else f"<p>K6 left{NOTHING.removeprefix('k6 left')}"))
-            out.append(f"<p><a href='{name}-{short}.html'>The page of k6, with its course over time</a><table><tr><th>Route<th>Requests" + "".join(f"<th>{c}" for c, _ in columns))
-            for route, seen in rows:
-                out.append(f"<tr><td>{html.escape(route)}<td>{statistics.median(s.get('count', 0) for s in seen):,.0f}" + "".join(f"<td>{statistics.median(s[k] for s in seen) / 1000:.2f}" for _, k in columns))
-            out.append("</table>")
+            for first, rows in (("Minute", minutes), ("Route", routes)):
+                out.append(f"<table><tr><th>{first}<th>Requests" + "".join(f"<th>{c}" for c, _ in columns))
+                for row, seen in rows:
+                    out.append(f"<tr><td>{html.escape(row)}<td>{statistics.median(s['count'] for s in seen):,.0f}" + "".join(f"<td>{statistics.median(s[k] for s in seen) / 1000:.2f}" for _, k in columns))
+                out.append("</table>")
     to.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
@@ -920,7 +918,7 @@ def self_test():
         names = [case[0] for case in cases(closing)]
         assert len(names) == len(set(names))
     run = {"middle": 1000.0, "95%": 2000.0, "99%": 3000.0, "99.9%": 4000.0, "longest": 5000.0, "processor": 50.0, "peak": 10 * web.MB, "share": 0.5, "count": 7,
-           "names": {"GET /products": {"middle": 1.0, "95%": 1500.0, "99%": 2500.0, "99.9%": 3.0, "longest": 4.0, "count": 5}}, "crossed": {"GET /products": ["p(99)<100"]}}
+           "names": {"GET /products": {"middle": 1.0, "95%": 1500.0, "99%": 2500.0, "99.9%": 3.0, "longest": 4.0, "count": 5}}, "crossed": {"GET /products": ["99% within 100 ms"]}}
     result = {"rounds": [{"steady-40": {"SG": run, "Go": {**run, "99%": 1500.0, "share": 0.9, "crossed": {}}}}], "builds": ["SG", "Go"], "cores": [2, 2, 4], "postgres": "18.1", "slowest": 9000.0, "taken": "now",
               "machine": {"system": "Linux <1>", "architecture": "arm64"}, "cases": [("steady-40", "40% of what the slowest answers")]}
     with contextlib.redirect_stdout(io.StringIO()) as text:
@@ -928,8 +926,7 @@ def self_test():
     for line in ("| 99% within, ms | 3.000 | 1.500† | **2.00** (Go) |", f"† {NOTHING}", "Past their limit for SG: GET /products.", "| `GET /products` | 1.50 / 2.50 | 1.50 / 2.50 |",
                  "The slowest answers 9,000 requests a second in time"):
         assert line in text.getvalue(), text.getvalue()
-    seen = {"http_req_duration{name:GET /cart}": {"values": {}, "thresholds": {"p(95)<50": {"ok": True}, "p(99)<100": {"ok": False}}}, "unserved": {"values": {}, "thresholds": {"count==0": {"ok": False}}}}
-    assert crossed(seen) == {"GET /cart": ["p(99)<100"], "unserved": ["count==0"]}
+    assert crossed({"GET /cart": {"95%": 49_999.0, "99%": 100_000.0}, "POST /session": {"95%": 50_000.0, "99%": 100_000.0}}) == {"GET /cart": ["99% within 100 ms"]}
     assert valid({"share": 0.5}) and valid({"share": 0.5, "dropped": 1}, False)
     assert not any(valid({"share": 0.5, **more}) for more in ({"share": 0.9}, {"dropped": 1}, {"database_share": 0.9}))
     # Two processors for a second, then half of one; what was taken before the start is not counted.
@@ -1012,8 +1009,7 @@ def main():
     database = postgres.Postgres(check.OUT, cores[1], f"postgres-{name}-{a.part}" if a.check else "postgres")
     if a.check:
         desk = Desk(programs, database, cores, seconds=2, steady=2, small=True, beside=f"_{a.part}")
-        desk.slowest = 400
-        desk.reports, closing = check.OUT, a.part == "second"
+        desk.slowest, closing = 400, a.part == "second"
         tried, seen = [case for case in cases(closing) if not a.names or any(case[0].startswith(n) for n in a.names)], {}
         for case, _, run in tried:
             began = time.monotonic()
@@ -1031,20 +1027,18 @@ def main():
         return tools(desk, name, a.rate or 2000)
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
     draw, taken = random.Random(seed), datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    desk.reports = RUNS
-    RUNS.mkdir(parents=True, exist_ok=True)
     desk.slowest = a.slowest
     if not desk.slowest and any(case[0].startswith(("steady", "payments")) for case in chosen):
         found = {name: ramp()(desk, name) for name in programs}
         desk.slowest = min(one["intime"] for one in found.values())
         print("  the most answered in time, a second: " + ", ".join(f"{NAMES[n]} {one['intime']:,.0f} (k6 at {one['share']:.0%})" for n, one in found.items()), file=sys.stderr, flush=True)
     rounds = []
-    for desk.round in range(a.rounds):
+    for number in range(1, a.rounds + 1):
         seen = {}
         for case, _, run in draw.sample(chosen, len(chosen)):
             found = {name: run(desk, name) for name in draw.sample(list(programs), len(programs))}
             seen[case] = {NAMES[name]: found[name] for name in programs}
-            print(f"  round {desk.round + 1} of {a.rounds}: {case}", file=sys.stderr, flush=True)
+            print(f"  round {number} of {a.rounds}: {case}", file=sys.stderr, flush=True)
         rounds.append(seen)
     keep({"cases": [case[:2] for case in chosen], "builds": [NAMES[name] for name in programs], "steady": a.seconds, "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest,
           "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds}, "closing" if a.closing else "first")

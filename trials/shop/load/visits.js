@@ -27,6 +27,8 @@ export const options = {
 
 const OVER = {}
 let complaints = 0
+// The minute of the load in which the visit was due.
+let minute = '0'
 
 function complain(why) {
     wrong.add(1)
@@ -40,13 +42,13 @@ function ask(name, method, path, want, more = {}) {
         body = more.type ? more.body : JSON.stringify(more.body)
         headers['content-type'] = more.type ?? 'application/json'
     }
-    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest' }, responseType: more.bytes ? 'none' : 'text', timeout: '10s' })
+    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes ? 'none' : 'text', timeout: '10s' })
     if (got.status === 0 || got.status === 503) {
         unserved.add(1)
         if (more.again) return null
         throw OVER
     }
-    const good = (Array.isArray(want) ? want.includes(got.status) : got.status === want) && got.proto === plan.proto && (more.begins === undefined || got.body.startsWith(more.begins))
+    const good = (Array.isArray(want) ? want.includes(got.status) : got.status === want) && got.proto === plan.proto && (more.begins === undefined || [].concat(more.begins).some(one => got.body.startsWith(one)))
     if (!good) {
         complain(`${method} ${path}: ${got.status} over ${got.proto}, not ${want}: ${String(got.body).slice(0, 300)}`)
         throw OVER
@@ -132,15 +134,17 @@ const VISITS = {
         placed.add(1)
         const number = order.json('id')
         if (order.json('total') !== total) complain(`order ${number}: ${order.json('total')} in all, and its cart ${total}`)
-        let status = 'cancelled'
+        const is = status => `{"id":${number},"status":"${status}","total":${total},`
+        let begins = is('cancelled')
         if (d.next() < plan.cancels) ask('POST /orders/{id}/cancel', 'POST', `/orders/${number}/cancel`, 200, { begins: `{"id":${number},"status":"cancelled"` })
         else {
             const answers = plan.payment === 200
             ask('POST /orders/{id}/payment', 'POST', `/orders/${number}/payment`, plan.payment, { part: 'payment', body: { card: `good-${d.number}` }, begins: answers ? `{"id":${number},"status":"paid"` : '{"error":"no answer' })
             if (answers) paid.add(1)
-            status = answers ? 'paid' : 'paying'
+            // Who runs the shop may have sent it by now.
+            begins = answers ? [is('paid'), is('shipped')] : is('paying')
         }
-        ask('GET /orders/{id}', 'GET', `/orders/${number}`, 200, { begins: `{"id":${number},"status":"${status}","total":${total},` })
+        ask('GET /orders/{id}', 'GET', `/orders/${number}`, 200, { begins })
     },
 
     // A customer who fills a cart and leaves it.
@@ -288,6 +292,7 @@ export function mix() {
     const number = exec.scenario.iterationInTest
     if (number === 0) began.add(exec.scenario.startTime)
     late.add(Date.now() - exec.scenario.startTime - number * 1000 / plan.rate)
+    minute = String(Math.floor(number / plan.rate / 60))
     // In a check the first are one of each kind in turn, or it would leave out what is rare. Where it is measured that would be four passwords at once.
     const d = draws(number), kind = number < plan.turns * KINDS.length ? KINDS[number % KINDS.length] : d.weighed(plan.visits)
     visit(() => VISITS[kind](d))

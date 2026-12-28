@@ -24,15 +24,15 @@ A visit is drawn from the seed and its own number, so that each server is sent t
 | `account` | Looks at the account and at the addresses, adds one, changes and deletes it | 6 |
 | `admin` | Thirteen of those who run the shop: an order sent, the stock, four reports, what a customer may do and where they are signed in | 2 |
 | `ops` | `/health`, `/ready` or `/metrics` | 2 |
-| `sign` | Signs in with the password, renews the cookie, signs out | 0.006 |
-| `life` | An account opened, renamed, given another password, exported and closed | 0.006 |
+| `sign` | Signs in with the password, renews the cookie, signs out | 0.004 |
+| `life` | An account opened, renamed, given another password, exported and closed | 0.004 |
 | `catalog` | A product put in, changed, given its picture and taken out again | 0.004 |
 
 By what is asked for, that is 55 lists and searches in a hundred, 22 products, 12 of the cart, 5 of orders, 3 pictures, 2 that are refused and 1 of all the rest. Most people look and few buy: of a hundred visits to a shop
 [one ends in an order, and in the best fifth of the shops three](https://www.shopify.com/blog/ecommerce-benchmarks). Here it is ten, so that what an order costs is seen. All 50 routes are asked for. The second input has 30 requests about orders in a hundred, as on the day of a sale.
 
 - **A few products are asked for far more often than the rest,** one request in five for one of the first hundredth. So orders meet at the same rows of the stock.
-- **One request in 200,000 works on a password.** Argon2 takes 30 ms of a processor for it, whatever the language, and with one core for the server all who come meanwhile share it: a few hundred. So the 95 and the 99 in a hundred say how long the shop takes, and the 999 in a thousand how well a server goes on beside such work. Were it one in 20,000, the 99 would be about Argon2.
+- **One request in 300,000 works on a password.** Argon2 takes 30 ms of a processor for it, whatever the language, and with one core for the server all who come meanwhile share it: a few hundred. So the 95 and the 99 in a hundred say how long the shop takes, and the 999 in a thousand how well a server goes on beside such work. Were it one in 20,000, the 99 would be about Argon2.
 - **A product is put in once in a million requests.** PostgreSQL looks at each new one in every search until it cleans up. Were there two a second, it would work half as long again on each request after ten minutes, and the tables would tell of that.
 - **One picture in three is had already,** and is asked for with its `etag`. A picture has 20 to 120 KB.
 - **The rows:** 12,000 customers, 2,000 products and the 50,000 orders of a year. All of it fits into the memory of PostgreSQL: a disk would be the same for the three.
@@ -48,7 +48,7 @@ By what is asked for, that is 55 lists and searches in a hundred, 22 products, 1
 | `morning` | Nobody, and within one second 5,000 customers, each with a new connection over TLS, who stay and look around | The same over HTTP/2 | A message to all customers, or the server beside this one has failed. **How long does the first page take, and what does each connection hold of memory?** |
 | `start` | From the start of the program to its first right answer from the database, twenty times, the memory it holds then, and the size of the program | The database is there five seconds after the program | Services are started many times a day, and a new copy is started when there are too many customers |
 | `payments` | The visits at 40%, while the service that takes payments answers after two seconds | It does not answer in time, and every payment ends in 502 | **Does somebody who looks at a lamp wait because somebody else pays?** A connection to the database that is held during the payment would show here |
-| `day` | 24 hours at half of what the slowest answers, the three side by side, each with cores, a database and up to 500 customers of its own, the log rotated every hour. Before it and after it each runs alone for ten minutes | None: one run | Memory that grows, a table that is not cleaned, a file that is not closed: none of it shows in ten minutes. **Is the last hour like the first?** |
+| `day` | 24 hours at half of what the slowest answers on as many cores, the three side by side, each with cores, a database and up to 500 customers of its own, the log rotated every hour. Before it and after it each runs alone for ten minutes | None: one run | Memory that grows, a table that is not cleaned, a file that is not closed: none of it shows in ten minutes. **Is the last hour like the first?** |
 
 ## How they are asked
 
@@ -71,8 +71,8 @@ By what is asked for, that is 55 lists and searches in a hundred, 22 products, 1
 
 ## Which number counts
 
-- **From the moment a request is sent to the end of its answer:** the middle one, 95, 99 and 999 in a thousand, and the longest; for all of them and for each route. A page of HTML has all five for each route,
-  and beside it stands k6's own page with the course over time, which has neither the 999 in a thousand nor the routes.
+- **From the moment a request is sent to the end of its answer:** the middle one, 95, 99 and 999 in a thousand, and the longest; for all of them, for each route and for each minute, on a page of HTML.
+- **k6 takes the times, and `load.py` holds them to the limits when the load is over.** For a limit k6 sorts every time it has every two seconds, and for its own page every ten: after some minutes it would be late itself.
 - **A visit begins when it is due.** k6 times a request from when it is sent, not from when it was due, so one that began late would hide that wait. Where k6 left out a visit that was due, or its cores or those of PostgreSQL had less
   than a fifth of their time left, the row is marked and does not count. `load.py --tools` holds k6 to [`oha`](https://github.com/hatoo/oha) at the same page and rate: the two say the same
   when no processor falls asleep between two requests.
@@ -83,6 +83,6 @@ By what is asked for, that is 55 lists and searches in a hundred, 22 products, 1
 
 - **The three send the same commands to PostgreSQL,** and it does a good part of the work, so the differences between the languages are smaller here than in the trials of a module.
 - **Each language has the library its people take** ([what each is written with](../README.md#what-each-is-written-with)). SG has no router in its library, and the one written by hand here knows its routes: that is less work than a general one does.
-- **Argon2 is libsodium's in SG,** and that of a package of the language in Go and in Rust. It is one request in 200,000, and its routes have rows of their own.
+- **Argon2 is libsodium's in SG,** and that of a package of the language in Go and in Rust. It is one request in 300,000, and its routes have rows of their own.
 - **The keys of a connection are agreed on with X25519 alone.** Go and Rust have X25519MLKEM768 too, which stands a quantum computer and which browsers ask for. SG's library does not have it yet, so k6 does not offer it: they would do more in `morning`.
 - **One server and one database on one machine,** with no network between them. A slow network would hide what is compared.
