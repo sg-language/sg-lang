@@ -10110,7 +10110,12 @@ impl<'a, 'e> Interp<'a, 'e> {
         // C may call an `export` function back, which this interpreter runs: from here until
         // the call returns, nothing of it is touched but through `ENTERED`.
         windows_out(self.plain);
-        let left = self.c_leave(expr.span)?;
+        // The C of the language's own module never waits, and most of its calls (a block of a cipher)
+        // are shorter than the turn takes to change hands: the turn is kept.
+        let left = match self.io.sources.in_std(expr.span.start) {
+            true => None,
+            false => self.c_leave(expr.span)?,
+        };
         let left_before = LEFT.with(|cell| cell.replace(left));
         let me: *mut Self = self;
         let before = ENTERED.with(|entered| entered.replace(me.cast()));
