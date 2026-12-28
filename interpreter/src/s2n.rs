@@ -348,7 +348,8 @@ pub(crate) mod tests {
     /// A file with a table of its own (those of Ed25519, choice 4428) keeps it in another section of the
     /// program where the system has one for it, and its code holds how far away the table lies, which no
     /// two copies in one program have the same. So here the table of both copies follows their code, as it
-    /// does on Windows: its bytes are compared with the code's, and how far it lies is the same in both.
+    /// does on Windows, in the section of the code: its bytes are compared with the code's, and how far it
+    /// lies is the same in both.
     #[test]
     fn the_machine_code_is_that_of_the_files() {
         let arm = cfg!(target_arch = "aarch64");
@@ -365,7 +366,7 @@ pub(crate) mod tests {
             // assembler knows neither; the one for ARM64 leaves them out there.
             let elf = [" .type name, %function", " .size S2N_BN_SYMBOL(name), .-S2N_BN_SYMBOL(name)"];
             let text = if cfg!(windows) { elf.iter().fold(text.to_string(), |text, line| text.replace(line, "")) } else { text.to_string() };
-            let text = text.replace(".section .rodata\n", "").replace(".const_data\n", "");
+            let text = text.replace(".section .rodata\n", ".text\n").replace(".const_data\n", ".text\n");
             // The file itself reaches its table on Windows the way `written` makes it do there.
             let itself = if cfg!(windows) { text.replace("#if defined(__ELF__)\n        adrp ", &format!("{WITH_A_TABLE}        adrp ")) } else { text.clone() };
             std::fs::write(at, itself).unwrap();

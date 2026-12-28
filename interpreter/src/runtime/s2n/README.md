@@ -1,9 +1,10 @@
 # The machine code of s2n-bignum
 
-The files of [s2n-bignum](https://github.com/awslabs/s2n-bignum) that `std` carries for the arithmetic of P-256 and
-of RSA, and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
+The files of [s2n-bignum](https://github.com/awslabs/s2n-bignum) that `std` carries for the arithmetic of P-256, of
+RSA and of Ed25519, and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
 [4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
-[4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code) and
+[4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code),
+[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code) and
 [4422](../../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code)): functions written in assembly,
 each with a proof, checked by HOL Light, that its machine code gives the number or the bytes it says and keeps to
 the memory it is given. They have no branch and no read of memory that depends on them. AWS's own cryptography
@@ -17,6 +18,11 @@ path it has there:
 - `arm/fastmul/`, `x86_att/fastmul/`: products and squares of numbers of 8, 16 and 32 words, and the reduction of
   Montgomery, for RSA. Those of 8 words have both forms here on ARM64 too: which of them a program runs is in [the
   table of RSA](../../std/crypto/README.md#rsa).
+- `arm/curve25519/`, `x86_att/curve25519/`: the functions of Ed25519. The point a scalar makes of the base point, and
+  the sum of a point by one scalar and the base point by another, which a check is made of; a point read from the
+  32 bytes it is written as, and written as them; a number of any length and a product with a sum modulo the order
+  of the base point. The two that multiply hold tables of their own in their files, of 48 KB and of 768 bytes. On
+  ARM64 only `_alt` is here of a function with two forms, as for P-256.
 - `arm/aes_gcm/`: the whole blocks of a text encrypted or decrypted by AES-GCM and taken into its tag, for keys of
   128 and of 256 bits. Both forms are here: `_alt` takes eight blocks together and asks for the instructions of
   SHA-3, whose `EOR3` adds three numbers at once; the other takes four and asks for those of AES alone.
@@ -29,13 +35,14 @@ path it has there:
 - `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths. A
   test of `src/s2n.rs` holds the files to it.
 
-A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256 and RSA; what AES-GCM
-runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
+A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256, RSA and Ed25519; what
+AES-GCM runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
 
 ## How they get into a program
 
 A C file of `std` ([`std/crypto/s2n/p256.c`](../../std/crypto/s2n/p256.c),
 [`std/crypto/s2n/rsa.c`](../../std/crypto/s2n/rsa.c),
+[`std/crypto/s2n/ed25519.c`](../../std/crypto/s2n/ed25519.c),
 [`std/internal/s2n/aesgcm.c`](../../std/internal/s2n/aesgcm.c)) names each file with an `#include`, and
 `src/hacl.rs` writes them where it writes the files of HACL\*: into the one file of C of a program, as assembly at
 the level of the file (choice 3312). The files are written for the preprocessor of C, with macros that call
@@ -44,9 +51,15 @@ system stays for the C compiler to choose, so the C of a program is the same on 
 program name is in it once. Every name is given `sg_s2n_`
 before its own and is hidden, so a program that is linked with s2n-bignum too has none twice.
 
+A file with a table of its own puts it where its system keeps what is only read, and after its code on Windows. Its
+code for ARM64 reaches the table as ELF writes that or as Mach-O does; the assembler of Windows reads the first of
+the two, so `src/s2n.rs` opens that one to Windows too, the one line of a file it writes other than the file has it.
+
 What is proven is the machine code, so a test (`the_machine_code_is_that_of_the_files`) builds one program with
 each file twice, once as `src/s2n.rs` writes it and once by the C compiler from the file itself, and compares the
-bytes of the two. It runs on each system and processor the tests run on.
+bytes of the two. It runs on each system and processor the tests run on. A table is compared with its code: for
+the test it follows the code in both, since the code holds how far away its table lies, which is not the same twice
+in one program.
 
 ## Taking in a file, or another commit
 
