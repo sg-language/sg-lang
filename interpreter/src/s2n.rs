@@ -315,6 +315,10 @@ mod tests {
         for (path, text) in FILES {
             let at = dir.join(path);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            // The header for x86-64 has the kind and the size of a function written on Windows too, whose
+            // assembler knows neither; the one for ARM64 leaves them out there.
+            let elf = [" .type name, %function", " .size S2N_BN_SYMBOL(name), .-S2N_BN_SYMBOL(name)"];
+            let text = if cfg!(windows) { elf.iter().fold(text.to_string(), |text, line| text.replace(line, "")) } else { text.to_string() };
             std::fs::write(at, text).unwrap();
         }
         let folder = if arm { "s2n/arm/" } else { "s2n/x86_att/" };
