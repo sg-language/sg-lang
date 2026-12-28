@@ -84,11 +84,26 @@ it at once, and one that waits for a connection holds no thread.
 | Signature | What it does |
 |---|---|
 | `async Result<DbSource, DbError> DbSource.openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token)` | A source of the address, with the first driver whose `scheme()` stands before its first `:`. Its first connection is opened at once, so a wrong address or password is an error here, not at the first command |
+| `Result<DbSource, DbError> DbSource.create(List<IDriver*> drivers, read string address, DbSourceOptions options)` | The same, but nothing is opened yet: the first connection is opened for the task that first asks for one |
 | `async Result<DbConnection, DbError> connectAsync(read this, read CancellationToken token)` | A connection of the pool, which goes back to it when its owner ends |
 | `async Result<long, DbError> executeAsync(read this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows on a connection taken for it alone |
 | `async Result<List<long>, DbError> executeBatchAsync(read this, read List<SqlText> commands, read CancellationToken token)` | Runs the commands together ([a batch](#a-batch)) on a connection taken for them alone, all or none |
 | `queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows as a connection's do, on a connection taken for the command alone |
-| `DbSourceStats stats(read this)` | What the pool holds now, and has done since the source was opened |
+| `DbSourceStats stats(read this)` | What the pool holds now, and has done since the source was made |
+
+A server that is to start, and answer what needs no database, while the database is not reached yet makes its source
+with `create`. It is not async, and the only error it can give is `NoDriver`. A task that asks for a connection
+meanwhile gets the error of the driver, `CannotConnect`; where nothing answers at all, it gets it after
+`commandTimeout` at most, or when its own token is cancelled. Each time a task asks, a connection is tried anew, so
+the source serves once the database is there, and nothing has to be made again. A wrong address or password is seen
+only at the first command, so a program that cannot do anything without its database opens it with `openAsync`.
+
+```sg nocheck
+var db = try DbSource.create(drivers, args[0], DbSourceOptions { max = 20 })
+
+// Whether the database answers now: what a server says to who asks if it is ready.
+bool ready = await db.queryValueAsync<long>($"select 1", token) is Ok(_)
+```
 
 `connectAsync` gives the idle connection given back last, so that the others stay idle and are closed. With none
 idle it gives the first that comes: a new one is opened while fewer than `max` are open, and one may come back
@@ -144,7 +159,7 @@ async Result<void, DbError> raise(read DbSource db, long amount, read Cancellati
 ```
 
 `DbSourceOptions` says how the pool keeps its connections. Its times are in milliseconds, each at least 1, and
-`min` is at most `max`: a value out of these bounds is a panic at `openAsync`. No value means "for ever".
+`min` is at most `max`: a value out of these bounds is a panic where the source is made. No value means "for ever".
 
 | Field | Default | What it is |
 |---|---|---|
@@ -160,7 +175,7 @@ async Result<void, DbError> raise(read DbSource db, long amount, read Cancellati
 | Field | What it holds |
 |---|---|
 | `nint open`, `idle`, `busy`, `waiting` | Connections open, idle and taken, and tasks waiting for one |
-| `long given`, `waited`, `timedOut`, `closed` | Since the source was opened: connections given, those that had to wait, those that waited `wait` in vain, and those closed for being idle, old, broken or owed a rollback |
+| `long given`, `waited`, `timedOut`, `closed` | Since the source was made: connections given, those that had to wait, those that waited `wait` in vain, and those closed for being idle, old, broken or owed a rollback |
 
 ## `SqlText`
 

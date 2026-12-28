@@ -156,7 +156,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    for one keep a line ([choice 4508](../../decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)): what comes
    back goes to the first of it, which alone is woken; and a connection is opened by a task of the pool, which
    goes on when the one that asked gives up ([choice
-   4514](../../decisions/2026-12-28.md#a-connection-being-opened-is-the-pools)).*
+   4514](../../decisions/2026-12-28.md#a-connection-being-opened-is-the-pools)); and `DbSource.create` makes a
+   source that opens nothing until a task asks ([choice
+   4518](../../decisions/2026-12-28.md#a-source-made-before-its-database-is-reached)).*
 
    ```sg
    var db = try await DbSource.openAsync(drivers, settings.database.url, DbSourceOptions { max = 50 }, token)

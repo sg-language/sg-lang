@@ -1,0 +1,5 @@
+open 0, idle 0, busy 0, waiting 0; given 0, waited 0, timed out 0, closed 0
+panic: DbSourceOptions.min is 5: it is at most max, 4
+  --> sql/panic_sql_source_options.sg:15:13
+ 15 |     _ = try DbSource.create(List<IDriver*> { new NoDriver {} }, "no:shop", DbSourceOptions { min = 5, max = 4 })
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
