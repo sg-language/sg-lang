@@ -23,7 +23,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/import std/requests
     python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py std/mirror std/runner
-    python3 trials/measure.py std/sql std/postgres std/pool
+    python3 trials/measure.py std/sql std/postgres std/pool std/load std/report
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --check --short   the short cases of the check alone, without the inputs that are measured
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
@@ -56,7 +56,8 @@ copy made anew before each run, and a case marked `within N MB` is one whose mem
 `std/postgres` asks a server of `trials/postgres.py`, which runs beside the programs and whose time of the processor is shown apart, and what a database holds
 that a program changed is summed up by the server and held to be the same in every build (4505); `std/pool` asks that server too, which tells how many
 connections each run opened, and in a case marked `burst` the program writes when each task asked for a connection and when it had its answer, from which
-come how many had one, how long they waited and how many that asked later went before them (4507); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+come how many had one, how long they waited and how many that asked later went before them (4507); what `std/load` leaves in the database is held to
+what Python makes of the same file, and what `std/report` writes into `{out}` to what the server makes of the same sales (4510); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -101,7 +102,9 @@ import argparse
 import bisect
 import concurrent.futures
 import contextlib
+import csv
 import datetime
+import decimal
 import functools
 import hashlib
 import json
@@ -118,6 +121,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import peers
@@ -255,6 +259,11 @@ OTHER_INPUTS = {
     "small-orders": "orders-2.ndjson",
     "rough-orders": "orders-rough-1000.ndjson",
     "small-rough-orders": "orders-rough-2.ndjson",
+    # The two of `std/load`, the second of another seed and of a shape of its own (choice 4510).
+    "sales": "sales-250.csv",
+    "small-sales": "sales-2.csv",
+    "rough-sales": "sales-rough-250.csv",
+    "small-rough-sales": "sales-rough-2.csv",
     # What `std/backup` and `std/upload` get (choice 4320): the second input of the first, and folders.
     "noise": "bytes-1000.bin",
     "damaged-backup": "backup-damaged",
@@ -1404,10 +1413,11 @@ def other_input(placeholder):
         with open(path, "wb") as f:
             words = [str(SECOND_SEED), "long"] if "long" in placeholder else [str(seed)]
             subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
-    elif placeholder.endswith("orders"):
-        maker = OUT / "orders-input"
+    elif placeholder.endswith(("orders", "sales")):
+        kind = placeholder.split("-")[-1]
+        maker = OUT / f"{kind}-input"
         if not maker.exists():
-            run([SG, "build", TRIALS / "inputs" / "orders.sg", "--release", "-o", maker])
+            run([SG, "build", TRIALS / "inputs" / f"{kind}.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
             words = [str(SECOND_SEED), "rough"] if "rough" in placeholder else [str(ORDER_SEED), "plain"]
             subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
@@ -1650,6 +1660,9 @@ def public_cases(program):
 # The command line of `std/command_line` as people write one: letters put together, values behind `=`, behind the letter and in the
 # next word, words between the options, and a `--` after which nothing is an option.
 USUAL_LINE = ["-vfn", "--level=9", "-o", "out.zip", "zip", "src", "-xa*.tmp", "--exclude", "*.log", "notes.txt", "--", "-odd.txt", "-"]
+
+# The month `std/report` adds up, from its first moment to that of the next.
+NOVEMBER = ("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z")
 
 # Each trial: the cases that are only checked (small, or the ways it fails), and those that are
 # also measured. A case is (name, arguments, file given as the input or None). `{text}` and
@@ -3074,6 +3087,40 @@ TRIALS_CASES = {
             ("200 commands cut after 20 ms, and what is asked after", ["cut", "{pg/numbers-10000}", "200"], None, "no Rust sqlx"),
         ],
     },
+    "std/load": {
+        "check": [
+            ("2 MB of orders", ["{pg/changed}", "{small-sales}"], None, "changes intake", "loaded"),
+            ("2 MB of orders, one in ten wrong", ["{pg/changed}", "{small-rough-sales}"], None, "changes intake", "loaded"),
+            ("the same orders again", ["{pg/changed}", "{small-sales}"], None, "changes loaded-small-sales", "loaded again"),
+            ("no orders", ["{pg/changed}", "{empty}"], None, "changes intake"),
+            ("a file that is not there", ["{pg/changed}", "nothing.csv"], None, "changes intake"),
+            ("a server that is not there", ["postgres://sg@127.0.0.1:1/none?sslmode=disable", "{small-sales}"], None),
+            ("a wrong use", ["{small-sales}"], None),
+        ],
+        "measure": [
+            ("250 MB of orders read, checked and put in", ["{pg/changed}", "{sales}"], None, "changes intake", "loaded", "within 40 MB"),
+        ],
+        "closing": [
+            ("250 MB of orders with long notes, one in ten wrong", ["{pg/changed}", "{rough-sales}"], None, "changes intake", "loaded", "within 40 MB"),
+        ],
+    },
+    "std/report": {
+        "check": [
+            ("10,000 sales of 300 customers", ["{pg/ledger-10000-300}", *NOVEMBER, "{out}"], None, "report"),
+            ("10,000 sales of 20,000 customers", ["{pg/ledger-10000-20000}", *NOVEMBER, "{out}"], None, "report"),
+            ("one day of them", ["{pg/ledger-10000-300}", "2026-11-30T00:00:00Z", NOVEMBER[1], "{out}"], None, "report"),
+            # The first sale is at the moment this month ends, and is none of it.
+            ("a month with no sales", ["{pg/ledger-10000-300}", "2026-10-01T00:00:00Z", NOVEMBER[0], "{out}"], None, "report"),
+            ("a server that is not there", ["postgres://sg@127.0.0.1:1/none?sslmode=disable", *NOVEMBER, "{out}"], None),
+            ("a wrong use", ["{pg/ledger-10000-300}", "yesterday", "today", "{out}"], None),
+        ],
+        "measure": [
+            ("5,000,000 sales of 20,000 customers", ["{pg/ledger-5000000-20000}", *NOVEMBER, "{out}"], None, "report", "within 40 MB"),
+        ],
+        "closing": [
+            ("5,000,000 sales of 500,000 customers", ["{pg/ledger-5000000-500000}", *NOVEMBER, "{out}"], None, "report"),
+        ],
+    },
     "std/pool": {
         "check": [
             ("one task, 1,000 rows", ["single", "{pg/numbers-10000}", "1000"], None, "connections 1"),
@@ -3210,6 +3257,9 @@ RUST_FEATURES = {
     "std/postgres": [("Rust sqlx", ["--no-default-features", "--features", "sqlx"])],
     # The same library, which has a pool of its own (choice 4507).
     "std/pool": [("Rust sqlx", ["--no-default-features", "--features", "sqlx"])],
+    # Microsoft's allocator, and for `report` the port of zlib-ng too (choice 4510).
+    "std/load": [("Rust fast", ["--features", "fast"])],
+    "std/report": [("Rust fast", ["--features", "fast"])],
 }
 
 # The builds that do a case by a call SG has none for, each a program that is built already, given a word before the others: they take part in
@@ -3223,7 +3273,7 @@ GO_PLAIN = {"std/sql": ["-tags", "libsqlite3"]}
 GO_WITH_C = {"std/sql"}
 # The modules of an example of the language that a trial takes, copied beside its program before it is built: trial -> module -> its file.
 SG_MODULES = {"std/sql": {"sqlite": ROOT / "interpreter" / "examples" / "sql" / "sqlite" / "sqlite.sg"},
-              **dict.fromkeys(("std/postgres", "std/pool", "server/sql"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
+              **dict.fromkeys((*sorted(postgres.USED_BY), "server/sql"), {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})}
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {# The library people take in place of Go's for a compressed answer (choices 4316, 4402).
@@ -3238,6 +3288,8 @@ GO_FLAGS = {# The library people take in place of Go's for a compressed answer (
             "std/log": [("Go zap", ["-tags", "zap"])],
             # The interface of Go's library over the same driver (choice 4505), and its pool (choice 4507).
             "std/postgres": [("Go database/sql", ["-tags", "stdsql"])], "std/pool": [("Go database/sql", ["-tags", "stdsql"])],
+            # The library of `std/compression` once more (choice 4510).
+            "std/report": [("Go klauspost", ["-tags", "klauspost"])],
             # Both together (choice 4320).
             "std/backup": [("Go fast", ["-tags", "fast"])], "std/upload": [("Go fast", ["-tags", "fast"])]}
 
@@ -3265,6 +3317,7 @@ LEFT_OUT = {
     "std/postgres": {"Go": {"with_sql.go"}, "Go database/sql": {"with_pgx.go"}, "Go COPY": {"with_sql.go"},
                      "Rust": {"with_sqlx.rs"}, "Rust sqlx": {"with_tokio.rs"}, "Rust COPY": {"with_sqlx.rs"}},
     "std/pool": {"Go": {"with_sql.go"}, "Go database/sql": {"with_pgxpool.go"}, "Rust": {"with_sqlx.rs"}, "Rust sqlx": {"with_deadpool.rs"}},
+    "std/report": {"Go": {"with_klauspost.go"}, "Go klauspost": {"with_std.go"}},
 }
 
 # The trials whose programs in Go and Rust listen at a port they draw, from 20,000 to 49,999, and end in a panic (Go) or ask for ever
@@ -3705,10 +3758,72 @@ def prepare(kind, args):
         if kind[0].startswith("copied "):
             shutil.copyfile(database(kind[0].split()[1]), args[1])
     elif kind and str(kind[0]).startswith("changes "):
-        SERVERS[0].renew(kind[0].split()[1])
+        name = kind[0].split()[1]
+        SERVERS[0].renew(loaded(other_input(name.removeprefix("loaded-"))) if name.startswith("loaded-") else name)
     elif kind == ["mirror"] and args[0] == str(FILES_DIR / "out"):
         remove(FILES_DIR / "out")
         remove(FILES_DIR / "out.sha256")
+
+
+@functools.cache
+def loaded(path, again=False):
+    """The database `std/load` should leave, made by Python from the file of orders and put in by the server itself; `again`, where the
+    file was there already, so that every order of it is refused."""
+    name = f"loaded_{path.stem.replace('-', '_')}{'_again' if again else ''}"
+    rows, refused = OUT / f"{name}-orders.csv", OUT / f"{name}-refused.csv"
+    seen = set()
+    with open(path, newline="", encoding="utf-8") as f, open(rows, "w", newline="", encoding="utf-8") as orders, open(refused, "w", newline="", encoding="utf-8") as wrong:
+        reader, orders, wrong = csv.reader(f), csv.writer(orders), csv.writer(wrong)
+        next(reader)
+        for number, row in enumerate(reader, 1):
+            reason = refusal(row)
+            if reason is None:
+                new = row[0] not in seen
+                seen.add(row[0])
+                if new:
+                    orders.writerow(row)
+                if new and not again:
+                    continue
+                reason = "repeated"
+            wrong.writerow([number, row[0], reason])
+    SERVERS[0].filled(name, "intake", {"orders": rows, "refused": refused})
+    rows.unlink()
+    refused.unlink()
+    return name
+
+
+def refusal(row):
+    """What `std/load` refuses a row for, or None."""
+    def reads(kind, text):
+        try:
+            return kind(text)
+        except (ValueError, decimal.InvalidOperation):
+            return None
+    if len(row) != 11:
+        return "fields"
+    moment, price, amount = reads(datetime.datetime.fromisoformat, row[1]), reads(decimal.Decimal, row[7]), reads(decimal.Decimal, row[8])
+    return next((reason for reason, holds in (
+        ("id", reads(uuid.UUID, row[0])), ("moment", moment and moment.tzinfo), ("email", row[3].count("@") == 1 and row[3][0] != "@" != row[3][-1]),
+        ("quantity", (reads(int, row[6]) or 0) > 0), ("price", price is not None), ("amount", None not in (price, amount) and amount == price * (reads(int, row[6]) or 0)),
+        ("currency", row[9] in ("EUR", "GBP", "TRY", "USD"))) if not holds), None)
+
+
+def reported(path, address, since, until):
+    """Whether what `std/report` wrote is, opened, what the server makes of the same sales by itself; and its size."""
+    import gzip
+    wanted = SERVERS[0].ask(address.rpartition("/")[2].partition("?")[0], f"""copy (
+        select c.id as customer, c.name, c.country, count(*) as sales, sum(net) as net, sum(tax) as tax, sum(net + tax) as gross,
+               (max(sold_at) at time zone 'UTC')::date as last
+        from (select customer, sold_at, quantity * price as net, round(quantity * price * rate / 100, 2) as tax from sales
+              where sold_at >= '{since}' and sold_at < '{until}') s join customers c on c.id = s.customer
+        group by c.id order by c.id) to stdout (format csv, header);""")
+    size = path.stat().st_size
+    try:
+        same = gzip.decompress(path.read_bytes()).decode() == wanted + "\n"
+    except (OSError, EOFError, ValueError) as e:
+        same = f"not gzip: {e}"
+    path.unlink()
+    return same, size
 
 
 def kv_log():
@@ -3911,6 +4026,7 @@ def verify(kind, args, error):
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
     `first`: `{out}` is the first entry of the archive;
     `log`: the standard error is lines of a log, held to what they say, and their size is told;
+    `report`: `{out}` opens to what the server makes of the same sales;
     `backup`: `{out}` is a folder with the parts of the file, the manifest Python makes of them, and a line of the log for each;
     `mirror`: the first folder is what the last one is, and its manifest says so;
     `rate`: `{out}` has how long each call took; `burst`: it has what became of each task that asked for a connection;
@@ -3953,6 +4069,9 @@ def verify(kind, args, error):
         same = backup_holds(args[1], int(args[2]), out, error)
         size = sum(path.stat().st_size for path in out.iterdir())
         shutil.rmtree(out)
+        return f"what it wrote opens to its input: {same}".encode(), f"{size:,} bytes"
+    if kind == "report":
+        same, size = reported(out, *args[:3])
         return f"what it wrote opens to its input: {same}".encode(), f"{size:,} bytes"
     size = out.stat().st_size
     if kind in ("base64", "base64-lines", "unbase64", "unbase64-lines", "nfc", "nfd", "address", "same", "upper"):
@@ -4146,6 +4265,9 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
                 if wanted not in held.splitlines():
                     ok = False
                     print(f"  WRONG {trial} / {name}: {build} did not leave what the server makes itself")
+            elif len(kind) > 1 and kind[1].startswith("loaded") and held != SERVERS[0].held(loaded(Path(args[1]), kind[1] == "loaded again")):
+                ok = False
+                print(f"  WRONG {trial} / {name}: {build} did not leave what Python makes of the file")
         elif kind in (["pool"], ["no Go"]) or surroundings(kind) or starts_of(kind) > 1:
             pass
         elif kind == ["quirk"]:

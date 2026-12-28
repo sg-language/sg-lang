@@ -1,0 +1,251 @@
+// Orders for the trial `std/load`: `sales MB SEED plain|rough` writes MB megabytes of them in CSV, made by SplitMix64
+// from SEED (choice 4510), as a shop exports those of three months for whoever keeps its books. The first line names the columns:
+//
+//     id,ordered_at,customer,email,address,sku,quantity,price,amount,currency,note
+//     019b9a5e-...,2026-01-07T22:14:03.120+03:00,Ayşe Yılmaz,ada12@example.com,"Bağdat Cad. 12, Kadıköy",SKU-4417,2,12.50,25.00,TRY,
+//
+// A field stands in quotes where it holds a comma, a quote (written twice) or the end of a line, as RFC 4180 says, and
+// nowhere else; most addresses do. `amount` is `price` times `quantity`. A row ends with a line feed.
+//
+// Of `plain`, one row in a hundred is wrong, half of the notes are missing and the others are a few words. Of `rough`, one in ten is
+// wrong, half of these a repeated id, and three notes in four are there, of 5 to 60 words, many with quotes, commas and ends of lines.
+//
+// A wrong row is wrong in one of ten ways: its last fields are missing, its id is no id, its moment is on a day there is not or
+// without an offset, its address of mail has no `@`, its quantity is none, its price is written with a comma, its amount is not that of its price,
+// its currency is not one of the four, or its id is that of a row before it, one of the last thousand or any other. None of them is one that a language would
+// take and another refuse.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+
+    // A number from 0 up to `count`, without it.
+    ulong below(ref this, ulong count) {
+        return this.next() % count
+    }
+}
+
+// The ways a row is wrong.
+const int Cut = 0
+const int Id = 1
+const int NoDay = 2
+const int NoOffset = 3
+const int Email = 4
+const int Quantity = 5
+const int Comma = 6
+const int Amount = 7
+const int Currency = 8
+const int Repeated = 9
+const int Ways = 10
+const int Right = -1
+
+// The first second of 2026, since 1970, and the seconds of the 90 days after it.
+const long Of2026 = 1767225600
+const ulong Days = 7776000
+
+struct Words {
+    List<string> given
+    List<string> family
+    List<string> mail
+    List<string> streets
+    List<string> places
+    List<string> currencies
+    List<string> plain
+}
+
+Words words() {
+    return Words {
+        given = List<string> { "Ayşe", "Grace", "Łukasz", "Jürgen", "Zoë", "민준", "Hương", "José" },
+        family = List<string> { "Yılmaz", "Hopper", "Żółć", "Müller", "Brontë", "Çelik", "Nguyễn", "García" },
+        mail = List<string> { "ada", "grace.hopper", "linus", "ken+shop", "barbara", "dennis_r", "margaret", "alan" },
+        streets = List<string> { "Bağdat Cad.", "High Street", "Hauptstraße", "Rue de la Paix", "ulica Długa", "Calle Mayor", "İstiklal Cad.", "Main Street" },
+        places = List<string> { ", Kadıköy", ", London", ", Köln", ", Paris", " Kraków", ", Madrid", " Beyoğlu", ", Flat \"B\", Leeds" },
+        currencies = List<string> { "EUR", "GBP", "TRY", "USD" },
+        plain = List<string> {
+            "please", "ring", "the", "bell", "twice", "gift", "leave", "at", "door", "kapıya", "bırakın", "Größe", "wrap", "it", "café", "日本",
+        },
+    }
+}
+
+// The id of version 7 of an order made at `milliseconds`.
+Uuid idAt(ref SplitMix random, long milliseconds) {
+    var bytes = byte[16]
+    bytes[0..8].copyFrom(((ulong)milliseconds << 16 | 0x7000 | random.next() & 0xFFF).toBigEndian())
+    bytes[8..16].copyFrom((random.next() & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000).toBigEndian())
+    return Uuid.fromBytes(bytes)
+}
+
+// A field, in quotes where it has to be.
+void writeField(ref string row, read string text) {
+    if text.indexOf('"') is null && text.indexOf(',') is null && text.indexOf('\n') is null {
+        row.write(text)
+        return
+    }
+    row.write('"')
+    nint from = 0
+    while true {
+        nint? quote = text[from..].indexOf('"')
+        if quote is null {
+            break
+        }
+        row.write($"{text[from..from + quote]}\"\"")
+        from += quote + 1
+    }
+    row.write(text[from..])
+    row.write('"')
+}
+
+void writeId(ref string row, ref SplitMix random, Uuid id, int way) {
+    var text = $"{id}".toString()
+    if way != Id {
+        row.write(text)
+    } else if random.below(2) == 0 {
+        row.write(text[..35])
+    } else {
+        nint at = 24 + (nint)random.below(12)
+        row.write($"{text[..at]}x{text[at + 1..]}")
+    }
+}
+
+void writeMoment(ref string row, ref SplitMix random, long milliseconds, int way) {
+    if way == NoDay {
+        row.write($"2026-02-30T{10 + random.below(10)}:15:00+03:00")
+        return
+    }
+    var moment = DateTime.fromUnixMilliseconds(milliseconds)
+    if way == NoOffset {
+        row.write($"{moment.date()}T{10 + random.below(10)}:15:00")
+        return
+    }
+    var minutes = List<long> { 180, 180, 60, 0, -300, 330, 540, -480 }
+    row.write($"{moment.withOffset(Duration.fromSeconds(60 * minutes[(nint)random.below(8)])) ?? panic("the offset is one")}")
+}
+
+string noteOf(ref SplitMix random, read Words words, bool rough) {
+    var note = ""
+    if random.below(4) < (rough ? 1 : 2) {
+        return note
+    }
+    long count = rough ? 5 + (long)random.below(56) : 2 + (long)random.below(10)
+    for i in 0..count {
+        if i > 0 {
+            var between = rough ? random.below(20) : 19
+            note.write(between == 0 ? "\n" : between == 1 ? ", " : " ")
+        }
+        var word = read words.plain[(nint)random.below(16)]
+        if rough && random.below(16) == 0 {
+            note.write($"\"{word}\"")
+        } else {
+            note.write(word)
+        }
+    }
+    return note
+}
+
+// The ids of rows that are right: each of the last thousand, and one in 64 of all of them.
+struct Known {
+    List<Uuid> last
+    List<Uuid> some
+    long count
+
+    void add(ref this, Uuid id) {
+        if this.last.length() < 1000 {
+            this.last.add(id)
+        } else {
+            this.last[(nint)(this.count % 1000)] = id
+        }
+        if this.count % 64 == 0 {
+            this.some.add(id)
+        }
+        this.count += 1
+    }
+
+    Uuid any(read this, ref SplitMix random) {
+        var from = random.below(2) == 0 ? read this.last : read this.some
+        return from[(nint)random.below((ulong)from.length())]
+    }
+}
+
+void writeOrder(ref string row, ref SplitMix random, ref Known known, read Words words, bool rough, int way) {
+    long milliseconds = 1000 * (Of2026 + (long)random.below(Days)) + (long)random.below(1000)
+    var id = way == Repeated ? known.any(ref random) : idAt(ref random, milliseconds)
+    if way == Right {
+        known.add(id)
+    }
+    writeId(ref row, ref random, id, way)
+    row.write(',')
+    writeMoment(ref row, ref random, milliseconds, way)
+    row.write($",{words.given[(nint)random.below(8)]} {words.family[(nint)random.below(8)]},")
+    var mail = read words.mail[(nint)random.below(8)]
+    row.write($"{mail}{random.below(1000)}{(way == Email ? ".example.com" : "@example.com")},")
+    var address = $"{words.streets[(nint)random.below(8)]} {1 + random.below(200)}{words.places[(nint)random.below(8)]}".toString()
+    writeField(ref row, address)
+    // A row that is cut lacks its last fields, from one of the last seven on, so that its id is there.
+    if way == Cut && random.below(2) == 0 {
+        return
+    }
+    long quantity = 1 + (long)random.below(9)
+    decimal cents = 50 + random.below(20000)
+    decimal price = cents * 0.01
+    decimal amount = price * quantity
+    if way == Amount {
+        amount += 0.01
+    }
+    row.write($",SKU-{1 + random.below(99999)},{(way == Quantity ? 0 : quantity)}")
+    if way == Cut {
+        return
+    }
+    if way == Comma {
+        var written = $"{price:F2}".toString()
+        row.write($",\"{written[..written.length() - 3]},{written[written.length() - 2..]}\"")
+    } else {
+        row.write($",{price:F2}")
+    }
+    row.write($",{amount:F2},")
+    if way == Currency {
+        row.write("XXX,")
+    } else {
+        row.write($"{words.currencies[(nint)random.below(4)]},")
+    }
+    writeField(ref row, noteOf(ref random, words, rough))
+}
+
+void main(List<string> args) {
+    long megabytes = -1
+    long seed = -1
+    bool rough = args.length() == 3 && args[2] == "rough"
+    if rough || (args.length() == 3 && args[2] == "plain") {
+        megabytes = long.parse(args[0]) ?? -1
+        seed = long.parse(args[1]) ?? -1
+    }
+    if megabytes < 0 || seed < 0 {
+        printError("usage: sales MB SEED plain|rough")
+        exit(2)
+    }
+    var random = SplitMix { state = seed.wrappingToUlong() }
+    var words = words()
+    var known = Known { last = List<Uuid>(), some = List<Uuid>(), count = 0 }
+    var row = string.withCapacity(8192)
+    row.write("id,ordered_at,customer,email,address,sku,quantity,price,amount,currency,note")
+    print(row)
+    long written = row.length() + 1
+    while written < megabytes * 1000000 {
+        row.clear()
+        bool wrong = random.below(100) < (rough ? 10 : 1)
+        int way = !wrong ? Right : rough && random.below(2) == 0 ? Repeated : (int)random.below((ulong)Ways)
+        // The first row has none before it.
+        if way == Repeated && known.count == 0 {
+            way = Right
+        }
+        writeOrder(ref row, ref random, ref known, words, rough, way)
+        print(row)
+        written += row.length() + 1
+    }
+}

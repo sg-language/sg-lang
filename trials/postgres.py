@@ -1,5 +1,5 @@
-"""The server of PostgreSQL that `std/postgres` (choice 4505), `std/pool` (choice 4507) and the servers of `web_sql.py` (choice 4509) ask: one of its own, made
-anew when `measure.py` begins such a trial and gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
+"""The server of PostgreSQL that `std/postgres` (choice 4505), `std/pool` (choice 4507), `std/load` and `std/report` (choice 4510) and the servers of
+`web_sql.py` (choice 4509) ask: one of its own, made anew when `measure.py` begins such a trial and gone when it ends. It runs beside the programs and not in them, and is the same for every language; the time of the processor and the
 memory measured are the program's alone, and what the server took is shown in a table of its own, on Linux.
 
 A case names the database it asks by a word, which becomes its address:
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from peers import free_port
 
-USED_BY = {"std/postgres", "std/pool"}
+USED_BY = {"std/postgres", "std/pool", "std/load", "std/report"}
 OLDEST = 17
 CHANGED = "changed"
 
@@ -55,6 +55,7 @@ ACCOUNTS = """create table pgbench_branches (bid integer primary key, bbalance i
               insert into pgbench_accounts select i, (i - 1) / 100000 + 1, 0, '' from generate_series(1, {0} * 100000) i;"""
 NUMBERS = f"""create table numbers (id integer primary key, number integer not null);
               insert into numbers select i, {DRAWN} % 10000 + 1 from generate_series(1::bigint, {{0}}) i;"""
+COUNTRIES = ("TR", "DE", "GB", "FR", "PL", "ES", "US", "VN")
 ITEM_NAMES = ("Prime Gear", "Nano Gadget", "Alpha Widget", "Swift Switch", "Core Relay", "Flex Module", "Edge Link", "Ultra Driver", "Pro Valve")
 ITEM_KINDS = ("home", "books", "office", "toys", "sports", "auto", "electronics", "garden")
 ITEM_LABELS = ("heavy-duty", "wireless", "fast", "compact", "eco", "premium", "limited", "new", "popular", "sale")
@@ -118,6 +119,23 @@ DATABASES = {
     "texts": """create table texts (id bigint primary key, body text not null);
                 alter table texts alter column body set storage external;
                 insert into texts select i, repeat(chr(96 + i::int % 26 + 1), {1}) from generate_series(1::bigint, {0}) i;""",
+    # Where `std/load` puts the orders of a file, and the rows of it that it refuses.
+    "intake": """create table orders (id uuid primary key, ordered_at timestamptz not null, customer text not null, email text not null, address text not null,
+                                      sku text not null, quantity integer not null, price numeric(12, 2) not null, amount numeric(12, 2) not null,
+                                      currency text not null, note text);
+                 create table refused (number bigint primary key, id text not null, reason text not null);""",
+    # The sales of November 2026 that `std/report` adds up, so many of them, and the customers they are of. One customer in five has a comma in the
+    # name, and one a quote. The sales have no index, as a table read whole needs none.
+    "ledger": f"""create table customers (id integer primary key, name text not null, country text not null);
+                  insert into customers
+                  select i, case i % 5 when 0 then 'Yılmaz, Ayşe ' || i when 1 then 'The "Old" Shop ' || i else 'Customer ' || i end, {drawn_word("i", COUNTRIES)}
+                  from generate_series(1, {{1}}) i;
+                  create table sales (id bigint not null, customer integer not null, quantity integer not null, price numeric(10, 2) not null,
+                                      rate numeric(4, 2) not null, sold_at timestamptz not null);
+                  insert into sales
+                  select i, (d >> 3) % {{1}} + 1, (d >> 5) % 9 + 1, ((d >> 7) % 20000 + 50)::numeric / 100, (array[0, 5.5, 10, 20])[(d >> 9) % 4 + 1],
+                         timestamptz '2026-11-01 00:00:00+00' + d % 2592000000 * interval '1 millisecond'
+                  from (select i, {DRAWN} as d from generate_series(1::bigint, {{0}}) i) as drawn;""",
     # Orders of 150 lines, about 20 KB each.
     "documents": f"""create table documents (id bigint primary key, body jsonb not null);
                      alter table documents alter column body set storage external;
@@ -253,6 +271,14 @@ class Postgres:
         if "pgbench_history" in tables and self.ask(database, BALANCED) != "t":
             lines.append("the money does not add up")
         return "\n".join(lines) + "\n"
+
+    def filled(self, database, kind, files):
+        """Makes the database DATABASE with the tables of KIND, and in them the rows of FILES, table -> a file of CSV, where it is not there yet."""
+        if database not in self.made:
+            self.ask("postgres", f"create database {database}")
+            self.ask(database, DATABASES[kind] + "".join(f"\n\\copy {table} from '{file}' (format csv)" for table, file in files.items()))
+            self.made.add(database)
+        return database
 
     def sessions(self, address):
         """How many connections the database an address names has been given since it was made; the server counts one when it ends."""

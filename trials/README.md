@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335, 4350), so have [`net` and the client of HTTP](std/network.md) (choices 4400, 4402), and so has [`sql`](std/database.md) (choices 4503, 4505):
+[a page too](std/bytes.md) (choices 4316-4320), so have [those of the system](std/system.md) (choices 4321-4325), so have [`crypto` and `tls`](std/crypto.md) (choices 4333-4335, 4350), so have [`net` and the client of HTTP](std/network.md) (choices 4400, 4402), and so has [`sql`](std/database.md) (choices 4503, 4505, 4507, 4510):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -71,6 +71,8 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/sql](std/sql) | SQLite through each language's way to a database, over one library of it: a million rows put in and read, users looked up with all that is theirs, a join of 400,000 rows, one command run 200,000 times, rows of 50 KB to 10 MB, several tasks on one file, a writer beside them; SG, Go and Rust | choice 4503 |
 | [std/postgres](std/postgres) | PostgreSQL over one connection: a row by its key 100,000 times, a million rows read and none kept, rows into structs, a command a row and a thousand in a trip with `COPY` beside it, the transaction of `pgbench`, texts of 1 MB, commands with a limit; SG, Go with `pgx` and with `database/sql`, Rust with `tokio-postgres` and with `sqlx` | choice 4505 |
 | [std/pool](std/pool) | The connections to PostgreSQL that the tasks of a program share: taken for one row 100,000 times, by 1,000 tasks with 20 of them, by 10,000 tasks at once that wait a second at most, at a steady rate, and a hundred of them given back; SG, Go with `pgxpool` and with `database/sql`, Rust with `deadpool-postgres` and with `sqlx` | choice 4507 |
+| [std/load](std/load) | 250 MB of orders in CSV read, checked and put into PostgreSQL, a thousand commands in a trip, what is wrong and what was there already into a table of its own; files, CSV, ids, moments, decimals and the batch of `std.sql` at once; SG, Go and Rust | choice 4510 |
+| [std/report](std/report) | Five million sales read one after another and added up for each of 20,000 customers, with the tax on each, written as CSV in gzip; SG, Go and Rust | choice 4510 |
 | [std/http_client](std/http_client) | 100,000 calls one after another, 1,000 tasks over 100 connections, orders in JSON read and sent on, 1 GB received and sent, HTTP/2 on one connection, a limit of time on each call, and what the client adds to an answer at 5,000 calls a second; the other side is nginx and [`peer.c`](peer.c), the same for all ([`peers.py`](peers.py)); SG, Go and Rust | choice 4402 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,
@@ -120,7 +122,7 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   [`inputs/time.sg`](inputs/time.sg) the moments in RFC 3339 of `std/time`, and
   [`inputs/address.sg`](inputs/address.sg) the v4 and v6 addresses with their ports of `std/net`, one in four of them spoiled in the second input,
   [`inputs/url.sg`](inputs/url.sg) the addresses of `std/url`, and [`inputs/decimal.sg`](inputs/decimal.sg)
-  the amounts of `std/decimal`, and [`inputs/core.sg`](inputs/core.sg) the CSV and the log with long paths of `core`; the
+  the amounts of `std/decimal`, and [`inputs/core.sg`](inputs/core.sg) the CSV and the log with long paths of `core`, and [`inputs/sales.sg`](inputs/sales.sg) the orders in CSV of `std/load`; the
   inputs of `jq` that break things are written by `measure.py` itself.
   The gzip, the archives, the Base64 and the NFD that the programs read are made by Python's `gzip`,
   `zipfile`, `base64` and `unicodedata`, which none of the programs measured is. Silesia, the second input of

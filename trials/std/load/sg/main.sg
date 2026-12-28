@@ -1,0 +1,275 @@
+// `load`: a file of orders in CSV read, checked and put into PostgreSQL, as a program does each night with what a shop
+// exports (choice 4510), through `std.sql` with the driver of `interpreter/examples/postgres`, which `measure.py` puts beside
+// this file as the module `postgres`:
+//
+//     load DB FILE    DB is the address of the database `intake` of `trials/postgres.py`, FILE what `trials/inputs/sales.sg` makes
+//
+// An order goes into `orders`, once: one whose id is there already is refused, so that the same file can be loaded again after
+// a night that broke off. A row that is refused goes into `refused`, which is emptied first, with its number, its first field and the first of
+// these it does not hold to:
+//
+//     fields      it has eleven of them
+//     id          a UUID
+//     moment      a moment of RFC 3339, with its offset
+//     email       an address of mail, with something on both sides of an `@`
+//     quantity    a number, 1 or more
+//     price       a decimal number
+//     amount      a decimal number, the price times the quantity
+//     currency    one of four
+//     repeated    an id that is not there yet, which the answer to the command says
+//
+// A thousand commands go to the server in one trip, a transaction of their own, and none is held longer than that: the memory does not
+// grow with the file. What is printed is how many rows were read, taken and refused, for what, and what was taken in each currency. A
+// file or a server that cannot be read is told on the standard error, with exit code 1; a wrong use, with 2.
+use postgres
+
+const string Usage = "usage: load DB FILE"
+const nint Fields = 11
+const nint Trip = 1000
+
+union LoadError : IFormattable {
+    Db(DbError cause)
+    File(IoError cause)
+
+    void format(read this, ref Formatter f) {
+        match this {
+            Db(cause) => f.write($"{cause}")
+            File(cause) => f.write($"{cause}")
+        }
+    }
+}
+
+// ---- CSV, as RFC 4180 has it: a field in quotes may hold commas, ends of lines, and quotes written twice
+
+struct CsvReader {
+    StreamReader source
+    string line
+    // The fields of the row that was read last, the first `count` of these: their texts keep their memory from one row to the next.
+    List<string> fields
+    nint count
+
+    // Reads the next row; `false` at the end of the file.
+    async Result<bool, IoError> nextAsync(ref this) {
+        if !try await this.source.readLineAsync(ref this.line) {
+            return Ok(false)
+        }
+        bool open = this.cut(false)
+        while open && try await this.source.readLineAsync(ref this.line) {
+            open = this.cut(true)
+        }
+        return Ok(true)
+    }
+
+    // Takes the line apart. `open` says that it goes on with the last field, whose quotes the line before it left open; the
+    // answer, whether this one leaves them open too.
+    bool cut(ref this, bool open) {
+        var line = read this.line
+        nint at = 0
+        nint length = line.length()
+        bool quoted = open
+        if open {
+            this.fields[this.count - 1].write('\n')
+        } else {
+            this.count = 0
+        }
+        while true {
+            if !quoted {
+                if this.count == this.fields.length() {
+                    this.fields.add("")
+                }
+                this.fields[this.count].clear()
+                this.count += 1
+                if at < length && line[at] == '"' {
+                    at += 1
+                    quoted = true
+                }
+            }
+            var field = ref this.fields[this.count - 1]
+            while quoted {
+                nint? quote = line[at..].indexOf('"')
+                if quote is null {
+                    field.write(line[at..])
+                    return true
+                }
+                field.write(line[at..at + quote])
+                at += quote + 1
+                if at < length && line[at] == '"' {
+                    field.write('"')
+                    at += 1
+                } else {
+                    quoted = false
+                }
+            }
+            nint comma = line[at..].indexOf(',') ?? length - at
+            field.write(line[at..at + comma])
+            at += comma
+            if at >= length {
+                return false
+            }
+            // The comma after the field.
+            at += 1
+        }
+    }
+}
+
+// ---- one row
+
+// What a row is refused for, in the order they are looked at.
+enum Reason : byte, ICopyable {
+    Fields
+    Id
+    Moment
+    Email
+    Quantity
+    Price
+    Amount
+    Currency
+    Repeated
+
+    read string name(read this) {
+        return match this {
+            Fields => "fields"
+            Id => "id"
+            Moment => "moment"
+            Email => "email"
+            Quantity => "quantity"
+            Price => "price"
+            Amount => "amount"
+            Currency => "currency"
+            Repeated => "repeated"
+        }
+    }
+}
+
+// What is kept of an order until the server has answered.
+struct Sent {
+    long number
+    Uuid id
+    nint currency
+    decimal amount
+}
+
+bool isEmail(read string text) {
+    nint at = text.indexOf('@') ?? return false
+    return at > 0 && at < text.length() - 1
+}
+
+// Reads the order of a row and puts its command into `commands`.
+Result<Sent, Reason> take(long number, read List<string> fields, nint count, read List<string> currencies, ref List<SqlText> commands) {
+    if count != Fields {
+        return Error(Reason.Fields)
+    }
+    var id = Uuid.parse(fields[0]) ?? return Error(Reason.Id)
+    var orderedAt = DateTime.parse(fields[1]) ?? return Error(Reason.Moment)
+    if !isEmail(fields[3]) {
+        return Error(Reason.Email)
+    }
+    int quantity = int.parse(fields[6]) ?? 0
+    if quantity < 1 {
+        return Error(Reason.Quantity)
+    }
+    decimal price = decimal.parse(fields[7]) ?? return Error(Reason.Price)
+    decimal amount = decimal.parse(fields[8]) ?? return Error(Reason.Amount)
+    if amount != price * quantity {
+        return Error(Reason.Amount)
+    }
+    nint currency = currencies.indexOf(fields[9]) ?? return Error(Reason.Currency)
+    var note = fields[10].isEmpty() ? null : read fields[10]
+    commands.add($"insert into orders (id, ordered_at, customer, email, address, sku, quantity, price, amount, currency, note) values ({id}, {orderedAt}, {fields[2]}, {fields[3]}, {fields[4]}, {fields[5]}, {quantity}, {price}, {amount}, {fields[9]}, {note}) on conflict (id) do nothing")
+    return Ok(Sent { number = number, id = id, currency = currency, amount = amount })
+}
+
+// ---- the file
+
+struct Load {
+    DbConnection db
+    // The commands of the next trip: those of `sent` first, in their order, and those of the rows that are refused in between.
+    List<SqlText> commands
+    // For each command the order it is, or null for a row that is refused.
+    List<Sent?> sent
+    long taken
+    List<long> refused
+    List<decimal> amounts
+
+    void refuse(ref this, long number, read string id, Reason reason) {
+        this.refused[(nint)(byte)reason] += 1
+        this.commands.add($"insert into refused (number, id, reason) values ({number}, {id}, {reason.name()})")
+        this.sent.add(null)
+    }
+
+    // Sends what is there in one trip. An order that changed no row has the id of one that is there: it is refused, with the next trip.
+    async Result<void, DbError> sendAsync(ref this) {
+        var changed = try await this.db.executeBatchAsync(this.commands, CancellationToken.None)
+        var sent = List<Sent?>()
+        swap(ref sent, ref this.sent)
+        this.commands.clear()
+        for i in 0..sent.length() {
+            var order = sent[i]
+            if order is null {
+                continue
+            }
+            if changed[i] == 1 {
+                this.taken += 1
+                this.amounts[order.currency] += order.amount
+            } else {
+                this.refuse(order.number, $"{order.id}".toString(), Reason.Repeated)
+            }
+        }
+        return Ok()
+    }
+}
+
+// Every reason, for the summary.
+List<Reason> reasons() {
+    return List<Reason> {
+        Reason.Fields, Reason.Id, Reason.Moment, Reason.Email, Reason.Quantity, Reason.Price, Reason.Amount, Reason.Currency, Reason.Repeated,
+    }
+}
+
+async Result<void, LoadError> loadAsync(string address, string path) {
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var file = CsvReader { source = try await File.openAsync(path), line = "", fields = List<string>(), count = 0 }
+    var currencies = List<string> { "EUR", "GBP", "TRY", "USD" }
+    var load = Load {
+        db = try await Sql.openAsync(drivers, address, CancellationToken.None),
+        commands = List<SqlText>(), sent = List<Sent?>(), taken = 0, refused = List<long>.repeat(0, reasons().length()),
+        amounts = List<decimal>.repeat(0, currencies.length()),
+    }
+    _ = try await load.db.executeAsync($"delete from refused", CancellationToken.None)
+    long rows = 0
+    // The names of the columns.
+    _ = try await file.nextAsync()
+    while try await file.nextAsync() {
+        rows += 1
+        match take(rows, file.fields, file.count, currencies, ref load.commands) {
+            Ok(order) => load.sent.add(order)
+            Error(reason) => load.refuse(rows, file.fields[0], reason)
+        }
+        if load.commands.length() >= Trip {
+            try await load.sendAsync()
+        }
+    }
+    // The last trip may leave orders that were there already, whose refusal is a trip of its own.
+    while load.commands.length() > 0 {
+        try await load.sendAsync()
+    }
+    print($"rows {rows}\ntaken {load.taken}")
+    for reason in reasons() {
+        print($"refused {reason.name()} {load.refused[(nint)(byte)reason]}")
+    }
+    for i in 0..currencies.length() {
+        print($"amount {currencies[i]} {load.amounts[i]:F2}")
+    }
+    return Ok()
+}
+
+void main(List<string> args) {
+    if args.length() != 2 {
+        printError(Usage)
+        exit(2)
+    }
+    if loadAsync(args[0].clone(), args[1].clone()).wait() is Error(cause) {
+        printError($"load: {cause}")
+        exit(1)
+    }
+}
