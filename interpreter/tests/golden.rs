@@ -3052,6 +3052,21 @@ fn compiled_with_the_other_forms_of_aes_gcm() {
     }
 }
 
+/// ChaCha20-Poly1305 in every form a processor may run (choice 4424), each held to what OpenSSL seals over a text of
+/// every length up to 1,100 bytes and over longer ones, and to the vectors of the RFC and of Wycheproof: as the processor
+/// of the test runs it, with every text given to the code over registers of 32 bytes (`-DSG_CHACHA20_WIDE_FROM=0`), and
+/// with the portable code alone (`-DSG_NO_HARDWARE`). On an x86-64 processor without AVX2 all are the last.
+#[test]
+fn compiled_with_the_other_forms_of_chacha20poly1305() {
+    let lengths = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/arithmetic/chacha20poly1305.sg");
+    compiled_with("", std::slice::from_ref(&lengths), "chacha20");
+    let mut cases: Vec<PathBuf> = ["ok_chacha20poly1305", "ok_chacha20poly1305_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    cases.push(lengths);
+    for (define, folder) in [("SG_CHACHA20_WIDE_FROM=0", "chacha20-wide"), ("SG_NO_HARDWARE", "chacha20-no-hardware")] {
+        compiled_with(define, &cases, folder);
+    }
+}
+
 /// The random bytes of the system taken from the vDSO of Linux by the runtime itself (choice 4346),
 /// which it leaves to glibc from 2.41 on: `-DSG_OWN_RANDOM` has it do so whatever the C library, so
 /// that this code is run on every Linux. Elsewhere the flag changes nothing.

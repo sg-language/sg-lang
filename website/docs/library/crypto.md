@@ -110,10 +110,10 @@ void main() {
 
 It prints `meet at nine`.
 
-Which of the two ciphers is a choice of what reads the message. Where a program seals for itself,
-`ChaCha20Poly1305` is the same code on every processor. AES-GCM is made for the AES instructions of a
-processor: a compiled program uses them on x86-64 and on ARM64, and on a processor without them it runs an AES
-written without tables, which is slower and takes the same care of the key.
+Which of the two ciphers is a choice of what reads the message. Where a program seals for itself, AES-GCM is the
+quicker of the two on x86-64 and on ARM64, whose AES instructions it is made for; on a processor without them it
+runs an AES written without tables, which is slower and takes the same care of the key. `ChaCha20Poly1305` asks for
+no such instructions, so it is quick on every processor.
 
 ## The nonce
 
@@ -157,7 +157,9 @@ after. x86-64 has a bit of the same kind that only the operating system can set.
 
 The arithmetic of ChaCha20-Poly1305 is not written in SG: it is the C of [HACL\*](https://hacl-star.github.io),
 proven to be memory safe, to compute what the standard says, and to take a time that does not depend on the
-key or the text. A program that uses a key of this page is compiled with that C in it, and so carries code
+key or the text. A longer text goes through a second form of that C on x86-64 with AVX2 (2013 and later) and on
+ARM64, over registers of 32 bytes. ARM64 has none so wide: each is made of two of its own there, by a small file of
+the library that is not proven, and whose every operation is tested against what it stands for. A program that uses a key of this page is compiled with that C in it, and so carries code
 under the MIT licence of HACL\*, whose text is in every file of it and in the C that `sg emit-c` writes; a
 program that does not use one carries none of it. A program run with `sg file.sg` builds the same C when it
 starts, with the C compiler `sg build` uses. A program built with `--freestanding` has none of the three keys:

@@ -3,8 +3,8 @@
 // drawn in a random order, and Welch's t-test says whether the two classes take the same time.
 // What is measured: `Bytes.equalInConstantTime` over bytes that differ at the first place and at
 // the last; a key of AES made from zeros and from random bytes; a text sealed under a key of
-// zeros and under a random one; zeros and a random text sealed under one key; a sealed
-// message refused for the first byte of its tag and for the last; a message signed by ECDSA over
+// zeros and under a random one, and zeros and a random text sealed under one key, by AES-GCM and by
+// ChaCha20-Poly1305; a sealed message of AES-GCM refused for the first byte of its tag and for the last; a message signed by ECDSA over
 // P-256 under the key 1 and under a random one, which times the nonce SG makes from the key (RFC
 // 6979) and the arithmetic of s2n-bignum, or of HACL* where that has none; a secret agreed on over
 // P-256 under one key of random bytes and under a random one, which times the multiple of a point
@@ -258,6 +258,44 @@ void sealed(bool ofKey, nint count, ref Random random, ref List<long> times, ref
                 keys.add(Aes256Gcm(zerosOrRandom(classes[first + i], ref random)))
             } else {
                 keys.add(Aes256Gcm(secret))
+                random.fill(ref text)
+                byte kept = classes[first + i] * 255
+                for at in 0..64 {
+                    text[at] = text[at] & kept
+                }
+            }
+            texts.add(text)
+        }
+        settle(ref random)
+        for i in 0..many {
+            var start = Instant.now()
+            keys[i].seal(nonce, texts[i], extra, ref place)
+            times.add(start.elapsed().nanoseconds())
+        }
+    }
+}
+
+// The same of ChaCha20-Poly1305 (choice 4424), whose code for such a short text is the portable one, or
+// built with `-DSG_CHACHA20_WIDE_FROM=0` the one over registers of 32 bytes.
+void sealedByChaCha20(bool ofKey, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var secret = byte[32]
+    random.fill(ref secret)
+    var keys = List<ChaCha20Poly1305>()
+    var texts = List<byte[64]>()
+    var nonce = byte[12]
+    var extra = byte[13]
+    var place = byte[80]
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        texts.clear()
+        for i in 0..many {
+            var text = byte[64]
+            if ofKey {
+                keys.add(ChaCha20Poly1305(zerosOrRandom(classes[first + i], ref random)))
+            } else {
+                keys.add(ChaCha20Poly1305(secret))
                 random.fill(ref text)
                 byte kept = classes[first + i] * 255
                 for at in 0..64 {
@@ -530,6 +568,10 @@ Difference measured(nint what, nint count, ref Random random) {
             signedRsa(many / 50, ref random, ref times, ref classes)
         } else if what == 10 {
             agreed256(many / 10, ref random, ref times, ref classes)
+        } else if what == 11 {
+            sealedByChaCha20(true, many, ref random, ref times, ref classes)
+        } else if what == 12 {
+            sealedByChaCha20(false, many, ref random, ref times, ref classes)
         } else {
             signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
@@ -558,7 +600,7 @@ void main(List<string> args) {
         exit(1)
     }
     var random = Random.fromSystem()
-    var names = string[11] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key" }
+    var names = string[13] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key", "seal by ChaCha20-Poly1305, of the key", "seal by ChaCha20-Poly1305, of the text" }
     bool failed = false
     var control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control.t.abs():F1}, a difference of {control.length.abs():F1} ns")
@@ -566,12 +608,12 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..11 {
+    for what in 1..13 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
             var found = measured(what, count, ref random)
-            nint shown = what == 9 ? count / 50 : what >= 6 ? count / 10 : count
+            nint shown = what == 9 ? count / 50 : what >= 6 && what <= 10 ? count / 10 : count
             print($"{names[what]}: |t| = {found.t.abs():F1}, a difference of {found.length.abs():F2} ns, over {shown} measurements")
             if !found.leaks() {
                 leaks = false

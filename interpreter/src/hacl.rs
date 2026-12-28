@@ -31,10 +31,10 @@ include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 /// The C files of `std`, each by its path from `src/std/` and its text.
 pub(crate) static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("crypto/s2n/aesgcm.c", include_str!("std/crypto/s2n/aesgcm.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
 
-/// The files HACL\* names that are `std`'s own to write: `config.h`, which its `configure` writes
-/// for the machine it runs on, and which says here on which processors the proven assembly is
-/// compiled (choice 3331).
-static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h"))];
+/// The files the C of `std` names that are `std`'s own to write: `config.h`, which HACL\*'s `configure`
+/// writes for the machine it runs on, and which says here on which processors the proven assembly is
+/// compiled (choice 3331); the table of P-256; and HACL\*'s vector of 256 bits on ARM64 (choice 4424).
+static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h")), ("neon256.h", include_str!("std/crypto/hacl/neon256.h"))];
 
 /// The files HACL\* names only where they are (`__has_include`), and does not have: a line that
 /// names one gives nothing, so the C compiler looks for none beside the program.
@@ -431,6 +431,50 @@ mod tests {
             assert_eq!(changed.replace("SG_HACL_HIDDEN(", "").replace(')', ""), text.replace(')', ""), "{path} is changed in more than its masks");
         }
         assert_eq!(masks, 42, "the masks of the files, counted: a new file of HACL\\* may make them in another shape");
+    }
+
+    /// The vector of 32 bytes that HACL\*'s C of ChaCha20 and Poly1305 is written over means the same on
+    /// ARM64, where `std` makes it of two registers of NEON (`neon256.h`), as on x86-64, where HACL\* makes
+    /// it one of AVX2 (choice 4424): `tests/arithmetic/vec256.c` holds each operation to its meaning in
+    /// plain C, on the one processor and on the other. Every operation the files use is among them.
+    #[test]
+    fn the_vectors_of_32_bytes_mean_the_same() {
+        let program = include_str!("../tests/arithmetic/vec256.c");
+        let start = "Lib_IntVector_Intrinsics_vec256_";
+        let files = ["Hacl_Chacha20_Vec256.c", "Hacl_MAC_Poly1305_Simd256.c", "Hacl_AEAD_Chacha20Poly1305_Simd256.c", "internal/Hacl_MAC_Poly1305_Simd256.h"];
+        for file in files {
+            let (_, text) = find("gcc-compatible", file).unwrap();
+            for (at, _) in text.match_indices(start) {
+                let name: String = text[at + start.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+                // The name of a type of HACL\*'s own, `option___Lib_IntVector_Intrinsics_vec256_`, is no operation.
+                if text[..at].ends_with('_') {
+                    continue;
+                }
+                assert!(program.contains(&format!("OP({name})")), "{file} uses `{name}`, which `vec256.c` does not hold");
+            }
+        }
+        let arm = cfg!(target_arch = "aarch64");
+        #[cfg(target_arch = "x86_64")]
+        let avx2 = std::is_x86_feature_detected!("avx2");
+        #[cfg(not(target_arch = "x86_64"))]
+        let avx2 = false;
+        if !arm && !avx2 {
+            return;
+        }
+        let Some((dir, cc)) = crate::s2n::tests::place("vec256") else { return };
+        let header = if arm { "neon256.h" } else { "libintvector.h" };
+        for name in ["config.h", header] {
+            std::fs::write(dir.join(name), find("gcc-compatible", name).unwrap().1).unwrap();
+        }
+        let source = dir.join("vec256.c");
+        std::fs::write(&source, format!("#include \"{header}\"\n{program}")).unwrap();
+        let flags: &[&str] = if arm { &["-Wall", "-Wextra", "-Werror"] } else { &["-mavx2", "-DHACL_CAN_COMPILE_VEC256"] };
+        // Kept as it is written, and as a program is built.
+        for level in ["-O0", "-O2"] {
+            let said = crate::s2n::tests::printed(&dir, &cc, &format!("vec256{level}"), &[flags, &[level]].concat(), std::slice::from_ref(&source), &[]);
+            assert_eq!(said, "44 operations held\n");
+        }
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Every C file of `std` is written out whole: no `#include "..."` is left for the C compiler
