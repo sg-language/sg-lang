@@ -23,11 +23,11 @@ The types are seen from every file of a program, with no `require` line and no `
 
 ## The C under it
 
-`crypto.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/chacha20poly1305.c"`
-block declares the two functions of that file it calls, inside `unsafe`, and nothing outside the file sees them; `aes.sg`
-does the same with `extern "./hacl/aesgcm.c"` and `extern "./s2n/aesgcm.c"`, `x25519.sg` with `x25519.c`,
-`signature.sg` with `ed25519.c`, `rsa.sg` with `bignum.c`, `p256.sg` with `extern "./s2n/p256.c"`, and `p384.sg`
-with `extern "./fiat/p384.c"`. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum, of
+`x25519.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/x25519.c"`
+block declares the functions of that file it calls, inside `unsafe`, and nothing outside the file sees them;
+`signature.sg` does the same with `ed25519.c`, `rsa.sg` with `bignum.c`, `p256.sg` with `extern "./s2n/p256.c"`, and
+`p384.sg` with `extern "./fiat/p384.c"`. The two ciphers lie in [`std.internal`](../internal/README.md), since `std.tls`
+uses them too, and reach their C files the same way. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum, of
 fiat-crypto or of BoringSSL it is made of; those are in [`src/runtime/hacl/`](../../runtime/hacl/README.md),
 [`src/runtime/s2n/`](../../runtime/s2n/README.md), [`src/runtime/fiat/`](../../runtime/fiat/README.md) and
 [`src/runtime/boring/`](../../runtime/boring/README.md), byte for byte as their commits have them. No such file is on
@@ -44,8 +44,9 @@ has those.
 
 ## ChaCha20-Poly1305
 
-Two forms of HACL\*'s C do its arithmetic, both proven, and the length of the text chooses between them
-(`hacl/chacha20poly1305.c`, [choice
+`ChaCha20Poly1305` holds a `ChaCha20Poly1305Key` of [`std.internal`](../internal/README.md). Two forms of HACL\*'s C do
+its arithmetic, both proven, and the length of the text chooses between them
+([`hacl/chacha20poly1305.c`](../internal/hacl/chacha20poly1305.c), [choice
 4424](../../../../design/decisions/2026-12-28.md#chacha20-poly1305-over-registers-of-32-bytes)):
 
 - **The portable one**, a block of the cipher at a time, for a short text, and for every text on an x86-64 processor
@@ -55,7 +56,7 @@ Two forms of HACL\*'s C do its arithmetic, both proven, and the length of the te
   whole groups of eight blocks however short the text is, so a short one is slower there. Its
   functions are compiled for AVX2 on x86-64, and the program asks its processor once whether it may call them.
 
-HACL\* has the vector of 32 bytes for x86-64 alone. On ARM64 `hacl/neon256.h` makes it of two registers of NEON, an
+HACL\* has the vector of 32 bytes for x86-64 alone. On ARM64 [`neon256.h`](../internal/hacl/neon256.h) makes it of two registers of NEON, an
 operation at a time. That file is `std`'s own and not proven: `tests/arithmetic/vec256.c` holds each operation to its
 meaning written in plain C, and runs over the instructions of AVX2 too, so the two mean the same. The forms are held to
 each other, to OpenSSL's answers and to the vectors of Wycheproof with every text given to the second
@@ -63,15 +64,15 @@ each other, to OpenSSL's answers and to the vectors of Wycheproof with every tex
 
 ## AES-GCM
 
-Three pieces of code do its arithmetic, and a key is held in the form of the one its processor runs, asked
+`Aes128Gcm` and `Aes256Gcm` hold an `AesGcmKey` of [`std.internal`](../internal/README.md). Three pieces of code do its arithmetic, and a key is held in the form of the one its processor runs, asked
 once ([choices 3330 to 3334](../../../../design/decisions/2026-12-11.md#encryption-aes-gcm),
 [4422](../../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code) and
 [4423](../../../../design/decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers)):
 
 | Processor | The code | The key is held as |
 |---|---|---|
-| x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE | The assembly of HACL\*, proven, behind the C of EverCrypt. A text of 128 bytes or more goes through the machine code of BoringSSL instead where the processor has VAES and VPCLMULQDQ, over registers of 32 bytes or of 64, but on macOS (`hacl/aesgcm.c`) | The round keys and the powers of the key of GHASH, and those once more as BoringSSL's code reads them: 384 bytes, 576 or 640 |
-| ARM64 with its AES instructions | The whole blocks of a text by the machine code of s2n-bignum, proven (`s2n/aesgcm.c`), in one of two forms: eight blocks together with the instructions of SHA-3, four without. The round keys, a block alone and the end of a text by three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`; interpreted, the same three written in Rust (`src/hardware_aes.rs`). The GCM of `aes.sg` around them | The round keys, the key of GHASH, and its first 8 or 4 powers |
+| x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE | The assembly of HACL\*, proven, behind the C of EverCrypt. A text of 128 bytes or more goes through the machine code of BoringSSL instead where the processor has VAES and VPCLMULQDQ, over registers of 32 bytes or of 64, but on macOS ([`hacl/aesgcm.c`](../internal/hacl/aesgcm.c)) | The round keys and the powers of the key of GHASH, and those once more as BoringSSL's code reads them: 384 bytes, 576 or 640 |
+| ARM64 with its AES instructions | The whole blocks of a text by the machine code of s2n-bignum, proven ([`s2n/aesgcm.c`](../internal/s2n/aesgcm.c)), in one of two forms: eight blocks together with the instructions of SHA-3, four without. The round keys, a block alone and the end of a text by three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`; interpreted, the same three written in Rust (`src/hardware_aes.rs`). The GCM of [`aes.sg`](../internal/aes.sg) around them | The round keys, the key of GHASH, and its first 8 or 4 powers |
 | Any other | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file), under the same GCM | The round keys, then the key of GHASH |
 
 The code of BoringSSL, the functions of the runtime, and what `aes.sg` writes itself, are not proven. They are held to the vectors of
@@ -89,7 +90,7 @@ puts back what was there after it: `System.timingBegin()` and `System.timingEnd(
 x86-64 has no such bit a program can set. Built with `-DSG_NO_DIT`, a program leaves the bit alone, for the
 measurement that compares the two.
 
-`hacl/config.h` is what HACL\*'s `configure` would write: it says where the assembly is compiled. A program
+[`config.h`](../internal/hacl/config.h) is what HACL\*'s `configure` would write: it says where the assembly is compiled. A program
 built with `-DSG_NO_HARDWARE` (`sg build file.sg -- -DSG_NO_HARDWARE`) compiles none of it and finds none of
 the instructions of the processor: the tests build the third piece that way on a machine that has them. On x86-64
 `-DSG_NO_VAES` leaves out the code of BoringSSL, `-DSG_NO_AVX512` its half for registers of 64 bytes, and
@@ -213,17 +214,8 @@ that hold a public key have it held to the one of their private key.
 Each file is read for a program that names one of its types.
 
 - `crypto.sg`: `ChaCha20Poly1305`, `CryptoError`.
-- `aes.sg`: `Aes128Gcm`, `Aes256Gcm`, GCM, and the AES without tables.
-- `hacl/chacha20poly1305.c`: the files of HACL\* it is made of, and `sg_chacha20poly1305_seal` and
-  `sg_chacha20poly1305_open`, which choose between its two forms. `hacl/neon256.h`: the vector of 32 bytes on ARM64.
-- `hacl/aesgcm.c`: the files of HACL\* it is made of. It takes in
-  the two files of BoringSSL too, and has four functions of `std`'s own after them: `sg_evercrypt_room`, how many
-  bytes a key takes here, which asks the processor once; `sg_evercrypt_key`, which makes one; and
-  `sg_evercrypt_seal` and `sg_evercrypt_open`, which choose between the two by the length of the text. They call
-  EverCrypt with a copy of the key, since its code writes beside it and tasks may share a key, and with an address
-  for a place that holds nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
+- `aes.sg`: `Aes128Gcm`, `Aes256Gcm`.
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, the checks of a point and of a scalar, and ECDSA over P-256.
-- `s2n/aesgcm.c`: the whole blocks of AES-GCM on ARM64, by s2n-bignum, and which of its two forms the processor runs.
 - `s2n/p256.c`: the arithmetic of P-256, of s2n-bignum and of HACL\*. `s2n/p256_table.h`: the multiples of the
   generator.
 - `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the number of RFC 6979, and DER.
@@ -236,8 +228,7 @@ Each file is read for a program that names one of its types.
 - `hacl/x25519.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519 and of Ed25519, with the SHA-2 of HACL\* that
   the second hashes with. `ed25519.c` has two functions of `std`'s own after
   them, `sg_ed25519_sign` and `sg_ed25519_verify`, which give HACL\* an address for a message that holds
-  nothing, as `aesgcm.c` does for EverCrypt.
-- `hacl/config.h`: where the assembly of HACL\* is compiled.
+  nothing, as `aesgcm.c` of `std.internal` does for EverCrypt.
 
 The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439, RFC 7748, RFC 8032
 and RFC 6979 (P-256 and P-384) and of the paper of GCM, the vectors of Wycheproof (RSA's signatures of PKCS #1

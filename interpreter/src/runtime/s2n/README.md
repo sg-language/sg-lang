@@ -31,7 +31,7 @@ runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
 ## How they get into a program
 
 A C file of `std` ([`std/crypto/s2n/p256.c`](../../std/crypto/s2n/p256.c),
-[`aesgcm.c`](../../std/crypto/s2n/aesgcm.c)) names each file with an `#include`, and
+[`std/internal/s2n/aesgcm.c`](../../std/internal/s2n/aesgcm.c)) names each file with an `#include`, and
 `src/hacl.rs` writes them where it writes the files of HACL\*: into the one file of C of a program, as assembly at
 the level of the file (choice 3312). The files are written for the preprocessor of C, with macros that call
 macros, and a string of assembly is not read by it, so `src/s2n.rs` writes the macros out. What depends on the

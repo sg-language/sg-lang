@@ -29,12 +29,12 @@
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-pub(crate) static UNITS: &[(&str, &str)] = &[("crypto/hacl/chacha20poly1305.c", include_str!("std/crypto/hacl/chacha20poly1305.c")), ("crypto/hacl/aesgcm.c", include_str!("std/crypto/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("crypto/s2n/aesgcm.c", include_str!("std/crypto/s2n/aesgcm.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
+pub(crate) static UNITS: &[(&str, &str)] = &[("internal/hacl/chacha20poly1305.c", include_str!("std/internal/hacl/chacha20poly1305.c")), ("internal/hacl/aesgcm.c", include_str!("std/internal/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("internal/s2n/aesgcm.c", include_str!("std/internal/s2n/aesgcm.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/hacl/bignum.c", include_str!("std/crypto/hacl/bignum.c"))];
 
 /// The files the C of `std` names that are `std`'s own to write: `config.h`, which HACL\*'s `configure`
 /// writes for the machine it runs on, and which says here on which processors the proven assembly is
 /// compiled (choice 3331); the table of P-256; and HACL\*'s vector of 256 bits on ARM64 (choice 4424).
-static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/crypto/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h")), ("neon256.h", include_str!("std/crypto/hacl/neon256.h"))];
+static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/internal/hacl/config.h")), ("p256_table.h", include_str!("std/crypto/s2n/p256_table.h")), ("neon256.h", include_str!("std/internal/hacl/neon256.h"))];
 
 /// The files HACL\* names only where they are (`__has_include`), and does not have: a line that
 /// names one gives nothing, so the C compiler looks for none beside the program.
@@ -56,7 +56,7 @@ pub const FIAT_LICENSE: &str = include_str!("runtime/fiat/LICENSE-MIT");
 pub const FIAT_AUTHORS: &str = include_str!("runtime/fiat/AUTHORS");
 
 /// The path of the C file `written` (`./hacl/chacha20poly1305.c`) names in a file of the module
-/// of `std` whose folder is `folder` (`crypto`), if `std` has it.
+/// of `std` whose folder is `folder` (`internal`), if `std` has it.
 pub fn path(folder: &str, written: &str) -> Option<String> {
     let name = format!("{folder}/{}", written.strip_prefix("./")?);
     UNITS.iter().any(|(unit, _)| *unit == name).then(|| format!("{BUILT_IN}{name}"))

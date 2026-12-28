@@ -15584,8 +15584,8 @@ impl<'a> Emitter<'a> {
                     SystemCall::AesKeyHardware => ("sg_system_aes_key_hardware", vec![read_bytes(), ref_bytes()], "return sg_aes_key_hw(a0.ptr, a0.len, a1.ptr, a1.len);"),
                     SystemCall::AesCounterHardware => (
                         "sg_system_aes_counter_hardware",
-                        vec![read_bytes(), ref_bytes(), read_bytes(), ref_bytes()],
-                        "return sg_aes_ctr_hw(a0.ptr, a0.len, a1.ptr, a1.len, a2.ptr, a2.len, a3.ptr, a3.len);",
+                        vec![read_bytes(), ref_bytes(), ref_bytes()],
+                        "return sg_aes_ctr_hw(a0.ptr, a0.len, a1.ptr, a1.len, a2.ptr, a2.len);",
                     ),
                     _ => ("sg_system_ghash_hardware", vec![read_bytes(), ref_bytes(), read_bytes()], "return sg_ghash_hw(a0.ptr, a0.len, a1.ptr, a1.len, a2.ptr, a2.len);"),
                 };

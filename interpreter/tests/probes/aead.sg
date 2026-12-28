@@ -1,0 +1,94 @@
+// The ciphers of `std.internal` where a text and its sealed bytes are in one place (choice 4425), as TLS
+// has its records: held to what the same key gives from one place to another, which the vectors of
+// `tests/std/crypto` and `tests/arithmetic` hold to other libraries. The test
+// `a_message_is_sealed_and_opened_where_it_is` of `src/source.rs` adds this file to the module.
+
+struct Message {
+    List<byte> text
+    List<byte> beside
+    byte[12] nonce
+    byte[32] secret
+
+    // Bytes that differ from one place to the next and from one length to the next.
+    Message of(nint length) {
+        var bytes = Sha256.of(((long)length).toBigEndian())
+        var text = List<byte>.withCapacity(length)
+        var block = bytes
+        while text.length() < length {
+            nint count = (length - text.length()).min(32)
+            text.addAll(block[..count])
+            block = Sha256.of(block)
+        }
+        var beside = List<byte>()
+        beside.addAll(bytes[..length % 33])
+        var nonce = byte[12]
+        nonce.copyFrom(bytes[5..17])
+        return Message { text = text, beside = beside, nonce = nonce, secret = bytes }
+    }
+}
+
+nint lengthOf(nint round) {
+    var longer = nint[8] { 1023, 1024, 1040, 4096, 8191, 16384, 16385, 40001 }
+    return round < 600 ? round : longer[round - 600]
+}
+
+// What is in `record` after it was opened and the tag was wrong: zeros where the text was.
+bool wiped(read byte[] text) {
+    byte all = 0
+    for b in text {
+        all |= b
+    }
+    return all == 0
+}
+
+void check(bool right, nint length, read string what) {
+    if !right {
+        panic($"{length} bytes {what}")
+    }
+}
+
+void sealsInPlace(nint secretLength) {
+    for round in 0..608 {
+        nint length = lengthOf(round)
+        var message = Message.of(length)
+        var key = AesGcmKey.of(message.secret[..secretLength])
+        var sealed = List<byte>.repeat(0, length + 16)
+        key.seal(message.nonce, message.text, message.beside, ref sealed)
+        var record = List<byte>.repeat(0xAA, length + 16)
+        record[..length].copyFrom(message.text)
+        key.sealInPlace(message.nonce, message.beside, ref record)
+        check(record == sealed, length, "sealed where they are")
+        check(key.openInPlace(message.nonce, message.beside, ref record), length, "opened where they are")
+        check(record[..length] == message.text[..], length, "with another text")
+        sealed[round * 7 % (length + 16)] ^= (byte)(1 << (round % 8))
+        check(!key.openInPlace(message.nonce, message.beside, ref sealed), length, "with one of them changed")
+        check(wiped(sealed[..length]), length, "left after a wrong tag")
+    }
+}
+
+test "AES-128-GCM where the text is" {
+    sealsInPlace(16)
+}
+
+test "AES-256-GCM where the text is" {
+    sealsInPlace(32)
+}
+
+test "ChaCha20-Poly1305 where the text is" {
+    for round in 0..608 {
+        nint length = lengthOf(round)
+        var message = Message.of(length)
+        var key = ChaCha20Poly1305Key.of(message.secret)
+        var sealed = List<byte>.repeat(0, length + 16)
+        key.seal(message.nonce, message.text, message.beside, ref sealed)
+        var record = List<byte>.repeat(0xAA, length + 16)
+        record[..length].copyFrom(message.text)
+        key.sealInPlace(message.nonce, message.beside, ref record)
+        check(record == sealed, length, "sealed where they are")
+        check(key.openInPlace(message.nonce, message.beside, ref record), length, "opened where they are")
+        check(record[..length] == message.text[..], length, "with another text")
+        sealed[round * 7 % (length + 16)] ^= (byte)(1 << (round % 8))
+        check(!key.openInPlace(message.nonce, message.beside, ref sealed), length, "with one of them changed")
+        check(wiped(sealed[..length]), length, "left after a wrong tag")
+    }
+}

@@ -70,17 +70,17 @@ pub fn aes_key(key: &[u8], rounds: &mut [u8]) -> bool {
     true
 }
 
-/// `input` in counter mode under round keys (176 or 240 bytes of them) into `output`, the count
+/// `text`, where it is, in counter mode under round keys (176 or 240 bytes of them), the count
 /// in the last four bytes of the 16 of `counter` left where the next block takes it, or `false`
 /// where `std` does it itself.
-pub fn aes_counter(rounds: &[u8], counter: &mut [u8], input: &[u8], output: &mut [u8]) -> bool {
-    if !((rounds.len() == 176 || rounds.len() == 240) && counter.len() == 16 && output.len() == input.len() && has_aes()) {
+pub fn aes_counter(rounds: &[u8], counter: &mut [u8], text: &mut [u8]) -> bool {
+    if !((rounds.len() == 176 || rounds.len() == 240) && counter.len() == 16 && has_aes()) {
         return false;
     }
     #[cfg(target_arch = "aarch64")]
     // SAFETY: as above.
     unsafe {
-        arm::counter(rounds, if rounds.len() == 176 { 10 } else { 14 }, counter, input, output);
+        arm::counter(rounds, if rounds.len() == 176 { 10 } else { 14 }, counter, text);
     }
     true
 }
@@ -168,11 +168,11 @@ mod arm {
     /// whose count goes up by one a block (a part of a block at the end takes one too); four
     /// blocks go through the rounds together.
     #[target_feature(enable = "aes")]
-    pub(super) unsafe fn counter(rounds: &[u8], count: usize, counter: &mut [u8], input: &[u8], output: &mut [u8]) {
+    pub(super) unsafe fn counter(rounds: &[u8], count: usize, counter: &mut [u8], text: &mut [u8]) {
         let start = load(counter, 0);
         let mut at = vgetq_lane_u32::<3>(vreinterpretq_u32_u8(start)).swap_bytes();
         let mut done = 0;
-        while input.len() - done >= 64 {
+        while text.len() - done >= 64 {
             let mut b = [counted(start, at), counted(start, at.wrapping_add(1)), counted(start, at.wrapping_add(2)), counted(start, at.wrapping_add(3))];
             for r in 0..count - 1 {
                 let key = load(rounds, 16 * r);
@@ -184,23 +184,25 @@ mod arm {
             let last = load(rounds, 16 * count);
             for (i, one) in b.into_iter().enumerate() {
                 let at = done + 16 * i;
-                store(output, at, veorq_u8(load(input, at), veorq_u8(vaeseq_u8(one, key), last)));
+                let sealed = veorq_u8(load(text, at), veorq_u8(vaeseq_u8(one, key), last));
+                store(text, at, sealed);
             }
             done += 64;
             at = at.wrapping_add(4);
         }
-        while input.len() - done >= 16 {
-            store(output, done, veorq_u8(load(input, done), block(rounds, count, counted(start, at))));
+        while text.len() - done >= 16 {
+            let sealed = veorq_u8(load(text, done), block(rounds, count, counted(start, at)));
+            store(text, done, sealed);
             done += 16;
             at = at.wrapping_add(1);
         }
-        let left = input.len() - done;
+        let left = text.len() - done;
         if left > 0 {
             let mut part = [0u8; 16];
-            part[..left].copy_from_slice(&input[done..]);
+            part[..left].copy_from_slice(&text[done..]);
             let sealed = veorq_u8(load(&part, 0), block(rounds, count, counted(start, at)));
             store(&mut part, 0, sealed);
-            output[done..].copy_from_slice(&part[..left]);
+            text[done..].copy_from_slice(&part[..left]);
             at = at.wrapping_add(1);
         }
         store(counter, 0, counted(start, at));
@@ -288,15 +290,14 @@ mod tests {
             assert!(aes_key(&key, &mut rounds));
             // The first counter block is J0 + 1: the nonce, then a count of 2.
             let mut counter = hex("cafebabefacedbaddecaf88800000002");
-            let mut out = vec![0u8; plain.len()];
-            assert!(aes_counter(&rounds, &mut counter, &plain, &mut out));
+            let mut out = plain.clone();
+            assert!(aes_counter(&rounds, &mut counter, &mut out));
             assert_eq!(out, hex(sealed));
             assert_eq!(counter[12..], [0, 0, 0, 6]);
             // The key of GHASH is the cipher of zeros, H of the paper under the key of 16 bytes.
-            let zeros = [0u8; 16];
             let mut h = [0u8; 16];
             let mut at = [0u8; 16];
-            assert!(aes_counter(&rounds, &mut at, &zeros, &mut h));
+            assert!(aes_counter(&rounds, &mut at, &mut h));
             if key.len() == 16 {
                 assert_eq!(h.to_vec(), hex("b83b533708bf535d0aa6e52980d53b78"));
             }
@@ -323,8 +324,8 @@ mod tests {
         let mut rounds = [0u8; 176];
         assert!(!aes_key(&[0; 24], &mut [0; 208]));
         assert!(!aes_key(&[0; 16], &mut rounds[..160]));
-        assert!(!aes_counter(&rounds, &mut [0; 15], &[0; 4], &mut [0; 4]));
-        assert!(!aes_counter(&rounds, &mut [0; 16], &[0; 4], &mut [0; 5]));
+        assert!(!aes_counter(&rounds, &mut [0; 15], &mut [0; 4]));
+        assert!(!aes_counter(&rounds[..160], &mut [0; 16], &mut [0; 4]));
         assert!(!ghash(&[0; 16], &mut [0; 16], &[0; 17]));
     }
 }

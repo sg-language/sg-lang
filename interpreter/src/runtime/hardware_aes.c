@@ -57,10 +57,10 @@ SG_HW_AES static inline uint8x16_t sg_aes_counted(uint8x16_t block, uint32_t cou
     return vreinterpretq_u8_u32(vsetq_lane_u32(__builtin_bswap32(count), vreinterpretq_u32_u8(block), 3));
 }
 
-/* `n` bytes of `in` to `out`, each block of 16 added to the cipher of the counter block, whose
+/* `n` bytes of `text`, where they are, each block of 16 added to the cipher of the counter block, whose
    count goes up by one a block (a part of a block at the end takes one too); four blocks go
    through the rounds together. */
-SG_HW_AES static void sg_aes_ctr_arm(const uint8_t* rounds, int count, uint8_t* counter, const uint8_t* in, uint8_t* out, int64_t n) {
+SG_HW_AES static void sg_aes_ctr_arm(const uint8_t* rounds, int count, uint8_t* counter, uint8_t* text, int64_t n) {
     uint8x16_t start = vld1q_u8(counter);
     uint32_t at = __builtin_bswap32(vgetq_lane_u32(vreinterpretq_u32_u8(start), 3));
     while (n >= 64) {
@@ -75,27 +75,25 @@ SG_HW_AES static void sg_aes_ctr_arm(const uint8_t* rounds, int count, uint8_t* 
         }
         uint8x16_t key = vld1q_u8(rounds + 16 * (count - 1));
         uint8x16_t last = vld1q_u8(rounds + 16 * count);
-        vst1q_u8(out, veorq_u8(vld1q_u8(in), veorq_u8(vaeseq_u8(b0, key), last)));
-        vst1q_u8(out + 16, veorq_u8(vld1q_u8(in + 16), veorq_u8(vaeseq_u8(b1, key), last)));
-        vst1q_u8(out + 32, veorq_u8(vld1q_u8(in + 32), veorq_u8(vaeseq_u8(b2, key), last)));
-        vst1q_u8(out + 48, veorq_u8(vld1q_u8(in + 48), veorq_u8(vaeseq_u8(b3, key), last)));
-        in += 64;
-        out += 64;
+        vst1q_u8(text, veorq_u8(vld1q_u8(text), veorq_u8(vaeseq_u8(b0, key), last)));
+        vst1q_u8(text + 16, veorq_u8(vld1q_u8(text + 16), veorq_u8(vaeseq_u8(b1, key), last)));
+        vst1q_u8(text + 32, veorq_u8(vld1q_u8(text + 32), veorq_u8(vaeseq_u8(b2, key), last)));
+        vst1q_u8(text + 48, veorq_u8(vld1q_u8(text + 48), veorq_u8(vaeseq_u8(b3, key), last)));
+        text += 64;
         n -= 64;
         at += 4;
     }
     while (n >= 16) {
-        vst1q_u8(out, veorq_u8(vld1q_u8(in), sg_aes_block_arm(rounds, count, sg_aes_counted(start, at))));
-        in += 16;
-        out += 16;
+        vst1q_u8(text, veorq_u8(vld1q_u8(text), sg_aes_block_arm(rounds, count, sg_aes_counted(start, at))));
+        text += 16;
         n -= 16;
         at += 1;
     }
     if (n > 0) {
         uint8_t part[16] = {0};
-        memcpy(part, in, (size_t)n);
+        memcpy(part, text, (size_t)n);
         vst1q_u8(part, veorq_u8(vld1q_u8(part), sg_aes_block_arm(rounds, count, sg_aes_counted(start, at))));
-        memcpy(out, part, (size_t)n);
+        memcpy(text, part, (size_t)n);
         at += 1;
     }
     vst1q_u8(counter, sg_aes_counted(start, at));
@@ -169,17 +167,17 @@ static bool sg_aes_key_hw(const uint8_t* key, int64_t n, uint8_t* rounds, int64_
     return false;
 }
 
-/* `n` bytes in counter mode under round keys (176 or 240 bytes of them) from `in` to `out`, the
+/* `n` bytes of `text`, where they are, in counter mode under round keys (176 or 240 bytes of them), the
    count in the last four bytes of the 16 of `counter` left where the next block takes it, or
    false where `std` does it itself. */
-static bool sg_aes_ctr_hw(const uint8_t* rounds, int64_t room, uint8_t* counter, int64_t counter_n, const uint8_t* in, int64_t n, uint8_t* out, int64_t out_n) {
+static bool sg_aes_ctr_hw(const uint8_t* rounds, int64_t room, uint8_t* counter, int64_t counter_n, uint8_t* text, int64_t n) {
 #if defined(SG_HW_ARM)
-    if ((room == 176 || room == 240) && counter_n == 16 && out_n == n && sg_hw_has(32) && sg_hw_has(8)) {
-        sg_aes_ctr_arm(rounds, room == 176 ? 10 : 14, counter, in, out, n);
+    if ((room == 176 || room == 240) && counter_n == 16 && sg_hw_has(32) && sg_hw_has(8)) {
+        sg_aes_ctr_arm(rounds, room == 176 ? 10 : 14, counter, text, n);
         return true;
     }
 #endif
-    (void)rounds; (void)room; (void)counter; (void)counter_n; (void)in; (void)n; (void)out; (void)out_n;
+    (void)rounds; (void)room; (void)counter; (void)counter_n; (void)text; (void)n;
     return false;
 }
 

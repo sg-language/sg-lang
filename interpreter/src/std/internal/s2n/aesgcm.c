@@ -1,4 +1,4 @@
-/* AES-GCM over whole blocks of 16 bytes on ARM64 (choice 4422): what `std/crypto/aes.sg` calls to
+/* AES-GCM over whole blocks of 16 bytes on ARM64 (choice 4422): what `std/internal/aes.sg` calls to
    encrypt or decrypt a text and take it into its tag at once. It is the machine code of s2n-bignum
    (`src/runtime/s2n/`), proven to give the right bytes, to keep to the memory it is given and to
    take a time that does not depend on the key or the text. On any other processor there is none
@@ -8,6 +8,7 @@
    its affiliates. All Rights Reserved. SPDX-License-Identifier: Apache-2.0 */
 
 #include <stdint.h>
+#include <string.h>
 
 /* `SG_NO_ASSEMBLY` builds a program without the machine code, and `SG_NO_HARDWARE` one that uses
    none of the processor's instructions: for the tests of the code that runs in its place. */
@@ -79,12 +80,17 @@ int sg_aes_gcm_powers(void) {
 }
 
 /* `length` bytes of `in`, a whole number of blocks and at least one, encrypted (`sealing`) or
-   decrypted into `out` from the counter block `counter` on, which is left where the next block takes
-   it, and the encrypted ones taken into `sum`. `held` is a key as `aes.sg` holds it: its round keys,
+   decrypted into `out`, which may be the same place, from the counter block `counter` on, which is left
+   where the next block takes it, and the encrypted ones taken into `sum`. `held` is a key as `aes.sg` holds it: its round keys,
    `keys` bytes of them (176 of a key of 16, 240 of one of 32), the 16 of the key of GHASH, and its
    `powers`, as many as `sg_aes_gcm_powers` said. */
 void sg_aes_gcm_whole(int sealing, int powers, int keys, const uint8_t *held, uint8_t *counter, uint8_t *sum, const uint8_t *in, uint8_t *out, int64_t length) {
 #if SG_AES_GCM_MACHINE_CODE
+#if defined(SG_SEALED_IN_PLACE)
+    /* For the tests, which hold a program that has every text in the place it is written to, as TLS
+       does, to the same answers. */
+    in = memmove(out, in, (size_t)length);
+#endif
     const uint8_t *table = held + keys + 16;
     uint64_t bits = (uint64_t)length * 8;
 #if SG_AES_GCM_EIGHT
@@ -108,4 +114,9 @@ void sg_aes_gcm_whole(int sealing, int powers, int keys, const uint8_t *held, ui
 #else
     (void)sealing; (void)powers; (void)keys; (void)held; (void)counter; (void)sum; (void)in; (void)out; (void)length;
 #endif
+}
+
+/* The same in the place where the text is: a function of SG gives one address of it. */
+void sg_aes_gcm_whole_in_place(int sealing, int powers, int keys, const uint8_t *held, uint8_t *counter, uint8_t *sum, uint8_t *text, int64_t length) {
+    sg_aes_gcm_whole(sealing, powers, keys, held, counter, sum, text, text, length);
 }

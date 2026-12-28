@@ -11965,11 +11965,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 SystemCall::AesCounterHardware => {
                     let mut counter = given(1);
-                    let mut output = room(3);
-                    let done = crate::hardware_aes::aes_counter(&given(0), &mut counter, &given(2), &mut output);
+                    let mut text = given(2);
+                    let done = crate::hardware_aes::aes_counter(&given(0), &mut counter, &mut text);
                     if done {
                         cells_of(&values[1]).put_bytes(&counter);
-                        cells_of(&values[3]).put_bytes(&output);
+                        cells_of(&values[2]).put_bytes(&text);
                     }
                     done
                 }

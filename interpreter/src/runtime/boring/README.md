@@ -22,7 +22,7 @@ byte, from its `gen/bcm/`, where BoringSSL keeps what its scripts write (`crypto
 
 ## How they get into a program
 
-[`std/crypto/hacl/aesgcm.c`](../../std/crypto/hacl/aesgcm.c) names both files with an `#include`, asks the processor
+[`std/internal/hacl/aesgcm.c`](../../std/internal/hacl/aesgcm.c) names both files with an `#include`, asks the processor
 once which of them it runs, and has the rest of GCM around them: what goes beside a text, the bytes after its last
 whole block, the lengths, and the tag. `src/hacl.rs` writes them into the one file of C of a program as assembly at
 the level of the file (choice 3312), through `src/boring.rs`, which changes what is about the file and leaves the
