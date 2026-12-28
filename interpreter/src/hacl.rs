@@ -21,7 +21,8 @@
 //!
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
-//! none of them is given another, and a C file of `std` calls them by their own.
+//! none of them is given another, and a C file of `std` calls them by their own. Those of
+//! s2n-bignum in `src/runtime/s2n/` (choice 4420) are named `s2n/...` and written by `src/s2n.rs`.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
