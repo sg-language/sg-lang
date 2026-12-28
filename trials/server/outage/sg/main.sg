@@ -1,0 +1,125 @@
+// The service of `../README.md` in SG, on `HttpServer` of `std.http` and `DbSource` of `std.sql`: accounts, and transfers between them.
+// The driver is that of `interpreter/examples/postgres`, which `outage.py` puts beside this file as the module `postgres`.
+//
+//     outage PORT DB CONNECTIONS
+//
+// DB is the address of the database `trials/outage.py` made, and CONNECTIONS how many connections to it the service may have.
+use postgres
+
+// The milliseconds a request has for all it does with the database.
+const int Limit = 2000
+
+struct Account : IDecodable, IEncodable {
+    int id
+    long balance
+}
+
+struct Transfer : IEncodable {
+    long key
+}
+
+struct Report : IEncodable {
+    long total
+}
+
+struct Bank : IHttpApplication {
+    DbSource db
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var limit = CancellationSource.linked(ctx.aborted)
+        limit.cancelAfter(Limit)
+        var token = limit.token()
+        var path = ctx.request.path().clone()
+        if path == "/balance" {
+            var id = (int)asked(ctx.request.query("id"))
+            match await this.db.queryFirstAsync<Account>($"select id, balance from accounts where id = {id}", token) {
+                Ok(found) => {
+                    if found is null {
+                        return await ctx.response.respondAsync(404, "text/plain", "no such account".asBytes())
+                    }
+                    return await answer<Account>(ref ctx, Ok(found))
+                }
+                Error(e) => return await answer<Account>(ref ctx, Error(e))
+            }
+        }
+        if path == "/transfer" {
+            var source = asked(ctx.request.query("from"))
+            var target = asked(ctx.request.query("to"))
+            var amount = asked(ctx.request.query("amount"))
+            var key = asked(ctx.request.query("key"))
+            var wait = asked(ctx.request.query("ms"))
+            var panics = ctx.request.query("panic") is not null
+            return await answer(ref ctx, await transferAsync(this.db, source, target, amount, key, wait, panics, token))
+        }
+        if path == "/report" {
+            var wait = asked(ctx.request.query("ms"))
+            var total = await this.db.queryValueAsync<long>($"select sum(balance)::bigint from accounts, pg_sleep({wait}::bigint * 0.001::float8)", token)
+            return await answer(ref ctx, reportOf(total))
+        }
+        return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+    }
+}
+
+Result<Report, DbError> reportOf(Result<long, DbError> total) {
+    return Ok(Report { total = try total })
+}
+
+// The number a request gives, 0 where it gives none.
+long asked(read string? text) {
+    if text is null || long.parse(text) is not Ok(number) {
+        return 0
+    }
+    return number
+}
+
+// `found` as JSON, or 503 where the database did not do it.
+async Result<void, IoError> answer<T>(ref HttpContext ctx, Result<T, DbError> found) where T : IEncodable, ISendable {
+    match found {
+        Ok(value) => {
+            if Json.encode(value) is Ok(text) {
+                return await ctx.response.respondAsync(200, "application/json", text.asBytes())
+            }
+        }
+        Error(e) => printError($"outage: {e}".toString())
+    }
+    return await ctx.response.respondAsync(503, "text/plain", "the database did not answer".asBytes())
+}
+
+// Takes `amount` from one account, gives it to another, which takes `wait` milliseconds, and writes it down, all or nothing; with `panics`
+// it stops with a panic after the first of the three. An error on the way ends the transaction, which is rolled back.
+async Result<Transfer, DbError> transferAsync(read DbSource db, long source, long target, long amount, long key, long wait, bool panics, read CancellationToken token) {
+    var connection = try await db.connectAsync(token)
+    var tx = connection.begin()
+    _ = try await tx.executeAsync($"update accounts set balance = balance - {amount} where id = {source}", token)
+    if panics {
+        panic("asked to, in the middle of a transfer")
+    }
+    _ = try await tx.executeAsync($"update accounts set balance = balance + {amount} from pg_sleep({wait}::bigint * 0.001::float8) where id = {target}", token)
+    _ = try await tx.executeAsync($"insert into ledger (key, source, target, amount) values ({key}, {source}, {target}, {amount})", token)
+    try await tx.commitAsync(token)
+    return Ok(Transfer { key = key })
+}
+
+async void main(List<string> args) {
+    if args.length() != 3 || int.parse(args[0]) is not Ok(port) || int.parse(args[2]) is not Ok(connections) {
+        printError("usage: outage PORT DB CONNECTIONS")
+        exit(2)
+    }
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    DbSource db = match await DbSource.openAsync(drivers, args[1], DbSourceOptions { max = connections }, CancellationToken.None) {
+        Ok(opened) => opened
+        Error(e) => {
+            printError($"outage: {e}".toString())
+            exit(1)
+        }
+    }
+    var server = HttpServer(Bank { db = db }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString(), ListenOptions {}) is Error(e) {
+        printError($"outage: {e}".toString())
+        exit(1)
+    }
+    if await server.runAsync(CancellationToken.None) is Error(e) {
+        printError($"outage: {e}".toString())
+        exit(1)
+    }
+}

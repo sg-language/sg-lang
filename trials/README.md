@@ -81,6 +81,7 @@ C, under one load written in C, on Linux, with their tables in
 [Servers against Rust, Zig and C](../benchmarks/server.md). Beside them, [`server/web`](server/web/README.md) is a server of HTTP/1.1 and HTTP/2 as services use
 one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500), and
 [`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
+[`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
@@ -165,6 +166,7 @@ python3 trials/memory.py                # what a service that lives long holds o
 python3 trials/service.py               # how long a service asked at a steady rate lets its users wait (--linux too)
 python3 trials/web.py --linux           # a server of HTTP: what it answers, how long it lets its clients wait, what that costs
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
+python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room (--linux too)
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
 
