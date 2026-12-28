@@ -247,3 +247,129 @@ pub fn written(path: &str, text: &str, out: &mut String) {
     line_of(".text", out);
     out.push_str(");\n");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    /// Every file is the one `SHA256SUMS` names, byte for byte, and it names no other: a file of
+    /// s2n-bignum changes only with its line there (choice 4420).
+    #[test]
+    fn the_files_are_those_of_the_commit() {
+        let sums = include_str!("runtime/s2n/SHA256SUMS");
+        let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
+        let mut files: Vec<(&str, &str)> = FILES.iter().map(|(path, text)| (path.strip_prefix("s2n/").unwrap(), *text)).collect();
+        files.push(("LICENSE", LICENSE));
+        files.sort();
+        assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/s2n/`, in order");
+        for ((sum, path), (_, text)) in listed.iter().zip(&files) {
+            let mut hash = crate::sha256::Sha256::default();
+            hash.update(text.as_bytes());
+            assert_eq!(*sum, crate::sha256::hex(&hash.finish()), "{path} is not the file `SHA256SUMS` names");
+            assert!(!text.contains('\r'), "{path} has a line that ends in \\r\\n");
+        }
+    }
+
+    /// Every file of the two processors is in a C file of `std`.
+    #[test]
+    fn every_file_is_used() {
+        let all: String = crate::hacl::UNITS.iter().map(|(_, text)| *text).collect();
+        for (path, _) in FILES.iter().filter(|(path, _)| path.ends_with(".S")) {
+            assert!(all.contains(&format!("#include \"{path}\"")), "{path} is in no C file of `std`: nothing uses it");
+        }
+    }
+
+    /// A folder of its own for the programs of a test, and the C compiler, or none where there is none.
+    fn place(name: &str) -> Option<(PathBuf, String)> {
+        let cc = crate::cc::compiler().ok().filter(|cc| Command::new(cc).arg("--version").output().is_ok_and(|out| out.status.success()))?;
+        let dir = std::env::temp_dir().join(format!("sg-s2n-{name}-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Some((dir, cc))
+    }
+
+    /// What a program built from `sources` prints; the C compiler and the program have to be content.
+    fn printed(dir: &Path, cc: &str, name: &str, flags: &[&str], sources: &[PathBuf], words: &[&str]) -> String {
+        let program = dir.join(crate::cc::program_file(name));
+        let built = Command::new(cc).current_dir(dir).arg("-std=c11").args(flags).arg("-o").arg(&program).args(sources).output().unwrap();
+        assert!(built.status.success(), "the C compiler did not take {name}:\n{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&program).args(words).output().unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+        assert!(ran.status.success(), "{name} ended with {}:\n{said}{}", ran.status, String::from_utf8_lossy(&ran.stderr));
+        said
+    }
+
+    /// What `written` makes of a file is the machine code the C compiler makes of the file itself,
+    /// byte for byte: the code that is proven is the code that runs (choice 4420). Each is put
+    /// between two names in one program, which compares them.
+    #[test]
+    fn the_machine_code_is_that_of_the_files() {
+        let arm = cfg!(target_arch = "aarch64");
+        if !arm && !cfg!(target_arch = "x86_64") {
+            return;
+        }
+        let Some((dir, cc)) = place("code") else { return };
+        for (path, text) in FILES {
+            let at = dir.join(path);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+        let folder = if arm { "s2n/arm/" } else { "s2n/x86_att/" };
+        let files: Vec<&(&str, &str)> = FILES.iter().filter(|(path, _)| path.starts_with(folder)).collect();
+        let mut ours = String::from(NAMES);
+        let (mut names, mut rows) = (String::new(), String::new());
+        let mut sources = Vec::new();
+        let edge = |name: &str| format!("__asm__(\".text\\n.p2align 4\\n.globl \" SG_S2N \"{name}\\n\" SG_S2N \"{name}:\\n\");\n");
+        for (i, (path, text)) in files.iter().enumerate() {
+            ours.push_str(&edge(&format!("ours_{i}")));
+            written(path, text, &mut ours);
+            ours.push_str(&edge(&format!("ours_end_{i}")));
+            // The macros of a file are its own, so each is assembled by itself.
+            let source = dir.join(format!("theirs_{i}.S"));
+            let label = |name: &str| format!(".text\n.p2align 4\n.globl EDGE({name})\nEDGE({name}):\n");
+            std::fs::write(&source, format!("#ifdef __APPLE__\n#define EDGE(name) _##name\n#else\n#define EDGE(name) name\n#endif\n{}#include \"{path}\"\n{}#if defined(__ELF__)\n.section .note.GNU-stack,\"\",%progbits\n#endif\n", label(&format!("theirs_{i}")), label(&format!("theirs_end_{i}")))).unwrap();
+            sources.push(source);
+            names.push_str(&format!("extern const unsigned char sg_s2n_ours_{i}[], sg_s2n_ours_end_{i}[], theirs_{i}[], theirs_end_{i}[];\n"));
+            rows.push_str(&format!("    {{ \"{path}\", sg_s2n_ours_{i}, sg_s2n_ours_end_{i}, theirs_{i}, theirs_end_{i} }},\n"));
+        }
+        std::fs::write(dir.join("ours.c"), ours).unwrap();
+        let main = "    int wrong = 0;\n    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {\n        size_t length = (size_t)(files[i].end - files[i].ours), wanted = (size_t)(files[i].their_end - files[i].theirs);\n        if (length < 32 || length != wanted || memcmp(files[i].ours, files[i].theirs, length) != 0) {\n            printf(\"%s: %zu bytes, and %zu of the file itself\\n\", files[i].path, length, wanted);\n            wrong = 1;\n        }\n    }\n    printf(\"%zu files\\n\", sizeof files / sizeof *files);\n    return wrong;\n";
+        std::fs::write(dir.join("main.c"), format!("#include <stdio.h>\n#include <string.h>\n{names}static const struct {{ const char *path; const unsigned char *ours, *end, *theirs, *their_end; }} files[] = {{\n{rows}}};\nint main(void) {{\n{main}}}\n")).unwrap();
+        sources.extend([dir.join("ours.c"), dir.join("main.c")]);
+        // GCC is free to put what stands at the level of a file in another order, but for this.
+        let mut flags = vec!["-I", "s2n/include", "-I", ".", "-O0"];
+        if cfg!(windows) {
+            flags.push("-DWINDOWS_ABI=1");
+        }
+        assert_eq!(printed(&dir, &cc, "code", &flags, &sources, &[]), format!("{} files\n", files.len()));
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The forms of the arithmetic of P-256 give the same for the same numbers: the machine code for
+    /// a processor of its newer kind and for any, and HACL\*'s C (choice 4420). And its tables hold
+    /// the points they stand for. `tests/arithmetic/p256.c` is the program; `SG_P256_ROUNDS` has it go
+    /// on for longer.
+    #[test]
+    fn the_forms_of_p256_agree() {
+        let Some((dir, cc)) = place("p256") else { return };
+        let unit = crate::hacl::text(&crate::hacl::path("crypto", "./s2n/p256.c").unwrap()).unwrap();
+        let source = dir.join("p256.c");
+        std::fs::write(&source, format!("{unit}\n{}", include_str!("../tests/arithmetic/p256.c"))).unwrap();
+        let rounds = std::env::var("SG_P256_ROUNDS").unwrap_or_else(|_| "400".to_string());
+        let forms: [(&str, &[&str]); 3] = [("machine code", &["-O2"]), ("machine code of any processor", &["-O2", "-DSG_NO_HARDWARE"]), ("C", &["-O2", "-DSG_NO_ASSEMBLY"])];
+        let given = std::thread::scope(|scope| {
+            let running: Vec<_> = forms.iter().enumerate().map(|(i, (_, flags))| scope.spawn({
+                let (dir, cc, source, rounds) = (&dir, &cc, &source, &rounds);
+                move || printed(dir, cc, &format!("p256-{i}"), flags, std::slice::from_ref(source), &[rounds])
+            })).collect();
+            running.into_iter().map(|one| one.join().unwrap()).collect::<Vec<_>>()
+        });
+        assert_eq!(given[0].lines().count(), 7, "{}", given[0]);
+        for (i, (form, _)) in forms.iter().enumerate() {
+            assert_eq!(given[0], given[i], "the {form} gives other numbers than the machine code");
+        }
+        _ = std::fs::remove_dir_all(&dir);
+    }
+}
