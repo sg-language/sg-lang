@@ -47,6 +47,11 @@
 #ifndef SG_AES_WIDE_FROM
 #define SG_AES_WIDE_FROM 128
 #endif
+#if SG_AES_WIDE_FROM > 0
+#define SG_AES_LONG(length) ((length) >= SG_AES_WIDE_FROM)
+#else
+#define SG_AES_LONG(length) true
+#endif
 
 /* What runs on a processor: nothing here, the proven code alone, or beside it that of registers of
    32 bytes or of 64. The first two values are of a program that has not asked yet. */
@@ -290,7 +295,7 @@ static void sg_evercrypt_take(sg_evercrypt_copy *copy, int keys, const uint8_t *
 uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *plain, uint32_t plain_length, uint8_t *sealed, uint8_t *tag) {
 #if SG_AES_WIDE
     int form = sg_aes_form();
-    if ((int64_t)plain_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
+    if (SG_AES_LONG(plain_length) && form >= SG_AES_32) {
         sg_aes_wide(true, form, keys, held, nonce, extra, extra_length, plain, sealed, plain_length, tag);
         return EverCrypt_Error_Success;
     }
@@ -307,7 +312,7 @@ uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
 uint8_t sg_evercrypt_open(int keys, const uint8_t *held, uint8_t *nonce, uint8_t *extra, uint32_t extra_length, uint8_t *sealed, uint32_t sealed_length, uint8_t *tag, uint8_t *plain) {
 #if SG_AES_WIDE
     int form = sg_aes_form();
-    if ((int64_t)sealed_length >= SG_AES_WIDE_FROM && form >= SG_AES_32) {
+    if (SG_AES_LONG(sealed_length) && form >= SG_AES_32) {
         uint8_t expected[16];
         sg_aes_wide(false, form, keys, held, nonce, extra, extra_length, sealed, plain, sealed_length, expected);
         uint8_t other = 0;
