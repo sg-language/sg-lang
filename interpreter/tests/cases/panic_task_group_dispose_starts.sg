@@ -15,9 +15,10 @@ struct Shelf {
     int full
 }
 
-async nint counted(string name, int wait) {
+async nint counted(string name, Channel<bool> turn) {
     var goods = Goods { name = name }
-    await Task.delay(wait)
+    await Task.delay(5)
+    _ = await turn.receiveAsync()
     printError($"{goods.name} are still here")
     return goods.name.length()
 }
@@ -31,11 +32,22 @@ async int filled(int wait) {
     return shelf.full
 }
 
-// Holds tasks in its frame and inside an expression while it waits.
+async nint next(Sender<bool> turn) {
+    _ = await turn.sendAsync(true)
+    return 0
+}
+
+// Holds tasks in its frame and inside an expression while it waits. The goods in front have their
+// turn once those behind are counted.
 async nint inventory(string name) {
     var goods = Goods { name = name.clone() }
-    var first = counted($"the goods in front of {name}".toString(), 40)
-    var both = await counted($"the goods behind {name}".toString(), 10) + await first
+    var behind = Channel<bool>(1)
+    var front = Channel<bool>(1)
+    var toFront = front.sender()
+    var toBehind = behind.sender()
+    _ = await toBehind.sendAsync(true)
+    var first = counted($"the goods in front of {name}".toString(), front)
+    var both = await counted($"the goods behind {name}".toString(), behind) + await next(toFront) + await first
     return both + goods.name.length() + await filled(5)
 }
 
