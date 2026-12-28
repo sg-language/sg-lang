@@ -493,8 +493,10 @@ mod tests {
             let text = text(&path).unwrap();
             assert!(text.lines().all(|line| included(line).is_none()), "{unit} still includes a file by its name");
             // Every program that uses it hands this to the C compiler: headers written out again and again
-            // under a condition once made it 10 MB (choice 4420).
-            assert!(text.len() < 1_500_000, "{unit} is {} bytes written out", text.len());
+            // under a condition once made it 10 MB (choice 4420). The longest is that of Ed25519, 1.6 MB: the
+            // table of its base point, 6,072 numbers, is in it three times, once in the file of each form of
+            // the machine code (choice 4428).
+            assert!(text.len() < 2_000_000, "{unit} is {} bytes written out", text.len());
             all.push_str(&text);
         }
         for (path, file) in FILES.iter().chain(FIAT) {

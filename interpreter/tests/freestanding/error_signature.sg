@@ -1,5 +1,5 @@
-// A key of a signature is made by the C of HACL* (choice 3115), which is written over C's
-// library: a program without an operating system is told so where it makes the key.
+// A key of a signature is made by arithmetic others proved (choices 3115 and 4428), under C written
+// over C's library: a program without an operating system is told so where it makes the key.
 extern {
     void board_write(raw byte text, nuint length)
 }
