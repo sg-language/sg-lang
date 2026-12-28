@@ -22,14 +22,14 @@
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
 //! none of them is given another, and a C file of `std` calls them by their own. Those of
-//! s2n-bignum in `src/runtime/s2n/` (choices 4420, 4422 and 4427) are named `s2n/...` and written by `src/s2n.rs`;
+//! s2n-bignum in `src/runtime/s2n/` (choices 4420, 4422, 4427 and 4428) are named `s2n/...` and written by `src/s2n.rs`;
 //! those of BoringSSL in `src/runtime/boring/` (choice 4423) are named `boring/...` and written by
 //! `src/boring.rs`.
 
 include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
-pub(crate) static UNITS: &[(&str, &str)] = &[("internal/hacl/chacha20poly1305.c", include_str!("std/internal/hacl/chacha20poly1305.c")), ("internal/hacl/aesgcm.c", include_str!("std/internal/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("internal/s2n/aesgcm.c", include_str!("std/internal/s2n/aesgcm.c")), ("crypto/hacl/ed25519.c", include_str!("std/crypto/hacl/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/s2n/rsa.c", include_str!("std/crypto/s2n/rsa.c"))];
+pub(crate) static UNITS: &[(&str, &str)] = &[("internal/hacl/chacha20poly1305.c", include_str!("std/internal/hacl/chacha20poly1305.c")), ("internal/hacl/aesgcm.c", include_str!("std/internal/hacl/aesgcm.c")), ("crypto/hacl/x25519.c", include_str!("std/crypto/hacl/x25519.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("internal/s2n/aesgcm.c", include_str!("std/internal/s2n/aesgcm.c")), ("crypto/s2n/ed25519.c", include_str!("std/crypto/s2n/ed25519.c")), ("crypto/fiat/p384.c", include_str!("std/crypto/fiat/p384.c")), ("crypto/s2n/rsa.c", include_str!("std/crypto/s2n/rsa.c"))];
 
 /// The files the C of `std` names that are `std`'s own to write: `config.h`, which HACL\*'s `configure`
 /// writes for the machine it runs on, and which says here on which processors the proven assembly is

@@ -1,17 +1,24 @@
 // Signatures: a private key signs a message, and its public key checks the signature (choices
 // 3335 to 3338, 3341 and 3342). A key knows its kind, and signs and checks by the algorithms of
 // its kind only: a token that names its own algorithm cannot turn a key of one kind into another.
-// The arithmetic is HACL*'s, and over P-384 fiat-crypto's with points of SG's own (choices 3115
-// and 3344); the hash of ECDSA, the nonce of RFC 6979 and the DER of its signature are SG's own,
-// as are the paddings of RSA and the sum of the halves of its signature (`rsa.sg`, choice 3368).
+// The arithmetic is s2n-bignum's machine code, and HACL*'s C on a processor it is not written for;
+// over P-384 it is fiat-crypto's with points of SG's own (choices 3115, 3344, 4420, 4427 and
+// 4428). The hashes, the steps of Ed25519, the nonce of RFC 6979 and the DER of a signature of
+// ECDSA are SG's own, as are the paddings of RSA and the sum of the halves of its signature
+// (`rsa.sg`, choice 3368).
 
-// `sg_ed25519_sign` and `sg_ed25519_verify` are HACL*'s `Hacl_Ed25519_sign_expanded` and
-// `Hacl_Ed25519_verify`, with an address for a message that holds nothing (see `hacl/ed25519.c`).
-extern "./hacl/ed25519.c" {
-    void Hacl_Ed25519_expand_keys(raw byte expanded, raw byte seed)
-    void sg_ed25519_sign(raw byte signature, raw byte expanded, uint messageLength, raw byte message)
-    bool sg_ed25519_verify(raw byte publicKey, uint messageLength, raw byte message, raw byte signature)
-    bool Hacl_Impl_Ed25519_PointDecompress_point_decompress(raw ulong point, raw byte encoded)
+// The arithmetic of Ed25519 (`s2n/ed25519.c`, choice 4428). A number is 32 bytes, the lowest
+// first, and a point the 32 bytes RFC 8032 writes it as. `sg_ed25519_multiply_base` gives the
+// point a scalar makes of the base point, `sg_ed25519_reduce` a hash of 64 bytes modulo the order
+// of the base point, `sg_ed25519_multiply_add` a b + c modulo it, for a `c` below it. Those three
+// take a time that does not depend on their numbers. `sg_ed25519_is_point` says whether bytes are
+// a point, and `sg_ed25519_holds` whether a signature holds for a hash that is below the order.
+extern "./s2n/ed25519.c" {
+    void sg_ed25519_multiply_base(raw byte out, raw byte scalar)
+    void sg_ed25519_reduce(raw byte out, raw byte wide)
+    void sg_ed25519_multiply_add(raw byte out, raw byte a, raw byte b, raw byte c)
+    bool sg_ed25519_is_point(raw byte encoded)
+    bool sg_ed25519_holds(raw byte key, raw byte challenge, raw byte signature)
 }
 
 // An algorithm of signature. More may come, so a `match` outside `std` ends in `_`.
@@ -67,8 +74,7 @@ public struct PublicKey : IClonable {
     // A key of Ed25519, from its 32 bytes (RFC 8032). Bytes that are not a point of the curve
     // are `CryptoError.Invalid`.
     public Result<PublicKey, CryptoError> ed25519(read byte[32] key) {
-        var point = ulong[20]
-        bool right = unsafe Hacl_Impl_Ed25519_PointDecompress_point_decompress(point.pointer(), key.pointer())
+        bool right = unsafe sg_ed25519_is_point(key.pointer())
         if !right {
             return Error(CryptoError.Invalid)
         }
@@ -156,7 +162,7 @@ public struct PublicKey : IClonable {
             Ed25519 => {
                 if this.kind == KeyKind.Ed25519 && signature.length() == 64 {
                     messageFits(message.length())
-                    right = unsafe sg_ed25519_verify(this.held.pointer(), (uint)message.length(), message.pointer(), signature.pointer())
+                    right = holdsEd25519(this.held, message, signature)
                 }
             }
             EcdsaP256Sha256 => {
@@ -258,9 +264,9 @@ public interface ISigner : ISendable {
 // ```
 public struct PrivateKey : ISigner, IDisposable, IFormattable {
     KeyKind kind
-    // Ed25519: the 96 bytes HACL* makes of a seed (the public key, the scalar, the prefix), then
-    // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
-    // memory of their own, as a key's are (choice 3329).
+    // Ed25519: the 96 bytes RFC 8032 makes of a seed (the public key, the scalar, the prefix),
+    // then the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian.
+    // In memory of their own, as a key's are (choice 3329).
     List<byte> held
     // P-256 and P-384: x and y of the public key where a file gave it, which was held to the scalar
     // as it was read; else empty, and `publicKey` works them out.
@@ -268,11 +274,20 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     // RSA: n, e, d, p, q, dP, dQ and qInv (`rsa.sg`).
     RsaKey rsa
 
-    // A key of Ed25519, from its seed of 32 bytes (RFC 8032): every 32 bytes are one.
+    // A key of Ed25519, from its seed of 32 bytes (RFC 8032, 5.1.5): every 32 bytes are one. The
+    // scalar is the first half of the SHA-512 of the seed, its three lowest bits and its highest
+    // cleared and the bit below that one set; the other half, the prefix, goes before each
+    // message that is signed. The public key is the point the scalar makes of the base point.
     public PrivateKey ed25519(read byte[32] seed) {
         var held = List<byte>.repeat(0, 128)
         bool was = System.timingBegin()
-        unsafe Hacl_Ed25519_expand_keys(held.pointer(), seed.pointer())
+        var hash = Sha512.of(seed)
+        hash[0] &= 248
+        hash[31] &= 127
+        hash[31] |= 64
+        held[32..96].copyFrom(hash)
+        unsafe sg_ed25519_multiply_base(held.pointer(), hash.pointer())
+        Memory.zeroSecurely(ref hash)
         System.timingEnd(was)
         held[96..].copyFrom(seed)
         return PrivateKey { kind = KeyKind.Ed25519, held = held }
@@ -440,7 +455,7 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
                 messageFits(message.length())
                 var signature = List<byte>.repeat(0, 64)
                 bool was = System.timingBegin()
-                unsafe sg_ed25519_sign(signature.pointer(), this.held.pointer(), (uint)message.length(), message.pointer())
+                signEd25519(this.held, message, ref signature)
                 System.timingEnd(was)
                 return Ok(signature)
             }
@@ -526,11 +541,52 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     }
 }
 
-// HACL* counts the bytes of a message of Ed25519 in 32 bits.
+// A message of Ed25519 holds at most 4,294,967,295 bytes.
 void messageFits(nint length) {
     if length > 4294967295 {
         panic($"Ed25519 signs a message of up to 4,294,967,295 bytes: this one has {length}")
     }
+}
+
+// The signature of Ed25519 of `message` (RFC 8032, 5.1.6) under the key `held` (the public key A,
+// the scalar s and the prefix), into the 64 bytes of `signature`. r is the SHA-512 of the prefix
+// and the message modulo the order L of the base point B, and the first half the point R = r B;
+// k is the SHA-512 of R, A and the message modulo L, and the second half k s + r modulo L. r and
+// the hash it comes from are wiped.
+void signEd25519(read List<byte> held, read byte[] message, ref List<byte> signature) {
+    var first = Sha512()
+    first.update(held[64..96])
+    first.update(message)
+    var wide = first.finish()
+    var r = byte[32]
+    unsafe sg_ed25519_reduce(r.pointer(), wide.pointer())
+    unsafe sg_ed25519_multiply_base(signature.pointer(), r.pointer())
+    var second = Sha512()
+    second.update(signature[..32])
+    second.update(held[..32])
+    second.update(message)
+    var hash = second.finish()
+    var k = byte[32]
+    unsafe sg_ed25519_reduce(k.pointer(), hash.pointer())
+    unsafe sg_ed25519_multiply_add(signature[32..].pointer(), k.pointer(), held[32..].pointer(), r.pointer())
+    Memory.zeroSecurely(ref wide)
+    Memory.zeroSecurely(ref r)
+}
+
+// Whether `signature`, of 64 bytes, is one of Ed25519 over `message` under the public key `key`
+// (RFC 8032, 5.1.7): k is the SHA-512 of the first half R, the key A and the message modulo the
+// order of the base point B, and with the second half S the point S B - k A has to be written
+// as R is. An S that is not below the order holds for no message, and so does an R or a key
+// that is not the one way its point is written.
+bool holdsEd25519(read List<byte> key, read byte[] message, read byte[] signature) {
+    var hash = Sha512()
+    hash.update(signature[..32])
+    hash.update(key[..])
+    hash.update(message)
+    var wide = hash.finish()
+    var k = byte[32]
+    unsafe sg_ed25519_reduce(k.pointer(), wide.pointer())
+    return unsafe sg_ed25519_holds(key.pointer(), k.pointer(), signature.pointer())
 }
 
 // The signature of ECDSA over P-256 of `hash` (SHA-256), in DER, under the scalar `secret`. The

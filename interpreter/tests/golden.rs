@@ -3065,6 +3065,17 @@ fn compiled_with_the_other_forms_of_rsa() {
     compiled_with("SG_NO_ASSEMBLY", &cases, "rsa-no-assembly");
 }
 
+/// Ed25519 in the forms the processor of the test does not run by itself (choice 4428): on x86-64 the form of
+/// s2n-bignum for any processor (`-DSG_NO_HARDWARE`; ARM64 has one form), and on both, as on a processor of
+/// another kind, HACL\*'s C (`-DSG_NO_ASSEMBLY`). The vectors of RFC 8032 and of Wycheproof are among the cases,
+/// and the keys a file holds.
+#[test]
+fn compiled_with_the_other_forms_of_ed25519() {
+    let cases: Vec<PathBuf> = ["ok_ed25519", "ok_ed25519_wycheproof", "ok_key_files", "ok_key_files_refused"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_NO_HARDWARE", &cases, "ed25519-no-hardware");
+    compiled_with("SG_NO_ASSEMBLY", &cases, "ed25519-no-assembly");
+}
+
 /// AES-GCM in every form a processor may run, each held to what OpenSSL seals, over a text of every length up to
 /// 1,100 bytes and over longer ones, and to the vectors of Wycheproof: what the processor of the test runs by itself
 /// first, and the code of `std` without its instructions last (`-DSG_NO_HARDWARE`), whose vectors
