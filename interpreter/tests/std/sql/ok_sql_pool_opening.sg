@@ -1,0 +1,293 @@
+// The connections a `DbSource` opens (choice 4514): one that is being opened when the task that asked
+// gives up goes on and is the next task's; one that is refused is told to a task that waited as it
+// began, and to nobody else, and no more are opened than tasks wait; a task has the first that comes,
+// one that comes back before the one opened for it; and a source that ends gives up what it was opening, which a program that ends waits
+// for.
+
+// How far the openings may go: the one numbered `through` and those before it end.
+struct Gate {
+    nint through
+}
+
+struct SlowDriver : IDriver {
+    // How many connections were asked for, which numbers each.
+    atomic nint asked
+    shared locked Gate gate
+
+    public read string scheme(read this) {
+        return "slow"
+    }
+
+    // `slow:` and the name of the source: a second connection of `refusing` is refused.
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        print($"  #{number} is being opened")
+        await lock (token) this.gate as g when g.through >= number {} cancelled {
+            await Task.delay(20)
+            print($"  #{number} given up")
+            return Error(DbError.Cancelled)
+        }
+        if address == "slow:refusing" && number == 2 {
+            print($"  #{number} refused")
+            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+        }
+        print($"  #{number} opened")
+        return Ok(new Slow { number = number, quiet = false, broken = false, none = DbValue.Null })
+    }
+}
+
+// Opens in a moment or two, or refuses, one in seven.
+struct HastyDriver : IDriver {
+    atomic nint asked
+
+    public read string scheme(read this) {
+        return "hasty"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        if await Task.delay((int)(number % 4), token) is Error(_) {
+            return Error(DbError.Cancelled)
+        }
+        if number % 7 == 0 {
+            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+        }
+        return Ok(new Slow { number = number, quiet = true, broken = false, none = DbValue.Null })
+    }
+}
+
+struct Slow : IConnection {
+    nint number
+    bool quiet
+    // Whether it says it may not be used again.
+    bool broken
+    DbValue none
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if !this.quiet {
+            print($"  #{this.number} > {command}")
+        }
+        if command.pieces()[0] == "break" {
+            this.broken = true
+        }
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+
+    public nint columns(read this) {
+        return 0
+    }
+
+    public read string name(read this, nint column) {
+        return ""
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.none
+    }
+
+    public bool isValid(read this) {
+        return !this.broken
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+shared locked Gate newGate() {
+    return new shared locked Gate { through = 1 }
+}
+
+async Result<DbSource, DbError> open(read string name, int max, read shared locked Gate gate) {
+    var drivers = List<IDriver*> { new SlowDriver { asked = atomic 0, gate = share gate } }
+    return await DbSource.openAsync(drivers, $"slow:{name}".toString(), DbSourceOptions { max = max }, CancellationToken.None)
+}
+
+void pass(read shared locked Gate gate, nint through) {
+    lock gate as g {
+        g.through = through
+    }
+}
+
+// Takes a connection, runs `command` on it, and gives it back.
+async Result<void, DbError> once(read DbSource db, read SqlText command, read CancellationToken token) {
+    var conn = try await db.connectAsync(token)
+    _ = try await conn.executeAsync(command, token)
+    return Ok()
+}
+
+// What went wrong for a task, "" where nothing did.
+async string asking(shared DbSource db, int task, CancellationToken token) {
+    match await once(db, SqlText.trusted($"task {task}".toString()), token) {
+        Ok => return ""
+        Error(e) => return $"  task {task}: {e}".toString()
+    }
+}
+
+// Until `count` tasks found every connection taken or being opened.
+async void untilWaited(read DbSource db, long count) {
+    while db.stats().waited != count {
+        await Task.delay(1)
+    }
+}
+
+async void untilIdle(read DbSource db, nint count) {
+    while db.stats().idle != count {
+        await Task.delay(1)
+    }
+}
+
+// One asks, a second connection is being opened for it, and it gives up.
+async void givingUp(shared DbSource db) {
+    var source = CancellationSource()
+    var first = asking(share db, 1, source.token())
+    source.cancel()
+    print(await first)
+}
+
+async Result<void, DbError> givenUp(read string name) {
+    var gate = newGate()
+    var db = new shared try await open(name, 2, gate)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    await givingUp(share db)
+    print($"  {db.stats()}")
+    var second = asking(share db, 2, CancellationToken.None)
+    await untilWaited(db, 1)
+    pass(gate, 3)
+    print($"{await second}  {db.stats()}")
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, DbError> toldToTheFirst() {
+    print("one that is refused is the error of the first that waited as it began, and another is opened for the next")
+    var gate = newGate()
+    var db = new shared try await open("refusing", 2, gate)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var first = asking(share db, 1, CancellationToken.None)
+    var second = asking(share db, 2, CancellationToken.None)
+    await untilWaited(db, 1)
+    pass(gate, 2)
+    print(await first)
+    pass(gate, 3)
+    print($"{await second}  {db.stats()}")
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, DbError> noMoreThanWait() {
+    print("one that is refused is not opened anew while one is being opened for every task that waits")
+    var gate = newGate()
+    var db = new shared try await open("refusing", 4, gate)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var first = asking(share db, 1, CancellationToken.None)
+    var second = asking(share db, 2, CancellationToken.None)
+    pass(gate, 2)
+    print($"{await first}  {db.stats()}")
+    pass(gate, 3)
+    print($"{await second}  {db.stats()}")
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, DbError> comesBackFirst() {
+    print("a task has the first that comes: one that comes back, and the one opened for it is idle")
+    var gate = newGate()
+    var db = new shared try await open("back", 2, gate)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var first = asking(share db, 1, CancellationToken.None)
+    try await conn.closeAsync()
+    print($"{await first}  {db.stats()}")
+    pass(gate, 2)
+    await untilIdle(db, 2)
+    print($"  {db.stats()}")
+    return Ok()
+}
+
+async Result<void, DbError> sourceEnds() {
+    print("a source that ends gives up what it was opening, and the program ends after that")
+    var db = new shared try await open("ending", 2, newGate())
+    var conn = try await db.connectAsync(CancellationToken.None)
+    await givingUp(share db)
+    var gone = CancellationSource()
+    gone.cancel()
+    print("  one that comes with a cancelled token opens nothing")
+    match await db.connectAsync(gone.token()) {
+        Ok(_) => print("  taken")
+        Error(e) => print($"  {e}")
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// Asks 20 times, each with a time that ends about when a connection is opened or comes back. Every
+// fifth is broken when it comes back.
+async void hurried(shared DbSource db, int task, shared atomic long had) {
+    for round in 0..20 {
+        var limit = CancellationSource.after(1 + (task + round) % 4)
+        match await db.connectAsync(limit.token()) {
+            Ok(conn) => {
+                _ = had.fetchAdd(1)
+                if (task + round) % 5 == 0 {
+                    _ = await conn.executeAsync($"break", CancellationToken.None)
+                }
+                await Task.delay(1)
+            }
+            Error(_) => {}
+        }
+    }
+}
+
+async Result<void, DbError> crowded() {
+    print("200 tasks that give up as connections open, are refused, break and come back: none is lost")
+    var drivers = List<IDriver*> { new HastyDriver { asked = atomic 0 } }
+    var db = new shared try await DbSource.openAsync(drivers, "hasty:", DbSourceOptions { max = 4 }, CancellationToken.None)
+    var had = new shared atomic (long)0
+    var group = TaskGroup()
+    for task in 0..200 {
+        group.add(hurried(share db, task, share had))
+    }
+    await group.whenAll()
+    // Those that are still being opened are idle soon.
+    while db.stats().busy != 0 {
+        await Task.delay(1)
+    }
+    var stats = db.stats()
+    print($"  waiting {stats.waiting}, at most four open: {stats.open <= 4}, as many given as had: {stats.given == had.load()}")
+    var all = List<DbConnection>()
+    while all.length() < 4 {
+        match await db.connectAsync(CancellationSource.after(2000).token()) {
+            Ok(conn) => all.add(conn)
+            // The one in seven that is refused.
+            Error(CannotConnect(_)) => {}
+            Error(e) => return Error(e)
+        }
+    }
+    print($"  and all {all.length()} can be taken: {db.stats().busy}")
+    return Ok()
+}
+
+async Result<void, DbError> main() {
+    print("one being opened when its task gives up is the next task's")
+    try await givenUp("kept")
+    print("one that is refused with nobody left that waited as it began is no error, and another is opened")
+    try await givenUp("refusing")
+    try await toldToTheFirst()
+    try await noMoreThanWait()
+    try await comesBackFirst()
+    try await crowded()
+    try await sourceEnds()
+    return Ok()
+}

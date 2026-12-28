@@ -90,11 +90,20 @@ it at once, and one that waits for a connection holds no thread.
 | `queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows as a connection's do, on a connection taken for the command alone |
 | `DbSourceStats stats(read this)` | What the pool holds now, and has done since the source was opened |
 
-`connectAsync` gives the idle connection given back last, so that the others stay idle and are closed; else a new
-one, opened while fewer than `max` are open; else the first that comes back, waited for `wait` at most, and then
-`PoolTimeout`. Tasks that wait are served in the order they asked. A token cancelled while it waits gives
-`Cancelled` at once. A connection taken again puts its session back, with `resetAsync` of its driver, before its
-first command, so that what one owner set, a role or a setting, does not reach the next.
+`connectAsync` gives the idle connection given back last, so that the others stay idle and are closed. With none
+idle it gives the first that comes: a new one is opened while fewer than `max` are open, and one may come back
+before that. When every connection is taken it waits for `wait` at most, and then gives `PoolTimeout`. Tasks that
+wait are served in the order they asked. A token cancelled while it waits gives `Cancelled` at once. A connection
+taken again puts its session back, with `resetAsync` of its driver, before its first command, so that what one
+owner set, a role or a setting, does not reach the next.
+
+A connection that is being opened belongs to the source, not to the task that asked. When that task gives up, a
+request whose time is over, the opening goes on, and the connection is the next
+task's: a database that is slow for a while is not asked to begin each one anew. Once every task that waited when it
+began has given up, it has five seconds from its beginning, and another is begun if a task waits then: one that
+hangs does not keep the place of one that may not. When a connection cannot be opened, the error goes to the first
+task in the line, if it was waiting when that opening began; if none was, the source opens another for those that
+wait now.
 
 A connection goes back to the pool when its owner ends, when it is clean. It is closed instead when a transaction
 of it is still owed a rollback, one whose rollback failed or one a panic left, when its driver says that it can no
@@ -103,8 +112,9 @@ left before its last row, a batch left before its last result, a command cancell
 and a transaction begun by the text of a command: it would hold the locks of the database or reach the next owner.
 A reader that is to stop early lets go of its rows with `nextResultAsync`, called until it gives `false`, and the
 connection stays. A connection idle longer than `idle` is closed when the pool is
-next used, `min` of them kept: nothing runs in the background, and nothing is opened before it is asked for. The
-source ends when its owner ends: its idle connections are closed then, and those taken when they come back.
+next used, `min` of them kept: nothing looks at the pool in the background, and nothing is opened before it is asked
+for. The source ends when its owner ends: its idle connections are closed then, those taken when they come back, and
+those being opened are given up.
 
 ```sg nocheck
 use sqlite
@@ -661,7 +671,7 @@ What a value of a row could not be read as. `print` writes the message.
 | Signature | What it does |
 |---|---|
 | `read string scheme(read this)` | What stands before the first `:` of the addresses the driver takes |
-| `async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token)` | Opens the database at the address, which is given whole |
+| `async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token)` | Opens the database at the address, which is given whole. A [`DbSource`](#dbsource) calls it in a task of its own, with a token that is cancelled after `commandTimeout` or when the source ends |
 
 `IConnection` runs one command at a time, and the rows of a query are read on it:
 

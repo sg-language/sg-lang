@@ -1551,12 +1551,17 @@ pub enum SystemCall {
     /// `System.taskKeep(task)`: the task is kept outside every function, as a number, until
     /// `taskKept` gives it back; a `LogFeed` holds the one of its output so (choice 3987). A task
     /// kept so may outlive the one that started it, and lets go of it before its first wait
-    /// (`System.logOutputTask`, choice 4086).
+    /// (`System.logOutputTask` and `System.taskAlone`, choice 4086).
     TaskKeep,
     /// `System.taskKept(number)`: the task `taskKeep` kept, given back once.
     TaskKept,
-    /// `System.taskLeave(number)`: the task `taskKeep` kept is left to end by itself.
+    /// `System.taskLeave(number)`: the task `taskKeep` kept is left to end by itself. One that still
+    /// runs when the program ends has a second to end, and goes with it then: who leaves a task tells
+    /// it to end before that.
     TaskLeave,
+    /// `System.taskAlone()`: this task may outlive the one that started it, and is under a group from
+    /// now on if that one is now (choices 4086, 4514).
+    TaskAlone,
     /// `System.stackLow()`: no more than an eighth of this thread's stack is left (choice 1833),
     /// where `std.json` goes on with a list of its own what it walked by calling itself (1832, 2970).
     StackLow,
@@ -1925,6 +1930,7 @@ impl SystemCall {
                 | SystemCall::TaskKeep
                 | SystemCall::TaskKept
                 | SystemCall::TaskLeave
+                | SystemCall::TaskAlone
         )
     }
 

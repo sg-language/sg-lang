@@ -1,0 +1,78 @@
+// A driver that panics as it opens a connection, in a program with a `TaskGroup` (choice 4514): the
+// panic ends the task of the pool that opened it, alone, and those that wait for a connection have an
+// error in place of waiting for ever. The next one is opened as before, and the program ends with 1.
+
+struct FaultyDriver : IDriver {
+    // How many connections were asked for.
+    atomic nint asked
+
+    public read string scheme(read this) {
+        return "faulty"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint number = this.asked.fetchAdd(1) + 1
+        await Task.delay(20)
+        if number == 2 {
+            panic("no connection has the number 2")
+        }
+        return Ok(new Plain { none = DbValue.Null })
+    }
+}
+
+struct Plain : IConnection {
+    DbValue none
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+
+    public nint columns(read this) {
+        return 0
+    }
+
+    public read string name(read this, nint column) {
+        return ""
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.none
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+async void asking(shared DbSource db) {
+    match await db.connectAsync(CancellationToken.None) {
+        Ok(_) => print("taken")
+        Error(e) => print($"{e}")
+    }
+}
+
+async Result<void, DbError> main() {
+    var drivers = List<IDriver*> { new FaultyDriver { asked = atomic 0 } }
+    var db = new shared try await DbSource.openAsync(drivers, "faulty:", DbSourceOptions { max = 2 }, CancellationToken.None)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    for _ in 0..2 {
+        var group = TaskGroup()
+        group.add(asking(share db))
+        await group.whenAll()
+        print($"{db.stats()}")
+    }
+    try await conn.closeAsync()
+    return Ok()
+}

@@ -21,7 +21,7 @@ Every method, with a program that runs: [Databases](https://sg-lang.org/library/
 | File | What it holds |
 |---|---|
 | `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command, and runs a batch through its driver or one command at a time, writing the place of the command that failed |
-| `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open, and the line of the tasks that wait, each told alone when its turn comes (choice 4508); `idle`, `life` and `min` are looked at when a connection is taken or given back |
+| `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open, and the line of the tasks that wait, each told alone when its turn comes (choice 4508); a connection is opened by a task of the pool, `dbOpenAsync`, which goes on when the task that asked gives up (choice 4514); `idle`, `life` and `min` are looked at when a connection is taken or given back |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
 | `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |
 
@@ -138,3 +138,6 @@ structs, several results, a source and its pool) is tested on the three drivers 
 interpreter/examples/sql`. `ok_sql_pool.sg` tests the pool on a driver of the test: what is taken, given back,
 waited for, reset and closed, and when. `ok_sql_pool_line.sg` tests the line of the tasks that wait: its order, one
 that gives up, a connection closed as it comes back, one that cannot be opened, and one given just as a wait ends.
+`ok_sql_pool_opening.sg`, `ok_sql_pool_patience.sg` and `panic_task_group_sql_pool_opening.sg` test the connections it opens:
+one whose task gave up, one refused, one that a connection given back overtakes, a source that ends meanwhile, one
+that hangs, and a driver that panics.

@@ -1569,7 +1569,7 @@ fn compiled() {
                 // One that a signal ended did not end at all, as far as its memory goes.
                 // A panic that ended a task of a group alone unwound it, and the program went on
                 // to its end, so what it owned is looked at as any other's (choice 2619).
-                let unwound = ["panic_task_group_alone", "panic_task_group_checked_lent", "panic_task_group_interface", "panic_task_group_lambda", "panic_task_group_sort", "panic_task_group_unset_disposable", "panic_task_group_kept_then_taken", "panic_task_group_dispose_async", "panic_task_group_log_output", "panic_task_group_leave_awaits_tasks"].iter().any(|alone| name.starts_with(alone));
+                let unwound = ["panic_task_group_alone", "panic_task_group_checked_lent", "panic_task_group_interface", "panic_task_group_lambda", "panic_task_group_sort", "panic_task_group_unset_disposable", "panic_task_group_kept_then_taken", "panic_task_group_dispose_async", "panic_task_group_log_output", "panic_task_group_leave_awaits_tasks", "panic_task_group_sql_pool_opening"].iter().any(|alone| name.starts_with(alone));
                 if String::from_utf8_lossy(&run.stderr).lines().any(|line| line.starts_with("panic: ")) && !unwound {
                     done.ended_in_panic = true;
                 } else if run.status.code().is_none() {
@@ -4544,7 +4544,7 @@ fn block_count_sees_a_leak() {
     std::fs::create_dir_all(&work).unwrap();
     let program = "void main() {\n    var words = List<string>()\n    words.add(\"one\".repeat(3))\n    print(words.length())\n}\n";
     let tests = "test \"a test\" {\n    var words = List<string>()\n    words.add(\"one\".repeat(3))\n    assert(words.length() == 1)\n}\n";
-    let check = "#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;";
+    let check = "#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;";
     let cases = [
         ("taken", program, false, check, format!("    (void)malloc(24);\n{check}"), "leak: the program ended with 1 block of memory never given back"),
         ("given", program, false, check, format!("    free((malloc)(24));\n{check}"), "leak: the program gave back 1 block of memory more than it took"),
@@ -4587,7 +4587,7 @@ fn block_sites_tell_where() {
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
     let code = sg::emit_c("void main() {\n    print(\"one\")\n}\n", "left.sg", true).unwrap();
-    let (check, main) = ("#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;", "\nstatic int sg_main(");
+    let (check, main) = ("#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;", "\nstatic int sg_main(");
     let (tell, read) = ("static void sg_left_tell(void) {", "    nanosleep(&(struct timespec){ 0, 300000000 }, NULL);\n");
     assert!([check, main, tell, read].iter().all(|place| code.matches(place).count() == 1), "the places to leak at and to wait at are not in the C");
     let later = "\n#include <pthread.h>\n#include <time.h>\nstatic int was_read, was_given;\nstatic void wait_for(int* door) { while (!__atomic_load_n(door, __ATOMIC_ACQUIRE)) nanosleep(&(struct timespec){ 0, 1000000 }, NULL); }\n\

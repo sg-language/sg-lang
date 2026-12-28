@@ -1462,6 +1462,8 @@ struct Shared<'e> {
     log_feeds: RefCell<crate::log_feed::Feeds>,
     /// The tasks kept outside every function (`System.taskKeep`), by number.
     tasks_kept: RefCell<BTreeMap<i64, Rc<RefCell<Task>>>>,
+    /// Those nobody waits for any more (`System.taskLeave`), while they run.
+    tasks_left: RefCell<Vec<Rc<RefCell<Task>>>>,
     sched: Sched,
     /// The functions of C the program calls (see `ffi`).
     ffi: crate::ffi::Library,
@@ -1797,6 +1799,17 @@ fn under_group() -> bool {
         next = task.starter.upgrade();
     }
     false
+}
+
+/// The task of this fiber may outlive the one that started it (`System.taskKeep`): it is under a group
+/// if that one is now, as in compiled code (`sg_task_alone`).
+fn alone_now() {
+    if let Some(task) = task_now().upgrade() {
+        let bounded = under_group();
+        let mut task = task.borrow_mut();
+        task.bounded = bounded;
+        task.starter = std::rc::Weak::new();
+    }
 }
 
 /// A panic of this fiber with the place its task was started, unless it shows a second place already:
@@ -4275,7 +4288,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), log_failing: Flag::new(false), log_console: Flag::new(0), log_feeds: RefCell::default(), tasks_kept: RefCell::default(), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), log_failing: Flag::new(false), log_console: Flag::new(0), log_feeds: RefCell::default(), tasks_kept: RefCell::default(), tasks_left: RefCell::default(), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -4331,6 +4344,7 @@ fn run_main(interp: &mut Interp) -> Result<(), Stop> {
         }
         other => other,
     };
+    let result = result.and_then(|value| interp.left_rest(main.name_span).map(|()| value));
     // What the statics hold is let go: it is not a leak.
     interp.consts.drop_statics();
     match result {
@@ -4387,6 +4401,7 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
         interp.io.log_console.set(0);
         interp.io.log_feeds.borrow_mut().clear();
         interp.io.tasks_kept.borrow_mut().clear();
+        interp.io.tasks_left.borrow_mut().clear();
         interp.quiet = false;
         // A line a test was making when it panicked is left, as compiled code leaves it.
         interp.log_lines.clear();
@@ -4422,6 +4437,7 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
         };
         // A test that passes and leaves `shared` values alive fails with the report; what the
         // statics hold is not one.
+        let ended = ended.and_then(|value| interp.left_rest(test.name_span).map(|()| value));
         interp.consts.drop_statics();
         let ended = match ended {
             Ok(Value::Enum(name, 1, fields)) => Ok(Value::Enum(name, 1, fields)),
@@ -5340,6 +5356,21 @@ impl<'a, 'e> Interp<'a, 'e> {
             Stop::OutputClosed => 0,
         };
         std::process::exit(code)
+    }
+
+    /// The program or a test ended: a task that was left (`System.taskLeave`) and still runs has a second
+    /// to end, as in compiled code (`sg_left_runs`), and goes with it then: what it holds is no leak.
+    fn left_rest(&mut self, at: Span) -> Res<()> {
+        for _ in 0..200 {
+            if !self.io.tasks_left.borrow().iter().any(|task| matches!(task.borrow().state, TaskState::Running)) {
+                break;
+            }
+            let Value::Task(moment) = self.delay(5, None, at)? else { unreachable!("a delay is a task") };
+            self.await_task(&moment, at)?;
+        }
+        self.io.tasks_left.borrow_mut().clear();
+        self.end_fibers();
+        Ok(())
     }
 
     /// The first task started here that nothing holds any more and nobody has waited for.
@@ -11743,14 +11774,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             SystemCall::LogOutputTask => {
                 self.quiet = true;
-                // Its `LogFeed` may go to another task: it is under a group if the one that started
-                // it is now, as in compiled code (`sg_log_output_task`).
-                if let Some(task) = task_now().upgrade() {
-                    let bounded = under_group();
-                    let mut task = task.borrow_mut();
-                    task.bounded = bounded;
-                    task.starter = std::rc::Weak::new();
-                }
+                alone_now();
                 Value::Void
             }
             SystemCall::LogFeedOpen => long(feeds.borrow_mut().open(number(0) as u8, number(1) as usize, number(2) as i64, record(3), record(4))),
@@ -11804,8 +11828,16 @@ impl<'a, 'e> Interp<'a, 'e> {
                 kept.insert(id, task);
                 long(id)
             }
+            // It is held while its fiber runs, which finds there whether a panic ends it alone.
             SystemCall::TaskLeave => {
-                self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64));
+                let task = self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64)).expect("a task kept is left once");
+                let mut left = self.io.tasks_left.borrow_mut();
+                left.retain(|other| matches!(other.borrow().state, TaskState::Running));
+                left.push(task);
+                Value::Void
+            }
+            SystemCall::TaskAlone => {
+                alone_now();
                 Value::Void
             }
             _ => Value::Task(self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64)).expect("a task kept is given back once")),
@@ -12354,6 +12386,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::TaskKeep
             | SystemCall::TaskKept
             | SystemCall::TaskLeave
+            | SystemCall::TaskAlone
             | SystemCall::StackLow
             | SystemCall::CharCategory
             | SystemCall::NameBytes
