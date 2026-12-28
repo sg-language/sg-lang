@@ -19,6 +19,7 @@ import http.server
 import json
 import os
 import random
+import re
 import secrets
 import select
 import shutil
@@ -43,7 +44,10 @@ from model import ROUTES, Model, known, learn, written  # noqa: E402
 
 OUT = measure.OUT / "shop"
 CONNECTIONS = 20
+DRAIN = 500
 PNG = b"\x89PNG\r\n\x1a\n"
+# What SG's pool sends before it gives a connection again, so that it is as a new one; the pools of Go and Rust send nothing.
+RESET = ("close all", "set session authorization default", "reset all", "unlisten *", "select pg_advisory_unlock_all()", "discard temp", "discard sequences")
 
 
 @dataclasses.dataclass
@@ -207,6 +211,7 @@ class Shop:
         database.ask("postgres", f"drop database if exists {self.db};\ncreate database {self.db};\n")
         data = Data(seed, *sizes)
         database.ask(self.db, (HERE / "schema.sql").read_text() + "".join(data.sql()))
+        database.ask(self.db, "create extension pg_stat_statements")
         self.model = Model(data, self.secret, payments)
         self.tls = ssl.create_default_context(cafile=OUT / "certificate.pem")
         self.tally, self.lock = collections.Counter(), threading.Lock()
@@ -220,7 +225,7 @@ class Shop:
         env = {**os.environ, "SHOP_PORT": str(self.port), "SHOP_DATABASE": self.database.address(self.db), "SHOP_CONNECTIONS": str(CONNECTIONS),
                "SHOP_FOLDER": str(self.folder / "images"), "SHOP_PAYMENTS": f"http://127.0.0.1:{self.payments.port}",
                "SHOP_CERTIFICATE": str(OUT / "certificate.pem"), "SHOP_KEY": str(OUT / "key.pem"), "SHOP_SECRET": self.secret,
-               "SHOP_LOG": str(self.log), "SHOP_DRAIN": "500", "SHOP_TRIAL": "1"}
+               "SHOP_LOG": str(self.log), "SHOP_DRAIN": str(DRAIN), "SHOP_TRIAL": "1"}
         self.process = subprocess.Popen([self.program], env=env, stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "w"))
 
     def until(self, path, status, seconds=15):
@@ -715,13 +720,28 @@ def counters(shop):
     return found
 
 
+def commands(shop):
+    """How often PostgreSQL ran each command of the shop, by its own count. A command is told by its text, whatever its values, how they are numbered
+    and where its lines break."""
+    rows = json.loads(shop.database.ask(shop.db, f"""select json_agg(json_build_array(query, calls)) from pg_stat_statements
+                                                     where dbid = (select oid from pg_database where datname = '{shop.db}')"""))
+    found = collections.Counter()
+    for query, calls in rows:
+        found[" ".join(re.sub(r"\$\d+", "$", query).split())] += calls
+    # How often `/ready` asked is a matter of time.
+    for command in ("select $", *RESET):
+        del found[command]
+    return found
+
+
 def tried(shop, short, seed):
     """All of it, on one server. The database is down when the server starts."""
     shop.database.end()
     shop.start()
     shop.until("/health", 200)
     shop.until("/ready", 503)
-    shop.database.start()
+    shop.database.start(shared_preload_libraries="pg_stat_statements")
+    shop.database.ask(shop.db, "select pg_stat_statements_reset()")
     shop.until("/ready", 200)
     held = Held(shop)
     admin = by_hand(held)
@@ -740,6 +760,7 @@ def tried(shop, short, seed):
                 assert time.monotonic() < end, "no new log 5 s after SIGHUP"
                 time.sleep(0.01)
         held.ask(drawn.next())
+    shop.commands = commands(shop)
     streams(shop, admin, many(shop, held, admin))
     client = Client(shop)
     assert client.send(asked("GET", "/health", x_trial="panic")).status == 500, "a panic is not 500"
@@ -757,10 +778,20 @@ def tried(shop, short, seed):
         must[("GET /metrics", 200)] += 1
         time.sleep(0.05)
     assert got == must, f"/metrics and what was asked: {set(got.items()) ^ set(must.items())}"
-    # The end: `/ready` says so while the rest goes on.
+    # The end: `/ready` says so while the rest goes on, a stream of events with it.
+    order = next(o for o in shop.model.orders.values() if o["status"] == "paid")
+    looking, look = http.client.HTTPSConnection("127.0.0.1", shop.port, context=shop.tls, timeout=20), asked("GET", f"/orders/{order['id']}/events")
+    looking.request("GET", look.target, headers={"cookie": f"shop={shop.model.cookie(order['customer'], 'customer')}"})
+    stream = looking.getresponse()
+    assert b"".join(stream.readline() for _ in range(3)) == b'event: status\ndata: {"status":"paid"}\n\n', "not the event of a paid order"
+    told = time.monotonic()
     shop.process.send_signal(signal.SIGTERM)
     shop.until("/ready", 503, 2)
     assert Client(shop).send(asked("GET", "/products")).status == 200, "no answer while the server is only about to end"
+    assert stream.read() == b"", "an event of an order that did not change"
+    went = time.monotonic() - told
+    assert DRAIN / 1000 * 0.9 < went < DRAIN / 1000 + 5, f"the stream of events ended {went:.2f} s after the server was told to stop"
+    shop.count(look, 200)
     code = shop.process.wait(10)
     # One request was asked to panic. A program of SG in which a task panicked ends with 1 even when it stops in order; no other panic may be there.
     said = (shop.folder / "stderr").read_text()
@@ -802,7 +833,7 @@ def main():
     measure.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj", "/CN=shop",
                  "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", OUT / "key.pem", "-out", OUT / "certificate.pem"])
     database = postgres.Postgres(OUT)
-    failed = 0
+    failed, asked_first = 0, None
     for name, program in programs.items():
         shop = None
         try:
@@ -811,6 +842,11 @@ def main():
             first, drawn = tried(shop, options.short, options.seed)
             print(f"{name}: {first} requests written by hand, {drawn} drawn from seed {options.seed}, those at once, the log, the counters and the end: all as the model, "
                   f"{time.monotonic() - began:.1f} s", flush=True)
+            # The same requests, one after another, are the same commands for the database, whoever answers them.
+            asked_first = asked_first or (name, shop.commands)
+            other, theirs = asked_first
+            odd = {command: (shop.commands[command], theirs[command]) for command in shop.commands | theirs if shop.commands[command] != theirs[command]}
+            assert not odd, f"how often PostgreSQL ran these for {name} and for {other}: {json.dumps(odd, indent=1)}"
         except Exception as e:  # noqa: BLE001: the next server is tried all the same.
             failed += 1
             print(f"{name}: WRONG: {e if isinstance(e, AssertionError) else traceback.format_exc()}", flush=True)

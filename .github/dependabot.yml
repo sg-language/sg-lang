@@ -163,6 +163,7 @@ updates:
       - /trials/server/sql/go-fasthttp
       - /trials/server/web/go
       - /trials/server/web/go-fasthttp
+      - /trials/shop/go
       - /trials/std/backup/go
       - /trials/std/command_line/go
       - /trials/std/compression/go

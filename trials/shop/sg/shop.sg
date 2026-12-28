@@ -11,6 +11,7 @@ struct Shop : IHttpApplication {
     // The hash of a password nobody has, worked on for an address that has no account.
     string nobody
     shared locked Desk desk
+    int drain
     bool trial
 
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
