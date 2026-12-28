@@ -2300,7 +2300,8 @@ typedef struct sg_bound {
 } sg_bound;
 static _Thread_local sg_bound* sg_bound_now = NULL;
 static _Thread_local int sg_hold_now = 0;
-/* 0, 1 while a panic that unwinds is told, 2 while it unwinds. */
+/* 0, 1 while a panic that unwinds is told, 2 while it unwinds; 0 again in a task that is started
+   meanwhile, until it first waits (`sg_job_start`). */
 static _Thread_local int sg_panic_now = 0;
 static bool sg_some_panicked = false;
 /* Whether the task is under a group: it, or one of those that started it, one after the other, was
@@ -2361,6 +2362,8 @@ static void sg_task_note(void) {
 }
 #if SG_UNWIND
 #if !defined(_WIN32)
+/* One for the thread is enough. A panic of a task that was started while another unwinds writes the
+   same over it, what `sg_panic_end` gives, and has ended when the other goes on. */
 static _Thread_local struct _Unwind_Exception sg_unwind_exc;
 /* Asked at each frame before it is unwound: the frame of the bound itself is not, and the bound
    goes on from where it began (`sg_bounded_poll`, `sg_bounded_run`). */

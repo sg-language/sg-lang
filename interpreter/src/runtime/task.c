@@ -2475,7 +2475,17 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->leaves = false;
 #endif
     job->state = SG_RUNNING;
+#if SG_UNWIND
+    /* A `dispose` that a panic runs as it unwinds this thread may start a task, as the pool of a
+       `DbSource` opens a connection in place of one that was lost. The task does not unwind: where it
+       waits, its frame is not dropped (`a_unwind_...`), and a panic of its own is its own. */
+    int unwinds = sg_panic_now;
+    sg_panic_now = 0;
+#endif
     const char* waits = sg_job_run(job);
+#if SG_UNWIND
+    sg_panic_now = unwinds;
+#endif
     if (waits) sg_me.at = waits;
 }
 

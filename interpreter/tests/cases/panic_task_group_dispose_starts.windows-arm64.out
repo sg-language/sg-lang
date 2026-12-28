@@ -1,0 +1,8 @@
+panic: the keeper of the goods of the shop gives up
+  --> panic_task_group_dispose_starts.sg:69:5
+ 69 |     panic($"the keeper of {keeper.name} gives up")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_dispose_starts.sg:75:19
+ 75 |         group.add(Task.run(fails, "the goods of the shop".clone(), careless))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

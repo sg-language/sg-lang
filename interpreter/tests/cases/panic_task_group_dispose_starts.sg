@@ -1,0 +1,79 @@
+// A `dispose` that a panic runs, as it unwinds a task of a `TaskGroup`, starts tasks of its own and
+// waits for them (choice 4517): they do not unwind. What each holds stays where it waits, and one
+// that panics in turn, under a group of its own, ends alone. The lines go to the standard error,
+// with the messages, to keep their order.
+
+struct Goods : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"{this.name} are gone")
+    }
+}
+
+struct Shelf {
+    int full
+}
+
+async nint counted(string name, int wait) {
+    var goods = Goods { name = name }
+    await Task.delay(wait)
+    printError($"{goods.name} are still here")
+    return goods.name.length()
+}
+
+async int filled(int wait) {
+    var shelf = new shared checked Shelf { full = 0 }
+    ref shelf as s {
+        await Task.delay(wait)
+        s.full += 1
+    }
+    return shelf.full
+}
+
+// Holds tasks in its frame and inside an expression while it waits.
+async nint inventory(string name) {
+    var goods = Goods { name = name.clone() }
+    var first = counted($"the goods in front of {name}".toString(), 40)
+    var both = await counted($"the goods behind {name}".toString(), 10) + await first
+    return both + goods.name.length() + await filled(5)
+}
+
+async void breaks(string name) {
+    var goods = Goods { name = name }
+    await Task.delay(10)
+    panic($"{goods.name} fall down")
+}
+
+async void brokenAlone() {
+    var group = TaskGroup()
+    group.add(breaks("the goods of a task inside the first".clone()))
+    await group.whenAll()
+}
+
+struct Keeper : IDisposable {
+    string name
+    bool careless
+
+    void dispose(ref this) {
+        printError($"counts {inventory(this.name.clone()).wait()}")
+        if this.careless {
+            brokenAlone().wait()
+        }
+    }
+}
+
+// On a thread of its own, since the end of a `Keeper` waits.
+void fails(string name, bool careless) {
+    var keeper = Keeper { name = name, careless = careless }
+    panic($"the keeper of {keeper.name} gives up")
+}
+
+async void main() {
+    for careless in (List<bool> { false, true }) {
+        var group = TaskGroup()
+        group.add(Task.run(fails, "the goods of the shop".clone(), careless))
+        await group.whenAll()
+        printError("the program goes on")
+    }
+}
