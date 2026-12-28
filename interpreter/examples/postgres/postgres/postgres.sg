@@ -15,8 +15,7 @@
 // 3946). The zone of a connection is UTC, in which a `timestamp` is read (choice 3944). A batch goes in
 // libpq's pipeline mode, each command a statement with its values apart and one sync after the last
 // (choice 3966). A wait a token cancels asks the server to stop the command, and its answer, which
-// comes all the same, is read before the next command; a server that does not take the request in half a
-// second loses the connection (choice 4514).
+// comes all the same, is read before the next command.
 //
 // A statement with values, and each of a batch, is prepared the first time a connection runs it, under
 // a name of the driver's, in the same trip as its run, and run by that name after (choice 3968): the
@@ -129,8 +128,8 @@ const uint UuidKind = 2950
 const int ChunkRows = 1000
 
 // How long a request to stop a command may take to reach the server, in milliseconds, before it is
-// given up, and the connection with it (choice 4514).
-const int CancelWait = 500
+// given up and the command runs to its end.
+const int CancelWait = 5000
 
 public struct PostgresDriver : IDriver {
     // How many statements a connection keeps prepared: `0` prepares none, for a proxy in front of the
@@ -1400,32 +1399,26 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Asks the server to stop the command it runs, on a connection of its own as PostgreSQL's
     // protocol has it, and waits only until the request has gone: the command's answer, which comes
-    // all the same, is read before the next command. A server that does not take the request within
-    // `CancelWait` will not answer the command either: the connection is let go of, so that neither a
-    // rollback nor the next command waits for it (choice 4514). The command may run to its end at the
-    // server. No task is left behind to send the request, since every task is waited for.
+    // all the same, is read before the next command. A request that does not go within `CancelWait`
+    // is given up, and the command runs to its end. No task is left behind to send it, since every
+    // task is waited for.
     async Result<void, DbError> cancelAsync(ref this) {
         var cancel = unsafe PQcancelCreate(this.conn)
         if cancel == null {
             return Ok()
         }
-        bool heard = true
         if unsafe PQcancelStart(cancel) == 1 {
             var limit = CancellationSource.after(CancelWait)
             var state = PollingWriting
             while state == PollingReading || state == PollingWriting {
                 var way = state == PollingReading ? SocketReady.Read : SocketReady.Write
                 if await waitOn(unsafe PQcancelSocket(cancel), way, limit.token()) is Error(_) {
-                    heard = false
                     break
                 }
                 state = unsafe PQcancelPoll(cancel)
             }
         }
         unsafe PQcancelFinish(cancel)
-        if !heard {
-            _ = this.broken()
-        }
         return Ok()
     }
 

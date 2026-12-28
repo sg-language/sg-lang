@@ -310,14 +310,18 @@ class Taken(Trouble):
         place = ["-h", "127.0.0.1", "-p", str(self.database.port), "-U", "other", "-d", "postgres"]
         self.others = [subprocess.Popen([self.database.bin / "psql", "-X", "-q", *place, "-c", "select pg_sleep(600)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                        for _ in range(15)]
-        while int(self.database.ask("postgres", "select count(*) from pg_stat_activity where usename = 'other' and state = 'active'")) < 15:
+        self.theirs = []
+        while len(self.theirs) < 15:
             await asyncio.sleep(0.02)
+            self.theirs = [int(pid) for pid in self.database.ask("postgres", "select pid from pg_stat_activity where usename = 'other' and state = 'active'").split()]
 
     async def happen(self):
         await asyncio.sleep(1 if self.short else 5)
-        await asyncio.to_thread(self.database.ask, "postgres", "select pg_terminate_backend(pid, 5000) from pg_stat_activity where usename = 'other'")
+        # A signal to each, as `pg_terminate_backend` sends it: the server has no room at times for one more that asks.
+        for pid in self.theirs:
+            os.kill(pid, signal.SIGTERM)
         for one in self.others:
-            one.wait(10)
+            await asyncio.to_thread(one.wait, 10)
         return time.monotonic()
 
 
