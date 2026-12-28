@@ -54,8 +54,8 @@ The types are seen from every file of a program, with no `require` line and no `
 - `records.sg`: the records and their keys. The hash of the handshake (SHA-256 and SHA-384 both, until the
   server's hello names its suite), the schedule of secrets by HKDF-Expand-Label, TLS 1.2's PRF, and a
   direction's protection: its key of AES-GCM or ChaCha20-Poly1305, its nonce made of the sequence number (and in
-  TLS 1.2 the explicit nonce of GCM, RFC 5288), and the next secret of a key update. A record is sealed and opened in blocks of fixed size, with no list that grows; every secret is wiped
-  where it ends.
+  TLS 1.2 the explicit nonce of GCM, RFC 5288), and the next secret of a key update. A record is sealed and opened in room made for it and let go after it; every secret is wiped where it
+  ends.
 - `client.sg`: a side of a connection without its stream, `TlsSide`, the client's and the server's: the records
   and what both read the same. The client without its stream. It writes its hello (X25519's share, P-256 or P-384 when the server
   asks again; TLS 1.2's suites and extensions unless `lowest` is `Tls13`), takes the bytes the stream read, and
@@ -66,7 +66,9 @@ The types are seen from every file of a program, with no `require` line and no `
   alerts (four warnings of TLS 1.2 in a row at most), tickets passed over, key updates in TLS 1.3, a request to
   renegotiate answered with the warning `NoRenegotiation` in TLS 1.2. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
-  What it is to send waits in its block until the stream sends it. After the other side's `CloseNotify` a side
+  What it is to send waits in room of its own until the stream has sent it. A side has 2 KB to read into while
+  nothing of a record is here, room for a whole record once a part of one is, and none once all that came is read
+  (choice 4421), so a silent connection holds its keys and no buffer. After the other side's `CloseNotify` a side
   reads nothing more, and writes on until it sends its own (RFC 8446, section 6.1).
 - `server.sg`: `TlsServerOptions`, `ICertificateSource` and `TlsHello`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
   certificate is a chain and its key, loaded once: the key checked against the first certificate, the chain
@@ -92,7 +94,8 @@ The types are seen from every file of a program, with no `require` line and no `
   set before it, so one given up with its handshake holds up nothing. Files that do not fit leave the certificate
   before them, with one line in the log (`std.tls`).
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
-  the handshake within 10 seconds when no token is given, then `IStream`'s calls; `closeSending` sends the
+  the handshake within 10 seconds when no token is given, then `IStream`'s calls. It holds its side by address, so
+  that the frame of a task that has a connection does not hold the 2 KB of its state at each step (choice 4421); `closeSending` sends the
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
   stream a listener took, within the same 10 seconds; `info()` gives the `TlsInfo` an application reads of it.
 
@@ -126,6 +129,9 @@ The types are seen from every file of a program, with no `require` line and no `
   `std`, which wait, refuse, fail and sleep past the time of the handshake; the two servers above meet them too.
 - `tests/std/tls/ok_tls_certificate_files`: files that change under a server: a chain before its key, a file gone or
   not PEM, both written, pairs chosen by name, a change within `lookEvery`, and clients at once while they change.
+- `tests/std/tls/ok_tls_room`: the room a side reads into, seen by a stream of the test's own that gives what came in
+  pieces, so that records are cut in their header and around the 2,048th byte; what is written comes back the same.
+  `silent_connections_of_tls_hold_no_room_for_a_record` of `tests/cli.rs` holds 400 silent connections to 32 MB.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.
 - `tools/tls_server_live/run.sh`: the server, as the listener of HTTPS of `HttpServer`, interpreted and built,
