@@ -144,15 +144,10 @@ static int sg_aes_form(void) {
     return found;
 }
 
-/* Writes zeros over a secret on the stack, `length` bytes, a whole number of 16, which the compiler
-   may not leave out. Nor may it make one `memset` of them: GCC writes that as an instruction that
-   takes longer to start than a short message takes to seal. */
+/* Writes zeros over a secret on the stack, which the compiler may not leave out. */
 static inline void sg_aes_wipe(void *place, size_t length) {
-    uint8_t *at = place;
-    for (size_t done = 0; done < length; done += 16) {
-        memset(at + done, 0, 16);
-        __asm__ __volatile__("" : : "r"(at) : "memory");
-    }
+    memset(place, 0, length);
+    __asm__ __volatile__("" : : "r"(place) : "memory");
 }
 
 /* How many bytes a key takes as the code of this processor holds it, or 0 where there is none here. */
@@ -275,6 +270,13 @@ typedef struct {
     uint8_t bytes[240 + 128 + 176];
 } sg_evercrypt_copy;
 
+/* How many of the bytes it takes, to be wiped. It is not a number the compiler knows: of one it knows
+   GCC makes an instruction that takes four times as long as the `memset` of C's library, a fifth of
+   the time of a short message. */
+static size_t sg_evercrypt_taken(int keys) {
+    return (size_t)keys + 128 + 176;
+}
+
 static void sg_evercrypt_take(sg_evercrypt_copy *copy, int keys, const uint8_t *held) {
     copy->state.impl = keys == 176 ? Spec_Cipher_Expansion_Vale_AES128 : Spec_Cipher_Expansion_Vale_AES256;
     copy->state.ek = copy->bytes;
@@ -294,7 +296,7 @@ uint8_t sg_evercrypt_seal(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
     sg_evercrypt_copy copy;
     sg_evercrypt_take(&copy, keys, held);
     uint8_t answer = EverCrypt_AEAD_encrypt(&copy.state, nonce, 12, sg_evercrypt_place(extra), extra_length, sg_evercrypt_place(plain), plain_length, sg_evercrypt_place(sealed), tag);
-    sg_aes_wipe(copy.bytes, sizeof copy.bytes);
+    sg_aes_wipe(copy.bytes, sg_evercrypt_taken(keys));
     return answer;
 }
 
@@ -317,6 +319,6 @@ uint8_t sg_evercrypt_open(int keys, const uint8_t *held, uint8_t *nonce, uint8_t
     sg_evercrypt_copy copy;
     sg_evercrypt_take(&copy, keys, held);
     uint8_t answer = EverCrypt_AEAD_decrypt(&copy.state, nonce, 12, sg_evercrypt_place(extra), extra_length, sg_evercrypt_place(sealed), sealed_length, tag, sg_evercrypt_place(plain));
-    sg_aes_wipe(copy.bytes, sizeof copy.bytes);
+    sg_aes_wipe(copy.bytes, sg_evercrypt_taken(keys));
     return answer;
 }
