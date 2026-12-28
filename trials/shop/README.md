@@ -49,7 +49,8 @@ nothing here sends.
 | `SHOP_DRAIN` | How many milliseconds `/ready` says 503 before the server stops taking connections, 0 |
 | `SHOP_TRIAL` | `1` in a trial alone: a request with `x-trial: panic` then panics: an order once its rows are written and before they are kept, any other before its work begins |
 
-A setting that is missing or wrong ends the program with 2 and says which. The server listens before its database answers, and `/ready` says
+A setting that is missing or wrong ends the program with 2 and says which; an address of the database that is one of PostgreSQL's and cannot be read
+is found by SG's driver only when it connects, so there `/ready` says 503 and the log says why. The server listens before its database answers, and `/ready` says
 503 until it does: a service that is started together with its database must not have to be started twice.
 
 ## Every request
@@ -62,6 +63,8 @@ A setting that is missing or wrong ends the program with 2 and says which. The s
 3. **The body.** JSON of 64 KB at most, sent as `application/json`: 415 for another type, which also keeps a form of another site from being
    sent in a customer's name, 413 past the limit, 400 `{"error":"not the JSON asked for"}` for what is not JSON or lacks a member or has one of
    another kind. A member that is not known is passed over.
+   A request that is refused before its body is read is answered to a client that is still sending it: 256 KB of what is left are read and thrown
+   away.
 4. **The fields,** of the body or of the query, in the order this page names them: 422 `{"error":"invalid","field":"name"}` for the first that
    is not what it says. A text holds no control character (below U+0020, U+007F to U+009F) and neither U+2028 nor U+2029, so that it is one line
    wherever it is written. A value of a query that is empty is as one that is not given.
@@ -84,8 +87,9 @@ is dead within half an hour everywhere and at once for an administrator.
 once must not take 2 GB. An address that has no account is answered as slowly as one that has, after the same work on a hash of nobody's.
 
 **The log** has one line of JSON for each request once it is answered: `method`, `route` as this page writes it, `status`, `ms`, `customer`, 0 when
-nobody signed in, and an id of the request; the `route` of a path or a method the shop does not have is `-`, here and in `/metrics`. No address of a person, no mail address, no cookie and no query goes into it. After `SIGHUP` the
-file is opened again by its name, which is how a log is rotated.
+nobody signed in, and an id of the request; the `route` of a path or a method the shop does not have is `-`, here and in `/metrics`. A request whose
+client went before its answer is 499, and what it asked of the database is ended there too. No address of a person, no mail address, no cookie and
+no query goes into it. After `SIGHUP` the file is opened again by its name, which is how a log is rotated.
 
 ## The routes
 
@@ -261,7 +265,10 @@ The database counts too (`pg_stat_statements`): where two servers were asked the
 the other. What a pool sends by itself is not counted, and there the three differ: SG's puts a connection back as a new one is before it gives it
 again (`reset all` and six more, in a trip of their own), and those of Go and Rust give it as the last request left it.
 
+Before all that each setting is given wrong once, and the program must end with 2 and name it.
+
 Then many ask at once, where the order of things is not known, and the database is asked what came of it: the stock that is left and what was
 sold are what there was, every total is that of its lines, no order was made twice for one key, and the payments the other service took are the
-orders that are paid, one each. The log has one line for each request, and `/metrics` counts as many. A stream of events that is open when the
+orders that are paid, one each. A customer who
+leaves while the order waits for a product that is locked has no order, and the database works on it no longer, and one whose upload is refused hears so. The log has one line for each request, and `/metrics` counts as many. A stream of events that is open when the
 server is told to stop goes on for `SHOP_DRAIN` milliseconds and then ends.

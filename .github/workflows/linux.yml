@@ -336,8 +336,8 @@ jobs:
       # 4510), held to what Python and the server make of the same input. Beside them the server of HTTP in SG that
       # asks PostgreSQL (choice 4509), each answer held to its bytes or to the rows of its database, and the service of
       # `trials/server/outage` (choice 4511), whose PostgreSQL falls, hangs and has no room, and whose money must add up; and the shop of
-      # `trials/shop` (choice 4516), in SG and in Go, each answer held to a model of it and the commands PostgreSQL ran for the
-      # one to those it ran for the other; the SG one takes Argon2 from libsodium. Seven minutes.
+      # `trials/shop` (choice 4516), in SG, Go and Rust, each answer held to a model of it and the commands PostgreSQL ran for each
+      # to those it ran for the others; the SG one takes Argon2 from libsodium. Seven minutes.
       - name: The trials of PostgreSQL
         working-directory: .
         env:
@@ -349,7 +349,7 @@ jobs:
           timeout 300 python3 trials/web_sql.py --check --short --only SG
           timeout 300 python3 trials/outage.py --self-test
           timeout 300 python3 trials/outage.py --check --only SG
-          timeout 600 python3 trials/shop/check.py --servers sg,go --short
+          timeout 900 python3 trials/shop/check.py --servers sg,go,rust --short
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

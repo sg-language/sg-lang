@@ -21,7 +21,7 @@ Result<Settings, string> settings() {
         database = try given("SHOP_DATABASE"),
         connections = try number("SHOP_CONNECTIONS", 20, 1, 10000),
         folder = try given("SHOP_FOLDER"),
-        payments = Url.parse(read (given("SHOP_PAYMENTS") ?? "http://127.0.0.1:9000")) ?? return Error("SHOP_PAYMENTS is not an address"),
+        payments = try address("SHOP_PAYMENTS", read (given("SHOP_PAYMENTS") ?? "http://127.0.0.1:9000")),
         certificate = try given("SHOP_CERTIFICATE"),
         key = try given("SHOP_KEY"),
         secret = try secret(),
@@ -37,6 +37,14 @@ Result<string, string> given(read string name) {
         return Error($"{name} is not set".toString())
     }
     return Ok(value)
+}
+
+Result<Url, string> address(read string name, read string text) {
+    var found = Url.parse(text) ?? return Error($"{name} is not an address".toString())
+    if !found.isAbsolute() {
+        return Error($"{name} is not an address".toString())
+    }
+    return Ok(found)
 }
 
 Result<int, string> number(read string name, int? otherwise, int least, int most) {
