@@ -262,6 +262,9 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
     // memory of their own, as a key's are (choice 3329).
     List<byte> held
+    // P-256 and P-384: x and y of the public key where a file gave it, which was held to the scalar
+    // as it was read; else empty, and `publicKey` works them out.
+    List<byte> open
     // RSA: n, e, d, p, q, dP, dQ and qInv (`rsa.sg`).
     RsaKey rsa
 
@@ -374,6 +377,9 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
 
     // The public key that checks what this key signs.
     public PublicKey publicKey(read this) {
+        if this.open.length() > 0 {
+            return PublicKey { kind = this.kind, held = this.open.clone() }
+        }
         match this.kind {
             Ed25519 => {
                 var held = List<byte>.repeat(0, 32)

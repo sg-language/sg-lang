@@ -88,7 +88,9 @@ functions that check its bytes, and is never another kind than the one it was ma
 the algorithms of its kind, and gives `Invalid` for another. `ISigner` is what signs with a key that may be
 somewhere else ([choice 4032](../../../../design/decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)),
 and `PrivateKey` is one. A private key of Ed25519 holds the 96 bytes HACL\*
-makes of a seed, so a signature does not hash the seed again. `agree` takes the secret of an exchange and wipes
+makes of a seed, so a signature does not hash the seed again. One of P-256 or P-384 read from a file that holds its
+public key too, as most do, keeps that once it is held to the scalar, so `publicKey` does not work it out a second
+time. `agree` takes the secret of an exchange and wipes
 it.
 
 ## Signatures
