@@ -166,7 +166,7 @@ public struct TlsCertificate {
 
 // The server's side, waiting for the client's hello; `InvalidInput` for options with no
 // certificate and no source of them, or a protocol of no bytes or of more than 255.
-Result<TlsSide, TlsError> acceptSide(read TlsServerOptions options) {
+Result<TlsSide*, TlsError> acceptSide(read TlsServerOptions options) {
     if options.certificates.length() == 0 && options.source is null {
         return Error(TlsError.Io(IoError.InvalidInput))
     }

@@ -117,12 +117,17 @@ roots where it has not.
    is read; only a record that came in part keeps it. An idle connection of TLS then holds its keys and the state of
    its records, a few hundred bytes, beside what part 5 aims at for an idle connection.
 
+   *Built on 28 December 2026 ([choice 4421](../../decisions/2026-12-28.md#a-silent-connection-of-tls)) with 2 KB kept
+   to read into, as a read of any stream needs a place: a side takes the room for a record when a part of one has
+   come and lets it go when its text is read. A read that follows a record longer than 2 KB has the room of a whole
+   one while it waits. The pool is one of TLS's own, of 64 rooms at most.*
+
 7. **Records sized for latency:** the first records of a connection fit in one packet, so that a browser can read a
    page before its last byte comes, and they grow to 16 KB once 128 KB have gone, as Go sizes them; they fall back
    after a second of quiet, so that the next answer starts as fast.
 
-   *Proposals 6 and 7 go to the tests of performance before the preview ([choice 3503](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); records are
-   of 16 KB until then.*
+   *Proposals 6 and 7 went to the tests of performance before the preview ([choice 3503](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); 6 is
+   built, and records are of 16 KB until 7 is looked at.*
 
 8. **The kernel's TLS on Linux.** After the handshake, the keys of AES-GCM and ChaCha20-Poly1305 may be handed to
    the kernel (`TCP_ULP` `tls`), which then seals what is written; a file is then sent by `sendfile` over HTTPS

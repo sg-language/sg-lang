@@ -204,6 +204,9 @@ Nothing the server sends is read without a bound:
 
 A server past one is sent its alert, and the connection ends.
 
+A connection that says nothing holds its keys and 2 KB to read into, so a program can keep many of them open. It has
+room for a whole record, 16 KB, only while one comes or goes, and in a read that waits after a record longer than 2 KB.
+
 ## The end of a connection
 
 `closeAsync` sends this side's `CloseNotify`, for 5 seconds at most when the other side has stopped reading, and
