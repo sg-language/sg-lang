@@ -2107,7 +2107,7 @@ static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
     return job;
 }
 #if SG_LEAVES
-/* The tasks that leave their caller (`sg_turn_leave`) go on two at a time; the others wait here, and the thread
+/* The tasks that leave their caller in turn (`sg_turn_leave_in_turn`) go on two at a time; the others wait here, and the thread
    that is through with one takes the next. Each thread that starts programs holds pages of the allocator for
    every size it asks for, and with one more thread for each program started a program held half as much again; two are as quick as one
    for each processor, since the system starts the programs of one process nearly one after the other. One may be
@@ -2493,11 +2493,14 @@ static inline bool sg_turn_ready(sg_turn* y) {
     return false;
 }
 #if SG_LEAVES
-/* `await System.leaveCallerAsync()` (choice 4416): the same for a task that still runs on the thread of the
+/* `await System.leaveCallerAsync()` (choice 4437): the same for a task that still runs on the thread of the
    code that called it without `await`, before work that would hold that code; one that a thread of the
    pool runs goes on. */
-static inline void sg_turn_leave(sg_turn* y) {
-    y->gone = !sg_job_now->on_caller;
+static inline void sg_turn_leave(sg_turn* y) { y->gone = !sg_job_now->on_caller; }
+/* `await System.leaveCallerInTurnAsync()` (choice 4416): and the tasks that leave so go on two at a time
+   (`sg_leavers`). */
+static inline void sg_turn_leave_in_turn(sg_turn* y) {
+    sg_turn_leave(y);
     sg_job_now->leaves = !y->gone;
 }
 #endif
