@@ -744,8 +744,9 @@ class Uploaded(Trouble):
 
     def __init__(self, desk, shop):
         super().__init__(desk, shop)
-        # In a check still more than the program may take.
-        self.stays, self.senders, self.products = desk.few(10, 4), desk.few(UPLOADS, 80), []
+        # In a check still more than the program may take, and no faster for a sender than in the run, a quarter of a megabyte a second: the
+        # machine of a check also runs the customers and the database, and what came faster than a shop wrote it there waited in its memory.
+        self.stays, self.senders, self.products = desk.few(10, 8), desk.few(UPLOADS, 80), []
         self.lasts = self.stays + desk.few(5, 4)
 
     def ready(self):
