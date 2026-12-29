@@ -1,29 +1,28 @@
 // The curve P-384 of NIST (FIPS 186-5, SP 800-186, SP 800-56A): a key exchange here (choice
-// 3386), and ECDSA over it in `PrivateKey` and `PublicKey` (choices 3343 to 3346). The arithmetic of its field and of its scalars is
-// fiat-crypto's (`fiat/p384.c`), proven correct and free of branches and of reads of memory that
-// depend on what it computes. Its points are SG's, as Go's are: the complete formulas of Renes,
-// Costello and Batina ("Complete addition formulas for prime order elliptic curves", 2015,
-// algorithms 4 and 6, for a = -3) give one sum for any two points, the point at infinity and a
-// point added to itself among them, with no branch. A scalar multiplies a point four bits at a
-// time, each multiple taken from a table by reading every entry of it. The multiples of the
-// generator for every four bits of a scalar are found once, the first time a program needs them.
+// 3386), and ECDSA over it in `PrivateKey` and `PublicKey` (choices 3343 to 3346). The arithmetic
+// of its field, its scalars and its points is s2n-bignum's machine code (`s2n/p384.c`, choice
+// 4433), proven correct, and to take a time that does not depend on what it computes where that
+// is a secret; on a processor it is not written for, fiat-crypto's C under the complete formulas
+// of Renes, Costello and Batina (choices 3344 and 3345). What is around it is SG's: whether a
+// point is on the curve and a scalar in its range, and the steps of a signature and of its check.
 //
 // An element of the field or of the scalars is six words in the domain of Montgomery
-// (`ulong[6]`); a number outside is 48 bytes, big-endian, as SEC 1 writes it.
+// (`ulong[6]`), and a point three of them (`ulong[18]`), read by nothing but the arithmetic; a
+// number outside is 48 bytes, big-endian, as SEC 1 writes it.
 
-extern "./fiat/p384.c" {
+extern "./s2n/p384.c" {
     void sg_p384_mul(raw ulong out, raw ulong a, raw ulong b)
-    void sg_p384_square(raw ulong out, raw ulong a)
     void sg_p384_add(raw ulong out, raw ulong a, raw ulong b)
-    void sg_p384_sub(raw ulong out, raw ulong a, raw ulong b)
-    void sg_p384_select(raw ulong out, ulong condition, raw ulong zero, raw ulong nonzero)
     void sg_p384_from_bytes(raw ulong out, raw byte bytes)
-    void sg_p384_to_bytes(raw byte bytes, raw ulong a)
     void sg_p384_scalar_mul(raw ulong out, raw ulong a, raw ulong b)
-    void sg_p384_scalar_square(raw ulong out, raw ulong a)
     void sg_p384_scalar_add(raw ulong out, raw ulong a, raw ulong b)
+    void sg_p384_scalar_invert(raw ulong out, raw ulong a)
     void sg_p384_scalar_from_bytes(raw ulong out, raw byte bytes)
     void sg_p384_scalar_to_bytes(raw byte bytes, raw ulong a)
+    void sg_p384_multiply(raw ulong out, raw ulong point, raw byte scalar)
+    void sg_p384_multiply_generator(raw byte pair, raw byte scalar)
+    void sg_p384_multiply_both(raw ulong out, raw ulong point, raw byte scalar, raw byte ofGenerator)
+    void sg_p384_affine(raw byte pair, raw ulong point)
 }
 
 // A secret of a key exchange over P-384 (ECDH), made for one exchange and wiped after it, as `P256`
@@ -48,13 +47,13 @@ public struct P384 : IDisposable, IFormattable {
 
     // The public value sent to the other side: 97 bytes, `0x04`, x and y.
     public byte[97] publicValue(read this) {
-        var held = byte[96]
+        var pair = byte[96]
         bool was = System.timingBegin()
-        p384PublicKey(this.secret, ref held)
+        p384PublicKey(this.secret[..], ref pair)
         System.timingEnd(was)
         var value = byte[97]
         value[0] = 0x04
-        value[1..].copyFrom(held)
+        value[1..].copyFrom(pair)
         return value
     }
 
@@ -72,19 +71,17 @@ public struct P384 : IDisposable, IFormattable {
             Memory.zeroSecurely(ref agreed)
             return Error(CryptoError.Invalid)
         }
-        var scalar = byte[48]
-        scalar.copyFrom(this.secret)
+        // The curve has a prime number of points and the scalar is below it, so what they agree on
+        // is a point and not infinity.
         bool was = System.timingBegin()
-        bool right = p384Affine(p384Multiply(point, scalar), ref x, ref y)
+        var both = ulong[18]
+        var pair = byte[96]
+        unsafe sg_p384_multiply(both.pointer(), point.pointer(), this.secret.pointer())
+        unsafe sg_p384_affine(pair.pointer(), both.pointer())
         System.timingEnd(was)
-        Memory.zeroSecurely(ref scalar)
-        if !right {
-            Memory.zeroSecurely(ref agreed)
-            return Error(CryptoError.Invalid)
-        }
-        agreed.copyFrom(x)
-        Memory.zeroSecurely(ref x)
-        Memory.zeroSecurely(ref y)
+        agreed.copyFrom(pair[..48])
+        Memory.zeroSecurely(ref both)
+        Memory.zeroSecurely(ref pair)
         return Ok()
     }
 
@@ -104,138 +101,9 @@ const byte[48] P384Prime = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf
 // The order of the curve, n: the number of its points, and the modulus of its scalars.
 const byte[48] P384Order = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xc7, 0x63, 0x4d, 0x81, 0xf4, 0x37, 0x2d, 0xdf, 0x58, 0x1a, 0x0d, 0xb2, 0x48, 0xb0, 0xa7, 0x7a, 0xec, 0xec, 0x19, 0x6a, 0xcc, 0xc5, 0x29, 0x73 }
 
-// b of the curve y² = x³ - 3x + b.
-const byte[48] P384B = { 0xb3, 0x31, 0x2f, 0xa7, 0xe2, 0x3e, 0xe7, 0xe4, 0x98, 0x8e, 0x05, 0x6b, 0xe3, 0xf8, 0x2d, 0x19, 0x18, 0x1d, 0x9c, 0x6e, 0xfe, 0x81, 0x41, 0x12, 0x03, 0x14, 0x08, 0x8f, 0x50, 0x13, 0x87, 0x5a, 0xc6, 0x56, 0x39, 0x8d, 0x8a, 0x2e, 0xd1, 0x9d, 0x2a, 0x85, 0xc8, 0xed, 0xd3, 0xec, 0x2a, 0xef }
-
-// The generator G, x and y.
-const byte[48] P384GeneratorX = { 0xaa, 0x87, 0xca, 0x22, 0xbe, 0x8b, 0x05, 0x37, 0x8e, 0xb1, 0xc7, 0x1e, 0xf3, 0x20, 0xad, 0x74, 0x6e, 0x1d, 0x3b, 0x62, 0x8b, 0xa7, 0x9b, 0x98, 0x59, 0xf7, 0x41, 0xe0, 0x82, 0x54, 0x2a, 0x38, 0x55, 0x02, 0xf2, 0x5d, 0xbf, 0x55, 0x29, 0x6c, 0x3a, 0x54, 0x5e, 0x38, 0x72, 0x76, 0x0a, 0xb7 }
-const byte[48] P384GeneratorY = { 0x36, 0x17, 0xde, 0x4a, 0x96, 0x26, 0x2c, 0x6f, 0x5d, 0x9e, 0x98, 0xbf, 0x92, 0x92, 0xdc, 0x29, 0xf8, 0xf4, 0x1d, 0xbd, 0x28, 0x9a, 0x14, 0x7c, 0xe9, 0xda, 0x31, 0x13, 0xb5, 0xf0, 0xb8, 0xc0, 0x0a, 0x60, 0xb1, 0xce, 0x1d, 0x7e, 0x81, 0x9d, 0x7a, 0x43, 0x1d, 0x7c, 0x90, 0xea, 0x0e, 0x5f }
-
-// 1 and b in the domain of Montgomery.
-static ulong[6] P384One = p384Element(p384Small(1))
-static ulong[6] P384Coefficient = p384Element(P384B)
-
-// [j]·16ⁱ·G for each place i of four bits of a scalar, from the lowest, and each j from 1 to 15:
-// 1,440 points of 144 bytes, about 203 KB, found the first time a program multiplies the
-// generator (choice 3346).
-static List<P384Point> P384Multiples = p384Multiples()
-
-// A point (X : Y : Z) in projective coordinates: x = X/Z and y = Y/Z, and Z = 0 for the point at
-// infinity, (0 : 1 : 0).
-struct P384Point : ICopyable {
-    ulong[6] x
-    ulong[6] y
-    ulong[6] z
-}
-
-// --- The field --------------------------------------------------------------------------------
-
-// The element of `bytes`, a number below the prime.
-ulong[6] p384Element(read byte[48] bytes) {
-    var out = ulong[6]
-    unsafe sg_p384_from_bytes(out.pointer(), bytes.pointer())
-    return out
-}
-
-// The bytes of an element.
-byte[48] p384Bytes(read ulong[6] a) {
-    var out = byte[48]
-    unsafe sg_p384_to_bytes(out.pointer(), a.pointer())
-    return out
-}
-
-ulong[6] p384Mul(read ulong[6] a, read ulong[6] b) {
-    var out = ulong[6]
-    unsafe sg_p384_mul(out.pointer(), a.pointer(), b.pointer())
-    return out
-}
-
-ulong[6] p384Square(read ulong[6] a) {
-    var out = ulong[6]
-    unsafe sg_p384_square(out.pointer(), a.pointer())
-    return out
-}
-
-ulong[6] p384Add(read ulong[6] a, read ulong[6] b) {
-    var out = ulong[6]
-    unsafe sg_p384_add(out.pointer(), a.pointer(), b.pointer())
-    return out
-}
-
-ulong[6] p384Sub(read ulong[6] a, read ulong[6] b) {
-    var out = ulong[6]
-    unsafe sg_p384_sub(out.pointer(), a.pointer(), b.pointer())
-    return out
-}
-
-// `a` to the power `p - 2`, its inverse (Fermat), and 0 for 0. The power is no secret, so each
-// of its bits is a branch.
-ulong[6] p384Invert(read ulong[6] a) {
-    var power = P384Prime
-    power[47] = 0xfd
-    var out = P384One
-    for i in 0..384 {
-        out = p384Square(out)
-        if (power[i / 8] >> (7 - i % 8)) & 1 == 1 {
-            out = p384Mul(out, a)
-        }
-    }
-    return out
-}
-
-// A number of 48 bytes holding `value` in its last byte.
-byte[48] p384Small(byte value) {
-    var out = byte[48]
-    out[47] = value
-    return out
-}
-
-// --- The scalars ------------------------------------------------------------------------------
-
-// The scalar of `bytes`, a number below the order.
-ulong[6] p384Scalar(read byte[48] bytes) {
-    var out = ulong[6]
-    unsafe sg_p384_scalar_from_bytes(out.pointer(), bytes.pointer())
-    return out
-}
-
-// The bytes of a scalar.
-byte[48] p384ScalarBytes(read ulong[6] a) {
-    var out = byte[48]
-    unsafe sg_p384_scalar_to_bytes(out.pointer(), a.pointer())
-    return out
-}
-
-ulong[6] p384ScalarMul(read ulong[6] a, read ulong[6] b) {
-    var out = ulong[6]
-    unsafe sg_p384_scalar_mul(out.pointer(), a.pointer(), b.pointer())
-    return out
-}
-
-ulong[6] p384ScalarAdd(read ulong[6] a, read ulong[6] b) {
-    var out = ulong[6]
-    unsafe sg_p384_scalar_add(out.pointer(), a.pointer(), b.pointer())
-    return out
-}
-
-// `a` to the power `n - 2`, its inverse modulo the order (Fermat). The power is no secret; `a`
-// may be, and is only multiplied.
-ulong[6] p384ScalarInvert(read ulong[6] a) {
-    var power = P384Order
-    power[47] = 0x71
-    var out = p384Scalar(p384Small(1))
-    for i in 0..384 {
-        var squared = ulong[6]
-        unsafe sg_p384_scalar_square(squared.pointer(), out.pointer())
-        out = squared
-        if (power[i / 8] >> (7 - i % 8)) & 1 == 1 {
-            out = p384ScalarMul(out, a)
-        }
-    }
-    return out
-}
-
-// --- Numbers of 48 bytes ------------------------------------------------------------------------
+// 1, and b of the curve y² = x³ - 3x + b, in the domain of Montgomery.
+const ulong[6] P384One = { 0xffffffff00000001, 0x00000000ffffffff, 0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000 }
+const ulong[6] P384Coefficient = { 0x081188719d412dcc, 0xf729add87a4c32ec, 0x77f2209b1920022e, 0xe3374bee94938ae2, 0xb62b21f41f022094, 0xcd08114b604fbff9 }
 
 // Whether `number` is below `bound`, in time that does not depend on either: the borrow out of
 // their difference.
@@ -294,241 +162,81 @@ void p384BelowOrder(ref byte[48] number) {
     Memory.zeroSecurely(ref difference)
 }
 
-// --- Points -------------------------------------------------------------------------------------
-
-P384Point p384Infinity() {
-    return P384Point { x = ulong[6], y = P384One, z = ulong[6] }
+ulong[6] p384Mul(read ulong[6] a, read ulong[6] b) {
+    var out = ulong[6]
+    unsafe sg_p384_mul(out.pointer(), a.pointer(), b.pointer())
+    return out
 }
 
-P384Point p384Generator() {
-    return P384Point { x = p384Element(P384GeneratorX), y = p384Element(P384GeneratorY), z = P384One }
+ulong[6] p384Add(read ulong[6] a, read ulong[6] b) {
+    var out = ulong[6]
+    unsafe sg_p384_add(out.pointer(), a.pointer(), b.pointer())
+    return out
 }
 
-// The point of x and y, each below the prime, if it is on the curve: y² = x³ - 3x + b.
-P384Point? p384Point(read byte[48] x, read byte[48] y) {
+// The element of the field of `bytes`, a number below the prime.
+ulong[6] p384Element(read byte[48] bytes) {
+    var out = ulong[6]
+    unsafe sg_p384_from_bytes(out.pointer(), bytes.pointer())
+    return out
+}
+
+// The scalar of `bytes`, a number below the order.
+ulong[6] p384Scalar(read byte[48] bytes) {
+    var out = ulong[6]
+    unsafe sg_p384_scalar_from_bytes(out.pointer(), bytes.pointer())
+    return out
+}
+
+ulong[6] p384ScalarMul(read ulong[6] a, read ulong[6] b) {
+    var out = ulong[6]
+    unsafe sg_p384_scalar_mul(out.pointer(), a.pointer(), b.pointer())
+    return out
+}
+
+// The bytes of a scalar.
+byte[48] p384ScalarBytes(read ulong[6] a) {
+    var bytes = byte[48]
+    unsafe sg_p384_scalar_to_bytes(bytes.pointer(), a.pointer())
+    return bytes
+}
+
+// The point of x and y, if both are below the prime and it is on the curve: y² = x³ - 3x + b.
+ulong[18]? p384Point(read byte[48] x, read byte[48] y) {
     if !p384Below(x, P384Prime) || !p384Below(y, P384Prime) {
         return null
     }
     var px = p384Element(x)
     var py = p384Element(y)
-    var right = p384Mul(p384Square(px), px)
-    var three = p384Add(p384Add(px, px), px)
-    right = p384Add(p384Sub(right, three), P384Coefficient)
-    var left = p384Square(py)
-    if p384Bytes(left) != p384Bytes(right) {
+    // y² + 3x = x³ + b
+    var left = p384Add(p384Mul(py, py), p384Add(p384Add(px, px), px))
+    var right = p384Add(p384Mul(p384Mul(px, px), px), P384Coefficient)
+    if left != right {
         return null
     }
-
-    return P384Point { x = px, y = py, z = P384One }
+    var point = ulong[18]
+    point[..6].copyFrom(px)
+    point[6..12].copyFrom(py)
+    point[12..].copyFrom(P384One)
+    return point
 }
-
-// x and y of a point, and false for the point at infinity.
-bool p384Affine(read P384Point point, ref byte[48] x, ref byte[48] y) {
-    var inverse = p384Invert(point.z)
-    x = p384Bytes(p384Mul(point.x, inverse))
-    y = p384Bytes(p384Mul(point.y, inverse))
-
-    return !p384Zero(p384Bytes(point.z))
-}
-
-// p + q, by algorithm 4 of Renes, Costello and Batina for a = -3: any two points, the same point
-// twice and the point at infinity among them.
-P384Point p384PointAdd(read P384Point p, read P384Point q) {
-    var t0 = p384Mul(p.x, q.x)
-    var t1 = p384Mul(p.y, q.y)
-    var t2 = p384Mul(p.z, q.z)
-    var t3 = p384Add(p.x, p.y)
-    var t4 = p384Add(q.x, q.y)
-
-    t3 = p384Mul(t3, t4)
-    t4 = p384Add(t0, t1)
-    t3 = p384Sub(t3, t4)
-    t4 = p384Add(p.y, p.z)
-
-    var x3 = p384Add(q.y, q.z)
-    t4 = p384Mul(t4, x3)
-    x3 = p384Add(t1, t2)
-    t4 = p384Sub(t4, x3)
-    x3 = p384Add(p.x, p.z)
-
-    var y3 = p384Add(q.x, q.z)
-    x3 = p384Mul(x3, y3)
-    y3 = p384Add(t0, t2)
-    y3 = p384Sub(x3, y3)
-
-    var z3 = p384Mul(P384Coefficient, t2)
-    x3 = p384Sub(y3, z3)
-    z3 = p384Add(x3, x3)
-    x3 = p384Add(x3, z3)
-    z3 = p384Sub(t1, x3)
-    x3 = p384Add(t1, x3)
-    y3 = p384Mul(P384Coefficient, y3)
-    t1 = p384Add(t2, t2)
-    t2 = p384Add(t1, t2)
-    y3 = p384Sub(y3, t2)
-    y3 = p384Sub(y3, t0)
-    t1 = p384Add(y3, y3)
-    y3 = p384Add(t1, y3)
-    t1 = p384Add(t0, t0)
-    t0 = p384Add(t1, t0)
-    t0 = p384Sub(t0, t2)
-    t1 = p384Mul(t4, y3)
-    t2 = p384Mul(t0, y3)
-    y3 = p384Mul(x3, z3)
-    y3 = p384Add(y3, t2)
-    x3 = p384Mul(t3, x3)
-    x3 = p384Sub(x3, t1)
-    z3 = p384Mul(t4, z3)
-    t1 = p384Mul(t3, t0)
-    z3 = p384Add(z3, t1)
-
-    return P384Point { x = x3, y = y3, z = z3 }
-}
-
-// p + p, by algorithm 6 of Renes, Costello and Batina for a = -3.
-P384Point p384PointDouble(read P384Point p) {
-    var t0 = p384Square(p.x)
-    var t1 = p384Square(p.y)
-    var t2 = p384Square(p.z)
-    var t3 = p384Mul(p.x, p.y)
-    t3 = p384Add(t3, t3)
-    var z3 = p384Mul(p.x, p.z)
-    z3 = p384Add(z3, z3)
-    var y3 = p384Mul(P384Coefficient, t2)
-    y3 = p384Sub(y3, z3)
-    var x3 = p384Add(y3, y3)
-    y3 = p384Add(x3, y3)
-    x3 = p384Sub(t1, y3)
-    y3 = p384Add(t1, y3)
-    y3 = p384Mul(x3, y3)
-    x3 = p384Mul(x3, t3)
-    t3 = p384Add(t2, t2)
-    t2 = p384Add(t2, t3)
-    z3 = p384Mul(P384Coefficient, z3)
-    z3 = p384Sub(z3, t2)
-    z3 = p384Sub(z3, t0)
-    t3 = p384Add(z3, z3)
-    z3 = p384Add(z3, t3)
-    t3 = p384Add(t0, t0)
-    t0 = p384Add(t3, t0)
-    t0 = p384Sub(t0, t2)
-    t0 = p384Mul(t0, z3)
-    y3 = p384Add(y3, t0)
-    t0 = p384Mul(p.y, p.z)
-    t0 = p384Add(t0, t0)
-    z3 = p384Mul(t0, z3)
-    x3 = p384Sub(x3, z3)
-    z3 = p384Mul(t0, t1)
-    z3 = p384Add(z3, z3)
-    z3 = p384Add(z3, z3)
-    return P384Point { x = x3, y = y3, z = z3 }
-}
-
-// 1 where `a` is `b` and 0 where it is not, with no branch: both are below 16.
-ulong p384Same(ulong a, ulong b) {
-    ulong difference = System.barrier(a ^ b)
-    return difference.wrappingSubtract(1) >> 63
-}
-
-// The `index`th of the 15 points of `table` from `start`, [index]P of a table of [1]P to [15]P,
-// and the point at infinity for 0. Every entry is read, and the one taken is chosen by a mask,
-// so the time does not depend on `index`.
-P384Point p384Select(read List<P384Point> table, nint start, ulong index) {
-    var out = p384Infinity()
-    for i in 1..16 {
-        ulong chosen = p384Same((ulong)i, index)
-        var x = ulong[6]
-        var y = ulong[6]
-        var z = ulong[6]
-        unsafe sg_p384_select(x.pointer(), chosen, out.x.pointer(), table[start + i - 1].x.pointer())
-        unsafe sg_p384_select(y.pointer(), chosen, out.y.pointer(), table[start + i - 1].y.pointer())
-        unsafe sg_p384_select(z.pointer(), chosen, out.z.pointer(), table[start + i - 1].z.pointer())
-        out = P384Point { x = x, y = y, z = z }
-    }
-    return out
-}
-
-// [scalar]P, four bits at a time from the highest: four doublings, then [the four bits]P from a
-// table of [1]P to [15]P made here.
-P384Point p384Multiply(read P384Point point, read byte[48] scalar) {
-    var table = List<P384Point> { point }
-    for i in 0..7 {
-        nint at = 2 * i + 1
-        var twice = p384PointDouble(table[at / 2])
-        table.add(twice)
-        var more = p384PointAdd(table[at], point)
-        table.add(more)
-    }
-    var out = p384Infinity()
-    for i in 0..48 {
-        if i != 0 {
-            out = p384Times16(out)
-        }
-        out = p384PointAdd(out, p384Select(table, 0, scalar[i] >> 4))
-        out = p384Times16(out)
-        out = p384PointAdd(out, p384Select(table, 0, scalar[i] & 15))
-    }
-    return out
-}
-
-// [16]P: four doublings.
-P384Point p384Times16(read P384Point point) {
-    var out = p384PointDouble(point)
-    out = p384PointDouble(out)
-    out = p384PointDouble(out)
-    return p384PointDouble(out)
-}
-
-// [scalar]G, each four bits of the scalar taking its multiple of G from the table of its place,
-// so no doubling is done.
-P384Point p384MultiplyGenerator(read byte[48] scalar) {
-    var out = p384Infinity()
-    nint place = 95
-    for i in 0..48 {
-        out = p384PointAdd(out, p384Select(P384Multiples, place * 15, scalar[i] >> 4))
-        place -= 1
-        out = p384PointAdd(out, p384Select(P384Multiples, place * 15, scalar[i] & 15))
-        place -= 1
-    }
-    return out
-}
-
-// The table of `P384Multiples`: for each place i, [1]·16ⁱ·G to [15]·16ⁱ·G.
-List<P384Point> p384Multiples() {
-    var table = List<P384Point>()
-    var base = p384Generator()
-    for _ in 0..96 {
-        table.add(base)
-        for _ in 1..15 {
-            var next = p384PointAdd(table[table.length() - 1], base)
-            table.add(next)
-        }
-        base = p384Times16(base)
-    }
-    return table
-}
-
-// --- ECDSA --------------------------------------------------------------------------------------
 
 // The public key of the scalar `secret`, x and y, 48 bytes each.
 void p384PublicKey(read byte[] secret, ref byte[] held) {
-    var scalar = byte[48]
-    scalar.copyFrom(secret)
-    var x = byte[48]
-    var y = byte[48]
-    _ = p384Affine(p384MultiplyGenerator(scalar), ref x, ref y)
-    held[..48].copyFrom(x)
-    held[48..].copyFrom(y)
-    Memory.zeroSecurely(ref scalar)
+    unsafe sg_p384_multiply_generator(held.pointer(), secret.pointer())
 }
 
 // r and s of the signature of `hash` (SHA-384, below the order) under the scalar `secret` with
-// the nonce `nonce`, both between 1 and n - 1; false where r or s comes out zero, for the next
-// nonce (RFC 6979, step h.3). s = (hash + r·secret) / nonce.
+// the nonce `nonce`; false where the nonce is not between 1 and n - 1, or r or s comes out zero,
+// for the next nonce (RFC 6979, step h.3). s = (hash + r·secret) / nonce.
 bool p384Sign(read byte[] secret, read byte[48] hash, read byte[48] nonce, ref byte[] pair) {
+    if !p384InRange(nonce) {
+        return false
+    }
+    var both = byte[96]
+    unsafe sg_p384_multiply_generator(both.pointer(), nonce.pointer())
     var x = byte[48]
-    var y = byte[48]
-    _ = p384Affine(p384MultiplyGenerator(nonce), ref x, ref y)
+    x.copyFrom(both[..48])
     p384BelowOrder(ref x)
     if p384Zero(x) {
         return false
@@ -537,13 +245,18 @@ bool p384Sign(read byte[] secret, read byte[48] hash, read byte[48] nonce, ref b
     key.copyFrom(secret)
     var d = p384Scalar(key)
     var k = p384Scalar(nonce)
-    var inverse = p384ScalarInvert(k)
-    var sum = p384ScalarAdd(p384Scalar(hash), p384ScalarMul(p384Scalar(x), d))
+    var inverse = ulong[6]
+    unsafe sg_p384_scalar_invert(inverse.pointer(), k.pointer())
+    var product = p384ScalarMul(p384Scalar(x), d)
+    var message = p384Scalar(hash)
+    var sum = ulong[6]
+    unsafe sg_p384_scalar_add(sum.pointer(), message.pointer(), product.pointer())
     var s = p384ScalarBytes(p384ScalarMul(inverse, sum))
     Memory.zeroSecurely(ref key)
     Memory.zeroSecurely(ref d)
     Memory.zeroSecurely(ref k)
     Memory.zeroSecurely(ref inverse)
+    Memory.zeroSecurely(ref product)
     Memory.zeroSecurely(ref sum)
     if p384Zero(s) {
         return false
@@ -555,7 +268,7 @@ bool p384Sign(read byte[] secret, read byte[48] hash, read byte[48] nonce, ref b
 
 // Whether r and s are a signature of `hash` (SHA-384, below the order) under the public key
 // `held` (x and y): with w = 1/s, the x of [hash·w]G + [r·w]Q is r modulo n. Nothing here is
-// secret.
+// secret, and the time depends on all of it.
 bool p384Verify(read byte[] held, read byte[48] hash, read byte[48] r, read byte[48] s) {
     if !p384InRange(r) || !p384InRange(s) {
         return false
@@ -565,13 +278,21 @@ bool p384Verify(read byte[] held, read byte[48] hash, read byte[48] r, read byte
     x.copyFrom(held[..48])
     y.copyFrom(held[48..])
     var point = p384Point(x, y) ?? return false
-    var w = p384ScalarInvert(p384Scalar(s))
-    var u1 = p384ScalarBytes(p384ScalarMul(p384Scalar(hash), w))
-    var u2 = p384ScalarBytes(p384ScalarMul(p384Scalar(r), w))
-    var sum = p384PointAdd(p384MultiplyGenerator(u1), p384Multiply(point, u2))
-    if !p384Affine(sum, ref x, ref y) {
+    var w = ulong[6]
+    var divisor = p384Scalar(s)
+    unsafe sg_p384_scalar_invert(w.pointer(), divisor.pointer())
+    var ofGenerator = p384ScalarBytes(p384ScalarMul(p384Scalar(hash), w))
+    var ofPoint = p384ScalarBytes(p384ScalarMul(p384Scalar(r), w))
+    var sum = ulong[18]
+    unsafe sg_p384_multiply_both(sum.pointer(), point.pointer(), ofPoint.pointer(), ofGenerator.pointer())
+    if (sum[12] | sum[13] | sum[14] | sum[15] | sum[16] | sum[17]) == 0 {
         return false
     }
+
+    // The x is a number below the prime, which is a little above the order.
+    var pair = byte[96]
+    unsafe sg_p384_affine(pair.pointer(), sum.pointer())
+    x.copyFrom(pair[..48])
     p384BelowOrder(ref x)
     return x == r
 }

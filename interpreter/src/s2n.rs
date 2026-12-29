@@ -451,6 +451,14 @@ pub(crate) mod tests {
         forms_agree("ed25519", "./s2n/ed25519.c", include_str!("../tests/arithmetic/ed25519.c"), 5, 300, "SG_ED25519_ROUNDS");
     }
 
+    /// The arithmetic of P-384 (choice 4433), whose three functions that multiply hold each other: a point by a
+    /// scalar and by the product of two, and a sum of two multiples, where the two are one point, a point and its
+    /// negative, or at infinity too.
+    #[test]
+    fn the_forms_of_p384_agree() {
+        forms_agree("p384", "./s2n/p384.c", include_str!("../tests/arithmetic/p384.c"), 5, 150, "SG_P384_ROUNDS");
+    }
+
     /// Two C files of `std` that name one file of s2n-bignum give its function once in a program made of both.
     #[test]
     fn a_file_two_c_files_name_is_written_once() {

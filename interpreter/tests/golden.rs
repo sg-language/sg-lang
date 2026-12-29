@@ -3056,6 +3056,17 @@ fn compiled_with_the_other_forms_of_p256() {
     compiled_with("SG_NO_ASSEMBLY", &cases, "p256-no-assembly");
 }
 
+/// P-384 on a processor with none of what its fast machine code asks for (choice 4433): on x86-64 the form of
+/// s2n-bignum for any processor (`-DSG_NO_HARDWARE`; ARM64 has one form), and on both, as on a processor of
+/// another kind, fiat-crypto's C under the points of `std` (`-DSG_NO_ASSEMBLY`). The vectors of Wycheproof are
+/// among the cases.
+#[test]
+fn compiled_with_the_other_forms_of_p384() {
+    let cases: Vec<PathBuf> = ["ok_ecdsa_p384", "ok_ecdsa_p384_wycheproof", "ok_ecdsa_p384_sha256_wycheproof", "ok_p384_ecdh", "ok_p384_ecdh_wycheproof"].iter().map(|stem| library_root().join("crypto").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_NO_HARDWARE", &cases, "p384-no-hardware");
+    compiled_with("SG_NO_ASSEMBLY", &cases, "p384-no-assembly");
+}
+
 /// RSA in the two forms the processor of the test does not run by itself (choice 4427): the machine code of
 /// s2n-bignum in blocks of the other length (`-DSG_NO_HARDWARE`: on x86-64 those of a processor without BMI2 and
 /// ADX, on ARM64 those of one with a slower multiplier), and HACL\*'s C, as on a processor of another kind
