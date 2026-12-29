@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530, 4531): a request panics, the program is ended where it stands, its database is
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530, 4531, 4533): a request panics, the program is ended where it stands, its database is
 started again, the program or a table stands still, it may open no file more, its disk is full, it may take no more memory, its log is taken away
-again and again. trouble.md beside this file says what each case is for. Run from the repository's root:
+again and again, its servers are stopped one after the other as for a new version. trouble.md beside this file says what each case is for. Run from the repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -52,6 +52,7 @@ sys.path[:0] = [str(HERE)]
 
 import load  # noqa: E402
 import check  # noqa: E402
+import lasting  # noqa: E402
 import measure  # noqa: E402
 import postgres  # noqa: E402
 import web  # noqa: E402
@@ -99,6 +100,15 @@ MEMORY, TOLD, SIGNERS, UPLOADS, WAITED = 128, 0.9, 100, 200, 30
 # How often the log is taken away, how many seconds apart, and the same where it is taken often; and for how many seconds the program is
 # waited for until the log is there again under its name.
 TAKEN, APART, OFTEN, CLOSE, OPENS = 10, 1.0, 100, 0.1, 5.0
+# What stands before two servers of a shop and hands each connection to one of them, the oldest of it that is taken, every how many
+# milliseconds it asks each server whether it is ready, and how many answers in a row change what it holds of one.
+BALANCER, OLDEST, ASKS, CHANGES = "haproxy", (2, 8), 100, 2
+# How often each of the two servers is stopped and started again, how many seconds lie between one stop and the next, and for how many
+# seconds a server that was told to stop is waited for: what it may take to answer what it has begun, with the time it goes on before that.
+TURNS, EVERY, ENDS = 5, 2.0, 25 + check.DRAIN / 1000 + 5
+# Where a server is stopped in the middle of something: how many customers wait at a stream of events, how many administrators read a report,
+# over how many seconds each reads one, and how many seconds lie between one stop and the next there, in which a server ends what it has begun.
+WAIT, READERS, READ, SLOWLY = 50, 4, 3.0, 5.0
 # Where the system keeps its groups (cgroup v2), and what gives the trial one of its own to make others in, run by `root` with the number of
 # the user and that of the process of the trial: that process goes into a group below it, and the user may write to both. A group with
 # processes of its own gives its children no say over memory, but for the first of all groups; in a container, where the first is not that
@@ -127,6 +137,7 @@ class Kept(load.Shop):
     """A server that is started again when it ends, at once and whatever ended it (`Restart=always`, `RestartSec=0`)."""
     def __init__(self, desk, name, payments):
         super().__init__(desk, name, payments)
+        self.desk = desk
         # Whether requests may ask it to panic; the lives that ended, each with when, how, and the bytes its log had then; what was asked of each
         # before the case ended it; and the seconds of the processor those lives took.
         self.trial, self.lives, self.asked, self.spent, self.last = False, [], {}, 0.0, 0.0
@@ -138,6 +149,9 @@ class Kept(load.Shop):
         self.told = None
         # The logs that were taken away from it, each under the name it was given, and the lines of all its logs that are no whole line.
         self.taken, self.torn = [], 0
+
+    # How many servers it is.
+    servers = 1
 
     def environment(self):
         # `GOMEMLIMIT` is read by the runtime of Go, and by nothing in the other two.
@@ -247,6 +261,132 @@ class Kept(load.Shop):
         elif told != lines:
             self.fail(f"has {told:,} lines in its log{'s' if self.taken else ''} for the {lines:,} requests of its last life")
 
+    def away(self):
+        """Nothing of it goes on running, however its case ended."""
+        with self.guard:
+            self.over = True
+        if getattr(self, "process", None) and self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+
+
+class Copy(Kept):
+    """One of the two servers of a shop that has a balancer before it: the port, the log and the lives are its own, and all else is the shop's."""
+    def __init__(self, pair, number):
+        self.__dict__.update(pair.__dict__)
+        self.pair, self.name, self.folder = pair, f"{pair.name}, server {number}", pair.folder / f"server-{number}"
+        self.folder.mkdir()
+        self.port, self.log = postgres.free_port(), self.folder / "log"
+        self.lives, self.asked, self.spent, self.last = [], {}, 0.0, 0.0
+        self.guard, self.over, self.gave_up, self.watching = threading.Lock(), False, False, None
+
+    def environment(self):
+        # It goes on for a while once it is told to stop, which is when the balancer learns of it: `load.Shop` has nobody who would.
+        return {**super().environment(), "SHOP_FOLDER": str(self.pair.folder / "images"), "SHOP_DRAIN": str(check.DRAIN)}
+
+
+class Pair(Kept):
+    """Two servers of one shop, with one database, one folder of pictures and one secret, and before them a balancer that hands each connection
+    to a server which says it is ready (HAProxy, `mode tcp`): it reads nothing of what is said, so that a customer speaks TLS and HTTP with the
+    server itself, and it is the server that sends its customers elsewhere when it stops. The port of the shop is that of the balancer."""
+    servers = 2
+    lives = property(lambda self: sorted((life for copy in self.copies for life in copy.lives), key=lambda life: life["ended"]), lambda self, lives: None)
+    gave_up = property(lambda self: any(copy.gave_up for copy in self.copies), lambda self, gave_up: None)
+    copies = ()
+
+    def start(self):
+        self.copies = [Copy(self, number) for number in (1, 2)]
+        for copy in self.copies:
+            copy.start()
+        for copy in self.copies:
+            copy.until("/ready", 200)
+        self.tells = postgres.free_port()
+        # Nothing is tried twice and nothing is sent to the other server instead: a connection the balancer could not hand on is one a customer lost.
+        setting = f"""global
+    maxconn 20000
+    stats socket 127.0.0.1:{self.tells} level admin
+defaults
+    mode tcp
+    retries 0
+    timeout connect 2s
+    timeout client 1h
+    timeout server 1h
+    timeout check 2s
+frontend customers
+    bind 127.0.0.1:{self.port}
+    default_backend shop
+backend shop
+    balance roundrobin
+    option httpchk
+    http-check send meth GET uri /ready ver HTTP/1.1 hdr host 127.0.0.1 hdr connection close
+    http-check expect status 200
+    default-server check check-ssl verify none inter {ASKS}ms fall {CHANGES} rise {CHANGES}
+""" + "".join(f"    server s{number} 127.0.0.1:{copy.port}\n" for number, copy in enumerate(self.copies, 1))
+        (self.folder / "balancer").write_text(setting)
+        # With what asks, and not with what is asked.
+        self.process = subprocess.Popen([*load.pinned(self.desk.cores[2]), balancer(), "-db", "-f", self.folder / "balancer"],
+                                        stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "a"))
+        for copy in self.copies:
+            self.knows(copy)
+
+    def says(self):
+        """What the balancer tells of each server, by the number of the server."""
+        with socket.create_connection(("127.0.0.1", self.tells), 2) as line:
+            line.settimeout(2)
+            line.sendall(b"show stat\n")
+            text = b"".join(iter(lambda: line.recv(65536), b"")).decode()
+        head, *rows = text.strip().splitlines()
+        names = head.lstrip("# ").split(",")
+        rows = [dict(zip(names, row.split(","))) for row in rows]
+        return {int(row["svname"][1:]): row for row in rows if row["pxname"] == "shop" and row["svname"][1:].isdigit()}
+
+    def knows(self, copy, seconds=5.0):
+        """Waits until the balancer holds a server to be ready, which says so itself by now."""
+        until, number, last = time.monotonic() + seconds, self.copies.index(copy) + 1, None
+        while time.monotonic() < until:
+            with contextlib.suppress(OSError, KeyError):
+                if (last := self.says()[number]["status"]) == "UP":
+                    return
+            if self.process.poll() is not None:
+                break
+            time.sleep(0.01)
+        said = (self.folder / "stderr").read_text(errors="replace")[-1500:].strip()
+        sys.exit(f"  {self.name}: the balancer does not hold server {number} to be ready {seconds:.0f} s after it said so, but {last}\n{said}")
+
+    def used(self):
+        return sum(copy.used() for copy in self.copies)
+
+    def holds(self, what="VmRSS"):
+        return sum(copy.holds(what) for copy in self.copies)
+
+    def lost(self):
+        lost = [copy.lost() for copy in self.copies]
+        return None if None in lost else sum(lost)
+
+    def end(self, panicked=0):
+        """The balancer first: it asks each server whether it is ready ten times a second, and a server is held to its log once nobody asks."""
+        self.process.terminate()
+        self.process.wait(10)
+        for copy in self.copies:
+            copy.end(panicked)
+
+    def away(self):
+        for copy in self.copies:
+            copy.away()
+        super().away()
+
+
+def balancer():
+    """The program that balances, which must be there and not older than `OLDEST`."""
+    if not (found := shutil.which(BALANCER)):
+        sys.exit(f"{BALANCER} is needed, {'.'.join(map(str, OLDEST))} or newer: https://www.haproxy.org")
+    said = subprocess.run([found, "-v"], capture_output=True, text=True).stdout
+    version = re.search(r"version (\d+)\.(\d+)[.\d]*", said)
+    if not version or tuple(map(int, version.groups())) < OLDEST:
+        sys.exit(f"{BALANCER} {'.'.join(map(str, OLDEST))} or newer is needed, and {found} says: {said.strip()[:200]}")
+    balancer.version = version[0].removeprefix("version ")
+    return found
+
 
 def torn(text):
     """How many lines of a log are no whole line: each is what one event says, from its first brace to its last, and ends where the next begins."""
@@ -256,10 +396,10 @@ def torn(text):
 
 class Probes:
     """The probes beside the load, in a process of their own."""
-    def __init__(self, desk, shop, keep=True):
+    def __init__(self, desk, shop, keep=True, again=False):
         self.to = shop.folder / "probes.json"
         setting = {"port": shop.port, "certificate": str(check.OUT / "certificate.pem"), "products": shop.sizes[1], "gap": desk.gap, "along": ALONG, "patience": WAITS,
-                   "seed": SEED, "to": str(self.to), "keep": keep}
+                   "seed": SEED, "to": str(self.to), "keep": keep, "again": again}
         self.process = subprocess.Popen([sys.executable, HERE / "probe.py"], stdin=subprocess.PIPE, text=True)
         self.process.stdin.write(json.dumps(setting) + "\n")
         self.process.stdin.close()
@@ -295,10 +435,13 @@ class Trouble:
     customers come at once, where those are not as ever; `queued` says that the program can take no new connection meanwhile, `alone` that every
     request comes over a connection of its own, and `share` is the part of the load that is asked for. `disk` says that the pictures and the log
     are on a small disk of their own, `memory` that the program is held to so much memory, and `whole` that the case takes nothing a probe
-    needs, so that each must be served. What a case counted itself is in `seen`, and what the shop did not stand in it in `fell`."""
+    needs, so that each must be served. `pair` says that the shop is two servers with a balancer before them, and `served` that every request
+    of the customers must be served as well, and that a server which is stopped has a line in its log for all it had counted. What a case
+    counted itself is in `seen`, and what the shop did not stand in it in `fell`."""
     panics, ends, still, complaints, lasts = None, 0, False, None, 0
     files, clients, queued, alone, share = None, None, False, False, 1.0
     disk, memory, whole = False, False, False
+    pair, served, http2 = False, False, False
 
     def __init__(self, desk, shop):
         self.desk, self.shop, self.seen, self.fell = desk, shop, {}, []
@@ -309,6 +452,9 @@ class Trouble:
     def happen(self):
         time.sleep(self.lasts)
         return time.monotonic()
+
+    def let_go(self):
+        """The load is over: what a case still holds of the shop is let go, and what it finds then is in `seen` and `fell` as well."""
 
 
 class Panics(Trouble):
@@ -829,6 +975,99 @@ class RotatedOften(Rotated):
     times, apart, brief = OFTEN, CLOSE, (10, 0.1)
 
 
+class Stopped(Trouble):
+    """The shop is two servers with a balancer before them, and each is stopped as a service is and started again, one after the other, as when
+    a new version of it is brought out; five times over. A server that is told to stop (`SIGTERM`) says at once that it is not ready, goes on
+    for half a second, in which the balancer learns of it and hands it no new connection, and then sends the customers it still has elsewhere
+    and ends with 0. The next is not stopped before the balancer holds this one to be ready again. No request is lost by it: every probe and
+    every request of the customers is served. The customers speak HTTP/2, where a server can say that it takes no more over a connection
+    (`GOAWAY`) and nothing that was already sent is in doubt: over HTTP/1.1 a request may be on its way while the server closes the
+    connection it thought idle, and nobody can tell whether it was done."""
+    pair, whole, served, http2, turns, brief, every = True, True, True, True, TURNS, 1, EVERY
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.turns = desk.few(self.turns, self.brief)
+        self.ends = 2 * self.turns
+        self.lasts = self.ends * self.every + 2
+
+    def happen(self):
+        shop, began, ended, back = self.shop, time.monotonic(), 0.0, 0.0
+        for stop in range(self.ends):
+            time.sleep(max(0, began + stop * self.every - time.monotonic()))
+            copy = shop.copies[stop % 2]
+            # What it had counted until then is asked first: its log must have as many lines when it has ended.
+            counted, lives = None, len(copy.lives)
+            with contextlib.suppress(OSError, AssertionError, ValueError):
+                counted = copy.counted()
+            with copy.guard:
+                copy.asked[copy.process.pid] = counted
+                told = time.monotonic()
+                copy.process.send_signal(signal.SIGTERM)
+            while len(copy.lives) == lives:
+                if time.monotonic() - told > ENDS:
+                    self.seen = {"stops": stop}
+                    self.fell.append(f"server {stop % 2 + 1} had not ended {ENDS:.0f} s after `SIGTERM`, when it was stopped for time {stop // 2 + 1} of {self.turns}")
+                    return time.monotonic()
+                time.sleep(0.002)
+            # What watches it writes the life down and starts the next under the same lock.
+            with copy.guard:
+                life = copy.lives[lives]
+            if life["code"] != 0:
+                self.fell.append(f"server {stop % 2 + 1} ended with {life['code']} when it was stopped for time {stop // 2 + 1} of {self.turns}")
+            if copy.gave_up:
+                break
+            copy.until("/ready", 200)
+            shop.knows(copy)
+            ended, back = max(ended, life["ended"] - told), max(back, time.monotonic() - life["ended"])
+        told = shop.says()
+        # What the balancer could not hand on: a server that takes no connection while the balancer still holds it to be ready. And the
+        # connections a server ended as one that is broken off (`RST`), which is how a connection ends that is closed while something the
+        # customer said was not read yet: that is counted, and it is the customers who say whether they lost something by it.
+        count = lambda what: sum(int(told[number][what] or 0) for number in told)
+        if refused := count("econ"):
+            self.fell.append(f"the balancer could not hand on {refused:,} connections: a server took none while it still said it was ready")
+        self.seen = {"stops": self.ends, "stopped": 1000 * ended, "started": 1000 * back, "handed": count("stot"), "not_handed": refused, "reset": count("eresp")}
+        return time.monotonic()
+
+
+class StoppedAmid(Stopped):
+    """The same while somebody is in the middle of something (`lasting.py`): fifty customers wait at an order for it to be sent, each with the
+    stream of its events open, and four administrators read the report of all sales one after another, each over three seconds. A server that
+    is told to stop ends its streams, as a stream ends, and whoever waited asks again and is told how the order stands by the other server. A
+    report it has begun it gives whole, which is why a stop takes seconds here, and why the stops are five seconds apart."""
+    def __init__(self, desk, shop):
+        self.every, self.waiting, self.readers = desk.few(SLOWLY, 2.5), None, None
+        super().__init__(desk, shop)
+
+    def ready(self):
+        self.waiting = lasting.Waiting(self.shop, self.desk.few(WAIT, 5))
+        # In a check a server is stopped but once, and twice as many read, so that one of them is with it then.
+        self.readers = lasting.Readers(self.shop, self.desk.few(READERS, 2 * READERS), self.desk.few(READ, 1.0))
+
+    def happen(self):
+        ended = super().happen()
+        # The report each reader is at is read to its end, after the last stop.
+        readers, self.readers = self.readers, None
+        seen, fell = readers.end()
+        if not seen["amid"] and not seen["cut"]:
+            fell.append("no report was on its way with a server when that was told to stop: the case tried nothing")
+        self.seen |= seen
+        self.fell += fell
+        return ended
+
+    def let_go(self):
+        if self.readers:
+            self.readers.end()
+        if self.waiting:
+            waiting, self.waiting = self.waiting, None
+            seen, fell = waiting.end()
+            if not seen["streams_ended"]:
+                fell.append("no stream of events was open with a server when that stopped: the case tried nothing")
+            self.seen |= seen
+            self.fell += fell
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
@@ -843,6 +1082,9 @@ CASES = {
                f"The program may take {MEMORY} MB of memory, and {UPLOADS} pictures of {MOST // MB} MB are sent at once, slowly, with all the customers", Uploaded),
     "rotate": (f"The log is taken away {TAKEN} times, a second apart: the file is given another name, and the program is told to open its log again (`SIGHUP`)", Rotated,
                f"The log is taken away {OFTEN} times, 100 ms apart", RotatedOften),
+    "stop": (f"Two servers with a balancer before them (HAProxy, `mode tcp`, asks `/ready` every {ASKS} ms) are stopped and started again, one after the other, {TURNS} times", Stopped,
+             f"The same while {WAIT} customers wait at a stream of events and {READERS} administrators read the report of all sales, each over {READ:.0f} s; "
+             f"the stops are {SLOWLY:.0f} s apart", StoppedAmid),
 }
 
 
@@ -925,8 +1167,8 @@ def idle(shop):
         time.sleep(0.1)
     if left != "0":
         raise Fell(f"it has {left} commands or transactions left open")
-    if (many := shop.database.connected(shop.db)) > check.CONNECTIONS:
-        raise Fell(f"it has {many} connections to its database, and may have {check.CONNECTIONS}")
+    if (many := shop.database.connected(shop.db)) > (most := shop.servers * check.CONNECTIONS):
+        raise Fell(f"it has {many} connections to its database, and may have {most}")
 
 
 def paid_up(shop):
@@ -957,7 +1199,7 @@ def one(desk, name, kind):
     payments = check.Payments()
     # As one that is asked over a network: some payments are on their way whenever the trouble comes.
     payments.wait = desk.few(PAYMENT, 1.0)
-    shop = Kept(desk, name, payments)
+    shop = (Pair if kind.pair else Kept)(desk, name, payments)
     # Where PostgreSQL falls, it goes again through what it did since its last checkpoint: the load of this case, and not the making of its database.
     database.ask("postgres", "checkpoint")
     trouble = kind(desk, shop)
@@ -990,7 +1232,7 @@ def one(desk, name, kind):
         if group and not group.has(shop.process):
             sys.exit(f"  {name}: the program is not in the group {group.at}: nothing holds it to its memory")
         trouble.ready()
-        probes = Probes(desk, shop, not trouble.alone)
+        probes = Probes(desk, shop, not trouble.alone, trouble.served)
         lead = desk.warm + desk.before
         # In a check a customer waits two seconds for an answer and not ten, so that some give up while the program stands still for four.
         more = {"patience": desk.patience, **({"timeout": "2s"} if desk.small else {})}
@@ -1001,8 +1243,11 @@ def one(desk, name, kind):
             more |= {"broken": True}
         if trouble.alone:
             more |= {"options": {"noConnectionReuse": True}}
+        if trouble.served:
+            # Where none may be lost, k6 tells the first that were; and who asks a server that is told to stop whether it is ready is told no.
+            more |= {"told": 3, "stops": True}
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
-            asking = pool.submit(desk.mix, shop, desk.slowest * SHARE * trouble.share, lead + trouble.lasts + desk.after, desk.few(trouble.clients or load.CUSTOMERS, 20), **more)
+            asking = pool.submit(desk.mix, shop, desk.slowest * SHARE * trouble.share, lead + trouble.lasts + desk.after, desk.few(trouble.clients or load.CUSTOMERS, 20), http2=trouble.http2, **more)
             try:
                 start = begun(shop, asking)
                 time.sleep(max(0, start + lead - time.monotonic()))
@@ -1017,6 +1262,7 @@ def one(desk, name, kind):
         over = start + lead + trouble.lasts + desk.after
         told = probes.end()
         probes = None
+        held(trouble.let_go)
         if over - ended < desk.after - 2:
             sys.exit(f"  {name}: the trouble took {ended - began:.1f} s and was given {trouble.lasts}: the load ended {over - ended:.1f} s after it, and not {desk.after}")
         if disk and disk.room() < MB:
@@ -1028,6 +1274,8 @@ def one(desk, name, kind):
         if told["said"]:
             found["fell"].append("; ".join(told["said"]))
         found |= {"lag": 1000 * told["lag"], "starts": len(shop.lives), "lines": shop.lost() if shop.lives else None}
+        if trouble.served and found["lines"]:
+            found["fell"].append(f"its logs have {found['lines']:,} lines fewer than its servers had counted requests when they were told to stop")
         if group:
             # Of its last life, where it had more than one.
             found["held"] = shop.holds("VmHWM") / MB
@@ -1045,6 +1293,11 @@ def one(desk, name, kind):
                       "pressed": seen["again"], **{key: seen[key] for key in ("placed", "paid", "panicked", "unclear", "gave_up", "broken")}}
             if trouble.panics and not seen["panicked"]:
                 found["fell"].append("no request was asked to panic")
+            # A visit that k6 cut off when it ended is none the shop lost.
+            if trouble.served and (lost := seen["unserved"] - seen["cut"]) > 0:
+                first = re.findall(r"^not served: (.*)$", (shop.folder / "k6").read_text(errors="replace"), re.M)
+                found["fell"].append(f"{lost:,} requests of the customers were not served, and none may be lost where a server is stopped as a service is"
+                                     + (f"; the first: {'; '.join(first)}" if first else ""))
         if not shop.gave_up:
             held(lambda: idle(shop))
             found["paying"] = held(lambda: paid_up(shop))
@@ -1065,14 +1318,13 @@ def one(desk, name, kind):
     except (Fell, AssertionError) as e:
         found["fell"].append(str(e).strip())
     finally:
-        with shop.guard:
-            shop.over = True
         if probes:
             probes.process.kill()
             probes.process.wait()
-        if getattr(shop, "process", None) and shop.process.poll() is None:
-            shop.process.kill()
-            shop.process.wait()
+        # Where the case did not come to its end.
+        with contextlib.suppress(Exception, SystemExit):
+            trouble.let_go()
+        shop.away()
         payments.server.shutdown()
         payments.server.server_close()
         shutil.rmtree(shop.folder / "images", ignore_errors=True)
@@ -1101,6 +1353,14 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("The crowd, connections that say nothing", "crowd", "{:,.0f}", False), ("Started again", "starts", "{:,.0f}", False),
          ("The log was taken away", "rotations", "{:,.0f}", False), ("It was there again so long after `SIGHUP`, at most, ms", "opened", "{:,.1f}", False),
          ("Logs that were taken away and that it still had open a second after the last", "kept_open", "{:,.0f}", False),
+         ("A server had ended so long after it was told to stop, at most, ms", "stopped", "{:,.0f}", False),
+         ("The balancer held it to be ready again so long after that, at most, ms", "started", "{:,.0f}", False),
+         ("Connections the balancer handed to a server", "handed", "{:,.0f}", False), ("... that it could not hand on", "not_handed", "{:,.0f}", False),
+         ("... that a server ended as one that is broken off", "reset", "{:,.0f}", False),
+         ("Reports read slowly", "reports", "{:,.0f}", False), ("... on their way with a server when it was told to stop", "amid", "{:,.0f}", False),
+         ("... not given whole", "cut", "{:,.0f}", False),
+         ("Customers who wait at a stream of events", "streams", "{:,.0f}", False), ("Streams that a server ended when it stopped", "streams_ended", "{:,.0f}", False),
+         ("... broken off, and not ended", "broken_off", "{:,.0f}", False), ("A customer asked for a stream again and got none", "not_again", "{:,.0f}", False),
          ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False), ("Lines of its log that are there twice", "twice", "{:,.0f}", False),
          ("Lines of its log that are no whole line", "torn", "{:,.0f}", False),
          ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
@@ -1119,7 +1379,8 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
 
 def report(result):
     builds = list(result["builds"])
-    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, PostgreSQL {result['postgres']}, medians of {len(result['rounds'])}. "
+    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, PostgreSQL {result['postgres']}"
+          f"{', HAProxy ' + result['balancer'] if result.get('balancer') else ''}, medians of {len(result['rounds'])}. "
           f"A server that did not stand one round did not stand."
           + (f" The customers ask for {SHARE * result['slowest']:,.0f} requests a second." if result.get("slowest") else ""))
     for name, what in result["cases"]:
@@ -1184,13 +1445,13 @@ def self_test():
         assert len(names) == len(set(names)) == len(CASES) and all(issubclass(case[2], Trouble) for case in cases(closing))
     one_ = {**found, "lag": 1.0, "starts": 1, "lines": 7, "requests": 9000, "lost": 12, "left_out": 0, "placed": 40, "paid": 30, "pressed": 3, "panicked": 0, "unclear": 1, "paying": 2,
             "broken": 0}
-    result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
+    result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "balancer": "3.0.11", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
               "rounds": [{"kill": {"SG": one_, "Go": {**one_, "unserved": 0, "lines": 0, "back": math.inf, "fell": ["it fell"]}}}]}
     with contextlib.redirect_stdout(io.StringIO()) as written:
         report(result)
     for line in ("### kill\n\nThe program is ended where it stands, once (`kill -9`).\n", "| It stood | yes | **no**, 1 of 1 |", "| Not served | 25 | 0 |",
                  "| Lines of its log that were lost, at least | 7 | 0 |", "| ... twice that or less again, so long after it, ms | 2,000 | never |", "Go: it fell.",
-                 "The customers ask for 2,000 requests a second.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
+                 "The customers ask for 2,000 requests a second.", "On Linux, arm64, PostgreSQL 18.1, HAProxy 3.0.11, medians of 1.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
         assert line in written.getvalue(), written.getvalue()
     assert "asked to panic" not in written.getvalue() and "a picture whose file" not in written.getvalue() and "for want of room" not in written.getvalue()
     # A disk that was full: the lines that are nowhere and those on the standard error are two numbers, and so are the pictures by how they ended.
@@ -1225,6 +1486,27 @@ def self_test():
                  "| Logs that were taken away and that it still had open a second after the last | 0 | 100 |", "| Lines of its log that were lost, at least | 0 | 12 |",
                  "| Lines of its log that are there twice | 0 | 3 |", "| Lines of its log that are no whole line | 0 | 1 |"):
         assert line in written.getvalue(), written.getvalue()
+    # Servers that are stopped one after the other: how long one took to end and to be there again, what the balancer handed on, and, where
+    # somebody was in the middle of something, the reports and the streams of events.
+    turned = {**one_, "starts": 10, "lines": 0, "stops": 10, "stopped": 3571.2, "started": 231.4, "handed": 7400, "not_handed": 0, "reset": 0, "reports": 80, "amid": 21, "cut": 0,
+              "streams": 50, "streams_ended": 240, "broken_off": 0, "not_again": 0}
+    result["cases"] = [("stop", CASES["stop"][2])]
+    result["rounds"] = [{"stop": {"SG": turned, "Go": {**turned, "not_handed": 3, "reset": 2, "cut": 1, "broken_off": 4, "not_again": 2, "fell": ["it fell"]}}}]
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("The same while 50 customers wait at a stream of events and 4 administrators read the report of all sales, each over 3 s; the stops are 5 s apart.",
+                 "| Started again | 10 | 10 |", "| A server had ended so long after it was told to stop, at most, ms | 3,571 | 3,571 |",
+                 "| The balancer held it to be ready again so long after that, at most, ms | 231 | 231 |", "| Connections the balancer handed to a server | 7,400 | 7,400 |",
+                 "| ... that it could not hand on | 0 | 3 |", "| ... that a server ended as one that is broken off | 0 | 2 |", "| Reports read slowly | 80 | 80 |",
+                 "| ... on their way with a server when it was told to stop | 21 | 21 |", "| ... not given whole | 0 | 1 |", "| Customers who wait at a stream of events | 50 | 50 |",
+                 "| Streams that a server ended when it stopped | 240 | 240 |", "| ... broken off, and not ended | 0 | 4 |", "| A customer asked for a stream again and got none | 0 | 2 |"):
+        assert line in written.getvalue(), written.getvalue()
+    # A server ends what it has begun before the next is stopped, and none is stopped so often that what runs it would give up.
+    assert SLOWLY > READ + check.DRAIN / 1000 + 1 and 2 * EVERY * STARTS > WITHIN and all(case[1].pair == case[3].pair == case[1].served for case in CASES.values())
+    # The numbers and the frames of HTTP/2 a reader of a report writes (RFC 7541, C.1; RFC 9113, 4.1).
+    assert lasting.number(10, 5) == b"\x0a" and lasting.number(1337, 5) == bytes([31, 154, 10]) and lasting.number(127, 7) == b"\x7f\x00"
+    assert lasting.named(4, "/a") == b"\x04\x02/a" and lasting.named(32, "b") == b"\x0f\x11\x01b"
+    assert lasting.frame(lasting.UPDATE, 0, 1, (16384).to_bytes(4, "big")) == bytes([0, 0, 4, 8, 0, 0, 0, 0, 1, 0, 0, 64, 0])
     assert torn(b"") == 0 and torn(b'{"a":1}\n{"b":2}\n') == 0 and torn(b'{"a":1}\n{"b"') == 1 and torn(b'{"a":1}\n:2}\n') == 1 and torn(b'{"a":1}\n\n') == 1
     print("the probes are counted as they must be, and the tables hold")
 
@@ -1315,7 +1597,9 @@ def main():
         rounds.append(seen)
     database.stop()
     result = {"cases": [case[:2] for case in chosen], "builds": [NAMES[name] for name in programs], "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest,
-              "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds, **measure.machine()}
+              "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds, **measure.machine(),
+              # Of the balancer, where a case had one.
+              **({"balancer": balancer.version} if hasattr(balancer, "version") else {})}
     RUNS.mkdir(parents=True, exist_ok=True)
     path = RUNS / f"shop-trouble-{'closing' if a.closing else 'first'}-{sys.platform}-{taken}.json"
     path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")

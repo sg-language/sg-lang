@@ -24,6 +24,7 @@ HOW = ("right", "refused", "broken", "closed", "silent", "held", "wrong")
 
 async def probing(setting):
     port, gap, along, patience, keep = setting["port"], setting["gap"], setting["along"], setting["patience"], setting.get("keep", True)
+    again = setting.get("again", False)
     context = ssl.create_default_context(cafile=setting["certificate"])
     draw, kept, asked, on_their_way, said = random.Random(setting["seed"]), [], [], set(), []
     over, loop = asyncio.Event(), asyncio.get_running_loop()
@@ -45,9 +46,9 @@ async def probing(setting):
 
     last = "" if keep else "connection: close\r\n"
 
-    async def exchange(one, path):
-        reader = None
-        while kept and reader is None:
+    async def exchange(one, path, new=False):
+        reader, heard = None, False
+        while kept and reader is None and not new:
             reader, writer = kept.pop()
             if reader.at_eof() or writer.is_closing():
                 writer.transport.abort()
@@ -58,12 +59,18 @@ async def probing(setting):
             reader, writer = await opened()
         try:
             writer.write(f"GET {path} HTTP/1.1\r\nhost: 127.0.0.1\r\n{last}\r\n".encode())
-            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").lower()
+            first = await reader.readexactly(1)
+            heard = True
+            head = (first + await reader.readuntil(b"\r\n\r\n")).decode("latin-1").lower()
             fields = dict(line.partition(":")[::2] for line in head.split("\r\n")[1:] if line)
             body = await reader.readexactly(int(fields["content-length"]))
-        except BaseException:
+        except BaseException as error:
             # Not `close`, which would wait for the other side to say goodbye: it may stand still.
             writer.transport.abort()
+            # A connection that was kept may be closed by the server just when the next request is sent on it, and what may be asked twice is
+            # then asked once more over a new one, as a browser does. Once a byte of an answer has come, it is not.
+            if again and not heard and not one[4] and not new and isinstance(error, (OSError, EOFError)):
+                return await exchange(one, path, True)
             raise
         if not keep or fields.get("connection", "").strip() == "close":
             writer.close()

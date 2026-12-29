@@ -84,7 +84,7 @@ one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choice
 [`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
 [`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
 [`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522), and
-[what it does when something goes wrong](shop/load/trouble.md), a panic, an end where it stands, a database that is started again, a program or a table that stands still, no file left to open, a full disk, a limit of memory, a log that is rotated, tried by `trouble.py` (choices 4525, 4527, 4528, 4529, 4530 and 4531).
+[what it does when something goes wrong](shop/load/trouble.md), a panic, an end where it stands, a database that is started again, a program or a table that stands still, no file left to open, a full disk, a limit of memory, a log that is rotated, two servers behind a balancer that are stopped one after the other, tried by `trouble.py` (choices 4525, 4527, 4528, 4529, 4530, 4531 and 4533).
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the

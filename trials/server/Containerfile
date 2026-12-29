@@ -53,3 +53,11 @@ USER root
 COPY load/k6.sh /opt/load/k6.sh
 RUN sh /opt/load/k6.sh /opt/load
 USER sg
+
+# HAProxy, which stands before the two servers of `trials/shop` where they are stopped one after the other (choice 4533): the one Debian
+# has, whose version the tables of that trial name.
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends haproxy \
+ && rm -rf /var/lib/apt/lists/*
+USER sg
