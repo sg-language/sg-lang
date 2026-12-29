@@ -1186,8 +1186,10 @@ fn golden() {
     // Each program runs with numbers, truths and characters kept as their bytes, and again
     // with a cell for each item: the two give the same answers (choice 2662). The second time,
     // the processor's AES instructions are left unused too, so that `std`'s own AES-GCM is run
-    // on a processor that has them (choice 3333). A program that differs one way does not keep
-    // the other way from running: what differs is told of both, at the end.
+    // on a processor that has them (choice 3333), and so is the interpreter's own SHA-256 and
+    // SHA-512, so that the rounds of `std` are run interpreted (choice 4431). A program that
+    // differs one way does not keep the other way from running: what differs is told of both,
+    // at the end.
     let mut differ = Vec::new();
     for cells in [false, true] {
         if cells && update {

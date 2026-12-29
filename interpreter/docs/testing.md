@@ -60,7 +60,9 @@ test, which interprets them, runs all of them each time.
 
 The `golden` test interprets its programs inside its own process, each of them twice: with numbers, truths and
 characters kept as their bytes, and with a cell for each item (`SG_ITEMS=cells`); what differs one way is told
-beside what differs the other way. A list or an array of bytes
+beside what differs the other way. The second time it also leaves aside the processor's AES instructions and the
+interpreter's own SHA-256 and SHA-512 (`SG_HARDWARE=none`), so that the code `std` has for a processor without
+them is run interpreted too. A list or an array of bytes
 takes about 100 bytes for each item the second time, sixteen million of them 1.7 GB, so a program that needs
 megabytes only to fill an answer or a file keeps them as text (`"x".repeat(count)`, read with `asBytes()`),
 which takes the same both ways. On Linux the test gives the memory a program let go back to the system when

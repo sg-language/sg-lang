@@ -77,6 +77,7 @@ pub mod inlay;
 pub mod lens;
 pub mod semantic;
 pub mod sha256;
+pub mod sha512;
 pub mod opening;
 pub mod json;
 pub mod lsp;

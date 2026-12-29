@@ -23,6 +23,11 @@ left of a hash and its 32 bytes in one call, choice 4388), `System.sha512Hardwar
 `System.adler32Hardware`. They ask nothing of an operating system, so a freestanding
 program may call the hashes, `Hmac`, `Hkdf`, `Crc32` and `Adler32` too; there the work is done in SG (choice 2971).
 
+A program that is interpreted has the three calls of SHA answered by the interpreter itself, in Rust and by no
+instruction of the processor (`src/sha256.rs` and `src/sha512.rs`, choice 4431): the rounds written here, interpreted,
+take in a few hundred KB a second. With `SG_HARDWARE=none` the three answer `false` and the rounds here are run, which the
+second pass of the golden tests asks for. The two checksums are worked out here whenever a program is interpreted.
+
 ## Secrets
 
 `Hmac` and `Hkdf` wipe what they make from a key before they return, with `Memory.zeroSecurely` (choice 3321):
