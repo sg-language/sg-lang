@@ -31,8 +31,10 @@ a window that never opens:
 a stop:
 the slow request came
   GOAWAY, last stream 2147483647, NO_ERROR
-  PING, answered
-  GOAWAY, last stream 1, NO_ERROR
+  PING, answered after another stream
+  GOAWAY, last stream 3, NO_ERROR
+  3: 200
+  3: HTTP/2.0 GET /hi
   1: 200
   1: slow, answered
   closed

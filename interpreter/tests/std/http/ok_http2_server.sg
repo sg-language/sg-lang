@@ -13,7 +13,8 @@
 // reset by the hundred, headers continued without end, frames of no request, windows opened a byte at
 // a time; a frame on a stream
 // of the server's, which it never opens, ends its connection with `PROTOCOL_ERROR`. A stop sends
-// the two `GOAWAY` of RFC 9113, and the stream already on its way is answered.
+// the two `GOAWAY` of RFC 9113, and the stream already on its way is answered, as is one that is
+// opened between the two.
 
 struct Site : IHttpApplication {
     Sender<string> told
@@ -636,7 +637,9 @@ async Result<void, IoError> shut(int port) {
 }
 
 // A stop while a stream is on its way: the first `GOAWAY` names the highest stream there may be,
-// with a `PING`; the stream is answered; the last names it.
+// with a `PING`; the stream is answered; the last names it. A stream the client opens before it
+// answers the `PING`, as one does that had not read the `GOAWAY` yet, is served as well: the last
+// `GOAWAY` names that one.
 async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<string> told) {
     var client = try await connect(port)
     _ = try await client.startAsync(List<uint>())
@@ -652,7 +655,8 @@ async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<
         if frame.kind == GoAway {
             print($"  GOAWAY, last stream {wordAt(frame.payload[..], 0)}, {codeName(wordAt(frame.payload[..], 4))}")
         } else if frame.kind == Ping && (frame.flags & Ack) == 0 {
-            print("  PING, answered")
+            print("  PING, answered after another stream")
+            try await client.requestAsync(3, "GET", "/hi", List<string>(), "")
             putFrame(ref client.out, Ping, Ack, 0, frame.payload[..])
             client.out.addAll(frame.payload)
             try await client.flushAsync()

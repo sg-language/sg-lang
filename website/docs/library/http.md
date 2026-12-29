@@ -344,7 +344,8 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 
 When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
 comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are
-answered within `shutdownTimeout`. A connection with no stream open is closed after `idleTimeout`.
+answered within `shutdownTimeout`, those a client opened before it had read the first `GOAWAY` among them. A
+connection with no stream open is closed after `idleTimeout`.
 
 ## Before HTTP: the PROXY protocol and the links of a connection
 
