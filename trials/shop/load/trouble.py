@@ -974,8 +974,10 @@ class Stopped(Trouble):
     a new version of it is brought out; five times over. A server that is told to stop (`SIGTERM`) says at once that it is not ready, goes on
     for half a second, in which the balancer learns of it and hands it no new connection, and then sends the customers it still has elsewhere
     and ends with 0. The next is not stopped before the balancer holds this one to be ready again. No request is lost by it: every probe and
-    every request of the customers is served."""
-    pair, whole, served, turns, brief = True, True, True, TURNS, 1
+    every request of the customers is served. The customers speak HTTP/2, where a server can say that it takes no more over a connection
+    (`GOAWAY`) and nothing that was already sent is in doubt: over HTTP/1.1 a request may be on its way while the server closes the
+    connection it thought idle, and nobody can tell whether it was done."""
+    pair, whole, served, http2, turns, brief = True, True, True, True, TURNS, 1
 
     def __init__(self, desk, shop):
         super().__init__(desk, shop)
