@@ -640,15 +640,27 @@ async Result<void, IoError> shut(int port) {
 // with a `PING`; the stream is answered; the last names it. A stream the client opens before it
 // answers the `PING`, as one does that had not read the `GOAWAY` yet, is served as well: the last
 // `GOAWAY` names that one.
+//
+// What the server says of the connection is printed as it comes, and the answers after it, in the
+// order of their streams: the last `GOAWAY` comes before the answer of stream 3 or after it, as
+// the server read that request and the `PING` together or one after the other.
 async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<string> told) {
     var client = try await connect(port)
     _ = try await client.startAsync(List<uint>())
     try await client.requestAsync(1, "GET", "/slow", List<string>(), "")
     print(await told.receiveAsync() ?? "")
     stop.cancel()
+    var onWay = List<string>()
+    var opened = List<string>()
     while true {
         var frame = try await client.nextAsync(5000)
         if frame is null {
+            for line in onWay {
+                print(line)
+            }
+            for line in opened {
+                print(line)
+            }
             print($"  {(client.closed ? "closed" : "left open")}")
             break
         }
@@ -660,10 +672,18 @@ async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<
             putFrame(ref client.out, Ping, Ack, 0, frame.payload[..])
             client.out.addAll(frame.payload)
             try await client.flushAsync()
-        } else if frame.kind == Headers {
-            print($"  {frame.stream}: {statusOf(frame.payload[..])}")
-        } else if frame.kind == Data && frame.payload.length() > 0 {
-            print($"  {frame.stream}: {string.fromUtf8(frame.payload[..]) ?? "?"}")
+        } else if frame.kind == Headers || (frame.kind == Data && frame.payload.length() > 0) {
+            var line = $"  {frame.stream}: ".toString()
+            if frame.kind == Headers {
+                line.write(statusOf(frame.payload[..]))
+            } else {
+                line.write(string.fromUtf8(frame.payload[..]) ?? "?")
+            }
+            if frame.stream == 1 {
+                onWay.add(line)
+            } else {
+                opened.add(line)
+            }
         }
     }
     return Ok()
