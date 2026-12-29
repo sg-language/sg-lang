@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529): a request panics, the program is ended where it stands, its database is
-started again, the program or a table stands still, it may open no file more, its disk is full. trouble.md beside this file says what each case
-is for. Run from the repository's root:
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530): a request panics, the program is ended where it stands, its database is
+started again, the program or a table stands still, it may open no file more, its disk is full, it may take no more memory. trouble.md beside this
+file says what each case is for. Run from the repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -27,6 +27,7 @@ import bisect
 import concurrent.futures
 import contextlib
 import datetime
+import http.client
 import io
 import json
 import math
@@ -92,6 +93,25 @@ SENDERS, SENT, PIECE, MOST = 32, 0.75, 16384, 2 * MB
 ROOM = int(SENDERS * SENT * MOST / 2)
 # The share of its requests a log must have lines for once its disk has room again: when the two were counted is not one moment.
 RESUMED = 0.9
+# The megabytes of memory a case holds a program to, the share of them Go's collector is told of, how many sign in at one moment, how many send a
+# picture at once, and for how many seconds one of either waits for its answer.
+MEMORY, TOLD, SIGNERS, UPLOADS, WAITED = 128, 0.9, 100, 200, 30
+# Where the system keeps its groups (cgroup v2), and what gives the trial one of its own to make others in, run by `root` with the number of
+# the user and that of the process of the trial: that process goes into a group below it, and the user may write to both. A group with
+# processes of its own gives its children no say over memory, but for the first of all groups; in a container, where the first is not that
+# one, every process there is goes with ours.
+GROUPS = Path("/sys/fs/cgroup")
+GIVEN = """set -e
+cd /sys/fs/cgroup
+mkdir -p sg-trial/main
+echo "$2" > sg-trial/main/cgroup.procs
+if ! grep -qw memory cgroup.subtree_control; then
+    for process in $(cat cgroup.procs); do echo "$process" > sg-trial/main/cgroup.procs 2>/dev/null || true; done
+    echo +memory > cgroup.subtree_control
+fi
+echo +memory > sg-trial/cgroup.subtree_control
+chown "$1" sg-trial sg-trial/cgroup.procs sg-trial/main sg-trial/main/cgroup.procs
+"""
 
 
 class Fell(Exception):
@@ -111,9 +131,13 @@ class Kept(load.Shop):
         # The small disk its pictures and its log are on, where a case has one; what it had counted and the bytes of its log when that disk had
         # room again; and the lines its log has not, with those of them the standard error has.
         self.disk, self.marked, self.missing, self.aside = None, None, None, None
+        # The bytes of memory Go's collector is told to stay below, where a case holds the program to some.
+        self.told = None
 
     def environment(self):
-        return {**super().environment(), **({"SHOP_TRIAL": "1"} if self.trial else {}), **({"SHOP_FOLDER": str(self.disk.at / "images")} if self.disk else {})}
+        # `GOMEMLIMIT` is read by the runtime of Go, and by nothing in the other two.
+        return {**super().environment(), **({"SHOP_TRIAL": "1"} if self.trial else {}), **({"SHOP_FOLDER": str(self.disk.at / "images")} if self.disk else {}),
+                **({"GOMEMLIMIT": str(self.told)} if self.told else {})}
 
     def on(self, disk):
         """Its pictures and its log are on DISK from now on."""
@@ -251,14 +275,17 @@ class Trouble:
     say of it in its log, and `lasts` the seconds it is given. `files` is how many files the program may have open and `clients` how many
     customers come at once, where those are not as ever; `queued` says that the program can take no new connection meanwhile, `alone` that every
     request comes over a connection of its own, and `share` is the part of the load that is asked for. `disk` says that the pictures and the log
-    are on a small disk of their own, and `whole` that the case takes nothing a probe needs, so that each must be served. What a case counted
-    itself is in `seen`, and what the shop did not stand in it in `fell`."""
+    are on a small disk of their own, `memory` that the program is held to so much memory, and `whole` that the case takes nothing a probe
+    needs, so that each must be served. What a case counted itself is in `seen`, and what the shop did not stand in it in `fell`."""
     panics, ends, still, complaints, lasts = None, 0, False, None, 0
     files, clients, queued, alone, share = None, None, False, False, 1.0
-    disk, whole = False, False
+    disk, memory, whole = False, False, False
 
     def __init__(self, desk, shop):
         self.desk, self.shop, self.seen, self.fell = desk, shop, {}, []
+
+    def ready(self):
+        """What a case needs of a shop that is there, before its customers come."""
 
     def happen(self):
         time.sleep(self.lasts)
@@ -501,6 +528,56 @@ class Full(Trouble):
         return ended
 
 
+def sent(shop, number, until, found, share=1.0, product=None):
+    """One picture as large as one may be, SHARE of it, a piece at a time, so that the last is sent at UNTIL: how it ended is added to FOUND. Who
+    sends less than all of it goes at UNTIL, and who sends all of it waits for the answer. It is the picture of PRODUCT, or of one of those the
+    customers look at, which a picture that is never whole does nothing to."""
+    said, whole = b"", share == 1.0
+    cookie = shop.model.cookie(1 + number % len(shop.admins), "admin", shop.admins[number % len(shop.admins)])
+    head = f"PUT /products/{product or 1 + number % shop.sizes[1]}/image HTTP/1.1\r\nhost: 127.0.0.1\r\ncookie: shop={cookie}\r\ncontent-type: image/png\r\ncontent-length: {MOST}\r\n\r\n"
+    left, piece = int(share * MOST) - len(check.PNG), os.urandom(PIECE)
+    pieces = math.ceil(left / PIECE)
+
+    def heard(seconds):
+        """Whatever comes within SECONDS is its answer, but for what TLS says of itself, which is no bytes of ours: False once the other side closed."""
+        nonlocal said
+        while not said and select.select([line], [], [], max(0, seconds))[0]:
+            line.settimeout(0.01)
+            try:
+                if not (said := line.recv(4096)):
+                    return False
+            except (ssl.SSLWantReadError, TimeoutError):
+                break
+            finally:
+                line.settimeout(5)
+        return True
+    try:
+        with socket.create_connection(("127.0.0.1", shop.port), timeout=5) as plain, shop.tls.wrap_socket(plain, server_hostname="127.0.0.1") as line:
+            line.sendall(head.encode() + check.PNG)
+            began = time.monotonic()
+            for turn in range(1, pieces + 1):
+                if not heard(began + turn * (until - began) / pieces - time.monotonic()):
+                    return found.append("closed")
+                if said or not whole and time.monotonic() >= until:
+                    break
+                line.sendall(piece[:min(PIECE, left)])
+                left -= PIECE
+            waits = time.monotonic() + WAITED
+            while whole and not said and time.monotonic() < waits:
+                if not heard(waits - time.monotonic()):
+                    return found.append("closed")
+            # The rest of an answer that came in pieces.
+            while said and b"\r\n\r\n{" not in said and (more := line.recv(4096)):
+                said += more
+    except OSError:
+        # Closed under what was still sent: an answer may have come before that, and is lost with the connection.
+        return found.append("closed")
+    if not said:
+        return found.append("unanswered")
+    status, body = said.partition(b"\r\n")[0].decode(errors="replace"), said.partition(b"\r\n\r\n")[2]
+    return found.append("kept" if " 200" in status else "full" if " 500" in status and body.startswith(b'{"error":"broken"}') else "refused" if " 503" in status else status)
+
+
 class Sent(Trouble):
     """The disk has little room left, and those who run the shop send more pictures at once than it has room for, each as large as one may be
     and slowly; they go with a quarter still to send. The shop fills its disk itself, with the pieces it keeps of each until it is whole. Those
@@ -514,47 +591,12 @@ class Sent(Trouble):
         self.room = int(self.senders * SENT * MOST / 2)
         self.lasts = self.stays + 3
 
-    def send(self, number, until, found):
-        """One picture, a piece at a time, until UNTIL or until it is answered: how it ended."""
-        shop, said = self.shop, b""
-        cookie = shop.model.cookie(1 + number % len(shop.admins), "admin", shop.admins[number % len(shop.admins)])
-        head = f"PUT /products/{1 + number % shop.sizes[1]}/image HTTP/1.1\r\nhost: 127.0.0.1\r\ncookie: shop={cookie}\r\ncontent-type: image/png\r\ncontent-length: {MOST}\r\n\r\n"
-        pieces, piece = int(SENT * MOST) // PIECE, os.urandom(PIECE)
-        try:
-            with socket.create_connection(("127.0.0.1", shop.port), timeout=5) as plain, shop.tls.wrap_socket(plain, server_hostname="127.0.0.1") as line:
-                line.sendall(head.encode() + check.PNG)
-                began = time.monotonic()
-                for turn in range(1, pieces + 1):
-                    # Whatever comes while a picture is sent is its answer, but for what TLS says of itself, which is no bytes of ours.
-                    while not said and select.select([line], [], [], max(0, began + turn * (until - began) / pieces - time.monotonic()))[0]:
-                        line.settimeout(0.01)
-                        try:
-                            if not (said := line.recv(4096)):
-                                return found.append("closed")
-                        except (ssl.SSLWantReadError, TimeoutError):
-                            break
-                        finally:
-                            line.settimeout(5)
-                    if said or time.monotonic() >= until:
-                        break
-                    line.sendall(piece)
-                # The rest of an answer that came in pieces.
-                while said and b"\r\n\r\n{" not in said and (more := line.recv(4096)):
-                    said += more
-        except OSError:
-            # Closed under what was still sent: an answer may have come before that, and is lost with the connection.
-            return found.append("closed")
-        if not said:
-            return found.append("unanswered")
-        status, body = said.partition(b"\r\n")[0].decode(errors="replace"), said.partition(b"\r\n\r\n")[2]
-        return found.append("full" if " 500" in status and body.startswith(b'{"error":"broken"}') else "refused" if " 503" in status else status)
-
     def happen(self):
         shop, found = self.shop, []
         disk, images = shop.disk, shop.disk.at / "images"
         disk.fill(self.room)
         until = time.monotonic() + self.stays
-        crowd = [threading.Thread(target=self.send, args=(number, until, found)) for number in range(self.senders)]
+        crowd = [threading.Thread(target=sent, args=(shop, number, until, found, SENT)) for number in range(self.senders)]
         for one_ in crowd:
             one_.start()
         for one_ in crowd:
@@ -579,6 +621,139 @@ class Sent(Trouble):
         return ended
 
 
+class Group:
+    """A group of the system that holds what is started in it to so much memory, with nothing to put aside (cgroup v2: `memory.max`, and
+    `memory.swap.max` 0), which is what `MemoryMax=` and `MemorySwapMax=0` ask of systemd. The trial needs a group of its own to make it in: a
+    container is started with one (`--linux`), and elsewhere the system is asked for one (`sudo`), as on a machine of GitHub. macOS has no such
+    thing: there nothing holds the program, and the check goes through the load alone."""
+    def __init__(self):
+        self.megabytes, self.at = MEMORY, None
+
+    @staticmethod
+    def ours():
+        """The group this process is in, and whether it may make others beside it that hold their memory."""
+        found = re.search(r"^0::(.*)$", Path("/proc/self/cgroup").read_text(), re.M)
+        own = GROUPS / found[1].lstrip("/") if found else None
+        given = own and own != GROUPS and os.access(own.parent / "cgroup.procs", os.W_OK) and "memory" in (own.parent / "cgroup.subtree_control").read_text().split()
+        return own, given
+
+    def make(self):
+        if MACOS:
+            return
+        own, given = self.ours()
+        if not given:
+            asked = subprocess.run(["sudo", "-n", "sh", "-c", GIVEN, "sh", str(os.getuid()), str(os.getpid())], capture_output=True, text=True)
+            own, given = self.ours()
+            if not given:
+                sys.exit(f"  no group that holds a program to its memory: this process is in {own}, where it may make none, as `--linux` gives it one, and "
+                         f"`sudo -n` did not either: {asked.stderr.strip()[-300:]}")
+        self.at = own.parent / f"shop-{os.getpid()}"
+        self.at.mkdir(exist_ok=True)
+        (self.at / "memory.max").write_text(str(self.megabytes * MB))
+        if (aside := self.at / "memory.swap.max").exists():
+            aside.write_text("0")
+
+    @property
+    def into(self):
+        return self.at / "cgroup.procs" if self.at else None
+
+    def has(self, process):
+        return self.at is None or str(process.pid) in (self.at / "cgroup.procs").read_text().split()
+
+    def most(self):
+        """The most bytes it held at once: its programs, and what the system kept in memory of the files they read and wrote."""
+        with contextlib.suppress(OSError, ValueError):
+            return int((self.at / "memory.peak").read_text())
+        return None
+
+    def ended(self):
+        """How many of its programs the system ended, because the group had no memory left."""
+        return int(re.search(r"^oom_kill (\d+)", (self.at / "memory.events").read_text(), re.M)[1])
+
+    def end(self):
+        if self.at:
+            with contextlib.suppress(OSError):
+                self.at.rmdir()
+
+
+class Signed(Trouble):
+    """The program may take 128 MB, with a thousand customers, and a hundred more sign in at one moment, each with the password of an account of
+    their own. A password takes 19 MB while it is worked on: a shop that works on two at a time, as its page says, takes 38 MB for them and lets
+    the others wait, and one that begins each as it comes asks for 2 GB, and is ended by the system."""
+    memory, clients, whole = True, 1000, True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.lasts = desk.few(10, 6)
+
+    def sign(self, number, together, found):
+        """One who signs in: connected first, so that the hundred requests come at one moment and not their handshakes."""
+        line = http.client.HTTPSConnection("127.0.0.1", self.shop.port, context=self.shop.tls, timeout=WAITED)
+        try:
+            line.connect()
+            together.wait(WAITED)
+            # The first three accounts are of those who run the shop.
+            line.request("POST", "/session", json.dumps({"email": f"customer{4 + number}@example.com", "password": check.PASSWORD}), {"content-type": "application/json"})
+            answer = line.getresponse()
+            answer.read()
+            found.append("in" if answer.status == 200 else "refused" if answer.status == 503 else f"{answer.status} {answer.reason}")
+        except (OSError, http.client.HTTPException, threading.BrokenBarrierError):
+            found.append("unanswered")
+        finally:
+            line.close()
+
+    def happen(self):
+        found, together = [], threading.Barrier(SIGNERS)
+        crowd = [threading.Thread(target=self.sign, args=(number, together, found)) for number in range(SIGNERS)]
+        for one_ in crowd:
+            one_.start()
+        for one_ in crowd:
+            one_.join()
+        self.seen = {"signed": len(found), "let_in": found.count("in"), "kept_out": found.count("refused") + found.count("unanswered")}
+        if wrong := sorted({how for how in found if how not in ("in", "refused", "unanswered")}):
+            self.fell.append(f"one who signed in with the others was answered {', '.join(wrong)}")
+        if not self.seen["let_in"]:
+            self.fell.append(f"none of the {len(found)} who signed in at one moment was let in")
+        return time.monotonic()
+
+
+class Uploaded(Trouble):
+    """The same limit with all the customers, and those who run the shop send 200 pictures at once, each as large as one may be and slowly, so
+    that all of them are on their way for ten seconds: 400 MB. A shop that reads each into a file as it comes holds a piece of each, and one
+    that holds a picture until it is whole asks for three times what it may take."""
+    memory, whole = True, True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        # In a check still more than the program may take.
+        self.stays, self.senders, self.products = desk.few(10, 4), desk.few(UPLOADS, 80), []
+        self.lasts = self.stays + desk.few(5, 4)
+
+    def ready(self):
+        """A product for each picture: those the customers look at keep theirs, which each of them knows."""
+        shop, client = self.shop, check.Client(self.shop)
+        for number in range(self.senders):
+            thing = {"sku": f"picture-{number}", "name": "A large picture", "description": "sent slowly", "category": "new", "price": 1990, "stock": 0}
+            answer = client.send(check.asked("POST", "/products", thing, shop.model.cookie(1 + number % len(shop.admins), "admin", shop.admins[number % len(shop.admins)])), tally=False)
+            if answer.status != 201:
+                sys.exit(f"  {shop.name}: {answer.status} {answer.bytes[:200]!r} for a product to send a picture for")
+            self.products.append(json.loads(answer.bytes)["id"])
+
+    def happen(self):
+        found, until = [], time.monotonic() + self.stays
+        crowd = [threading.Thread(target=sent, args=(self.shop, number, until, found, 1.0, self.products[number])) for number in range(self.senders)]
+        for one_ in crowd:
+            one_.start()
+        for one_ in crowd:
+            one_.join()
+        self.seen = {"uploads": len(found), "kept": found.count("kept"), "not_kept": len(found) - found.count("kept")}
+        if wrong := sorted({how for how in found if how not in ("kept", "refused", "unanswered", "closed")}):
+            self.fell.append(f"a picture that was sent with the others was answered {', '.join(wrong)}")
+        if not self.seen["kept"]:
+            self.fell.append(f"none of the {len(found)} pictures that were sent at once was kept")
+        return time.monotonic()
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
@@ -589,6 +764,8 @@ CASES = {
                     f"The program may have {FILES} files open, and every request comes over a connection of its own, at a tenth of the load, with {FEW} customers", Alone),
     "disk": (f"The pictures and the log are on a disk of {DISK} MB, which is full for ten seconds, to the last byte", Full,
              f"The same disk has {ROOM // MB} MB left, and {SENDERS} pictures of {MOST // MB} MB are sent at once, slowly, three quarters of each: the shop fills it itself", Sent),
+    "memory": (f"The program may take {MEMORY} MB of memory, and {SIGNERS} sign in at one moment, with {Signed.clients:,} customers", Signed,
+               f"The program may take {MEMORY} MB of memory, and {UPLOADS} pictures of {MOST // MB} MB are sent at once, slowly, with all the customers", Uploaded),
 }
 
 
@@ -709,6 +886,7 @@ def one(desk, name, kind):
     trouble = kind(desk, shop)
     shop.trial, shop.files = trouble.panics is not None, trouble.files
     found, probes, seen, disk = {"fell": []}, None, None, Disk(desk, shop) if trouble.disk else None
+    group = Group() if trouble.memory else None
 
     def held(step):
         """A step of the look at the shop: what it does not stand is written down, and the look goes on."""
@@ -726,8 +904,15 @@ def one(desk, name, kind):
         if disk:
             disk.make()
             shop.on(disk)
+        if group:
+            group.make()
+            # Go's collector is told of the limit, less a tenth for what it does not count, as its guide says of a program in a container.
+            shop.into, shop.told = group.into, int(TOLD * MEMORY * MB)
         shop.start()
         shop.until("/ready", 200)
+        if group and not group.has(shop.process):
+            sys.exit(f"  {name}: the program is not in the group {group.at}: nothing holds it to its memory")
+        trouble.ready()
         probes = Probes(desk, shop, not trouble.alone)
         lead = desk.warm + desk.before
         # In a check a customer waits two seconds for an answer and not ten, so that some give up while the program stands still for four.
@@ -766,6 +951,13 @@ def one(desk, name, kind):
         if told["said"]:
             found["fell"].append("; ".join(told["said"]))
         found |= {"lag": 1000 * told["lag"], "starts": len(shop.lives), "lines": shop.lost() if shop.lives else None}
+        if group:
+            # Of its last life, where it had more than one.
+            found["held"] = shop.holds("VmHWM") / MB
+            if group.at:
+                found |= {"limit": group.megabytes, "most": (group.most() or 0) / MB, "killed": group.ended()}
+                if found["killed"]:
+                    found["fell"].append(f"the system ended it {'once' if found['killed'] == 1 else str(found['killed']) + ' times'}: it asked for more than the {group.megabytes} MB it may take")
         if shop.gave_up:
             found["fell"].append(f"it ended {STARTS} times within {WITHIN:.0f} s, the last time with {shop.lives[-1]['code']}, and was not started again")
         elif len(shop.lives) != trouble.ends:
@@ -807,6 +999,8 @@ def one(desk, name, kind):
         shutil.rmtree(shop.folder / "images", ignore_errors=True)
         if disk and disk.at.exists():
             disk.end()
+        if group:
+            group.end()
     return found
 
 
@@ -829,6 +1023,10 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
          ("Pictures sent at once, to fill the disk", "sent", "{:,.0f}", False), ("... answered 500, no room for them", "full", "{:,.0f}", False),
          ("... not answered when their sender went, or closed", "unanswered", "{:,.0f}", False),
+         ("The memory it may take, MB", "limit", "{:,.0f}", False), ("The most its group held of that: the program, and its files in the memory of the system, MB", "most", "{:,.1f}", False),
+         ("The most the program held itself, MB", "held", "{:,.1f}", False), ("The system ended it, no memory left", "killed", "{:,.0f}", False),
+         ("Signed in at one moment", "signed", "{:,.0f}", False), ("... let in", "let_in", "{:,.0f}", False), ("... refused with 503, or not answered", "kept_out", "{:,.0f}", False),
+         ("Pictures sent at once, whole", "uploads", "{:,.0f}", False), ("... kept", "kept", "{:,.0f}", False), ("... refused with 503, not answered, or closed", "not_kept", "{:,.0f}", False),
          ("Requests of the customers", "requests", "{:,.0f}", True), ("... not served", "lost", "{:,.0f}", False), ("... asked to panic, and answered 500", "panicked", "{:,.0f}", False),
          ("... of those not served, a picture whose file could not be opened or had no room, 500", "broken", "{:,.0f}", False),
          ("Visits left out, nobody free for them", "left_out", "{:,.0f}", False), ("A customer pressed again", "pressed", "{:,.0f}", False),
@@ -922,6 +1120,18 @@ def self_test():
                  "| ... of those not served, a picture whose file could not be opened or had no room, 500 | 3 | 3 |", "24 MB left, and 32 pictures of 2 MB"):
         assert line in written.getvalue(), written.getvalue()
     assert ROOM < SENDERS * SENT * MOST and DISK * MB > 4 * ROOM and all(case[1].disk == case[3].disk for case in CASES.values())
+    # A program that is held to its memory: what it may take, what its group and the program held, and those who signed in, by how they ended.
+    tight = {**one_, "starts": 0, "lines": None, "limit": 128, "most": 104.9, "held": 91.2, "killed": 0, "signed": 100, "let_in": 100, "kept_out": 0}
+    result["cases"], result["rounds"] = [("memory", CASES["memory"][0])], [{"memory": {"SG": tight, "Go": {**tight, "killed": 1, "let_in": 0, "kept_out": 100, "fell": ["it fell"]}}}]
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("| The memory it may take, MB | 128 | 128 |", "| The most its group held of that: the program, and its files in the memory of the system, MB | 104.9 | 104.9 |",
+                 "| The most the program held itself, MB | 91.2 | 91.2 |", "| The system ended it, no memory left | 0 | 1 |", "| Signed in at one moment | 100 | 100 |",
+                 "| ... let in | 100 | 0 |", "| ... refused with 503, or not answered | 0 | 100 |", "128 MB of memory, and 100 sign in at one moment, with 1,000 customers"):
+        assert line in written.getvalue(), written.getvalue()
+    assert "Pictures sent at once" not in written.getvalue() and "Lines of its log" not in written.getvalue()
+    # Who begins every password as it comes, or holds every picture until it is whole, asks for more than there is, in a check too.
+    assert all(case[1].memory == case[3].memory for case in CASES.values()) and SIGNERS * 19 > 2 * MEMORY and 80 * MOST > MEMORY * MB and UPLOADS * MOST > 2 * MEMORY * MB
     assert all(case[1].files == case[3].files and (case[1].files is None or case[1].clients < case[1].files) for case in CASES.values())
     print("the probes are counted as they must be, and the tables hold")
 
@@ -956,7 +1166,7 @@ def main():
         settings = ("net.core.somaxconn=65535", "net.ipv4.tcp_max_syn_backlog=65535")
         disks = [(DISKS / str(number), SMALL_DISK) for number in range(2 * len(NAMES))] if a.check else [(DISKS / "0", DISK)]
         sys.exit(measure.on_linux("trials/shop/load/trouble.py", [w for w in sys.argv[1:] if w != "--linux"], [("shop/shop-go", HERE.parent / "go", [])], RUNS.name, settings, files=65536, share=0.8,
-                                  disks=disks))
+                                  disks=disks, groups=GIVEN))
     if MACOS and not a.check:
         sys.exit("measured on Linux alone, where the server, PostgreSQL and what asks each have cores of their own: --linux")
     chosen = [case for case in cases(a.closing) if not a.names or any(case[0].startswith(n) for n in a.names)]

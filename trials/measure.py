@@ -3426,13 +3426,16 @@ def go_builds(trial):
             for name, flags in [("Go", GO_PLAIN.get(trial, [])), *GO_FLAGS.get(trial, [])]]
 
 
-def on_linux(script, argv, programs, results, settings=(), files=None, share=None, disks=()):
+def on_linux(script, argv, programs, results, settings=(), files=None, share=None, disks=(), groups=None):
     """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
     repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
     same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
     `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`), `files` how many a program may have open, and `share`
     the part of the memory of the machine it may take: past it a program of ours is ended, and no other container's. `disks` are small disks in
-    its memory, each the folder it is found at and its megabytes, for a trial that fills one."""
+    its memory, each the folder it is found at and its megabytes, for a trial that fills one. `groups` is a script of the shell for a trial that
+    holds a program to some memory: the container is started as `root`, which may write to the groups of the system there (cgroup v2; the labels of
+    SELinux, which forbid that to a container, are off for it), `root` runs the script with the number of the user `sg` and that of its own process,
+    and the trial is started from that process as `sg`, as ever."""
     crossed = OUT / "linux-go"
     shutil.rmtree(crossed, ignore_errors=True)
     crossed.mkdir(parents=True)
@@ -3451,10 +3454,14 @@ def on_linux(script, argv, programs, results, settings=(), files=None, share=Non
     if share:
         there = int(subprocess.run(["podman", "info", "--format", "{{.Host.MemTotal}}"], capture_output=True, text=True, check=True).stdout)
         network += ["--memory", str(int(there * share)), "--memory-swap", str(int(there * share))]
+    started = ["bash", "-c", inner]
+    if groups:
+        network += ["--user", "root", "--security-opt", "label=disable", "--security-opt", "unmask=/sys/fs/cgroup"]
+        started = ["bash", "-c", 'sh -c "$1" sh "$(id -u sg)" $$ && exec setpriv --reuid sg --regid sg --init-groups env HOME=/home/sg bash -c "$2"', "bash", groups, inner]
     return subprocess.run(["podman", "run", "--rm", *network, "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
                            "-v", f"{crossed}:/go:ro", "-v", f"{OUT / results}:/results",
                            "-v", "sg-linux-target:/home/sg/work/interpreter/target", "-v", "sg-server-cargo:/home/sg/.cargo/registry",
-                           "localhost/sg-server", "bash", "-c", inner]).returncode
+                           "localhost/sg-server", *started]).returncode
 
 
 def with_modules(source, into, modules):
