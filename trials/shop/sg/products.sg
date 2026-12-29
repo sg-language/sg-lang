@@ -198,11 +198,18 @@ async Result<Reply, Failure> putImageAsync(read Shop shop, ref HttpContext ctx, 
     }
     ctx.request.setMaxBodyBytes(MostPicture)
     var part = Part { path = Path.join(shop.folder, $"{SecureRandom.hexString(32)}.part".toString()), kept = false }
-    var writer = try await File.createAsync(part.path)
+    var writer = match await File.createAsync(part.path) {
+        Ok(made) => made
+        Error(e) => return Error(broken(e))
+    }
     match await receiveAsync(ref ctx, ref writer) {
         Ok(picture) => {
-            try await writer.closeAsync()
-            try await File.replaceAsync(part.path, Path.join(shop.folder, picture.sha256))
+            if await writer.closeAsync() is Error(e) {
+                return Error(broken(e))
+            }
+            if await File.replaceAsync(part.path, Path.join(shop.folder, picture.sha256)) is Error(e) {
+                return Error(broken(e))
+            }
             part.kept = true
             var after = within(ctx.aborted)
             _ = try await db.executeAsync($"insert into images (product_id, sha256, type, size) values ({number}, {picture.sha256}, {picture.type}, {picture.size}) on conflict (product_id) do update set sha256 = excluded.sha256, type = excluded.type, size = excluded.size", after.token())
@@ -243,7 +250,9 @@ async Result<Picture, Failure> receiveAsync(ref HttpContext ctx, ref StreamWrite
                 }
                 hash.update(buffer[0..held])
                 size += held
-                try await writer.writeBytesAsync(buffer[0..held])
+                if await writer.writeBytesAsync(buffer[0..held]) is Error(e) {
+                    return Error(broken(e))
+                }
                 held = 0
             }
             Error(e) => return Error(Failure.Answered(statusOf(e)))
@@ -258,17 +267,23 @@ async Result<Reply, Failure> getImageAsync(read Shop shop, ref HttpContext ctx, 
     var found = try await db.queryFirstAsync<Picture>($"select i.sha256, i.type, i.size from images i join products p on p.id = i.product_id where p.id = {number} and p.active", limit.token())
     var picture = found ?? return Error(notFound())
     var tag = $"\"{picture.sha256}\"".toString()
-    header(ref ctx, "etag", tag)
-    header(ref ctx, "cache-control", "public, max-age=3600")
     if (ctx.request.header("if-none-match") ?? "".asBytes()) == tag.asBytes() {
+        letCachesKeep(ref ctx, tag)
         try await ctx.response.respondAsync(304, "", "".asBytes())
         return Ok(Reply.Written(304))
     }
-    var file = try await File.openAsync(Path.join(shop.folder, picture.sha256))
+    var file = match await File.openAsync(Path.join(shop.folder, picture.sha256)) {
+        Ok(opened) => opened
+        Error(e) => return Error(broken(e))
+    }
+    letCachesKeep(ref ctx, tag)
     try await ctx.response.beginAsync(200, picture.type, picture.size)
     var buffer = byte[65536](0)
     while true {
-        var n = try await file.readBytesAsync(ref buffer[..])
+        var n = match await file.readBytesAsync(ref buffer[..]) {
+            Ok(count) => count
+            Error(e) => return Error(broken(e))
+        }
         if n == 0 {
             break
         }
@@ -276,6 +291,13 @@ async Result<Reply, Failure> getImageAsync(read Shop shop, ref HttpContext ctx, 
     }
     try await ctx.response.endAsync()
     return Ok(Reply.Written(200))
+}
+
+// A cache may keep a picture for an hour and ask by its name whether it is still that one. Said once the answer is the picture's: a file that
+// does not open is answered as any refusal is, and that is kept by nobody.
+void letCachesKeep(ref HttpContext ctx, read string tag) {
+    header(ref ctx, "etag", tag)
+    header(ref ctx, "cache-control", "public, max-age=3600")
 }
 
 async Result<Reply, Failure> showStockAsync(read Shop shop, read HttpContext ctx, long number) {

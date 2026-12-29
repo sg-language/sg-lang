@@ -275,7 +275,7 @@ func (s *shop) receive(body io.Reader) (picture, error) {
 	return made, nil
 }
 
-// The error of a copy into a file: that of the file is a failure, that of the body its client's.
+// The error of a copy into a file or out of one: that of the file is a failure, another is its client's.
 func fileError(err error) error {
 	var wrong *os.PathError
 	if errors.As(err, &wrong) {
@@ -307,7 +307,7 @@ func (s *shop) getImage(w http.ResponseWriter, r *request) error {
 	w.Header().Set("Content-Type", found.Type)
 	w.Header().Set("Content-Length", strconv.FormatInt(found.Size, 10))
 	_, err = io.Copy(w, file)
-	return err
+	return fileError(err)
 }
 
 type count struct {

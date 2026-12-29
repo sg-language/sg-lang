@@ -266,6 +266,9 @@ func (s *shop) refuse(a *answer, r *http.Request, err error) {
 		a.WriteHeader(499)
 	case errors.As(err, &broken):
 		slog.Error("what a request needs is broken", "error", err)
+		// What the route said of the answer it meant to give is not said of this one, which no cache may keep.
+		a.Header().Set("Cache-Control", "no-store")
+		a.Header().Del("Etag")
 		writeJSON(a, http.StatusInternalServerError, complaint{"broken"})
 	default:
 		slog.Warn("the database", "error", err)

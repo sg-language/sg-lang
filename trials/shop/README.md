@@ -70,6 +70,9 @@ is found by SG's driver only when it connects, so there `/ready` says 503 and th
    wherever it is written. A value of a query that is empty is as one that is not given.
 5. **The work.** What it asks of the database ends within 5 seconds, the wait for a connection with it, or the answer is 503
    `{"error":"try again"}`, as it is whenever the database refuses or is gone. A panic is 500 and ends that request alone.
+   A file that cannot be opened, written or given its name is 500 `{"error":"broken"}`, an answer no cache is to keep, whatever its route says
+   of its own, and the log tells why as an error. What was written of the file goes, so no `.part` stays in the folder. An answer that had
+   begun when its file failed is cut, so that its client does not take the half for the whole.
 
 Every answer of the program is JSON with no space in it, its members in the order written here, unless the table says otherwise, with
 `cache-control: no-store` and `x-content-type-options: nosniff`. An amount is a whole number of cents, as payment services count, and a moment
@@ -270,5 +273,8 @@ Before all that each setting is given wrong once, and the program must end with 
 Then many ask at once, where the order of things is not known, and the database is asked what came of it: the stock that is left and what was
 sold are what there was, every total is that of its lines, no order was made twice for one key, and the payments the other service took are the
 orders that are paid, one each. A customer who
-leaves while the order waits for a product that is locked has no order, and the database works on it no longer, and one whose upload is refused hears so. The log has one line for each request, and `/metrics` counts as many. A stream of events that is open when the
+leaves while the order waits for a product that is locked has no order, and the database works on it no longer, and one whose upload is refused hears so.
+A picture is sent while a folder holds the name it would take and while its folder is a file, and asked for while its file is gone: each is
+500 `broken` with `no-store` and no `etag`, the log says so as often, the folder holds what it held, and what is asked next is served.
+The log has one line for each request, and `/metrics` counts as many. A stream of events that is open when the
 server is told to stop goes on for `SHOP_DRAIN` milliseconds and then ends.
