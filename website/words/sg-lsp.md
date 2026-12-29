@@ -150,6 +150,8 @@ yet at once, after those that are, each with its value still to come: `Seat { }`
 `Seat { row = , number = }`, and a value with a field on each line gets a line for each. A field
 with a default is written too, to be taken away where the default is meant. The action is not offered where
 every field is written, of a union of fields, after `with`, nor where the struct is not built field by field.
+In the parentheses of `Memory.offsetOf<Seat>(`, which take the name of a field, it offers the fields of the type
+that have an address, and after a dot there those of the field in front of it.
 After `use`, the modules: those of the
 program, its packages, and the folders beside it that hold code. Nothing is offered in a comment, a text or a
 number, right after the `.` of a number (`1.`, a fraction being written), nor where a name is being declared. Each
@@ -169,7 +171,9 @@ is called, a function, a method or a variant, with the comment above it; for a t
 that of its `create`; for a member of a type of the language, each way its page writes it, with what it does and a
 link to the page. It is shown as the call writes it: without the `this`, which stands in front of the dot, with the
 types known there in the place of `T`, `void add(string item)` of a `List<string>`, and with the default of a
-parameter that may be left out, `int port = 80`. The parameter being written is the one
+parameter that may be left out, `int port = 80`. A way that asks for items that are `ICopyable` is left out where
+they are not: `addAll(` of a `List<string>` shows the ways that move the items, not the one that copies
+them. The parameter being written is the one
 after as many commas: the editor marks it. `print` and the other functions of the language show their line of the
 library too. A call
 the language does for a type is shown as the type written: `File.exists(path)` with the line of `File`, even
