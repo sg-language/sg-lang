@@ -1,4 +1,4 @@
-//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420, 4422, 4427 and 4428).
+//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420, 4422, 4427, 4428, 4433 and 4434).
 //!
 //! The files of `src/runtime/s2n/` are those of one commit of s2n-bignum, byte for byte: assembly
 //! for ARM64 and for x86-64 (its AT&T form, which every C compiler SG builds with reads), each a
@@ -457,6 +457,14 @@ pub(crate) mod tests {
     #[test]
     fn the_forms_of_p384_agree() {
         forms_agree("p384", "./s2n/p384.c", include_str!("../tests/arithmetic/p384.c"), 5, 150, "SG_P384_ROUNDS");
+    }
+
+    /// The arithmetic of X25519 (choice 4434), which the vectors of RFC 7748 and the values of small order are held
+    /// to. On x86-64 the form of another processor makes a public value by the function for any point, and so from
+    /// no table.
+    #[test]
+    fn the_forms_of_x25519_agree() {
+        forms_agree("x25519", "./s2n/x25519.c", include_str!("../tests/arithmetic/x25519.c"), 3, 400, "SG_X25519_ROUNDS");
     }
 
     /// Two C files of `std` that name one file of s2n-bignum give its function once in a program made of both.

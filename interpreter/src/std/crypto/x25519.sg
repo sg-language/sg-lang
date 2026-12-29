@@ -1,10 +1,14 @@
 // Key exchange over Curve25519 (RFC 7748): two sides each send the public value of a secret of
 // their own and come to the same 32 bytes, which no one who saw only the public values can make.
-// The arithmetic is HACL*'s, the portable code of 51-bit limbs (choice 3340).
+// The arithmetic is s2n-bignum's on ARM64 and x86-64, machine code proven to give what the RFC
+// says in a time that does not depend on the secret (choice 4434), and on any other processor
+// HACL*'s, the portable code of 51-bit limbs (choice 3340).
 
-extern "./hacl/x25519.c" {
-    void Hacl_Curve25519_51_secret_to_public(raw byte publicValue, raw byte secret)
-    bool Hacl_Curve25519_51_ecdh(raw byte agreed, raw byte secret, raw byte theirs)
+// `sg_x25519_public_value` makes the public value of a secret. `sg_x25519_agree` makes the secret
+// both sides share and says whether there is one: zeros are none.
+extern "./s2n/x25519.c" {
+    void sg_x25519_public_value(raw byte publicValue, raw byte secret)
+    bool sg_x25519_agree(raw byte agreed, raw byte secret, raw byte theirs)
 }
 
 // A secret of X25519, made for one exchange and wiped after it (choice 3339). It is not copied,
@@ -36,7 +40,7 @@ public struct X25519 : IDisposable, IFormattable {
     public byte[32] publicValue(read this) {
         var value = byte[32]
         bool was = System.timingBegin()
-        unsafe Hacl_Curve25519_51_secret_to_public(value.pointer(), this.secret.pointer())
+        unsafe sg_x25519_public_value(value.pointer(), this.secret.pointer())
         System.timingEnd(was)
         return value
     }
@@ -46,7 +50,7 @@ public struct X25519 : IDisposable, IFormattable {
     // which every side would agree on) is `CryptoError.Invalid`, and `agreed` is zeros.
     public Result<void, CryptoError> agree(this, read byte[32] theirs, ref byte[32] agreed) {
         bool was = System.timingBegin()
-        bool right = unsafe Hacl_Curve25519_51_ecdh(agreed.pointer(), this.secret.pointer(), theirs.pointer())
+        bool right = unsafe sg_x25519_agree(agreed.pointer(), this.secret.pointer(), theirs.pointer())
         System.timingEnd(was)
         if !right {
             Memory.zeroSecurely(ref agreed)
