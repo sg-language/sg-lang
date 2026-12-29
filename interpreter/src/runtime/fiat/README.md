@@ -1,10 +1,12 @@
 # The C of fiat-crypto
 
 The files of [fiat-crypto](https://github.com/mit-plv/fiat-crypto) that `std` carries for the arithmetic of
-P-384 ([choices 3344 and 3345](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)), which
-HACL\* does not have: C generated from code proven correct against its specification, with no branch and no
-read of memory that depends on what it computes. Go's fields of the curves of NIST and RustCrypto's `p384` are
-the same code in their languages.
+P-384 on a processor that is neither ARM64 nor x86-64
+([choices 3344 and 3345](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384) and
+[4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code)): on those two the machine code of
+[s2n-bignum](../s2n/README.md) does it, and HACL\* has no P-384. It is C generated from code proven correct against
+its specification, with no branch and no read of memory that depends on what it computes. Go's fields of the curves
+of NIST and RustCrypto's `p384` are the same code in their languages.
 
 **The commit:** `671992864ebbda0be35224c69e03673c89092522` (9 December 2026). Every file here is the file of that
 commit, byte for byte:
@@ -26,9 +28,14 @@ file that is not listed, a line with no file, or a C file no C file of `std` tak
 
 ## What uses them
 
-[`std/crypto/fiat/p384.c`](../../std/crypto/fiat/p384.c) includes both, as `fiat/p384_64.c` and
-`fiat/p384_scalar_64.c`, and `src/hacl.rs` writes it out whole as it writes the C files of HACL\*. fiat-crypto
-keeps every function to its file (`static`), each named after the file (`fiat_p384_mul`,
-`fiat_p384_scalar_mul`), so none is given another name, and `p384.c` gives `std` the few it calls under names of
-its own (`sg_p384_mul`), which the interpreter reaches too. The files carry no notice of their licence, so
-`p384.c` carries it at its top, and with it the C of every program that signs or checks over P-384.
+[`std/crypto/s2n/p384.c`](../../std/crypto/s2n/p384.c) includes both, as `fiat/p384_64.c` and
+`fiat/p384_scalar_64.c`, in the half of it a C compiler takes where the processor has no machine code of
+s2n-bignum, and `src/hacl.rs` writes it out whole as it writes the C files of HACL\*. fiat-crypto keeps every
+function to its file (`static`), each named after the file (`fiat_p384_mul`, `fiat_p384_scalar_mul`), so none is
+given another name, and `p384.c` gives `std` what it calls under names of its own (`sg_p384_mul`), which the
+interpreter reaches too: the field and the scalars are fiat-crypto's, and the points over them are C of that file,
+by formulas that hold for every pair of points. The files carry no notice of their licence, so `p384.c` carries it
+in that half, and with it the C of every program that signs, checks or agrees on a secret over P-384.
+
+A program built with `-DSG_NO_ASSEMBLY` takes that half on any processor: the tests build one so, and hold what it
+gives to what the machine code gives.

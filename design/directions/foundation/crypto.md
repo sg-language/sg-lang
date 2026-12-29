@@ -127,7 +127,11 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    s2n-bignum's, and the powers made of them are `std`'s own. *Ed25519 is done too ([choice
    4428](../../decisions/2026-12-29.md#ed25519-by-proven-machine-code)):* its points and the numbers modulo the
    order of its base point are s2n-bignum's, with HACL\*'s behind the same functions, and its hashes and the steps
-   of a signature are SG's. P-384 and X25519 take the same way next, each by itself.
+   of a signature are SG's. *P-384 is done too ([choice
+   4433](../../decisions/2026-12-29.md#p-384-by-proven-machine-code)):* its field, its scalars and its points are
+   s2n-bignum's on ARM64 and x86-64, three functions that multiply among them, one for a signature, one for an
+   exchange and one for a check; on any other processor the field and the scalars are fiat-crypto's as before, under
+   points in C, and the checks and the steps of a signature stay SG's. X25519 takes the same way next.
 
 2. **What is around the arithmetic is written in SG.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The formats of keys, the

@@ -1264,7 +1264,9 @@ P-256 over the machine code of s2n-bignum on ARM64 and x86-64), with the number 
 RFC 6979 makes it with random bytes mixed in, and its DER written and read in SG. The other half is built too ([choices 3343 to
 3346](../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)): ECDSA over P-384, its field and its
 scalars the C of fiat-crypto in `src/runtime/fiat/`, its points SG's own by complete formulas, with the multiples
-of the generator found once; the test of time measures its signature and the public key of a key. RSA moved to
+of the generator found once (since [choice 4433](../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code)
+P-384 over the machine code of s2n-bignum on ARM64 and x86-64, and over fiat-crypto's C with points in C on any
+other processor); the test of time measures its signature and the public key of a key. RSA moved to
 the fourth slice. The first half of the fourth is built ([choices 3347 to
 3353](../../design/decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)): `PrivateKey` and
 `PublicKey` read from PEM and from DER (PKCS #8, SEC 1, SPKI) and written as OpenSSL writes them, by a reader of

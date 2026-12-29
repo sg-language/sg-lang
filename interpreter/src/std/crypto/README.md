@@ -4,13 +4,15 @@ The module `std.crypto`, inside the language's own module (see [`std`](../README
 key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
 (NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032), ECDSA
 over P-256 and P-384 (FIPS 186-5), and RSA with PKCS #1 v1.5 and PSS (RFC 8017). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH
-over P-256. The arithmetic is HACL\*'s, s2n-bignum's for P-256 and RSA and fiat-crypto's for P-384, all proven correct, but for
+over P-256 and P-384. The arithmetic is HACL\*'s and s2n-bignum's (P-256, P-384, RSA and Ed25519 where the processor is ARM64 or
+x86-64), with fiat-crypto's for P-384 on any other processor, all proven correct, but for
 long texts of AES-GCM on newer processors of x86-64, which BoringSSL's code does
 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
 [4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
-[4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code) and
-[3344](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)); what is around it (the lengths,
-the key as a type, the errors, the DER of a signature, the points of P-384, the powers and the paddings of RSA, the
+[4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code),
+[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code) and
+[4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code)); what is around it (the lengths,
+the key as a type, the errors, the DER of a signature, the steps of a signature over a curve, the powers and the paddings of RSA, the
 files of keys) is SG's. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
 
 Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`, `ISigner`,
@@ -26,8 +28,8 @@ The types are seen from every file of a program, with no `require` line and no `
 
 `x25519.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/x25519.c"`
 block declares the functions of that file it calls, inside `unsafe`, and nothing outside the file sees them;
-`signature.sg` does the same with `extern "./s2n/ed25519.c"`, `p256.sg` with `extern "./s2n/p256.c"`, `rsa.sg` with
-`extern "./s2n/rsa.c"`, and `p384.sg` with `extern "./fiat/p384.c"`. The two ciphers lie in [`std.internal`](../internal/README.md), since `std.tls`
+`signature.sg` does the same with `extern "./s2n/ed25519.c"`, `p256.sg` with `extern "./s2n/p256.c"`, `p384.sg` with
+`extern "./s2n/p384.c"`, and `rsa.sg` with `extern "./s2n/rsa.c"`. The two ciphers lie in [`std.internal`](../internal/README.md), since `std.tls`
 uses them too, and reach their C files the same way. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum, of
 fiat-crypto or of BoringSSL it is made of; those are in [`src/runtime/hacl/`](../../runtime/hacl/README.md),
 [`src/runtime/s2n/`](../../runtime/s2n/README.md), [`src/runtime/fiat/`](../../runtime/fiat/README.md) and
@@ -176,21 +178,35 @@ nothing of the processor.
 
 ## P-384
 
-HACL\* has no P-384, so `p384.sg` writes its points, as Go does ([choices 3343 to
-3346](../../../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)). The arithmetic of its field and
-of its scalars is fiat-crypto's, through `fiat/p384.c`, a few functions of `std`'s own (`sg_p384_mul`,
-`sg_p384_select` and the rest) that call fiat-crypto's, which it keeps to their file, and turn its bytes, which
-are little-endian, into the big-endian of SEC 1. A point is three elements (X : Y : Z); two are added by the
-complete formulas of Renes, Costello and Batina (2015, algorithms 4 and 6 for a = -3), which take the point at
-infinity and a point added to itself like any other, with no branch. A scalar multiplies a point four bits at
-a time, the multiple taken from a table of 15 by reading every entry and keeping the right one by a mask
-(`sg_p384_select`). The multiples of the generator for each of the 96 places of four bits, 1,440 points (about
-203 KB), are the static `P384Multiples`, found the first time a program signs, checks or makes a public key, so
-a multiple of G is 96 additions and no doubling. An inverse is a power by Fermat, whose exponent is no secret.
+`s2n/p384.c` gives `p384.sg` the arithmetic of the field, of the scalars and of the points ([choice
+4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code)): machine code of s2n-bignum on ARM64
+and x86-64, and on any other processor the C of fiat-crypto under points that file writes itself, behind the same
+functions (HACL\* has no P-384). That machine code checks nothing it is given, so `p384.sg` does: a point is on the
+curve and its x and y are below the prime, a scalar is above zero and below the order. The steps of a signature and
+of its check are SG's too.
 
-`tests/timing/constant_time.sg` measures a signature over P-384, and the public key of a key, where the key
-itself is the scalar: the key 1 takes the point at infinity from 95 of the 96 tables. A choice of the entry
-that branched on it was found there at once (|t| = 54, then 132).
+- A multiple of the generator, for a signature or a public key, is one function of s2n-bignum, in a time that does
+  not depend on the scalar. The multiples of the generator it adds up are a table in its own file, 46 KB.
+- A secret agreed on is the point of the other side multiplied by the secret scalar, by another function, in a time
+  that depends on neither.
+- A check is one function as well: the point of the key by one number and the generator by another, added. Its
+  time depends on the signature and the key, which are public. It is proven for every point of the curve and every
+  pair of numbers, the two multiples being one point or a point and its negative among them; a sum at infinity is
+  no signature.
+- The inverse of a scalar is the function s2n-bignum has for a modulus of any length, and the inverse that gives
+  the x and y of a point the one of the field.
+
+Where there is no machine code, a point is three elements (X : Y : Z), and two are added by the complete formulas
+of Renes, Costello and Batina (2015, algorithms 4 and 6 for a = -3), which take the point at infinity and a point
+added to itself like any other, with no branch. A scalar multiplies a point four bits at a time, the multiple taken
+from a table of 15 by reading every entry and keeping the right one by a mask; the generator is multiplied as any
+point is, a check is two multiples added, and an inverse is a power by Fermat, whose exponent is no secret.
+
+`tests/arithmetic/p384.c` holds the forms of this arithmetic to each other over the same numbers, the ends of
+their ranges among them, and the three functions that multiply to each other. A program built with
+`-DSG_NO_ASSEMBLY` runs the C over fiat-crypto, and on x86-64 one with `-DSG_NO_HARDWARE` the machine code that asks
+nothing of the processor. `tests/timing/constant_time.sg` measures a signature over P-384, the public key of a key
+and a secret agreed on, where the key itself is the scalar.
 
 ## RSA
 
@@ -262,9 +278,9 @@ Each file is read for a program that names one of its types.
 - `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
 - `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `s2n/rsa.c`: the arithmetic of RSA, of s2n-bignum
   and of HACL\*, and the powers made of it.
-- `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, ECDSA over it, and `P384`, ECDH over it (choice 3386).
-- `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
-  of `std` over them.
+- `p384.sg`: `P384`, ECDH over P-384 (choice 3386), the checks of a point and of a scalar, and ECDSA over P-384.
+- `s2n/p384.c`: the arithmetic of P-384, of s2n-bignum and, where a processor has none of that, of fiat-crypto
+  under points in C, with fiat-crypto's licence (its files carry none of their own).
 - `s2n/ed25519.c`: the arithmetic of Ed25519, of s2n-bignum and of HACL\*.
 - `hacl/x25519.c`: the file of HACL\* of Curve25519.
 
@@ -274,6 +290,6 @@ v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again 
 odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
-those of AES-GCM, of P-256, of RSA and of Ed25519 once more with each of the other forms a processor may run, AES-GCM also over a
+those of AES-GCM, of P-256, of P-384, of RSA and of Ed25519 once more with each of the other forms a processor may run, AES-GCM also over a
 text of every length up to 1,100 bytes against what OpenSSL seals (`tests/arithmetic/aes_gcm.sg`), and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA, of RSA and of Ed25519, the
-public key of P-384 and the exchange over P-256 too.
+public key of P-384 and the exchanges over P-256 and P-384 too.

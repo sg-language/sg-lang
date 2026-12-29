@@ -1,9 +1,9 @@
 // Signatures: a private key signs a message, and its public key checks the signature (choices
 // 3335 to 3338, 3341 and 3342). A key knows its kind, and signs and checks by the algorithms of
 // its kind only: a token that names its own algorithm cannot turn a key of one kind into another.
-// The arithmetic is s2n-bignum's machine code, and HACL*'s C on a processor it is not written for;
-// over P-384 it is fiat-crypto's with points of SG's own (choices 3115, 3344, 4420, 4427 and
-// 4428). The hashes, the steps of Ed25519, the nonce of RFC 6979 and the DER of a signature of
+// The arithmetic is s2n-bignum's machine code; on a processor it is not written for it is HACL*'s
+// C, and over P-384 fiat-crypto's under points in C (choices 3115, 3344, 4420, 4427, 4428 and
+// 4433). The hashes, the steps of Ed25519, the nonce of RFC 6979 and the DER of a signature of
 // ECDSA are SG's own, as are the paddings of RSA and the sum of the halves of its signature
 // (`rsa.sg`, choice 3368).
 

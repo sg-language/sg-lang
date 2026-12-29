@@ -1,10 +1,11 @@
 # The machine code of s2n-bignum
 
 The files of [s2n-bignum](https://github.com/awslabs/s2n-bignum) that `std` carries for the arithmetic of P-256, of
-RSA and of Ed25519, and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
+P-384, of RSA and of Ed25519, and for AES-GCM on ARM64 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
 [4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
 [4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code),
-[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code) and
+[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code),
+[4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code) and
 [4422](../../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code)): functions written in assembly,
 each with a proof, checked by HOL Light, that its machine code gives the number or the bytes it says and keeps to
 the memory it is given. They have no branch and no read of memory that depends on them. AWS's own cryptography
@@ -23,6 +24,12 @@ path it has there:
   32 bytes it is written as, and written as them; a number of any length and a product with a sum modulo the order
   of the base point. The two that multiply hold tables of their own in their files, of 48 KB and of 768 bytes. On
   ARM64 only `_alt` is here of a function with two forms, as for P-256.
+- `arm/p384/`, `x86_att/p384/`: the functions of P-384. Three that multiply: a point by a scalar, in a time that
+  depends on neither; the base point by a scalar, in a time that does not depend on it, from a table of the
+  multiples of that point which the file holds itself, 46 KB; and the sum of a point by one scalar and the base
+  point by another, which a check is made of, and which takes a time that depends on all it is given. With them the
+  product, the inverse and the sum of the field; the scalars are done by the functions of any length of
+  `generic/`. On ARM64 only `_alt` is here of a function with two forms, as for P-256.
 - `arm/aes_gcm/`: the whole blocks of a text encrypted or decrypted by AES-GCM and taken into its tag, for keys of
   128 and of 256 bits. Both forms are here: `_alt` takes eight blocks together and asks for the instructions of
   SHA-3, whose `EOR3` adds three numbers at once; the other takes four and asks for those of AES alone.
@@ -35,12 +42,14 @@ path it has there:
 - `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths. A
   test of `src/s2n.rs` holds the files to it.
 
-A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256, RSA and Ed25519; what
-AES-GCM runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
+A processor of another kind runs the C of [HACL\*](../hacl/README.md) in the place of those of P-256, RSA and Ed25519,
+and in the place of those of P-384 the C of [fiat-crypto](../fiat/README.md) under points written in C; what AES-GCM
+runs on each is in [its table](../../std/crypto/README.md#aes-gcm).
 
 ## How they get into a program
 
 A C file of `std` ([`std/crypto/s2n/p256.c`](../../std/crypto/s2n/p256.c),
+[`std/crypto/s2n/p384.c`](../../std/crypto/s2n/p384.c),
 [`std/crypto/s2n/rsa.c`](../../std/crypto/s2n/rsa.c),
 [`std/crypto/s2n/ed25519.c`](../../std/crypto/s2n/ed25519.c),
 [`std/internal/s2n/aesgcm.c`](../../std/internal/s2n/aesgcm.c)) names each file with an `#include`, and
