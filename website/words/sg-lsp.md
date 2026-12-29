@@ -144,7 +144,13 @@ before all the others, `Color.Red` of an enum among it. A place the server does 
 In the braces of a value of a struct,
 `Seat { row = 3, }`, and of `with`, it offers the fields that are not written there yet and nothing else, in the
 order the struct declares them, each with its type and its default (`int port = 80`); the list opens as the `{`
-is typed, and with a space after it or after a `,`. After `use`, the modules: those of the
+is typed, and with a space after it or after a `,`. With the cursor in those braces or in the name in front of
+them, the action `` sg: write the 2 fields this `Seat` leaves out `` writes every field that is not written there
+yet at once, after those that are, each with its value still to come: `Seat { }` becomes
+`Seat { row = , number = }`, and a value with a field on each line gets a line for each. A field
+with a default is written too, to be taken away where the default is meant. The action is not offered where
+every field is written, of a union of fields, after `with`, nor where the struct is not built field by field.
+After `use`, the modules: those of the
 program, its packages, and the folders beside it that hold code. Nothing is offered in a comment, a text or a
 number, right after the `.` of a number (`1.`, a fraction being written), nor where a name is being declared. Each
 item is only the name, written over the part of the word before the cursor, with what it is (`int row`, `Seat
@@ -276,7 +282,8 @@ shown in it. What is wrong in such a file, as `unsafe` the program does not allo
 program's file, with the place in the package as a link.
 
 It says it counts the columns of a line in UTF-16, as the protocol does by default; that each change sends the
-whole text; that it wants to know when a file is opened, closed and saved; that it gives quick fixes; that
+whole text; that it wants to know when a file is opened, closed and saved; that it gives quick fixes and an
+action that writes anew (`refactor.rewrite`); that
 it lays out a file and lines of one, and makes the edit of a quick fix when it is chosen; that it tells what a
 name is, where it is defined and declared (the same place) and where its type is; that it finds the places of a name, marks them, and
 renames it, telling first what is renamed; that it offers what may be written at the cursor, asked again
@@ -358,7 +365,7 @@ $ cd talk
 $ sh frame.sh session.txt | sg lsp > replies.txt; echo $?
 0
 $ grep -o '"capabilities":.*},"serverInfo"' replies.txt | sed 's/,"serverInfo"$//'
-"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","{"," "],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
+"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":1,"save":true},"codeActionProvider":{"codeActionKinds":["quickfix","refactor.rewrite"],"resolveProvider":true},"documentFormattingProvider":true,"documentRangeFormattingProvider":true,"documentOnTypeFormattingProvider":{"firstTriggerCharacter":"}","moreTriggerCharacter":["\n"]},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"implementationProvider":true,"callHierarchyProvider":true,"typeDefinitionProvider":true,"documentSymbolProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"renameProvider":{"prepareProvider":true},"completionProvider":{"triggerCharacters":[".","{"," "],"resolveProvider":false},"signatureHelpProvider":{"triggerCharacters":["(",","],"retriggerCharacters":[")"]},"semanticTokensProvider":{"legend":{"tokenTypes":["namespace","type","struct","enum","enumMember","property","function","method","parameter","variable","typeParameter","interface"],"tokenModifiers":["declaration","readonly","static","defaultLibrary"]},"full":true,"range":false},"foldingRangeProvider":true,"inlayHintProvider":true,"codeLensProvider":{"resolveProvider":false},"workspaceSymbolProvider":true}
 $ tr -d '\r' < replies.txt | sed 's/Content-Length: [0-9]*$//' | grep . | grep -v '"id":1,'
 {"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///home/ada/seats/main.sg","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}]}}
 {"jsonrpc":"2.0","id":2,"result":[{"title":"sg: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build","kind":"quickfix","diagnostics":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"severity":1,"source":"sg","message":"expected `int`, found `long`\nhint: convert with `(int)seats`; a value that does not fit panics, or is cut to size in a release build"}],"isPreferred":true,"edit":{"changes":{"file:///home/ada/seats/main.sg":[{"range":{"start":{"line":6,"character":15},"end":{"line":6,"character":20}},"newText":"(int)seats"}]}}}]}

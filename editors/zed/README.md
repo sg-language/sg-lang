@@ -23,7 +23,8 @@ It is not in Zed's registry yet. It is installed from this folder, as a dev exte
   interface it names. What else the server answers (the type under the cursor with the comment above its
   declaration, going to a definition or a declaration, the symbols of a file, the places a name is used, renaming
   a name and the quick fixes that rename a name against the naming rule, what may be written at the
-  cursor, the parameters of the call it is in) reaches Zed as it is built into
+  cursor, the action that writes the fields a value of a struct leaves out (`Point { x = , y = }`, among
+  the code actions, Cmd+. / Ctrl+.), the parameters of the call it is in) reaches Zed as it is built into
   `sg lsp`, with nothing to change here. The server also tells which parts of a file fold; Zed
   folds by the tree-sitter grammar, and whether it reads those of the server has not been looked
   at in a window yet. The types shown after `var`

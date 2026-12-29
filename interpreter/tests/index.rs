@@ -275,3 +275,125 @@ fn the_branch_of_a_type_asked_is_known() {
         assert_eq!(member.container.map(|owner| index.symbols[owner].name.as_str()), Some(asked));
     }
 }
+
+/// The fields written at depth one between the braces at `open` of `text`, a `{`: each name with
+/// a `=` after it.
+fn fields_between(text: &str, open: usize) -> Vec<String> {
+    let (tokens, _) = sg::lexer::lex_all(text, Span::new(open, text.len()), None);
+    let mut written = Vec::new();
+    let mut depth = 0;
+    for pair in tokens.windows(2) {
+        match (&pair[0].tok, &pair[1].tok) {
+            (Tok::LBrace | Tok::LParen | Tok::LBracket, _) => depth += 1,
+            (Tok::RBrace | Tok::RParen | Tok::RBracket, _) => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            (_, Tok::Assign) if depth == 1 => written.push(text[pair[0].span.start..pair[0].span.end].to_string()),
+            _ => {}
+        }
+    }
+    written
+}
+
+/// The action that writes the fields a value leaves out (choice 4540), asked after every `{` of
+/// the programs of the repository: it is offered only in the braces of a value the check gave
+/// the type of a struct, and with what it writes each field of that struct is written there
+/// once, those that were there first. And a value the check read that leaves a field out is one
+/// it is offered in.
+#[test]
+fn the_fields_left_out_are_written_in_the_braces_of_a_value_alone() {
+    sg::fetch::fetch_nothing();
+    let counts = over_programs(|program| {
+        let sources = sg::load_over(program, true, &HashMap::new()).ok()?;
+        let found = sg::examine(&sources, |prog, decls| Index::build(prog, decls, &sources, &[]));
+        let index = found.seen.filter(|_| found.wrong.is_empty())?;
+        let (mut asked, mut offered, mut unplaced, mut values) = (0, 0, 0, 0);
+        for (at, file) in sources.files.iter().enumerate() {
+            if index.files[at].origin != sg::index::Origin::Program {
+                continue;
+            }
+            let text = &sources.text[file.start..file.end];
+            let (tokens, _) = sg::lexer::lex_all(text, Span::new(0, text.len()), None);
+            for inside in tokens.iter().filter(|token| token.tok == Tok::LBrace).map(|token| token.span.end) {
+                asked += 1;
+                let Some(fill) = sg::fill::fields_left(&index, &sources, at, inside) else { continue };
+                offered += 1;
+                let told = || format!("{}: at {inside}, `{}`", file.path, &text[fill.braces.start..fill.braces.end.min(fill.braces.start + 60)]);
+                assert_eq!(fill.braces.start + 1, inside, "{}", told());
+                // The value: what ends at the `}` and starts in front of the `{`, the smallest.
+                let value = index.files[at].types.iter().filter(|(span, _)| span.end == fill.braces.end && span.start < fill.braces.start).min_by_key(|(span, _)| span.end - span.start);
+                // The default of a field and the value of a const are given no type there: the
+                // name in front of the `{` says the struct.
+                let named = || match index.ref_at(at, text[..fill.braces.start].trim_end().len()).map(|named| &named.target) {
+                    Some(Target::Symbol(id)) if !text[..fill.braces.start].trim_end().ends_with('>') => index.symbols[*id].ty.as_ref().and_then(|ty| index.owner_symbol(ty)),
+                    _ => None,
+                };
+                unplaced += usize::from(value.is_none());
+                let owner = value.and_then(|(_, ty)| index.owner_symbol(ty)).or_else(named).unwrap_or_else(|| panic!("{}: no value of a struct", told()));
+                let mut declared: Vec<&str> = index.symbols.iter().filter(|symbol| symbol.kind == sg::index::SymbolKind::Field && symbol.container == Some(owner)).map(|symbol| symbol.name.as_str()).collect();
+                assert!(!fill.fields.is_empty() && !fill.edits.is_empty(), "{}", told());
+                let mut edits = fill.edits.clone();
+                edits.sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
+                let mut after = text.to_string();
+                for (span, written) in &edits {
+                    assert!(fill.braces.start < span.start && span.end < fill.braces.end && text[span.start..span.end].trim().is_empty(), "{}: {span:?}", told());
+                    after.replace_range(span.start..span.end, written);
+                }
+                let mut written = fields_between(&after, fill.braces.start);
+                assert!(written.ends_with(&fill.fields), "{}: {written:?}", told());
+                written.sort_unstable();
+                declared.sort_unstable();
+                assert_eq!(written, declared, "{}", told());
+            }
+        }
+        // And the other way: a value of a struct the check read, `Name { ... }`, that leaves a
+        // field out is one the action is offered in, unless it may not be built so there.
+        for (at, file) in sources.files.iter().enumerate() {
+            if index.files[at].origin != sg::index::Origin::Program {
+                continue;
+            }
+            let text = &sources.text[file.start..file.end];
+            for (span, ty) in &index.files[at].types {
+                let value = &text[span.start..span.end];
+                let (Some(owner), Some(open), true) = (index.owner_symbol(ty), value.find('{'), value.ends_with('}')) else { continue };
+                let head = value[..open].trim_end();
+                let head = head.strip_prefix("new ").map_or(head, |rest| rest.strip_prefix("shared ").unwrap_or(rest));
+                let name = head.split('<').next().unwrap();
+                if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') || !name.rsplit('.').next().unwrap().starts_with(char::is_uppercase) || head.contains(['(', '{']) {
+                    continue;
+                }
+                let open = span.start + open;
+                let closed = {
+                    let (tokens, _) = sg::lexer::lex_all(text, Span::new(open, span.end), None);
+                    let mut depth = 0;
+                    tokens.iter().position(|token| {
+                        match token.tok {
+                            Tok::LBrace | Tok::LParen | Tok::LBracket => depth += 1,
+                            Tok::RBrace | Tok::RParen | Tok::RBracket => depth -= 1,
+                            _ => {}
+                        }
+                        depth == 0
+                    }).map(|at| tokens[at].span.end)
+                };
+                if closed != Some(span.end) || sg::fill::fields_left(&index, &sources, at, open + 1).is_some() {
+                    continue;
+                }
+                values += 1;
+                let symbol = &index.symbols[owner];
+                let home = &sources.files[symbol.file];
+                let union = sources.text[home.start..][..symbol.name_span.start].trim_end().ends_with("union");
+                let fields: Vec<&sg::index::Symbol> = index.symbols.iter().filter(|symbol| symbol.kind == sg::index::SymbolKind::Field && symbol.container == Some(owner)).collect();
+                let hidden = fields.iter().any(|field| !field.public && index.files[field.file].module != index.files[at].module);
+                let written = fields_between(text, open);
+                assert!(union || hidden || fields.iter().all(|field| written.contains(&field.name)), "{}: at {open}, `{}` leaves a field out and nothing is offered", file.path, &value[..value.len().min(80)]);
+            }
+        }
+        Some((asked, offered, unplaced, values))
+    });
+    let (asked, offered, unplaced, values) = counts.iter().flatten().fold((0, 0, 0, 0), |sum, each| (sum.0 + each.0, sum.1 + each.1, sum.2 + each.2, sum.3 + each.3));
+    println!("{asked} braces, the action offered in {offered}, {unplaced} of them outside a body; {values} values with nothing to write");
+    assert!(offered > 100 && unplaced * 10 < offered && values > 100, "{offered} of {asked}, {unplaced} outside a body, {values} values with nothing to write");
+}

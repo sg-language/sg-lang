@@ -81,7 +81,9 @@ name of the file or of the program.
 What may be written at the cursor is offered as you type, and with Ctrl+Space: after a dot the
 fields and methods of a value, the variants and functions of a type, the names of a module, the
 members of a type of the language; in the braces of a value of a struct (`Point { `), its fields
-that are not written there yet, as soon as the `{` is typed; where a name stands alone, what may
+that are not written there yet, as soon as the `{` is typed, and the action
+``sg: write the 2 fields this `Point` leaves out`` (the light bulb, or Ctrl+. / Cmd+.) writes them
+all at once, each with its value still to come (`Point { x = , y = }`); where a name stands alone, what may
 stand there and nothing else (no `while` in a value, no variable in a type, in a `match` the
 variants of what is matched), what has the type the place asks for first, then the variables, the
 names of the program and the language's; after `use`, the modules. Only the name is written in, and what it is shows beside it.

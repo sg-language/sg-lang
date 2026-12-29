@@ -71,6 +71,7 @@ pub mod source;
 pub mod project;
 pub mod fetch;
 pub(crate) mod git;
+pub mod fill;
 pub mod fmt;
 pub mod folding;
 pub mod inlay;
