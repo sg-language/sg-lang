@@ -13,9 +13,12 @@
 // points multiply the key itself, each of its places of four bits taken from the tables by
 // reading every entry (choice 3786: the key 1 would add the point at infinity at all its places
 // but the last, zeros, and a processor of x86-64 runs faster where its data draw less power,
-// which no branch or read of the code makes); and a message signed by RSA-2048 with PKCS #1 v1.5
+// which no branch or read of the code makes); a message signed by RSA-2048 with PKCS #1 v1.5
 // under one key and under another, made for the test, which times the two halves of a signature,
-// each a power by an exponent SG blinds, and the sum SG makes of them (choices 3371 and 4427). Built
+// each a power by an exponent SG blinds, and the sum SG makes of them (choices 3371 and 4427); and
+// a message signed by Ed25519 under one key and under a random one, which times the hashes SG
+// makes the two numbers of a signature from and the arithmetic of s2n-bignum, or of HACL* where
+// that has none: the point of a secret scalar and the second half of the signature (choice 4428). Built
 // with `-DSG_NO_HARDWARE` the AES and the GHASH are the ones without tables, and the powers of RSA
 // are made the other of their two ways. It is a release build
 // that is measured (choice 3334); the count of measurements may be given as the first word of the
@@ -557,6 +560,38 @@ void signedRsa(nint count, ref Random random, ref List<long> times, ref List<byt
     }
 }
 
+// Times `sign` of Ed25519: class 0 under one key, class 1 under a random one, a tenth as often as
+// the others. The message is one, so under the one key the scalar the first half of a signature
+// is the point of is one too, and under a random key it is a random one.
+void signedEd25519(nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    // The fixed key, drawn once for the measurement, as that of P-384 is.
+    var fixed = byte[32]
+    random.fill(ref fixed)
+    var keys = List<PrivateKey>()
+    var message = "a message".asBytes()
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        for i in 0..many {
+            var seed = byte[32]
+            random.fill(ref seed)
+            byte kept = classes[first + i] * 255
+            for at in 0..32 {
+                seed[at] = (seed[at] & kept) | (fixed[at] & ~kept)
+            }
+            keys.add(PrivateKey.ed25519(seed))
+        }
+        settle(ref random)
+        for i in 0..many {
+            var start = Instant.now()
+            var signature = keys[i].sign(Signature.Ed25519, message) ?? panic("a key of Ed25519 signs by Ed25519")
+            times.add(start.elapsed().nanoseconds())
+            _ = read signature
+        }
+    }
+}
+
 // The difference of one thing measured `count` times.
 Difference measured(nint what, nint count, ref Random random) {
     var times = List<long>()
@@ -588,6 +623,8 @@ Difference measured(nint what, nint count, ref Random random) {
             sealedByChaCha20(true, many, ref random, ref times, ref classes)
         } else if what == 12 {
             sealedByChaCha20(false, many, ref random, ref times, ref classes)
+        } else if what == 13 {
+            signedEd25519(many / 10, ref random, ref times, ref classes)
         } else {
             signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
@@ -616,7 +653,7 @@ void main(List<string> args) {
         exit(1)
     }
     var random = Random.fromSystem()
-    var names = string[13] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key", "seal by ChaCha20-Poly1305, of the key", "seal by ChaCha20-Poly1305, of the text" }
+    var names = string[14] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key", "seal by ChaCha20-Poly1305, of the key", "seal by ChaCha20-Poly1305, of the text", "an Ed25519 signature, of the key" }
     bool failed = false
     var control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control.t.abs():F1}, a difference of {control.length.abs():F1} ns")
@@ -624,12 +661,12 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..13 {
+    for what in 1..14 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {
             var found = measured(what, count, ref random)
-            nint shown = what == 9 ? count / 50 : what >= 6 && what <= 10 ? count / 10 : count
+            nint shown = what == 9 ? count / 50 : what >= 6 && what <= 10 || what == 13 ? count / 10 : count
             print($"{names[what]}: |t| = {found.t.abs():F1}, a difference of {found.length.abs():F2} ns, over {shown} measurements")
             if !found.leaks() {
                 leaks = false

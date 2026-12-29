@@ -26,7 +26,7 @@ The types are seen from every file of a program, with no `require` line and no `
 
 `x25519.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/x25519.c"`
 block declares the functions of that file it calls, inside `unsafe`, and nothing outside the file sees them;
-`signature.sg` does the same with `ed25519.c`, `p256.sg` with `extern "./s2n/p256.c"`, `rsa.sg` with
+`signature.sg` does the same with `extern "./s2n/ed25519.c"`, `p256.sg` with `extern "./s2n/p256.c"`, `rsa.sg` with
 `extern "./s2n/rsa.c"`, and `p384.sg` with `extern "./fiat/p384.c"`. The two ciphers lie in [`std.internal`](../internal/README.md), since `std.tls`
 uses them too, and reach their C files the same way. A C file names, in a few `#include` lines, the files of HACL\*, of s2n-bignum, of
 fiat-crypto or of BoringSSL it is made of; those are in [`src/runtime/hacl/`](../../runtime/hacl/README.md),
@@ -113,8 +113,8 @@ The keys of signatures and the secrets of an exchange are held the same way ([ch
 functions that check its bytes, and is never another kind than the one it was made as: each signs and checks by
 the algorithms of its kind, and gives `Invalid` for another. `ISigner` is what signs with a key that may be
 somewhere else ([choice 4032](../../../../design/decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)),
-and `PrivateKey` is one. A private key of Ed25519 holds the 96 bytes HACL\*
-makes of a seed, so a signature does not hash the seed again. One of P-256 or P-384 read from a file that holds its
+and `PrivateKey` is one. A private key of Ed25519 holds the 96 bytes RFC 8032
+makes of a seed, the public key, the scalar and the prefix, so a signature does not hash the seed again. One of P-256 or P-384 read from a file that holds its
 public key too, as most do, keeps that once it is held to the scalar, so `publicKey` does not work it out a second
 time. `agree` takes the secret of an exchange and wipes
 it.
@@ -130,6 +130,27 @@ and the DER of a signature, written with the fewest bytes and read with nothing 
 `p384.sg` refuse a number that is not below the order of the curve, or that gives an r or an s of zero, and RFC
 6979 then takes the next one; whether the number is below the order is found in time that does not depend on it. A test of `src/source.rs` reaches the steps without the random bytes, to hold them to the vectors
 of the RFC.
+
+## Ed25519
+
+`signature.sg` writes the steps of RFC 8032: a key made of its seed, the two hashes of a signature and the one of
+its check, by SG's `Sha512`, and what is wiped of them. `s2n/ed25519.c` gives it the arithmetic of the curve and of
+the numbers modulo the order of its base point ([choice 4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code)):
+machine code of s2n-bignum on ARM64 and x86-64, and the C of HACL\* on any other processor, behind the same five
+functions.
+
+- The point a scalar makes of the base point, for a public key and for the first half of a signature, comes from a
+  table of 48 KB the machine code holds itself, every entry of a row read for each digit of the scalar.
+- A check works out S B - k A with one function, both points together, and holds its bytes to the first half of the
+  signature, R. So a signature holds only where R and the key are each written the one way RFC 8032 writes a
+  point, and S is below the order. RFC 8032 lets a check multiply both sides by eight; this one does not, as
+  HACL\*'s did not, and a key or an R that is no multiple of the base point is multiplied as it is.
+- A message holds at most 4,294,967,295 bytes.
+
+`tests/arithmetic/ed25519.c` holds the forms of this arithmetic to each other over the same numbers, the ends of
+their ranges among them, and to what is known beforehand: a signature it makes holds, a spoiled one does not, an S
+of one less than the order holds and the order does not, and under a key with the point of order 2 added a
+signature holds with the R that follows from it.
 
 ## P-256
 
@@ -235,17 +256,15 @@ Each file is read for a program that names one of its types.
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, the checks of a point and of a scalar, and ECDSA over P-256.
 - `s2n/p256.c`: the arithmetic of P-256, of s2n-bignum and of HACL\*. `s2n/p256_table.h`: the multiples of the
   generator.
-- `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the number of RFC 6979, and DER.
+- `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the steps of Ed25519, the number of RFC 6979, and DER.
 - `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
 - `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `s2n/rsa.c`: the arithmetic of RSA, of s2n-bignum
   and of HACL\*, and the powers made of it.
 - `p384.sg`: the field, the scalars and the points of P-384, the tables of the generator, ECDSA over it, and `P384`, ECDH over it (choice 3386).
 - `fiat/p384.c`: the two files of fiat-crypto, its licence (they carry none of their own), and the functions
   of `std` over them.
-- `hacl/x25519.c`, `hacl/ed25519.c`: the files of HACL\* of Curve25519 and of Ed25519, with the SHA-2 of HACL\* that
-  the second hashes with. `ed25519.c` has two functions of `std`'s own after
-  them, `sg_ed25519_sign` and `sg_ed25519_verify`, which give HACL\* an address for a message that holds
-  nothing, as `aesgcm.c` of `std.internal` does for EverCrypt.
+- `s2n/ed25519.c`: the arithmetic of Ed25519, of s2n-bignum and of HACL\*.
+- `hacl/x25519.c`: the file of HACL\* of Curve25519.
 
 The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439, RFC 7748, RFC 8032
 and RFC 6979 (P-256 and P-384) and of the paper of GCM, the vectors of Wycheproof (RSA's signatures of PKCS #1
@@ -253,6 +272,6 @@ v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again 
 odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
-those of AES-GCM, of P-256 and of RSA once more with each of the other forms a processor may run, AES-GCM also over a
-text of every length up to 1,100 bytes against what OpenSSL seals (`tests/arithmetic/aes_gcm.sg`), and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA and of RSA, the
+those of AES-GCM, of P-256, of RSA and of Ed25519 once more with each of the other forms a processor may run, AES-GCM also over a
+text of every length up to 1,100 bytes against what OpenSSL seals (`tests/arithmetic/aes_gcm.sg`), and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA, of RSA and of Ed25519, the
 public key of P-384 and the exchange over P-256 too.

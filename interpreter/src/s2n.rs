@@ -1,4 +1,4 @@
-//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420, 4422 and 4427).
+//! The machine code of s2n-bignum that `std` carries (choices 3115, 4420, 4422, 4427 and 4428).
 //!
 //! The files of `src/runtime/s2n/` are those of one commit of s2n-bignum, byte for byte: assembly
 //! for ARM64 and for x86-64 (its AT&T form, which every C compiler SG builds with reads), each a
@@ -25,6 +25,10 @@ pub const LICENSE: &str = include_str!("runtime/s2n/LICENSE");
 /// `sg_s2n_` before its own, so that a program linked with s2n-bignum itself, or with a library
 /// made of it, has no name twice.
 pub const NAMES: &str = "#ifndef SG_S2N\n#if defined(__APPLE__)\n#define SG_S2N \"_sg_s2n_\"\n#else\n#define SG_S2N \"sg_s2n_\"\n#endif\n#endif\n";
+
+/// The condition under which a file for ARM64 reaches a table of its own as ELF writes that: in the
+/// files `#if defined(__ELF__)`, with the way of Mach-O for every other system.
+const WITH_A_TABLE: &str = "#if defined(__ELF__) || defined(_WIN32)\n";
 
 /// What stands for `SG_S2N` in a line until it is written as strings.
 const NAME: char = '\u{1}';
@@ -208,8 +212,9 @@ pub fn written(path: &str, text: &str, out: &mut String) {
     let mut macros = shared(path);
     let mut assembler = Vec::new();
     out.push_str("__asm__(\n");
-    for line in lines(text) {
-        match directive(&line) {
+    let all = lines(text);
+    for (at, line) in all.iter().enumerate() {
+        match directive(line) {
             Some(("include", _)) => continue,
             Some(("define", rest)) => {
                 let (name, given) = define(rest);
@@ -224,6 +229,12 @@ pub fn written(path: &str, text: &str, out: &mut String) {
             // The calling convention of 64-bit Windows, which the files ask for by a name of their own.
             Some(("if", "WINDOWS_ABI")) => {
                 out.push_str("#if defined(_WIN64)\n");
+                continue;
+            }
+            // A file for ARM64 reaches a table of its own as ELF writes that or as Mach-O does, and the
+            // assembler of Windows reads the first of the two (choice 4428).
+            Some(("if", "defined(__ELF__)")) if all.get(at + 1).is_some_and(|next| next.trim_start().starts_with("adrp ")) => {
+                out.push_str(WITH_A_TABLE);
                 continue;
             }
             Some((word, rest)) => {
@@ -333,6 +344,12 @@ pub(crate) mod tests {
     /// What `written` makes of a file is the machine code the C compiler makes of the file itself,
     /// byte for byte: the code that is proven is the code that runs (choice 4420). Each is put
     /// between two names in one program, which compares them.
+    ///
+    /// A file with a table of its own (those of Ed25519, choice 4428) keeps it in another section of the
+    /// program where the system has one for it, and its code holds how far away the table lies, which no
+    /// two copies in one program have the same. So here the table of both copies follows their code, as it
+    /// does on Windows, in the section of the code: its bytes are compared with the code's, and how far it
+    /// lies is the same in both.
     #[test]
     fn the_machine_code_is_that_of_the_files() {
         let arm = cfg!(target_arch = "aarch64");
@@ -340,6 +357,8 @@ pub(crate) mod tests {
             return;
         }
         let Some((dir, cc)) = place("code") else { return };
+        let folder = if arm { "s2n/arm/" } else { "s2n/x86_att/" };
+        let mut files: Vec<(&str, String)> = Vec::new();
         for (path, text) in FILES {
             let at = dir.join(path);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
@@ -347,23 +366,29 @@ pub(crate) mod tests {
             // assembler knows neither; the one for ARM64 leaves them out there.
             let elf = [" .type name, %function", " .size S2N_BN_SYMBOL(name), .-S2N_BN_SYMBOL(name)"];
             let text = if cfg!(windows) { elf.iter().fold(text.to_string(), |text, line| text.replace(line, "")) } else { text.to_string() };
-            std::fs::write(at, text).unwrap();
+            let text = text.replace(".section .rodata\n", ".text\n").replace(".const_data\n", ".text\n");
+            // The file itself reaches its table on Windows the way `written` makes it do there.
+            let itself = if cfg!(windows) { text.replace("#if defined(__ELF__)\n        adrp ", &format!("{WITH_A_TABLE}        adrp ")) } else { text.clone() };
+            std::fs::write(at, itself).unwrap();
+            if path.starts_with(folder) {
+                files.push((path, text));
+            }
         }
-        let folder = if arm { "s2n/arm/" } else { "s2n/x86_att/" };
-        let files: Vec<&(&str, &str)> = FILES.iter().filter(|(path, _)| path.starts_with(folder)).collect();
+        assert!(files.iter().any(|(_, text)| text.contains("_constant):")), "no file has a table, so this test holds none");
         let mut ours = String::from(NAMES);
         let (mut names, mut rows) = (String::new(), String::new());
         let mut sources = Vec::new();
-        // As far apart as a file of the two processors asks for (`.balign 32`): where it starts is then
-        // the same in both, and none is given bytes to fill it up that the other has not.
-        let edge = |name: &str| format!("__asm__(\".text\\n.p2align 5\\n.globl \" SG_S2N \"{name}\\n\" SG_S2N \"{name}:\\n\");\n");
+        // Where a file starts is as far into a page of memory in both (`.p2align 12`), since ARM64 reaches a
+        // table by the page it is in; that is further apart than any file asks for (`.balign 32`), so none
+        // is given bytes to fill it up that the other has not.
+        let edge = |name: &str| format!("__asm__(\".text\\n.p2align 12\\n.globl \" SG_S2N \"{name}\\n\" SG_S2N \"{name}:\\n\");\n");
         for (i, (path, text)) in files.iter().enumerate() {
             ours.push_str(&edge(&format!("ours_{i}")));
             written(path, text, &mut ours);
             ours.push_str(&edge(&format!("ours_end_{i}")));
             // The macros of a file are its own, so each is assembled by itself.
             let source = dir.join(format!("theirs_{i}.S"));
-            let label = |name: &str| format!(".text\n.p2align 5\n.globl EDGE({name})\nEDGE({name}):\n");
+            let label = |name: &str| format!(".text\n.p2align 12\n.globl EDGE({name})\nEDGE({name}):\n");
             std::fs::write(&source, format!("#ifdef __APPLE__\n#define EDGE(name) _##name\n#else\n#define EDGE(name) name\n#endif\n{}#include \"{path}\"\n{}#if defined(__ELF__)\n.section .note.GNU-stack,\"\",%progbits\n#endif\n", label(&format!("theirs_{i}")), label(&format!("theirs_end_{i}")))).unwrap();
             sources.push(source);
             names.push_str(&format!("extern const unsigned char sg_s2n_ours_{i}[], sg_s2n_ours_end_{i}[], theirs_{i}[], theirs_end_{i}[];\n"));
@@ -417,6 +442,13 @@ pub(crate) mod tests {
     #[test]
     fn the_forms_of_rsa_agree() {
         forms_agree("rsa", "./s2n/rsa.c", include_str!("../tests/arithmetic/rsa.c"), 9, 20, "SG_RSA_ROUNDS");
+    }
+
+    /// The arithmetic of Ed25519 (choice 4428), whose signatures hold and whose spoiled ones do not, also
+    /// under a key that is no multiple of the base point.
+    #[test]
+    fn the_forms_of_ed25519_agree() {
+        forms_agree("ed25519", "./s2n/ed25519.c", include_str!("../tests/arithmetic/ed25519.c"), 5, 300, "SG_ED25519_ROUNDS");
     }
 
     /// Two C files of `std` that name one file of s2n-bignum give its function once in a program made of both.
