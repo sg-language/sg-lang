@@ -12,7 +12,7 @@ python3 trials/shop/check.py [--servers sg,go,rust] [--short] [--seed N]
 ```
 
 Nothing is measured here: `check.py` holds each server to [the model](model.py), a shop in Python, and counts the money and the stock in the
-database afterwards. [The load of its customers](load/README.md) comes after it, on servers that are known to answer the same.
+database afterwards. [The load of its customers](load/README.md) comes after it, on servers that are known to answer the same, and then [what they do when something goes wrong](load/trouble.md).
 
 **On this page:** [What each is written with](#what-each-is-written-with) · [The settings](#the-settings) · [Every request](#every-request) ·
 [The routes](#the-routes) · [The order and the payment](#the-order-and-the-payment) · [The end](#the-end) · [What is held](#what-is-held)

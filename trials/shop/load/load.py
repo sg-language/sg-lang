@@ -445,7 +445,10 @@ class Desk:
                 "late": seen["late"]["values"]["p(99)"] if "late" in seen else 0, "intime": count(seen, "intime") / seconds,
                 "names": names, "parts": {part: times(seen[key]) for part in ("rest", "payment", "first") if count(seen, key := f"{TIMES}{{part:{part}}}")},
                 "minutes": [times(seen[one]) for one in minutes if count(seen, one)],
-                "crossed": crossed(names), "placed": count(seen, "placed"), "paid": count(seen, "paid")}
+                "crossed": crossed(names), "placed": count(seen, "placed"), "paid": count(seen, "paid"),
+                # What `trouble.py` asks for beside that: the times a customer pressed again, the requests that panicked as they were asked to, the
+                # payments and the orders whose customer gave up before the end of them was known, and the visits k6 cut off when it ended.
+                **{what: count(seen, what) for what in ("again", "panicked", "unclear", "gave_up")}, "cut": count(seen, "late") - count(seen, "iterations{scenario:mix}")}
 
 
 def count(seen, name):
@@ -479,10 +482,11 @@ def shares_held(shop, seen, shares):
                 shop.fail(f"was asked for {group} {100 * counts[group] / whole:.2f} times in the hundred, and not {share}")
 
 
-def settled(shop, runs, stock=None, more=0):
+def settled(shop, runs, stock=None, more=0, quiet=True):
     """Counts the money and the stock in the database when the customers have gone. An order whose client heard nothing may be there. STOCK is what there was of
     each product, all of them STOCK where nothing is said. Of one there may be MORE than that: who runs the shop puts one in and takes it out again, and may
-    be cut off between the two. Less than that is a piece sold twice."""
+    be cut off between the two. Less than that is a piece sold twice. PostgreSQL has nothing to say of it all, unless it was not QUIET by what the case did
+    to it, and then a deadlock alone is told."""
     ask, last = (lambda text: shop.database.ask(shop.db, text)), shop.ends["orders"]
     check.books(shop, set(map(int, ask("select id from orders where status = 'paying'").split())))
     there = int(ask(f"select count(*) from orders where id > {last}"))
@@ -496,7 +500,7 @@ def settled(shop, runs, stock=None, more=0):
     if odd:
         shop.fail(f"does not have the stock that is left of what there was and what was sold (product|left|sold|there was): {odd}")
     # Orders lock their products in the order of the numbers, so that they never wait for each other in a ring.
-    if said := shop.database.said() or "deadlock detected" in shop.database.log.read_text(errors="replace") and "a deadlock":
+    if said := quiet and shop.database.said() or "deadlock detected" in shop.database.log.read_text(errors="replace") and "a deadlock":
         sys.exit(f"  PostgreSQL had something to say:\n{said}")
 
 

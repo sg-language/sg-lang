@@ -109,8 +109,8 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py`, `web_sql.py`, `outage.py` and `load.py` of the shop in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last four, whose servers may have more files open (524,288, and 65,536 for the three with a database) and
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last five, whose servers may have more files open (524,288, and 65,536 for the four with a database) and
 as many clients waiting to be taken as they ask for.
 
 - **Servers, where a page names them.** [The tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
@@ -157,6 +157,9 @@ money lost. How many requests were not served, and how long after the trouble th
 **How long the customers of a whole service wait** is measured by `trials/shop/load/load.py` (choice 4522), on Linux with four processors or more: the [shop](../trials/shop/README.md), a service of 50 routes with PostgreSQL behind it, has an eighth of them, PostgreSQL two thirds of the others, and [k6](https://github.com/grafana/k6), which does what customers do one
 after another, the rest. The most it answers is asked on twelve or more, or PostgreSQL is full as soon as the server is. The tables have the middle answer, 95, 99 and 999 in a thousand and the longest, for all requests and for each route. k6 times a request from when it is sent, so a run in which it left out a visit that was due does not count, nor one in which k6 or PostgreSQL had less than a fifth of the time of its processors left. The orders, the payments and the stock are counted
 in the database after each. Its [page](../trials/shop/load/README.md) says what is asked and why, and whom it favours.
+
+**What a whole service does when something goes wrong** is tried by `trials/shop/load/trouble.py` (choice 4525), with the same shop, the same split of the processors and the same customers at two fifths of what the slowest answers in time, who press again when an order or a payment is not answered. A request panics, the program is ended where it stands and started again at once, PostgreSQL is started again, the program or a table stands still. A table says first whether the shop stood: no answer wrong, every request answered in some way within a second of the shop's own limit, all well again before the end, every order
+charged once and the stock right. A probe every 2 ms from a process of its own tells how long nobody was served and when answers came as fast as before. Its [page](../trials/shop/load/trouble.md) says what each case is for.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
@@ -219,5 +222,6 @@ python3 trials/web.py --linux           # what a server of HTTP answers, how lat
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room; --linux for Linux
 python3 trials/shop/load/load.py --linux # how long the customers of a whole service wait
+python3 trials/shop/load/trouble.py --linux # what a whole service does when it panics, is ended, loses its database or stands still
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
