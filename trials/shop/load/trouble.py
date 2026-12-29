@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527, 4528): a request panics, the program is ended where it stands, its database is
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529): a request panics, the program is ended where it stands, its database is
 started again, the program or a table stands still, it may open no file more, its disk is full. trouble.md beside this file says what each case
 is for. Run from the repository's root:
 
@@ -77,6 +77,8 @@ SEED = 4525
 # How many files a program may have open where a case holds it to that (`ulimit -n`), and how many customers come at once there: each has a
 # connection, which is a file of the program.
 FILES, FEW = 256, 100
+# For how many seconds the crowd that holds those files goes on coming, where the program does not take all of it at once.
+GATHERS = 5.0
 RIGHT, REFUSED, BROKEN, CLOSED, SILENT, HELD, WRONG = range(len(HOW))
 # Where a probe says, after when it was due, how long it took, how it ended and whether it asked for `/health`, that it opened a connection for itself.
 FRESH = 4
@@ -380,22 +382,25 @@ class Crowded(Trouble):
     def __init__(self, desk, shop):
         super().__init__(desk, shop)
         self.stays = desk.few(10, 3)
-        # The crowd is there within a second, and is looked at once.
-        self.lasts = self.stays + 3
+        # The crowd is there within a second where the program takes it as it comes, and is looked at once.
+        self.lasts = self.stays + GATHERS + 2
 
     def happen(self):
-        crowd = []
+        crowd, until = [], time.monotonic() + GATHERS
         try:
-            for _ in range(self.files):
+            # A program lets no more wait before its door than it asked for when it began to listen, 128 with Rust's server, and one that is
+            # busy when the crowd comes has as many waiting before it has taken one: who finds no room there comes again, until the crowd is
+            # whole. Once the program has no file left, the door fills for good, and the rest would come no nearer.
+            while len(crowd) < self.files and time.monotonic() < until:
                 try:
                     crowd.append(socket.create_connection(("127.0.0.1", self.shop.port), timeout=1))
                 except OSError:
-                    # No room before the door either: the rest would come no nearer.
-                    break
+                    time.sleep(0.05)
             time.sleep(1)
             # A program that ended under the crowd greets again as it is started, and is told of as one that ended.
             if takes(self.shop) and not self.shop.lives:
                 sys.exit(f"  {self.shop.name}: with a crowd of {len(crowd)} it still greets a connection, and may have {self.files} files open: nothing held it to that")
+            self.seen = {"crowd": len(crowd)}
             time.sleep(self.stays)
         finally:
             for one in crowd:
@@ -820,7 +825,7 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("The last probe not served came so long after it, ms", "again", "{:,.0f}", False),
          ("99 in 100 probes within, before the trouble, ms", "normal", "{:,.2f}", True), ("... while it lasted, ms", "during", "{:,.2f}", False),
          ("... twice that or less again, so long after it, ms", "back", "{:,.0f}", True),
-         ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
+         ("The crowd, connections that say nothing", "crowd", "{:,.0f}", False), ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
          ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
          ("Pictures sent at once, to fill the disk", "sent", "{:,.0f}", False), ("... answered 500, no room for them", "full", "{:,.0f}", False),
          ("... not answered when their sender went, or closed", "unanswered", "{:,.0f}", False),
