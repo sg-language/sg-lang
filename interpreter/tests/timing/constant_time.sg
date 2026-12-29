@@ -19,9 +19,13 @@
 // each a power by an exponent SG blinds, and the sum SG makes of them (choices 3371 and 4427); and
 // a message signed by Ed25519 under one key and under a random one, which times the hashes SG
 // makes the two numbers of a signature from and the arithmetic of s2n-bignum, or of HACL* where
-// that has none: the point of a secret scalar and the second half of the signature (choice 4428). Built
+// that has none: the point of a secret scalar and the second half of the signature (choice 4428); and
+// the public value of X25519 under one secret of random bytes and under a random one, where the
+// secret multiplies the base point, and a secret agreed on over X25519 under the two, where it
+// multiplies the value of the other side: the arithmetic of s2n-bignum, or of HACL* where that has
+// none (choice 4434). Built
 // with `-DSG_NO_HARDWARE` the AES and the GHASH are the ones without tables, and the powers of RSA
-// and the points of the two curves are made the other of their two ways on x86-64, as on a
+// and the points of the curves are made the other of their two ways on x86-64, as on a
 // processor without BMI2 and ADX. It is a release build
 // that is measured (choice 3334); the count of measurements may be given as the first word of the
 // command line.
@@ -489,6 +493,51 @@ void agreed384(nint count, ref Random random, ref List<long> times, ref List<byt
     }
 }
 
+// Times `publicValue` of X25519 where `ofPublic`, and `agree` with one public value where not: class 0
+// under one secret of random bytes, class 1 under a random one, a tenth as often as the others.
+void exchangedX25519(bool ofPublic, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var fixed = byte[32]
+    random.fill(ref fixed)
+    var ours = byte[32]
+    random.fill(ref ours)
+    var theirs = X25519.create(ours).publicValue()
+    var keys = List<X25519>()
+    while times.length() < count {
+        nint first = times.length()
+        nint many = drawn(count - first, ref random, ref classes)
+        keys.clear()
+        for i in 0..many {
+            var secret = byte[32]
+            random.fill(ref secret)
+            byte kept = classes[first + i] * 255
+            for at in 0..32 {
+                secret[at] = (secret[at] & kept) | (fixed[at] & ~kept)
+            }
+            // A key is taken from the end, so the list is turned round first: the first made is the first used, as its class is.
+            keys.add(X25519.create(secret))
+        }
+        keys.reverse()
+        settle(ref random)
+        for _ in 0..many {
+            var key = keys.removeLast() ?? panic("a key for each")
+            if ofPublic {
+                var start = Instant.now()
+                var made = key.publicValue()
+                times.add(start.elapsed().nanoseconds())
+                _ = read made
+            } else {
+                var agreed = byte[32]
+                var start = Instant.now()
+                bool right = key.agree(theirs, ref agreed) is Ok
+                times.add(start.elapsed().nanoseconds())
+                if !right {
+                    panic("a public value of X25519 is taken")
+                }
+            }
+        }
+    }
+}
+
 // Two keys of RSA-2048 made for the test (`openssl genrsa 2048`). Labels of private keys are
 // written `TESTING KEY` and made `PRIVATE KEY` as they are read, so that a scanner of secrets does
 // not take them for keys.
@@ -667,6 +716,8 @@ Difference measured(nint what, nint count, ref Random random) {
             signedEd25519(many / 10, ref random, ref times, ref classes)
         } else if what == 14 {
             agreed384(many / 10, ref random, ref times, ref classes)
+        } else if what == 15 || what == 16 {
+            exchangedX25519(what == 15, many / 10, ref random, ref times, ref classes)
         } else {
             signed384(what == 8, many / 10, ref random, ref times, ref classes)
         }
@@ -695,7 +746,7 @@ void main(List<string> args) {
         exit(1)
     }
     var random = Random.fromSystem()
-    var names = string[15] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key", "seal by ChaCha20-Poly1305, of the key", "seal by ChaCha20-Poly1305, of the text", "an Ed25519 signature, of the key", "a secret agreed on over P-384, of the key" }
+    var names = string[17] { "a sum that stops early", "equalInConstantTime", "a key made", "seal, of the key", "seal, of the text", "open, of the tag", "an ECDSA signature, of the key", "an ECDSA signature over P-384, of the key", "a public key of P-384, of the key", "an RSA signature, of the key", "a secret agreed on over P-256, of the key", "seal by ChaCha20-Poly1305, of the key", "seal by ChaCha20-Poly1305, of the text", "an Ed25519 signature, of the key", "a secret agreed on over P-384, of the key", "a public value of X25519, of the secret", "a secret agreed on over X25519, of the secret" }
     bool failed = false
     var control = measured(0, measurements, ref random)
     print($"{names[0]}: |t| = {control.t.abs():F1}, a difference of {control.length.abs():F1} ns")
@@ -703,7 +754,7 @@ void main(List<string> args) {
         print("FAILED: the test does not see a leak that is there")
         failed = true
     }
-    for what in 1..15 {
+    for what in 1..17 {
         nint count = measurements
         bool leaks = true
         for _ in 0..3 {

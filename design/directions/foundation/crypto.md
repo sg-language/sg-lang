@@ -98,7 +98,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
 
    *Built with the third slice ([choices 3335 to
    3342](../../decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):* the C of
-   Curve25519 (portable, of 51-bit limbs, on every processor: choice 3340), Ed25519, P-256 and the SHA-2 Ed25519
+   Curve25519 (portable, of 51-bit limbs: choice 3340), Ed25519, P-256 and the SHA-2 Ed25519
    hashes with. The C files of HACL\* give the same names to functions each keeps to itself, so in the one file of
    C of a program each such name is given one of its file's own.
 
@@ -131,7 +131,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    4433](../../decisions/2026-12-29.md#p-384-by-proven-machine-code)):* its field, its scalars and its points are
    s2n-bignum's on ARM64 and x86-64, three functions that multiply among them, one for a signature, one for an
    exchange and one for a check; on any other processor the field and the scalars are fiat-crypto's as before, under
-   points in C, and the checks and the steps of a signature stay SG's. X25519 takes the same way next.
+   points in C, and the checks and the steps of a signature stay SG's. *X25519 is done too ([choice
+   4434](../../decisions/2026-12-29.md#x25519-by-proven-machine-code)):* the function of RFC 7748 is s2n-bignum's on
+   ARM64 and x86-64, for a public value over a table of the multiples of the base point, with HACL\*'s behind the
+   same two functions; that a public value of small order gives no secret stays `std`'s to find.
 
 2. **What is around the arithmetic is written in SG.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The formats of keys, the

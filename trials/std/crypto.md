@@ -45,7 +45,7 @@ The keys and the certificates are made by `openssl` the first time they are need
 
 **Whom it favours, and what to know.**
 
-- **It favours Go and Rust, on purpose of SG's.** Theirs is assembly written by hand for each processor: Go's own, and in Rust that of BoringSSL and of AWS. SG's is code that was proven to be right, but for long texts of AES-GCM on newer processors of x86-64, which BoringSSL's does here too: for P-256, P-384, RSA and Ed25519, and on ARM64 for AES-GCM, machine code, `s2n-bignum`, of whose files for P-256 and Ed25519 AWS's library has the same, and
+- **It favours Go and Rust, on purpose of SG's.** Theirs is assembly written by hand for each processor: Go's own, and in Rust that of BoringSSL and of AWS. SG's is code that was proven to be right, but for long texts of AES-GCM on newer processors of x86-64, which BoringSSL's does here too: for P-256, P-384, RSA, Ed25519 and X25519, and on ARM64 for AES-GCM, machine code, `s2n-bignum`, of whose files for P-256, Ed25519 and X25519 AWS's library has the same, and
   for the rest C, `HACL*`, whose wide registers a small file of `std`'s own makes on ARM64 for ChaCha20-Poly1305, with SG code over it where there is none ([why](../../design/directions/foundation/crypto.md)). What that costs is what stands here.
 - **A signature of RSA is held to its message before it is given** in SG, in Go and in both crates, since one that was made wrong gives the key away.
 - **The signatures of ECDSA and of PSS differ from run to run**, so what is held to be the same is their number, and that the last is good and one of another message is not.

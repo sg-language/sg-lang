@@ -1,5 +1,6 @@
-// The secret of a key exchange gives its public value by the C of HACL* (choice 3115), which is
-// written over C's library: a program without an operating system is told so where it asks.
+// The secret of a key exchange gives its public value by the machine code of s2n-bignum, or by the C
+// of HACL* where a processor has none (choices 3115 and 4434), and that C is written over C's
+// library: a program without an operating system is told so where it asks.
 extern {
     void board_write(raw byte text, nuint length)
 }

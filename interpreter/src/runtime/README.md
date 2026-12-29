@@ -69,12 +69,13 @@ name: a file of `std` names it as a program names a C file of its own (`extern "
 `extern "./hacl/aesgcm.c"`), and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
 ([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), its files of assembly as
 assembly at the level of the file (choice 3312). Nor are [`fiat/`](fiat/README.md), [`s2n/`](s2n/README.md) and [`boring/`](boring/README.md), the C of
-fiat-crypto for P-384 where a processor has no machine code, the machine code of s2n-bignum for P-256, P-384, RSA and
-Ed25519 and for AES-GCM on ARM64, and that of BoringSSL for long texts of AES-GCM on x86-64, which get into a program
+fiat-crypto for P-384 where a processor has no machine code, the machine code of s2n-bignum for P-256, P-384, RSA,
+Ed25519 and X25519 and for AES-GCM on ARM64, and that of BoringSSL for long texts of AES-GCM on x86-64, which get into a program
 the same way ([choices 4420](../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
 [4427](../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code),
 [4428](../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code),
 [4433](../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code),
+[4434](../../../design/decisions/2026-12-29.md#x25519-by-proven-machine-code),
 [4422](../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code) and
 [4423](../../../design/decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers)).
 

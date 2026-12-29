@@ -9305,7 +9305,8 @@ fn what_sg_writes_of_a_file_is_plain() {
     }
 }
 
-/// A program that agrees an X25519 key: one of the C files of `std` (those of HACL*).
+/// A program that agrees an X25519 key: one of the C files of `std` (the machine code of s2n-bignum, with
+/// HACL*'s C for the other processors).
 const AGREES: &str = "byte[32] fromHex(read string hex) {\n    var bytes = Hex.decode(hex) ?? List<byte>()\n    var out = byte[32]\n    out.copyFrom(bytes)\n    return out\n}\n\nResult<void, CryptoError> main() {\n    var scalar = fromHex(\"a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4\")\n    var u = fromHex(\"e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c\")\n    var out = byte[32]\n    var key = X25519(scalar)\n    match key.agree(u, ref out) {\n        Ok() => print(Hex.encode(out))\n        Error(e) => print($\"refused: {e}\")\n    }\n    return Ok()\n}\n";
 
 /// The shared secret `AGREES` prints (RFC 7748, section 5.2).
@@ -9353,7 +9354,7 @@ fn the_c_of_std_is_compiled_once_for_its_flags() {
     let emitted = sg(&dir, &["emit-c", "agree.sg"]);
     assert!(emitted.status.success(), "{}", text(&emitted.stderr));
     let code = text(&emitted.stdout);
-    assert!(code.contains("#ifndef SG_STD_C_APART\n/* sg-std-c: begin */\n") && code.contains("Hacl_Curve25519"), "the C files of `std` are in the C");
+    assert!(code.contains("#ifndef SG_STD_C_APART\n/* sg-std-c: begin */\n") && code.contains("sg_x25519_agree") && code.contains("Hacl_Curve25519"), "the C files of `std` are in the C");
     if !cfg!(windows) {
         write(&dir, "whole.c", &code);
         let built = Command::new(sg::cc::compiler().unwrap()).args(["-std=c11", "-o", "whole", "whole.c", "-lm", "-pthread"]).current_dir(&dir).finished();
