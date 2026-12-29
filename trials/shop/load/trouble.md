@@ -128,6 +128,13 @@ check runs, and what it would add to a start is the same for the three. As syste
 What is counted and makes no shop fall: the requests that were not served while the trouble lasted, the lines of the log a program lost that was ended where it stood, and the lines it
 lost or wrote elsewhere while its disk was full.
 
+`trouble.py --check` goes through every case in a few seconds, the three shops and both inputs side by side on whatever machine there is, and holds a shop to all of this but two things.
+One is how long an answer took. The other is that the system ended the shop while the pictures came, with what follows of that alone: the probes that came until the program was there
+again, the pictures that were on their way, and the one end that was none of the case. The group stands at its limit for as long as pictures come, full of what the system keeps of
+those that were written, and on a machine that stands still for a moment the system ends a shop that holds a piece of each and no more. The check tells of it, on the page of a run of
+GitHub as a warning, and is as it must be; a run holds it against the shop as it holds every other end. A shop that holds each picture until it is whole is therefore told of by a
+check and falls in a run. Where a hundred sign in, a check holds the end against the shop too.
+
 ## Which number counts
 
 - **The first right answer after the trouble,** from the moment it was over: the program was ended, PostgreSQL takes connections again, the program goes on, the lock is gone. This and the next two are of

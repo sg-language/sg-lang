@@ -1156,6 +1156,28 @@ def counted(asked, began, ended, over, still=False, well=None, queued=False, who
             "dark": ms(dark), "normal": ms(normal), "during": ms(during), "back": ms(back), "fell": fell}
 
 
+# What follows of an end by the system while the pictures came, and of nothing else: the probes that came until the program was there again, the
+# pictures that were on their way, the end itself, and that it was none of the case.
+ENDED = re.compile(r"^[\d,]+ probes were not served once the trouble began|^none of the \d+ pictures that were sent at once was kept$|^the system ended it (?:once|\d+ times): "
+                   r"|^it ended (\d+) times \(with -9(?:, -9)*\), and the case ended it 0 times$")
+
+
+# What a check says of that, on a line that is shown also where all was as it must be.
+LET = "which a check holds against no shop"
+
+
+def held_in_check(found, kind):
+    """What of a case is held against a shop in a check, where many run side by side on whatever machine there is."""
+    # How long an answer takes is not held to anything there.
+    why = [w for w in found["fell"] if "not over within" not in w and "still not served" not in w]
+    if kind is Uploaded and found.get("killed"):
+        # Neither is it that the system ended the shop while the pictures came (choice 4537). The group is at its limit for as long as they come,
+        # full of what the system keeps of the pictures that were written, and a machine that stands still for a moment ends a shop that holds
+        # a piece of each and no more. It is told and counted, and a run holds it against the shop.
+        why = [w for w in why if not ((said := ENDED.search(w)) and (said[1] is None or int(said[1]) == found["killed"]))]
+    return why
+
+
 def idle(shop):
     """Waits until the shop has nothing on its way in the database, and tells what it still has after five seconds. A request whose customer gave up
     may still end its transaction."""
@@ -1430,6 +1452,19 @@ def self_test():
     # Where the trouble takes nothing a probe needs, each that was not served is held against the shop, and those before it are told once.
     assert counted(asked, 10, 12, 20, whole=True)["fell"] == ["25 probes were not served once the trouble began, and it takes nothing a probe needs"]
     assert counted([a if a[2] == RIGHT else [a[0], 0.002, RIGHT, False] for a in asked], 10, 12, 20, whole=True)["fell"] == []
+    # A check holds neither the time of an answer against a shop nor, where the pictures are sent, that the system ended it, with what follows
+    # of that alone. All else it holds, and the end by the system in any other case.
+    slow = ["3 probes were not over within 6 s, the slowest after 8.0 s, due +1.00 s from the end of the trouble", "probes were still not served 0.4 s after the trouble"]
+    ended = ["12 probes were not served once the trouble began, and it takes nothing a probe needs", "none of the 80 pictures that were sent at once was kept",
+             "the system ended it once: it asked for more than the 128 MB it may take", "it ended 1 times (with -9), and the case ended it 0 times"]
+    assert held_in_check({"fell": slow + ended, "killed": 1}, Uploaded) == [] and held_in_check({"fell": slow + ended, "killed": 1}, Signed) == ended
+    assert held_in_check({"fell": ended[:2], "killed": 0}, Uploaded) == ended[:2] and held_in_check({"fell": ended[:2]}, Uploaded) == ended[:2]
+    for other in ("1 probes were answered 500", "a picture that was sent with the others was answered 500 Internal Server Error", "it ended 2 times (with -9, -9), and the case ended it 0 times",
+                  "it ended 1 times (with -11), and the case ended it 0 times", "it ended 5 times within 10 s, the last time with -9, and was not started again",
+                  "no probe that asks the database was served after the trouble", "PostgreSQL had something to say:\nFATAL"):
+        assert held_in_check({"fell": [*ended, other], "killed": 1}, Uploaded) == [other], other
+    twice = ["the system ended it 2 times: it asked for more than the 128 MB it may take", "it ended 2 times (with -9, -9), and the case ended it 0 times"]
+    assert held_in_check({"fell": twice, "killed": 2}, Uploaded) == []
     assert len(counted([*asked[:50], [5.0, 0.01, REFUSED, False], *[a if a[2] == RIGHT else [a[0], 0.002, RIGHT, False] for a in asked[51:]]], 10, 12, 20, whole=True)["fell"]) == 1
     # No right answer after the trouble from the database, though `/health` is answered all the time: that is no shop that is back.
     gone = [a if a[0] < 10 else [a[0], 0.01, CLOSED, False] for a in asked]
@@ -1569,11 +1604,14 @@ def main():
         for case, what, kind in (case for case in cases(closing) if not a.names or any(case[0].startswith(n) for n in a.names)):
             began = time.monotonic()
             found = one(desk, name, kind)
-            # How long an answer takes is not held to anything where so many run side by side.
-            why = [w for w in found["fell"] if "not over within" not in w and "still not served" not in w]
+            why = held_in_check(found, kind)
             unfit += [f"{case}: {w}" for w in why]
             print(f"  {NAMES[name]}: {case}{', the second input' if closing else ''}, {time.monotonic() - began:.1f} s: {found.get('unserved', '?')} of {found.get('asked', '?')} probes not served"
                   f"{'; ' + '; '.join(found['fell']) if found['fell'] else ''}", file=sys.stderr, flush=True)
+            if found.get("killed") and not any(ENDED.search(w) for w in why):
+                # Told where the check is as it must be too, and on the page of a run of GitHub: how often it happens is worth knowing.
+                print(f"{'::warning title=trouble.py::' if os.environ.get('GITHUB_ACTIONS') else '  '}{NAMES[name]}: {case}: the system ended the shop while the pictures came, "
+                      f"{LET}", file=sys.stderr, flush=True)
             shown({"cases": [(case, what)], "rounds": [{case: {NAMES[name]: found}}], "builds": [NAMES[name]], "slowest": desk.slowest, "postgres": database.version})
         database.stop()
         if unfit:
@@ -1621,7 +1659,8 @@ def beside(programs, names):
     with concurrent.futures.ThreadPoolExecutor(max(1, os.cpu_count() * 3 // 4)) as pool:
         for (name, part), done in zip(jobs, pool.map(run, jobs)):
             failed |= done.returncode != 0
-            print(f"{NAMES[name]}, {part}: {'WRONG' if done.returncode else 'as it must be'}\n{done.stdout if done.returncode or names else ''}", end="", flush=True)
+            let = "".join(f"{line}\n" for line in done.stdout.splitlines() if LET in line)
+            print(f"{NAMES[name]}, {part}: {'WRONG' if done.returncode else 'as it must be'}\n{done.stdout if done.returncode or names else let}", end="", flush=True)
     print(f"{time.monotonic() - began:.0f} s", flush=True)
     sys.exit(failed)
 
