@@ -224,6 +224,12 @@ reads to the close.
 options hold. The stream it gives is the same `TlsStream`, and a server of HTTP speaks over it when its listener
 names `tls` ([HTTPS](./http.md#https)).
 
+A handshake costs the server a signature, and the client's first message is mostly there by the time its
+connection is taken. So in a task that was called without `await` and has not waited yet, `acceptAsync` first
+lets the code that called it go on, and the handshake is made on another thread: a loop that takes connections
+and calls a task for each goes on taking them, while the handshakes are made side by side. What the task gives
+is the same.
+
 | Signature | What it does |
 |---|---|
 | `async Result<TlsStream<S>, TlsError> TlsStream.acceptAsync(S stream, read TlsServerOptions options, read CancellationToken token)` | Answers the client over the stream with the certificate for the name it asks for; within 10 seconds when no token is given. Options with no certificate and no source of them are `Io(InvalidInput)`. A handshake that fails closes the stream and says why |

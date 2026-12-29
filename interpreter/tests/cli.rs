@@ -7267,6 +7267,174 @@ Result<void, ProcessError> main(List<string> args) {
     assert_eq!(ran(&out), (0, "one two three\n780\n".to_string(), String::new()));
 }
 
+/// A handshake of TLS that an async function called without `await` answers does not begin on the thread of
+/// the code that called it (choice 4437): the stream under it keeps the thread its first read comes on, and
+/// the code that calls is not async, so no thread of the tasks runs it. The client's first message may be
+/// there before the call or not; the first read is the handshake's first step either way. Compiled alone:
+/// the interpreter gives each task a thread of its own.
+#[test]
+fn a_handshake_begins_beside_the_caller_of_its_task() {
+    const SOURCE: &str = r#"extern {
+    nuint pthread_self()
+    uint GetCurrentThreadId()
+}
+
+// The thread this code runs on, as the system names it.
+nuint thread() {
+    if OperatingSystem.isWindows() {
+        return unsafe GetCurrentThreadId()
+    }
+    return unsafe pthread_self()
+}
+
+// The thread the first read of a stream came on, 0 before it.
+struct Seen {
+    nuint reader
+}
+
+// The stream a server's handshake reads, which keeps the thread its first read came on.
+struct Watched : IStream {
+    TcpStream inner
+    shared locked Seen seen
+
+    void note(ref this) {
+        lock this.seen as s {
+            if s.reader == 0 {
+                s.reader = thread()
+            }
+        }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        this.note()
+        return await this.inner.readBytesAsync(ref buffer, token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.inner.closeSending()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+async string answer(Watched stream, TlsServerOptions options) {
+    match await TlsStream.acceptAsync(stream, options) {
+        Ok(tls) => {
+            _ = await tls.closeAsync()
+            return "answered"
+        }
+        Error(e) => return $"no handshake: {e}".toString()
+    }
+}
+
+async string ask(string address, TlsClientOptions options) {
+    var tcp = match await TcpStream.connectAsync(address) {
+        Ok(made) => made
+        Error(e) => return $"no connection: {e}".toString()
+    }
+    match await TlsStream.connectAsync(tcp, "server.example.com", options) {
+        Ok(tls) => {
+            var buffer = byte[10]
+            var end = await tls.readBytesAsync(ref buffer)
+            _ = await tls.closeAsync()
+            return end is Ok(0) ? "asked" : "asked, and no end came"
+        }
+        Error(e) => return $"no handshake: {e}".toString()
+    }
+}
+
+Result<void, IoError> main(List<string> args) {
+    var pems = HashMap<string, string>()
+    var name = ""
+    var pem = ""
+    var text = try File.readText(args[0])
+    for line in text.split("\n") {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var asking = ask($"127.0.0.1:{listener.port()}".toString(), TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") })
+    var tcp = try listener.accept()
+    var seen = new shared locked Seen { reader = 0 }
+    // Called without `await`, by code that is not async: no thread of the tasks runs this.
+    var answering = answer(Watched { inner = tcp, seen = share seen }, TlsServerOptions { certificates = List<TlsCertificate> { certificate } })
+    print(answering.wait())
+    nuint here = thread()
+    lock seen as s {
+        print(s.reader == here ? "the handshake read on the thread that called for it" : "the handshake read on another thread")
+    }
+    print(asking.wait())
+    return Ok()
+}
+"#;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_handshake_begins_beside_the_caller_of_its_task");
+    write(&dir, "beside.sg", SOURCE);
+    let built = sg(&dir, &["build", "beside.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let keys = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/tls/ok_tls_cut_write.in");
+    let out = Command::new(program(&dir, "beside")).arg(keys).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "answered\nthe handshake read on another thread\nasked\n".to_string(), String::new()));
+}
+
 /// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
 /// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
 /// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so

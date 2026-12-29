@@ -1,0 +1,5 @@
+a certificate: answered; the client: from the server
+no certificate: no handshake: a read or a write failed: invalid input; the client: the server closed
+a token cancelled before the call: no handshake: a read or a write failed: cancelled; the client: the server closed
+a token cancelled after the call: no handshake: a read or a write failed: cancelled; the client: the server closed
+from code that is not async: answered; the client: from the server
