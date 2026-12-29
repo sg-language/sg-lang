@@ -1,7 +1,7 @@
 # The shop when something goes wrong
 
 What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, when the
-program or a table stands still, when it may open no file more, and when its disk is full, in SG, Go and Rust (choices 4525, 4527 and 4528). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+program or a table stands still, when it may open no file more, and when its disk is full, in SG, Go and Rust (choices 4525, 4527, 4528 and 4529). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
 does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
 [How it is measured](../../../benchmarks/method.md).
 
@@ -37,7 +37,9 @@ does to it what the case says, counts the money in the database afterwards and m
 - **A request that is asked to panic is sent twice:** first with `x-trial: panic`, which must be 500, then as it was, since the customer asks again. An order has the same key both times, and one
   that is sent again after its answer was lost is not asked to panic: it has no rows left to write.
 - **Where the program is held to 256 files, a hundred customers come at once** and not two thousand: each has a connection, and the shop has its log, its listener and up to 20
-  connections to its database beside them. The crowd is 256 connections that never send a byte. The program has no room for all of them. Go's server and Rust's take
+  connections to its database beside them. The crowd is 256 connections that never send a byte, and the tables tell how many of them came. A program lets no more wait before its door than it asked for when it began to
+  listen, 128 with Rust's server, 4,096 with SG's and as many as the system allows with Go's, and one that is busy as the crowd comes has that many waiting before it took one: who finds no
+  room there comes again, for five seconds at most, until the crowd is whole. The program has no room for all of them. Go's server and Rust's take
   connections while they have a file for one: the rest wait before the door, as the system keeps them, and take the place of whatever is closed, and no file can be opened until the crowd
   goes. [SG's server](../../../website/docs/library/http.md#httpserver) keeps 64 of its files for the rest of its program and closes a connection that comes past that, so its pictures and its
   database go on. Once the crowd is there the trial tries a connection of its own, which must not be greeted; otherwise nothing held the program to its limit, and the run is thrown away.
