@@ -9047,7 +9047,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Ok(self.ended_task(Value::Void, expr.span))
             }
             // The same while the fiber has the turn its caller gave it, and has not waited since.
-            Callee::System(SystemCall::LeaveCallerAsync) => {
+            Callee::System(SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync) => {
                 if self.io.sched.lock().on_caller.contains(&self.me) {
                     self.pass_turn()?;
                 }
@@ -12413,6 +12413,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::WatchStop
             | SystemCall::YieldAsync
             | SystemCall::LeaveCallerAsync
+            | SystemCall::LeaveCallerInTurnAsync
             | SystemCall::RootOpen
             | SystemCall::RootReader
             | SystemCall::RootWriter

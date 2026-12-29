@@ -15295,7 +15295,8 @@ impl<'a> Emitter<'a> {
             | SystemCall::LogFeedNextAsync
             | SystemCall::WatchWaitAsync
             | SystemCall::YieldAsync
-            | SystemCall::LeaveCallerAsync => {
+            | SystemCall::LeaveCallerAsync
+            | SystemCall::LeaveCallerInTurnAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
             // The loop of the network watches the connection (see `NET_ASYNC_RUNTIME`).
@@ -16410,15 +16411,17 @@ impl<'a> Emitter<'a> {
             // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
             // another thread may take it, and runs on from here when one does (choice 3465).
             // `await System.leaveCallerAsync()`: the same while the task runs on its caller's thread, and
-            // nothing once it does not (choice 4416).
-            ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::LeaveCallerAsync)), .. } => {
+            // nothing once it does not (choice 4437); `leaveCallerInTurnAsync`, two such tasks at a time
+            // (choice 4416).
+            ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync)), .. } => {
                 self.made.insert("tasks".to_string());
                 let wait = self.temp();
-                let start = if *call == SystemCall::LeaveCallerAsync {
-                    self.made.insert("leaves".to_string());
-                    "sg_turn_leave"
-                } else {
-                    "sg_turn_start"
+                let start = match call {
+                    SystemCall::YieldAsync => "sg_turn_start",
+                    left => {
+                        self.made.insert("leaves".to_string());
+                        if *left == SystemCall::LeaveCallerAsync { "sg_turn_leave" } else { "sg_turn_leave_in_turn" }
+                    }
                 };
                 self.pre.push(format!("sg_turn {wait}; {start}(&{wait});"));
                 self.resume_point(expr.span);

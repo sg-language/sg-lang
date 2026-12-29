@@ -1,0 +1,108 @@
+// A handshake that an async function called without `await` answers, before that function first
+// waits, lets the code that called go on first (choice 4437). What the task gives is the same: the
+// connection, the error of options with no certificate, and `Cancelled` where the token is cancelled
+// before the call or between the call and the wait. From code that is not async too.
+
+async string answer(TcpStream tcp, TlsServerOptions options, CancellationToken token) {
+    match await TlsStream.acceptAsync(tcp, options, token) {
+        Ok(tls) => {
+            var sent = await tls.writeBytesAsync("from the server".asBytes())
+            _ = await tls.closeAsync()
+            return sent is Ok ? "answered" : "answered, and could not write"
+        }
+        Error(e) => return $"no handshake: {e}".toString()
+    }
+}
+
+// What the server says over TLS; a `silent` client sends nothing, and waits for the server's end.
+async string ask(string address, TlsClientOptions options, bool silent) {
+    var tcp = match await TcpStream.connectAsync(address) {
+        Ok(made) => made
+        Error(e) => return $"no connection: {e}".toString()
+    }
+    var buffer = byte[100]
+    if silent {
+        return await tcp.readBytesAsync(ref buffer) is Ok(0) ? "the server closed" : "the server did not close"
+    }
+    match await TlsStream.connectAsync(tcp, "server.example.com", options) {
+        Ok(tls) => {
+            var said = ""
+            if await tls.readBytesAsync(ref buffer) is Ok(count) {
+                said = (string.fromUtf8(buffer[..count]) ?? "bytes that are no text").clone()
+            }
+            _ = await tls.closeAsync()
+            return said
+        }
+        Error(e) => return $"no handshake: {e}".toString()
+    }
+}
+
+// The same call from code that is not async, which waits on its thread.
+string waited(TcpStream tcp, TlsServerOptions options) {
+    var answering = answer(tcp, options, CancellationToken.None)
+    return answering.wait()
+}
+
+enum How {
+    Certificate
+    NoCertificate
+    CancelledBefore
+    CancelledAfter
+    NotAsync
+}
+
+async Result<void, IoError> run(string name, How how, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
+    var options = TlsServerOptions {}
+    if !(how is NoCertificate) {
+        options = TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+    }
+    var silent = how is NoCertificate || how is CancelledBefore || how is CancelledAfter
+    var asking = ask(address, TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") }, silent)
+    // The connection is there before the call, so the task comes to the handshake without a wait.
+    var tcp = try await listener.acceptAsync()
+    if how is NotAsync {
+        print($"{name}: {await Task.run(waited, tcp, options)}; the client: {await asking}")
+        return Ok()
+    }
+    var source = CancellationSource()
+    if how is CancelledBefore {
+        source.cancel()
+    }
+    var answering = answer(tcp, options, source.token())
+    if how is CancelledAfter {
+        source.cancel()
+    }
+    print($"{name}: {await answering}; the client: {await asking}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    try await run("a certificate", How.Certificate, pems)
+    try await run("no certificate", How.NoCertificate, pems)
+    try await run("a token cancelled before the call", How.CancelledBefore, pems)
+    try await run("a token cancelled after the call", How.CancelledAfter, pems)
+    try await run("from code that is not async", How.NotAsync, pems)
+    return Ok()
+}

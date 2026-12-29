@@ -1813,9 +1813,12 @@ pub enum SystemCall {
     /// thread, where a thread with nothing to do takes it, and whoever started it goes on, as
     /// Go's `go` and the thread pool under Kestrel hand a connection over.
     YieldAsync,
-    /// `await System.leaveCallerAsync()` (choice 4416): `yieldAsync` for a task that still runs on the
+    /// `await System.leaveCallerAsync()` (choice 4437): `yieldAsync` for a task that still runs on the
     /// thread of the code that called it without `await`, before its first wait; any other task goes on.
     LeaveCallerAsync,
+    /// `await System.leaveCallerInTurnAsync()` (choice 4416): the same, and the tasks that leave so go on
+    /// two at a time, as programs are started.
+    LeaveCallerInTurnAsync,
     /// `System.closeSocket(fd)`: `close`.
     CloseSocket,
     /// `System.udpAdopt(handle)`: a datagram socket of the system that a program made itself, taken

@@ -2275,7 +2275,7 @@ typedef struct sg_task {
     int cut;
 #if SG_LEAVES
     /* An async task: it still runs on the thread of the code that called it without `await`, and has not
-       waited yet (`sg_turn_leave`); and it is leaving that thread, to do what would hold its caller. */
+       waited yet (`sg_turn_leave`); and it is leaving that thread in its turn (`sg_turn_leave_in_turn`). */
     bool on_caller;
     bool leaves;
 #endif

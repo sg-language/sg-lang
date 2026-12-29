@@ -100,7 +100,9 @@ The types are seen from every file of a program, with no `require` line and no `
   the handshake within 10 seconds when no token is given, then `IStream`'s calls. It holds its side by address, so
   that the frame of a task that has a connection does not hold the 2 KB of its state at each step (choice 4421); `closeSending` sends the
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
-  stream a listener took, within the same 10 seconds; `info()` gives the `TlsInfo` an application reads of it.
+  stream a listener took, within the same 10 seconds; in a task called without `await` that has not waited yet it
+  first lets its caller go on (`System.leaveCallerAsync()`, choice 4437), so that the signature is not made on the
+  thread of the loop that takes the connections; `info()` gives the `TlsInfo` an application reads of it.
 
 ## How it is tested
 

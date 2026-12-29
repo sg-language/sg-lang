@@ -27888,6 +27888,7 @@ impl<'a> Checker<'a> {
             "watchStop" => (SystemCall::WatchStop, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "yieldAsync" => (SystemCall::YieldAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "leaveCallerAsync" => (SystemCall::LeaveCallerAsync, vec![], Ty::Task(Box::new(Ty::Void))),
+            "leaveCallerInTurnAsync" => (SystemCall::LeaveCallerInTurnAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "rootClose" => (SystemCall::RootClose, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "reader" => (SystemCall::PipeReader, vec![Ty::Int(IntTy::Long)], Ty::Reader(false)),
             "writer" => (SystemCall::PipeWriter, vec![Ty::Int(IntTy::Long)], Ty::Writer),
@@ -27940,7 +27941,7 @@ impl<'a> Checker<'a> {
         self.args(name, args, &params, span)?;
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LogFeedNextAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync | SystemCall::LogFeedNextAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));
