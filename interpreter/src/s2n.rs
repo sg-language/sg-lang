@@ -441,7 +441,7 @@ pub(crate) mod tests {
     /// The arithmetic of RSA (choice 4427), whose functions write nowhere but where they are told to.
     #[test]
     fn the_forms_of_rsa_agree() {
-        forms_agree("rsa", "./s2n/rsa.c", include_str!("../tests/arithmetic/rsa.c"), 9, 20, "SG_RSA_ROUNDS");
+        forms_agree("rsa", "./s2n/rsa.c", include_str!("../tests/arithmetic/rsa.c"), 10, 20, "SG_RSA_ROUNDS");
     }
 
     /// The arithmetic of Ed25519 (choice 4428), whose signatures hold and whose spoiled ones do not, also

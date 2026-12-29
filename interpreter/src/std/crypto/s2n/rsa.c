@@ -480,6 +480,21 @@ void sg_rsa_exponent(uint64_t words, const uint64_t *prime, uint64_t count, cons
     }
 }
 
+/* out = exponent * a mod (prime - 1), for an odd prime, `a` below prime - 1 and a public exponent:
+   from the top bit of the exponent, twice what is there and `a` more for each bit that is set, each
+   modulo prime - 1. The time depends on the exponent, and not on `a` or the prime. */
+void sg_rsa_exponent_times(uint64_t words, const uint64_t *prime, uint64_t exponent, const uint64_t *a, uint64_t *out, uint64_t *room) {
+    memcpy(room, prime, 8 * words);
+    room[0] -= 1;
+    memset(out, 0, 8 * words);
+    for (int bit = exponent ? 64 - __builtin_clzll(exponent) : 0; bit-- > 0;) {
+        sg_s2n_bignum_modadd(words, out, out, out, room);
+        if (exponent >> bit & 1) {
+            sg_s2n_bignum_modadd(words, out, out, a, room);
+        }
+    }
+}
+
 /* out = a * b, of `words` words each, in twice as many. */
 void sg_rsa_mul(uint64_t words, const uint64_t *a, const uint64_t *b, uint64_t *out, uint64_t *room) {
     sg_rsa r = sg_rsa_of(words, NULL, NULL, room);
@@ -550,6 +565,18 @@ void sg_rsa_exponent(uint64_t words, const uint64_t *prime, uint64_t count, cons
     for (uint64_t at = 64 * count; at-- > 0;) {
         Hacl_Bignum64_add_mod((uint32_t)words, room, out, out, out);
         out[0] |= number[at / 64] >> (at % 64) & 1;
+    }
+}
+
+void sg_rsa_exponent_times(uint64_t words, const uint64_t *prime, uint64_t exponent, const uint64_t *a, uint64_t *out, uint64_t *room) {
+    memcpy(room, prime, 8 * words);
+    room[0] -= 1;
+    memset(out, 0, 8 * words);
+    for (int bit = exponent ? 64 - __builtin_clzll(exponent) : 0; bit-- > 0;) {
+        Hacl_Bignum64_add_mod((uint32_t)words, room, out, out, out);
+        if (exponent >> bit & 1) {
+            Hacl_Bignum64_add_mod((uint32_t)words, room, out, (uint64_t *)(uintptr_t)a, out);
+        }
     }
 }
 

@@ -16,6 +16,7 @@ extern "./s2n/rsa.c" {
     void sg_rsa_power(ulong words, raw ulong modulus, raw ulong kept, raw ulong a, ulong bits, raw ulong exponent, raw ulong out, raw ulong room)
     void sg_rsa_power_public(ulong words, raw ulong modulus, raw ulong kept, raw ulong a, ulong exponent, raw ulong out, raw ulong room)
     void sg_rsa_exponent(ulong words, raw ulong prime, ulong count, raw ulong number, raw ulong out, raw ulong room)
+    void sg_rsa_exponent_times(ulong words, raw ulong prime, ulong exponent, raw ulong a, raw ulong out, raw ulong room)
     void sg_rsa_mul(ulong words, raw ulong a, raw ulong b, raw ulong out, raw ulong room)
     void sg_rsa_add(ulong words, raw ulong a, raw ulong b, raw ulong out)
     void sg_rsa_sub(ulong words, raw ulong modulus, raw ulong a, raw ulong b, raw ulong out)
@@ -216,6 +217,17 @@ List<ulong> rsaExponent(read RsaModulus prime, read List<ulong> d) {
     var out = List<ulong>.repeat(0, half)
     var room = rsaRoom(half, false)
     unsafe sg_rsa_exponent((ulong)half, prime.n.pointer(), (ulong)d.length(), d.pointer(), out.pointer(), room.pointer())
+    Memory.zeroSecurely(ref room)
+    return out
+}
+
+// The public exponent `e` times `a`, mod (prime − 1): `a` is below the odd prime less one. The time
+// does not depend on `a` or the prime.
+List<ulong> rsaExponentTimes(read RsaModulus prime, ulong e, read List<ulong> a) {
+    nint half = prime.n.length()
+    var out = List<ulong>.repeat(0, half)
+    var room = rsaRoom(half, false)
+    unsafe sg_rsa_exponent_times((ulong)half, prime.n.pointer(), e, a.pointer(), out.pointer(), room.pointer())
     Memory.zeroSecurely(ref room)
     return out
 }
@@ -585,9 +597,12 @@ const string RsaBelowModulus = "the private exponent of the RSA key is not below
 // A private key of RSA from PKCS #1 (RFC 8017, appendix A.1.2), whose bytes `reader` holds: its
 // version (0: two primes, choice 3370), n, e, d, p, q, dP, dQ and qInv. The key is checked before
 // it is taken: the public part as a public key's, p and q odd and their product n, d below n,
-// dP and qInv below p, dQ below q, qInv · q = 1 mod p, dP = d mod (p − 1), dQ = d mod (q − 1), and
-// a signature made with it and checked by e, so that a key whose numbers do not agree is refused
-// here and not at the first signature. Each check takes a time that does not depend on the secrets.
+// dP and qInv below p, dQ below q, qInv · q = 1 mod p, dP = d mod (p − 1), dQ = d mod (q − 1),
+// e · dP = 1 mod (p − 1) and e · dQ = 1 mod (q − 1) (choice 4543), so that a key whose numbers do
+// not agree is refused here and not at the first signature. Of a p and a q that are prime, these
+// say that every signature the key makes checks. Whether they are prime is not looked for: what a
+// key made with a p or q that is not signs wrongly is refused by the check after each signature
+// (choice 3368). Each check takes a time that does not depend on the secrets.
 Result<PrivateKey, CryptoError> rsaPrivateFromDer(read byte[] der, DerReader reader) {
     var top = reader
     var sequence = reader
@@ -683,20 +698,21 @@ Result<void, CryptoError> rsaConsistent(read RsaKey key) {
     }
     var dP = rsaExponent(key.p, key.d)
     var dQ = rsaExponent(key.q, key.d)
-    bool signs = rsaSame(half, dP, key.dP) && rsaSame(half, dQ, key.dQ)
+    bool halves = rsaSame(half, dP, key.dP) && rsaSame(half, dQ, key.dQ)
+    // What a power by e and then by dP is a power by, modulo p: 1 where the second undoes the first.
+    // It is made of d mod (p − 1), which is below p − 1 whatever the key holds.
+    var undoneP = rsaExponentTimes(key.p, key.e, dP)
+    var undoneQ = rsaExponentTimes(key.q, key.e, dQ)
+    bool undoes = rsaSame(half, undoneP, one) && rsaSame(half, undoneQ, one)
     Memory.zeroSecurely(ref dP)
     Memory.zeroSecurely(ref dQ)
-    if signs {
-        // A signature of PKCS #1 v1.5 over SHA-256 of no bytes, by the primes and checked by e.
-        nint bytes = (rsaBits(key.n.n) + 7) / 8
-        var hash = Sha256.of(List<byte>())
-        match rsaSigned(key, rsaPkcs1Encoded(hash, bytes)) {
-            Ok(_) => signs = true
-            Error(_) => signs = false
-        }
+    Memory.zeroSecurely(ref undoneP)
+    Memory.zeroSecurely(ref undoneQ)
+    if !halves {
+        return Error(CryptoError.Key("the exponents of the RSA key do not agree: dP is not d modulo p − 1, or dQ is not d modulo q − 1"))
     }
-    if !signs {
-        return Error(CryptoError.Key("the exponents of the RSA key do not agree: a signature made with it does not check"))
+    if !undoes {
+        return Error(CryptoError.Key("the exponents of the RSA key do not agree: e · dP is not 1 modulo p − 1, or e · dQ is not 1 modulo q − 1"))
     }
     return Ok()
 }

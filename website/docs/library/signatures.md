@@ -169,10 +169,12 @@ A key is read whose modulus has 2,048 to 8,192 bits and whose public exponent is
 (65,537 nearly always). A key of more than two primes, and one that names the algorithm RSASSA-PSS in place of
 RSA, are not read.
 
-A private key is checked as it is read: its primes make its modulus, its exponents agree with them, and a
-signature it makes checks with its public key. One that does not is refused with what is wrong, before it signs
-anything. Each signature is checked with the public key too before it is given, so a fault in the processor
-while it signs cannot give a wrong signature that would let anyone work the key out.
+A private key is checked as it is read: its primes make its modulus, its exponents agree with them, and its
+private exponent undoes its public one. One whose numbers do not agree is refused with what is wrong, before it
+signs anything. Whether its two primes are prime is not looked for, as no key a tool makes has one that is not.
+Each signature is checked with the public key before it is given, so a fault in the processor while it signs,
+or a key made with a number that is not prime, gives `Invalid` and never a wrong signature that would let
+anyone work the key out.
 
 ## Key exchange
 

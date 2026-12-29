@@ -273,7 +273,10 @@ again, its DigestInfo with the NULL, and comparing them all; PSS takes a salt as
 the same hash, and refuses any other. A key is read from PKCS #1 (`RSA PRIVATE KEY`, `RSA PUBLIC KEY`), from
 PKCS #8 and from SPKI, and is checked as it is: a modulus of 2,048 to 8,192 bits, a public exponent odd, at least
 3 and below 2³², primes whose product is the modulus, exponents below their numbers, qInv·q = 1 modulo p, dP and
-dQ what d is modulo p − 1 and q − 1, and a signature it makes that checks. A key is written as PKCS #8 and SPKI.
+dQ what d is modulo p − 1 and q − 1, and e·dP and e·dQ that are 1 modulo p − 1 and q − 1 (`sg_rsa_exponent_times`,
+the public exponent taken bit by bit: no signature is made to read a key, choice 4543). Whether p and q are prime
+is not looked for; the check of each signature answers for a key made with one that is not. A key is written as
+PKCS #8 and SPKI.
 
 ## Keys in files
 
