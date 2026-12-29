@@ -216,7 +216,8 @@ Linux: about half of its time went into lines such as
 ([choice 4087](../design/decisions/2026-12-23.md)), for every program and not only for this one. So the second input is not
 one that SG had never seen, as it is for the operations above. SG held 3.8 MB at the start on Linux, where its allocator took huge
 pages for the first few KB; it takes small ones for those now ([choice
-4128](../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)), and Linux was measured again.
+4128](../design/decisions/2026-12-24.md#a-small-program-takes-small-pages), whose rule
+[4436](../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them) widened), and Linux was measured again.
 
 | Three turns, seconds of the processor, on 23 December | SG before | SG after | The best Rust beside it, before | after |
 |---|---:|---:|---:|---:|

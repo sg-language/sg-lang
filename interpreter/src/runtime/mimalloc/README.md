@@ -30,9 +30,12 @@ build does there. Microsoft's headers are told to take a clang older than the on
 
 On Linux `src/runtime/mimalloc_pages.h`, which is SG's own, is compiled in front of the files (`-include`), and changes which
 pages they ask the system for ([choice
-4128](../../../../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)): huge ones for all but the first 4 MB of
-what mimalloc reserves, or 12 MB in a program whose tasks start others ([choice
-4417](../../../../design/decisions/2026-12-27.md#a-program-that-starts-others-takes-small-pages)).
+4436](../../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)). The first gigabyte mimalloc reserves stays
+in pages of the usual size, and a place of 2 MB in it is asked for as a huge page where the program fills it: at once where a
+block of more than 80 KB begins the place, and for the small blocks of a program once it has filled two places in a row; the
+first 4 MB stay small. For that mimalloc is compiled to take what it reserved piece by piece there
+(`MI_DEFAULT_ARENA_EAGER_COMMIT=0`), and what it reserves after the first gigabyte it takes whole, in huge pages, as it does
+without the file.
 
 On Linux a block that grows to 256 KB goes on in the C library's memory (`sg_grown` in `core.c`, [choice
 4079](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build-on-linux)): its `realloc` makes a
@@ -48,6 +51,7 @@ leaves the allocator to the program it goes into.
 Download the version by its tag, copy the files listed in `SHA256SUMS` over these (and any new one `src/static.c`
 takes in on macOS, Linux or Windows), hold each to the hash git has for it in that commit, write `SHA256SUMS` again with
 `shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`. See too that the new version still
-reserves memory for blocks at a multiple of 256 MB (`MI_ARENA_ALIGNMENT`), which `mimalloc_pages.h` counts on; the test
-`a_small_program_takes_no_huge_page` fails on Linux where it does not. Then run the tests, and
-`trials/core` against the version before.
+reserves memory for blocks at a multiple of 256 MB (`MI_ARENA_ALIGNMENT`), a gigabyte at first, and still takes its own pages
+in pieces of 64 KB and of 512 KB (`MI_SMALL_PAGE_SIZE`, `MI_MEDIUM_PAGE_SIZE`), all of which `mimalloc_pages.h` counts on; the
+tests `a_small_program_takes_no_huge_page` and `a_program_of_tasks_that_start_others_takes_no_huge_page` fail on Linux where
+it does not. Then run the tests, and `trials/core` against the version before.

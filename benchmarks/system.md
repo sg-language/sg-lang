@@ -233,7 +233,7 @@ In memory, where it is 1.5 MB or more:
 
 Between two runs of the first inputs, both on 27 December 2026, for every program and not for a case, each with its numbers in [the decisions of 27 December](../design/decisions/2026-12-27.md):
 files read by tasks without a thread where Linux has them at hand (4397), pieces read from here and there (4398), a file copied by the system on Linux (4399) and shared on macOS (4415), a file read whole with fewer questions (4410),
-the names of a folder put in order (4411), the start of a program on Linux (4412), the check of UTF-8 on x86-64 (4413), programs that many tasks start at once (4416) and the memory of what starts them (4417).
+the names of a folder put in order (4411), the start of a program on Linux (4412), the check of UTF-8 on x86-64 (4413), programs that many tasks start at once (4416) and the memory of what starts them (4417, which [4436](../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them) does for every program since).
 Before them 18 and 20 of the 29 cases were on the line in time with the first input on the two servers of x86-64, and 18 on each of those of Arm. A block that was stale, which 4398 brought to light, [was a mistake of ours](../design/decisions/2026-12-27.md#a-block-that-was-stale)
 and is mended too. What is open is in [Slower than C](slower-than-c.md#files-and-the-system-against-go-and-rust).
 

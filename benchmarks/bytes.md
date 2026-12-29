@@ -295,8 +295,8 @@ On Linux the programs that compress, and the one that reads every entry of an ar
 `backup` 7.8 to 8.0 and 8.7 to 9.0 against 2.3 to 2.7 and 2.6 to 3.0, `upload` 8.4 to 8.9 against 3.6 to 4.3. On the Mac these are 3.1 against 2.5, 4.8 against 4.7,
 4.7 and 6.5 against 3.2 and 3.7, and 4.9 against 4.5. Rust with `zlib-rs` holds 6.5 to 7.4 in `backup`, and with `mimalloc` 15.3 to 16.0 in `upload`.
 
-Most of it is one page. A compressor has a table of 196 KB, and SG's allocator, mimalloc, gives a block of more than 64 KB a place of its own, past the first 4 MB of what it reserves, where it asks Linux for pages of 2 MB
-([4128](../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)). So the first such block holds a page of 2 MB, however little of it is used: with those pages turned off for the program, `compress` holds 2 MB less.
+Most of it is one page. A compressor has a table of 196 KB, and SG's allocator, mimalloc, gives a block of more than 80 KB pages of its own. Where such a block begins a place of 2 MB past the first 4 MB of what mimalloc reserves, SG asks Linux for the place as one huge page
+([4436](../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)). So the first such block holds a page of 2 MB, however little of it is used: with those pages turned off for the program, `compress` holds 2 MB less.
 
 **It stays as it is**, since the pages pay elsewhere. With the first 8 MB in small pages in place of 4, these programs hold 1.9 to 3.5 MB less and take the same time, and a map of 50,000 to 100,000 entries takes 1.04 to 1.31 times as long to look things up in. Small pages up to
 8 MB and large ones from the first large block on gave the maps 1.02 to 1.29. The table cut into three of 64 KB held as much as before, and short records took 1.19 to 1.22 times as long on x86-64. All of it was measured on 26 December 2026 on servers of GitHub.
