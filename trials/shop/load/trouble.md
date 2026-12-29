@@ -1,0 +1,75 @@
+# The shop when something goes wrong
+
+What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, and when the
+program or a table stands still, in SG, Go and Rust (choice 4525). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
+[How it is measured](../../../benchmarks/method.md).
+
+**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
+
+**On this page:** [The cases](#the-cases) · [How they are asked](#how-they-are-asked) · [What starts the program again](#what-starts-the-program-again) ·
+[When a shop stands](#when-a-shop-stands) · [Which number counts](#which-number-counts) · [Whom it favours](#whom-it-favours)
+
+## The cases
+
+| Case | First input | Second input | Why it is here |
+|---|---|---|---|
+| `panic` | One request in a thousand is asked to panic before its work begins, for thirty seconds | One order in ten, once its rows are written and before they are kept | A mistake in the program that one customer in a thousand meets. **Does anybody else notice?** That request is 500 and the server goes on. An order that panicked must leave nothing: no row, no piece of the stock, no connection to the database that never comes back |
+| `kill` | The program is ended where it stands, once (`kill -9`) | Five times, three seconds apart | What the system does to a program that takes too much memory, and what a machine that fails looks like to its customers. **How long until they are served again, and what is lost: an order, a payment, lines of the log?** Five times is a program that falls again as soon as it is up, as after a bad release |
+| `restart` | PostgreSQL is told to stop, with whoever is connected, and is started again at once | PostgreSQL falls and is away for ten seconds | The first is every upgrade of the database, the second its machine failing. **Does the shop answer 503 within its limit meanwhile, and does it find the database again by itself?** A pool that keeps connections that are dead shows here |
+| `freeze` | The program stands still for thirty seconds (`SIGSTOP`), and goes on | The table of the orders is locked for thirty seconds | A machine that has no memory left, a container that is moved, a debugger somebody left attached: the program is there and does nothing, and then all its clocks are due at once. A migration that locks a table does the same to the database for the requests that need it. **What becomes of the requests that waited, and how long until the shop is as fast as before?** |
+
+## How they are asked
+
+- **The customers are those of [`load.py`](README.md#the-visits),** at two fifths of what the slowest of the three answers in time, with up to 2,000 at once. Each case has a server started for it and a
+  database filled anew. Ten seconds of the same load come first, five more count as what is ordinary, then the trouble begins; the load goes on for fifteen seconds after its end.
+- **The service that takes payments answers after 100 ms,** as one that is asked over a network does. So some payments are on their way whenever the trouble comes, and what becomes of them is seen every time.
+- **A customer presses again.** Who hears nothing of an order sends it once more with the same key, about once a second, for thirty seconds: where the order was made and its answer lost, the shop
+  answers with that order, and there is one. So with a payment, which may then be answered `being paid`: the shop still waits for the other service, or the program that asked it is gone. A customer
+  who gives up then does not know whether the card was charged. After the load the minute passes in the database after which a shop takes such a payment up again, each is asked for once more, and
+  all of them must be paid, and charged once.
+- **A probe every 2 ms beside them,** from a process of its own ([`probe.py`](probe.py)): nine of ten ask for a product, which the shop reads from its database, the tenth for `/health`, which it answers
+  by itself. A probe is sent when it is due, whether those before it were answered or not, and timed from then. k6 cannot tell when a shop is back: a visit ends at the first request that is not
+  served, and the next one comes when it is due. No more than 256 probes are on their way at once; one that is due while as many wait is not sent, and counts as not served.
+- **A request that is asked to panic is sent twice:** first with `x-trial: panic`, which must be 500, then as it was, since the customer asks again. An order has the same key both times, and one
+  that is sent again after its answer was lost is not asked to panic: it has no rows left to write.
+- **PostgreSQL writes a commit to its log before it answers** (`synchronous_commit` on), other than in the trials of the load: a server that falls must not lose an order a customer was told of. It still does not wait for the disk
+  (`fsync` off): it is the program that falls here, not the machine. Before each case it makes a checkpoint, so that after a fall it goes again through the load of that case and through nothing else.
+
+## What starts the program again
+
+`trouble.py` does, at once and whatever ended the program, which is what `Restart=always` and `RestartSec=0` ask of systemd. The image the numbers are taken in has no systemd and neither has macOS, where the
+check runs, and what it would add to a start is the same for the three. As systemd does by itself (`StartLimitBurst=5`, `StartLimitIntervalSec=10`), it gives up when the program ended five times within ten seconds.
+
+## When a shop stands
+
+- No answer was wrong, of a probe or of a customer. 500 is right for the requests that asked for a panic and for no other.
+- The program ended where the case ended it, and nowhere else.
+- Every probe had some answer within six seconds: the shop gives a request five with its database, and then says 503. What was due while the program stood still is not held to that.
+- No probe went without its answer in the last two seconds of the load, and some probe that asks the database was served after the trouble: a shop that never finds its database again does not stand, however
+  quickly it says 503.
+- Every new order is one a customer was told of, or one whose customer gave up on it or was cut off by the end of the load; the total of each is that of its lines; the payments the other service took are the
+  orders that are paid, one each; of each product, what is left and what was sold is what there was.
+- The shop left nothing open in the database: no transaction, and no more than its 20 connections. PostgreSQL saw no deadlock, and said nothing but what the case made it say.
+- The server ends with 0 when it is told to stop, and the log of its last life has a line for each request it counted. A program of SG that saw a panic ends with 1, which is taken where every panic was asked for.
+
+What is counted and makes no shop fall: the requests that were not served while the trouble lasted, and the lines of the log a program lost that was ended where it stood.
+
+## Which number counts
+
+- **The first right answer after the trouble,** from the moment it was over: the program was ended, PostgreSQL takes connections again, the program goes on, the lock is gone. This and the next two are of
+  the probes that ask the database; `/health` is answered whatever has become of that.
+- **The longest time with no right answer.**
+- **Within how long 99 in 100 probes were answered:** in the five seconds before the trouble, while it lasted, and how long after its end the first second began in which it was twice the first of these or less.
+- **The probes that were not served,** by how: refused with 503; the connection closed or refused; no answer in eight seconds, or not sent; and how many of them asked for `/health`.
+- **The lines of the log that were lost, at least:** the requests the program had counted when it was last asked, a moment before it was ended, less the lines it had written.
+- **Of the customers:** their requests, those not served, how often one pressed again, the orders, those a customer gave up on, and the payments nobody knew the end of.
+
+Each is the middle one of three rounds, and a server that did not stand one round did not stand.
+
+## Whom it favours
+
+- **The three are started, ended and probed in the same way,** by the same program, and send the same commands to PostgreSQL.
+- **The probes come from a program in Python,** and their times hold what that program takes itself. They tell when answers came again and how the times moved, not how fast a server is: [the load](README.md) tells that. Where the probe was
+  more than 50 ms behind its own time, the tables say so.
+- **How soon a line of the log is in its file is each library's own matter,** and so is what a program does with its connections when the database is gone: those are what the cases are for.

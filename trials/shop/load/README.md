@@ -2,7 +2,8 @@
 
 How long the customers of [the shop](../README.md) wait, what that costs of the processor and of memory, and whether an order, a payment or a piece of the stock is lost
 when many come at once, in SG, Go and Rust (choice 4522). [`load.py`](load.py) starts each server, has [k6](https://github.com/grafana/k6) do what [`visits.js`](visits.js) says, counts the money
-in the database afterwards and makes the tables. How anything here is measured is in [How it is measured](../../../benchmarks/method.md).
+in the database afterwards and makes the tables. How anything here is measured is in [How it is measured](../../../benchmarks/method.md). What the shop does under the same customers when something
+goes wrong with it is in [The shop when something goes wrong](trouble.md).
 
 **Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
 

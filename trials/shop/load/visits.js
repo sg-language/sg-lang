@@ -19,6 +19,13 @@ const late = new Trend('late', true), opened = new Trend('opened', true), told =
 // When the load began, by the clock: k6 is busy before that with itself.
 const began = new Gauge('began')
 const placed = new Counter('placed'), paid = new Counter('paid'), soldout = new Counter('soldout'), again = new Counter('again')
+// Where something goes wrong with the shop (`trouble.py`): the requests that were asked to panic and did, and the payments whose customer gave up
+// before anybody knew whether the card was charged.
+const panicked = new Counter('panicked'), unclear = new Counter('unclear')
+// And the customers who gave up on an order they heard nothing of: it may be there.
+const gaveUp = new Counter('gave_up')
+// There a customer presses again for so many seconds when an order or a payment is not answered.
+const patient = plan.patience !== undefined
 
 export const options = {
     ...plan.options, scenarios: plan.scenarios, thresholds: plan.thresholds, insecureSkipTLSVerify: true, discardResponseBodies: true,
@@ -26,9 +33,13 @@ export const options = {
 }
 
 const OVER = {}
+// How long a customer waits for an answer.
+const TIMEOUT = plan.timeout ?? '10s'
 let complaints = 0
 // The minute of the load in which the visit was due.
 let minute = '0'
+// What a visit draws its panics from, where some requests are asked to panic; none of its other draws change by it.
+let fate = null
 
 function complain(why) {
     wrong.add(1)
@@ -42,8 +53,17 @@ function ask(name, method, path, want, more = {}) {
         body = more.type ? more.body : JSON.stringify(more.body)
         headers['content-type'] = more.type ?? 'application/json'
     }
-    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes ? 'none' : 'text', timeout: '10s' })
-    if (got.status === 0 || got.status === 503) {
+    if (fate && name !== REFUSED && !more.calm && panics(name)) {
+        // The same request, asked to panic: that is 500 and ends this request alone, so the customer asks again and is answered as ever.
+        const fell = http.request(method, plan.base + path, body, { headers: { ...headers, 'x-trial': 'panic' }, tags: { name: 'panic', part: 'panic', minute }, timeout: TIMEOUT })
+        if (fell.status === 500) panicked.add(1)
+        else if (!lost(fell)) {
+            complain(`${method} ${path}, asked to panic: ${fell.status}, not 500: ${String(fell.body).slice(0, 300)}`)
+            throw OVER
+        }
+    }
+    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes ? 'none' : 'text', timeout: TIMEOUT })
+    if (lost(got)) {
         unserved.add(1)
         if (more.again) return null
         throw OVER
@@ -55,6 +75,18 @@ function ask(name, method, path, want, more = {}) {
     }
     if (got.timings.duration <= plan.intime) intime.add(1)
     return got
+}
+
+// No answer, or 503. Where something goes wrong with the shop, an answer that broke off on its way is no answer either: the program was ended in the middle of it.
+function lost(got) {
+    return got.status === 0 || got.status === 503 || patient && got.error_code > 0 && (got.error_code < 1400 || got.error_code >= 1600)
+}
+
+// Whether this request is asked to panic: `plan.panics` is the share of all requests and that of the orders, from `plan.window[0]` to
+// `plan.window[1]` milliseconds of the load.
+function panics(name) {
+    const since = Date.now() - exec.scenario.startTime
+    return since >= plan.window[0] && since < plan.window[1] && fate.next() < plan.panics[name === 'POST /orders' ? 1 : 0]
 }
 
 // ---- what a visit draws
@@ -114,6 +146,54 @@ function image(d) {
 const add = (id, count) => ask('POST /cart/items', 'POST', '/cart/items', 200, { body: { product: id, count }, begins: `{"product":${id},` })
 const cart = () => ask('GET /cart', 'GET', '/cart', 200, { begins: '{"items":[' }).json('total')
 
+// What a customer does who hears nothing of an order: the same again, with the same key, about once a second for as long as `plan.patience`. Without
+// it, as ever: the visit ends with the first request that is not served.
+function pressed(d, press) {
+    if (!patient) return press(1)
+    const until = Date.now() + 1000 * plan.patience
+    for (let tries = 1; ; tries++) {
+        const got = press(tries)
+        if (got) return got
+        if (Date.now() >= until) {
+            gaveUp.add(1)
+            throw OVER
+        }
+        again.add(1)
+        sleep(0.5 + d.next())
+    }
+}
+
+// The same for a payment, and what the order may then say of itself. The first request alone can be answered with nothing but `paid`. After one that
+// was not heard of, the order may be paid already, and that is as good; or the shop still waits for the other service, or the program that asked it is
+// gone, and then nobody knows until a minute has passed: the customer presses on, and gives up at last.
+function pays(d, number, is) {
+    const until = Date.now() + 1000 * plan.patience, paidNow = [is('paid'), is('shipped')]
+    for (let tries = 1; ; tries++) {
+        const got = ask('POST /orders/{id}/payment', 'POST', `/orders/${number}/payment`, tries > 1 ? [200, 409, 502] : [200, 502], { part: 'payment', body: { card: `good-${d.number}` }, again: true })
+        if (got && got.status === 200) {
+            if (!got.body.startsWith(`{"id":${number},"status":"paid"`)) {
+                complain(`the payment of order ${number}: ${got.body.slice(0, 300)}`)
+                throw OVER
+            }
+            paid.add(1)
+            return paidNow
+        }
+        if (got && got.status === 409) {
+            if (got.body.startsWith('{"error":"not to be paid"')) return paidNow
+            if (!got.body.startsWith('{"error":"being paid"')) {
+                complain(`the payment of order ${number}: ${got.body.slice(0, 300)}`)
+                throw OVER
+            }
+        }
+        if (Date.now() >= until) {
+            unclear.add(1)
+            return [is('paying'), ...paidNow]
+        }
+        again.add(1)
+        sleep(0.5 + d.next())
+    }
+}
+
 // ---- the visits; how many requests each is made of stands in `VISITS` of load.py
 
 const VISITS = {
@@ -130,13 +210,16 @@ const VISITS = {
         product(d, id)
         add(id, 1 + d.below(2))
         const total = cart()
-        const order = ask('POST /orders', 'POST', '/orders', 201, { body: { address: whose }, headers: { 'idempotency-key': `${plan.run}-${d.number}` } })
+        // An order that was made and not heard of is the answer to the same key, with 200: it has no rows left to write, so it is not asked to panic.
+        const order = pressed(d, tries => ask('POST /orders', 'POST', '/orders', tries > 1 ? [201, 200] : 201,
+                                              { body: { address: whose }, headers: { 'idempotency-key': `${plan.run}-${d.number}` }, again: patient, calm: tries > 1 }))
         placed.add(1)
         const number = order.json('id')
         if (order.json('total') !== total) complain(`order ${number}: ${order.json('total')} in all, and its cart ${total}`)
         const is = status => `{"id":${number},"status":"${status}","total":${total},`
         let begins = is('cancelled')
         if (d.next() < plan.cancels) ask('POST /orders/{id}/cancel', 'POST', `/orders/${number}/cancel`, 200, { begins: `{"id":${number},"status":"cancelled"` })
+        else if (patient) begins = pays(d, number, is)
         else {
             const answers = plan.payment === 200
             ask('POST /orders/{id}/payment', 'POST', `/orders/${number}/payment`, plan.payment, { part: 'payment', body: { card: `good-${d.number}` }, begins: answers ? `{"id":${number},"status":"paid"` : '{"error":"no answer' })
@@ -290,11 +373,16 @@ export function connect() {
 
 export function mix() {
     const number = exec.scenario.iterationInTest
-    if (number === 0) began.add(exec.scenario.startTime)
+    if (number === 0) {
+        began.add(exec.scenario.startTime)
+        // `trouble.py` waits for this line: what goes wrong does so a while after the load began.
+        if (patient) console.log(`began ${exec.scenario.startTime}`)
+    }
     late.add(Date.now() - exec.scenario.startTime - number * 1000 / plan.rate)
     minute = String(Math.floor(number / plan.rate / 60))
     // In a check the first are one of each kind in turn, or it would leave out what is rare. Where it is measured that would be four passwords at once.
     const d = draws(number), kind = number < plan.turns * KINDS.length ? KINDS[number % KINDS.length] : d.weighed(plan.visits)
+    fate = plan.panics ? draws(1e9 + number) : null
     visit(() => VISITS[kind](d))
 }
 

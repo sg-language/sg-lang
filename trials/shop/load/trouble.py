@@ -1,0 +1,731 @@
+#!/usr/bin/env python3
+"""What the shop does when something goes wrong (choice 4525): a request panics, the program is ended where it stands, its database is started again,
+the program or a table stands still. trouble.md beside this file says what each case is for. Run from the repository's root:
+
+    python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
+    python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
+    python3 trials/shop/load/trouble.py --closing        the second input of each case, when the module is closed
+    python3 trials/shop/load/trouble.py --check          that every server goes through every case, both inputs, briefly; on macOS too
+    python3 trials/shop/load/trouble.py --self-test      only the arithmetic
+    python3 trials/shop/load/trouble.py --list           the cases, both inputs, nothing started
+    python3 trials/shop/load/trouble.py --slowest 6000   the requests a second the load is two fifths of, instead of finding them
+    python3 trials/shop/load/trouble.py --tables FILE    the tables again from the numbers of a run, nothing tried
+    SG_COMPILER=path python3 trials/shop/load/trouble.py the same with another build of sg
+
+Every case has the same load: the visits of `load.py` at two fifths of what the slowest of the three answers in time, by customers who press again
+when an order or a payment is not answered, and beside them a probe every 2 ms (`probe.py`). Fifteen seconds in, the trouble begins; fifteen seconds
+after its end the load ends. A program that ends is started again at once, whatever ended it, as by what runs a service.
+
+A shop stands when no answer was wrong, the program ended only where the case ended it, every probe had some answer within a second of the limit the
+shop gives itself, all was well again before the load ended, and the money adds up: every order is one a customer was told of or heard nothing of,
+each is charged once, the stock is what was there less what was sold, and nothing is left open in the database. How long nobody was served, and how
+long it took until answers came as fast as before, is counted beside that.
+"""
+import argparse
+import bisect
+import concurrent.futures
+import contextlib
+import datetime
+import io
+import json
+import math
+import os
+import random
+import re
+import resource
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE)]
+
+import load  # noqa: E402
+import check  # noqa: E402
+import measure  # noqa: E402
+import postgres  # noqa: E402
+import web  # noqa: E402
+from load import NAMES  # noqa: E402
+from measure import MACOS  # noqa: E402
+from probe import HOW  # noqa: E402
+
+RUNS = measure.OUT / "shop-trouble-runs"
+# The share of what the slowest answers in time that the customers ask for.
+SHARE = 0.4
+# Seconds of the load before the trouble, once it is warm, and after its end, and those at the end in which all must be well.
+BEFORE, AFTER, WELL = 5.0, 15.0, 2.0
+# How long the shop gives a request with its database, and how long past that an answer may come.
+LIMIT, GRACE = 5.0, 1.0
+# The probes: seconds from one to the next, how many are on their way at most, and how long one waits for its answer.
+GAP, ALONG, WAITS = 0.002, 256, 8.0
+# For how many seconds a customer presses again when an order or a payment is not answered, and how long the service that takes payments takes.
+PRESSES, PAYMENT = 30, 0.1
+# A commit is in the log of PostgreSQL before it is answered, so that a server that falls loses none.
+SETTINGS = {"synchronous_commit": "on"}
+# What runs a service gives up when it had to start it so often in so many seconds (systemd: `StartLimitBurst`, `StartLimitIntervalSec`).
+STARTS, WITHIN = 5, 10.0
+SEED = 4525
+RIGHT, REFUSED, BROKEN, CLOSED, SILENT, HELD, WRONG = range(len(HOW))
+
+
+class Fell(Exception):
+    """What a shop did not stand."""
+
+
+# ---- one server
+
+class Kept(load.Shop):
+    """A server that is started again when it ends, at once and whatever ended it (`Restart=always`, `RestartSec=0`)."""
+    def __init__(self, desk, name, payments):
+        super().__init__(desk, name, payments)
+        # Whether requests may ask it to panic; the lives that ended, each with when, how, and the bytes its log had then; what was asked of each
+        # before the case ended it; and the seconds of the processor those lives took.
+        self.trial, self.lives, self.asked, self.spent, self.last = False, [], {}, 0.0, 0.0
+        self.guard, self.over, self.gave_up, self.watching = threading.Lock(), False, False, None
+
+    def environment(self):
+        return {**super().environment(), **({"SHOP_TRIAL": "1"} if self.trial else {})}
+
+    def start(self):
+        super().start()
+        if not self.watching:
+            self.watching = threading.Thread(target=self.watch, daemon=True)
+            self.watching.start()
+
+    def watch(self):
+        while True:
+            process = self.process
+            code = process.wait()
+            with self.guard:
+                if self.over:
+                    return
+                now = time.monotonic()
+                # Read before the next one is there: what it wrote is all of the log up to here.
+                size = self.log.stat().st_size if self.log.exists() else 0
+                self.lives.append({"ended": now, "code": code, "size": size, "counted": self.asked.get(process.pid)})
+                self.spent, self.last = self.spent + self.last, 0.0
+                if sum(now - life["ended"] < WITHIN for life in self.lives) >= STARTS:
+                    self.gave_up = True
+                    return
+                load.Shop.start(self)
+
+    def kill(self):
+        """Ends it where it stands, as the system does with a program that takes too much, and as `kill -9` does. What it had counted until then is
+        asked first: its log must have as many lines."""
+        counted = None
+        with contextlib.suppress(OSError, AssertionError, ValueError):
+            counted = self.counted()
+        with self.guard:
+            self.asked[self.process.pid] = counted
+            self.process.send_signal(signal.SIGKILL)
+
+    def lost(self):
+        """How many lines of the log the lives that were ended lost, at least: the requests each had counted when it was last asked, less the lines
+        it wrote. None where one could not be asked."""
+        lines, start, lost = self.log.read_bytes() if self.log.exists() else b"", 0, 0
+        for life in self.lives:
+            if life["counted"] is None:
+                return None
+            lost += max(0, life["counted"] - lines[start:life["size"]].count(b'"route"'))
+            start = life["size"]
+        return lost
+
+    def used(self):
+        with self.guard:
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                self.last = web.Server.used(self)
+            return self.spent + self.last
+
+    def holds(self, what="VmRSS"):
+        with contextlib.suppress(OSError, AttributeError, ValueError, subprocess.CalledProcessError):
+            return web.Server.holds(self, what)
+        return 0
+
+    def fail(self, why):
+        said = (self.folder / "stderr").read_text(errors="replace")[-1500:].strip()
+        raise Fell(f"it {why}" + (f"\n{said}" if said else ""))
+
+    def end(self, panicked=0):
+        """Stops it as a service is stopped, and holds the log of its last life to its counters. A program of SG that saw a panic ends with 1,
+        which is taken where every panic it saw was asked for."""
+        lines = self.answered() + 1
+        with self.guard:
+            self.over = True
+        self.process.send_signal(signal.SIGTERM)
+        try:
+            code = self.process.wait(40)
+        except subprocess.TimeoutExpired:
+            self.fail("has not ended 40 s after SIGTERM")
+        said = (self.folder / "stderr").read_text(errors="replace")
+        if code != 0 and not (code == 1 and panicked and said.count("panic: ") == said.count("panic: asked to, ")):
+            self.fail(f"ended with {code}")
+        start = self.lives[-1]["size"] if self.lives else 0
+        if (told := self.gone + self.log.read_bytes()[start:].count(b'"route"')) != lines:
+            self.fail(f"has {told:,} lines in its log for the {lines:,} requests of its last life")
+
+
+class Probes:
+    """The probes beside the load, in a process of their own."""
+    def __init__(self, desk, shop):
+        self.to = shop.folder / "probes.json"
+        setting = {"port": shop.port, "certificate": str(check.OUT / "certificate.pem"), "products": shop.sizes[1], "gap": desk.gap, "along": ALONG, "patience": WAITS,
+                   "seed": SEED, "to": str(self.to)}
+        self.process = subprocess.Popen([sys.executable, HERE / "probe.py"], stdin=subprocess.PIPE, text=True)
+        self.process.stdin.write(json.dumps(setting) + "\n")
+        self.process.stdin.close()
+
+    def end(self):
+        """Every probe: when it was due, how long it took, how it ended."""
+        self.process.send_signal(signal.SIGTERM)
+        try:
+            code = self.process.wait(WAITS + 20)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            code = self.process.wait()
+        if code != 0 or not self.to.exists():
+            sys.exit(f"  what probes the shop ended with {code}")
+        return json.loads(self.to.read_text())
+
+
+class Desk(load.Desk):
+    """That of `load.py`, with how long the load goes on before the trouble and after it, how far apart the probes are and how long a customer presses again."""
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self.before, self.after, self.gap, self.patience = (1.5, 5.0, 0.01, 3) if self.small else (BEFORE, AFTER, GAP, PRESSES)
+
+
+# ---- what goes wrong. `happen` does it and says when it was over.
+
+class Trouble:
+    """What a case does to a shop under its load. `panics` are the shares of all requests and of the orders that are asked to panic while it lasts,
+    `ends` how often the case itself ends the program, `still` that the program can answer nothing meanwhile, `complaints` what PostgreSQL may
+    say of it in its log, and `lasts` the seconds it is given."""
+    panics, ends, still, complaints, lasts = None, 0, False, None, 0
+
+    def __init__(self, desk, shop):
+        self.desk, self.shop = desk, shop
+
+    def happen(self):
+        time.sleep(self.lasts)
+        return time.monotonic()
+
+
+class Panics(Trouble):
+    """One request in a thousand is asked to panic, before its work begins, for thirty seconds."""
+    panics = (0.001, 0.001)
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.lasts = desk.few(30, 3)
+        # So few requests are asked in a check that none of a thousand would be drawn.
+        if desk.small:
+            self.panics = tuple(min(1, 200 * share) for share in self.panics)
+
+
+class OrderPanics(Panics):
+    """One order in ten, once its rows are written and before they are kept."""
+    panics = (0, 0.1)
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.panics = (0, 0.5) if desk.small else self.panics
+
+
+class Killed(Trouble):
+    """The program is ended where it stands, `times` times, `apart` seconds from one to the next."""
+    times, apart = 1, 3
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        # What starts a program again gives up after five times in ten seconds, and a check has them closer together.
+        self.times = desk.few(self.times, min(self.times, 3))
+        self.ends, self.apart = self.times, desk.few(self.apart, 1.5)
+        self.lasts = self.apart * (self.times - 1) + 1
+
+    def happen(self):
+        for turn in range(self.times):
+            if turn:
+                time.sleep(self.apart)
+            self.shop.kill()
+        return time.monotonic()
+
+
+class KilledOften(Killed):
+    times = 5
+
+
+class Restarted(Trouble):
+    """PostgreSQL is told to stop, with whoever is connected, and is started again at once, as when it is upgraded."""
+    how, away = signal.SIGINT, 0
+    complaints = r"terminating connection due to administrator command|the database system is shutting down"
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.away = desk.few(self.away, min(self.away, 2))
+        self.lasts = self.away + 5
+
+    def happen(self):
+        database = self.desk.database
+        database.end(self.how)
+        time.sleep(self.away)
+        return database.start(**SETTINGS)
+
+
+class Away(Restarted):
+    """PostgreSQL falls, as when its machine fails, and is there again ten seconds later."""
+    how, away = signal.SIGQUIT, 10
+    complaints = (r"terminating connection because of crash of another server process|terminating connection due to immediate shutdown command"
+                  r"|the database system is in recovery mode|the database system is not yet accepting connections|the database system is shutting down")
+
+
+class Frozen(Trouble):
+    """The program stands still for thirty seconds, as one that the system has no memory or no processor for."""
+    still = True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.lasts = desk.few(30, 4)
+
+    def happen(self):
+        process = self.shop.process
+        process.send_signal(signal.SIGSTOP)
+        time.sleep(self.lasts)
+        process.send_signal(signal.SIGCONT)
+        return time.monotonic()
+
+
+class Locked(Trouble):
+    """The table of the orders is locked for thirty seconds, as by a migration that was not thought through."""
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        # It has the table once those who read it now are through.
+        self.locked = desk.few(30, 3)
+        self.lasts = self.locked + 2
+
+    def happen(self):
+        self.desk.database.ask(self.shop.db, f"begin;\nlock table orders in access exclusive mode;\nselect pg_sleep({self.locked});\ncommit;\n")
+        return time.monotonic()
+
+
+# Name -> what it is, the trouble of the first input, what the second is, its trouble.
+CASES = {
+    "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
+    "kill": ("The program is ended where it stands, once (`kill -9`)", Killed, "The program is ended where it stands five times, three seconds apart", KilledOften),
+    "restart": ("PostgreSQL is told to stop, with whoever is connected, and started again at once", Restarted, "PostgreSQL falls, and is away for ten seconds", Away),
+    "freeze": ("The program stands still for thirty seconds (`SIGSTOP`)", Frozen, "The table of the orders is locked for thirty seconds", Locked),
+}
+
+
+# ---- a case
+
+def begun(shop, asking, seconds=90):
+    """When the load began, by the clock of this program: k6 says so with its first visit."""
+    file, until = shop.folder / "k6", time.monotonic() + seconds
+    while time.monotonic() < until:
+        if file.exists() and (found := re.search(r"^began (\d+)", file.read_text(errors="replace"), re.M)):
+            return int(found[1]) / 1000 - (time.time() - time.monotonic())
+        if asking.done():
+            asking.result()
+            break
+        time.sleep(0.05)
+    raise Fell("it was not asked: k6 did not begin its load")
+
+
+def within(took, share=0.99):
+    """Within how many seconds SHARE of them were answered; one that was not served never was. None of nothing."""
+    return sorted(took)[max(0, math.ceil(share * len(took)) - 1)] if took else None
+
+
+def counted(asked, began, ended, over, still=False, well=None):
+    """The numbers of a run from its probes, each (when it was due, how long it took, how it ended, as `probe.HOW` counts it, whether it asked for
+    `/health`): the trouble lasted from BEGAN to ENDED and the load until OVER. STILL says that the program could answer nothing meanwhile, WELL how
+    long after the trouble a probe may still not be served. The times are those of the probes that ask the database: `/health` is answered
+    whatever has become of that."""
+    ours = [a for a in asked if not a[3]]
+    dues, took = [a[0] for a in ours], [a[1] if a[2] == RIGHT else math.inf for a in ours]
+    part = lambda start, end: took[bisect.bisect_left(dues, start):bisect.bisect_left(dues, end)]
+    arrived = sorted(a[0] + a[1] for a in ours if a[2] == RIGHT)
+    unserved = [a for a in asked if a[2] != RIGHT]
+    first = min((at - ended for at in arrived if at >= ended), default=math.inf)
+    again = max((a[0] - ended for a in unserved), default=0)
+    # From one right answer to the next, from the last before the trouble on; where none came any more, to the end.
+    marks = [at for at in arrived if at < began][-1:] + [at for at in arrived if at >= began] + [over]
+    dark = max((b - a for a, b in zip(marks, marks[1:])), default=0)
+    # One that was never sent has no time. Where the program stood still, those it could not answer are not held to its limit.
+    late = [a for a in asked if a[2] != HELD and a[1] > LIMIT + GRACE and not (still and a[0] <= ended and a[0] + a[1] >= began)]
+    early = sum(a[0] + a[1] < began for a in unserved)
+    normal, during = within(part(began - 5, began)), within(part(began, ended))
+    back, at = math.inf, ended
+    while normal is not None and at + 1 <= over:
+        if (now := within(part(at, at + 1))) is not None and now <= 2 * normal:
+            back = at - ended
+            break
+        at += 0.1
+    fell = []
+    if wrong := sum(a[2] == WRONG for a in asked):
+        fell.append(f"{wrong:,} probes were answered with what they did not ask for")
+    if broken := sum(a[2] == BROKEN for a in asked):
+        fell.append(f"{broken:,} probes were answered 500")
+    if early:
+        fell.append(f"{early:,} probes were not served before the trouble began")
+    if late:
+        slowest = max(late, key=lambda a: a[1])
+        fell.append(f"{len(late):,} probes were not over within {LIMIT + GRACE:.0f} s, the slowest after {slowest[1]:.1f} s, due {slowest[0] - ended:+.2f} s from the end of the trouble")
+    if first == math.inf:
+        fell.append("no probe that asks the database was served after the trouble")
+    elif well is not None and again > well:
+        fell.append(f"probes were still not served {again:.1f} s after the trouble")
+    ms = lambda seconds: None if seconds is None else 1000 * seconds
+    return {"asked": len(asked), "unserved": len(unserved), "refused": sum(a[2] == REFUSED for a in asked), "ended": sum(a[2] in (BROKEN, CLOSED, WRONG) for a in asked),
+            "silent": sum(a[2] in (SILENT, HELD) for a in asked), "health": sum(a[3] for a in unserved), "early": early, "first": ms(first), "again": ms(max(0, again)),
+            "dark": ms(dark), "normal": ms(normal), "during": ms(during), "back": ms(back), "fell": fell}
+
+
+def idle(shop):
+    """Waits until the shop has nothing on its way in the database, and tells what it still has after five seconds. A request whose customer gave up
+    may still end its transaction."""
+    left = "1"
+    for _ in range(50):
+        left = shop.database.ask("postgres", f"select count(*) from pg_stat_activity where datname = '{shop.db}' and state <> 'idle'")
+        if left == "0":
+            break
+        time.sleep(0.1)
+    if left != "0":
+        raise Fell(f"it has {left} commands or transactions left open")
+    if (many := shop.database.connected(shop.db)) > check.CONNECTIONS:
+        raise Fell(f"it has {many} connections to its database, and may have {check.CONNECTIONS}")
+
+
+def paid_up(shop):
+    """An order whose payment nobody knew the end of is taken up again after a minute. The minute passes in the database, each is asked for once more,
+    and then none waits any more: how many there were."""
+    ask = lambda text: shop.database.ask(shop.db, text)
+    waiting = [tuple(map(int, line.split("|"))) for line in ask("select id || '|' || customer_id from orders where status = 'paying' order by id").split()]
+    ask("update orders set asked = asked - interval '2 minutes' where status = 'paying'")
+    client = check.Client(shop)
+    for order, customer in waiting:
+        answer = client.send(check.asked("POST", f"/orders/{order}/payment", {"card": "good-after"}, shop.model.cookie(customer, "customer")), tally=False)
+        # 409 where it was paid between the look and the request.
+        if answer.status not in (200, 409):
+            raise Fell(f"it answers {answer.status} {answer.bytes[:200]!r} to the payment of order {order}, which nobody knew the end of, a minute later")
+    if (left := ask("select count(*) from orders where status = 'paying'")) != "0":
+        raise Fell(f"it has {left} orders whose payment nobody knows the end of, after each was asked for again")
+    return len(waiting)
+
+
+def one(desk, name, kind):
+    """What a shop does in a case: the numbers of the tables, and in `fell` what it did not stand, nothing where it stood."""
+    database = desk.database
+    if database.process is not None and database.process.poll() is None:
+        database.end()
+    # What it said of the case before is not of this one.
+    database.log.write_text("")
+    database.start(**SETTINGS)
+    payments = check.Payments()
+    # As one that is asked over a network: some payments are on their way whenever the trouble comes.
+    payments.wait = desk.few(PAYMENT, 1.0)
+    shop = Kept(desk, name, payments)
+    # Where PostgreSQL falls, it goes again through what it did since its last checkpoint: the load of this case, and not the making of its database.
+    database.ask("postgres", "checkpoint")
+    trouble = kind(desk, shop)
+    shop.trial = trouble.panics is not None
+    found, probes, seen = {"fell": []}, None, None
+
+    def held(step):
+        """A step of the look at the shop: what it does not stand is written down, and the look goes on."""
+        try:
+            return step()
+        except (Fell, AssertionError) as e:
+            found["fell"].append(str(e).strip())
+        except SystemExit as e:
+            found["fell"].append(str(e.code).strip())
+        except OSError as e:
+            found["fell"].append(f"it does not answer any more: {e}")
+        return None
+
+    try:
+        shop.start()
+        shop.until("/ready", 200)
+        probes = Probes(desk, shop)
+        lead = desk.warm + desk.before
+        # In a check a customer waits two seconds for an answer and not ten, so that some give up while the program stands still for four.
+        more = {"patience": desk.patience, **({"timeout": "2s"} if desk.small else {})}
+        if trouble.panics:
+            more |= {"panics": trouble.panics, "window": [1000 * lead, 1000 * (lead + trouble.lasts)]}
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            asking = pool.submit(desk.mix, shop, desk.slowest * SHARE, lead + trouble.lasts + desk.after, desk.few(load.CUSTOMERS, 20), **more)
+            try:
+                start = begun(shop, asking)
+                time.sleep(max(0, start + lead - time.monotonic()))
+                began = time.monotonic()
+                ended = trouble.happen()
+            except BaseException:
+                # Not waited for.
+                subprocess.run(["pkill", "-P", str(os.getpid()), "-x", "k6"], check=False)
+                raise
+            seen = held(asking.result)
+        # When the last visit was due. The probes go on until k6 has ended, with nobody beside them, and those are not counted.
+        over = start + lead + trouble.lasts + desk.after
+        told = probes.end()
+        probes = None
+        if over - ended < desk.after - 2:
+            sys.exit(f"  {name}: the trouble took {ended - began:.1f} s and was given {trouble.lasts}: the load ended {over - ended:.1f} s after it, and not {desk.after}")
+        numbers = counted([probe for probe in told["asked"] if probe[0] <= over], began, ended, over, trouble.still, desk.after - min(WELL, desk.after / 2))
+        found["fell"] += numbers.pop("fell")
+        found |= numbers
+        if told["said"]:
+            found["fell"].append("; ".join(told["said"]))
+        found |= {"lag": 1000 * told["lag"], "starts": len(shop.lives), "lines": shop.lost() if shop.lives else None}
+        if shop.gave_up:
+            found["fell"].append(f"it ended {STARTS} times within {WITHIN:.0f} s, the last time with {shop.lives[-1]['code']}, and was not started again")
+        elif len(shop.lives) != trouble.ends:
+            codes = ", ".join(str(life["code"]) for life in shop.lives)
+            found["fell"].append(f"it ended {len(shop.lives)} times (with {codes}), and the case ended it {trouble.ends} times")
+        if seen:
+            found |= {"requests": seen["answered"] + seen["unserved"], "lost": seen["unserved"], "left_out": seen["dropped"],
+                      "pressed": seen["again"], **{key: seen[key] for key in ("placed", "paid", "panicked", "unclear", "gave_up")}}
+            if trouble.panics and not seen["panicked"]:
+                found["fell"].append("no request was asked to panic")
+        if not shop.gave_up:
+            held(lambda: idle(shop))
+            found["paying"] = held(lambda: paid_up(shop))
+            if seen:
+                # An order may be there that its customer was not told of: where they gave up on it, or k6 ended in the middle of their visit.
+                told_of = {"placed": seen["placed"], "unserved": seen["gave_up"] + seen["cut"]}
+                held(lambda: load.settled(shop, [told_of], more=seen["unserved"], quiet=False))
+            said = [line for line in shop.database.said().splitlines() if not (trouble.complaints and re.search(trouble.complaints, line))]
+            if said:
+                found["fell"].append("PostgreSQL had something to say:\n" + "\n".join(said[:10]))
+            held(lambda: shop.end(seen["panicked"] if seen else 0))
+    except (Fell, AssertionError) as e:
+        found["fell"].append(str(e).strip())
+    finally:
+        with shop.guard:
+            shop.over = True
+        if probes:
+            probes.process.kill()
+            probes.process.wait()
+        if getattr(shop, "process", None) and shop.process.poll() is None:
+            shop.process.kill()
+            shop.process.wait()
+        payments.server.shutdown()
+        payments.server.server_close()
+        shutil.rmtree(shop.folder / "images", ignore_errors=True)
+    return found
+
+
+def cases(closing):
+    """(name, what it is, its trouble): the first inputs, or the second, which nothing is mended against (choice 4057)."""
+    return [(name, case[2 if closing else 0], case[3 if closing else 1]) for name, case in CASES.items()]
+
+
+# ---- the tables
+
+# What it is, its key, how it is written, and whether it is told where it is nothing for all.
+SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0f}", True), ("... refused, 503", "refused", "{:,.0f}", False),
+         ("... the connection closed or refused, or 500", "ended", "{:,.0f}", False), ("... no answer in eight seconds, or nobody left to ask", "silent", "{:,.0f}", False),
+         ("... of them for `/health`", "health", "{:,.0f}", False),
+         ("The first right answer after the trouble, ms", "first", "{:,.1f}", True), ("The longest time with no right answer, ms", "dark", "{:,.0f}", True),
+         ("The last probe not served came so long after it, ms", "again", "{:,.0f}", False),
+         ("99 in 100 probes within, before the trouble, ms", "normal", "{:,.2f}", True), ("... while it lasted, ms", "during", "{:,.2f}", False),
+         ("... twice that or less again, so long after it, ms", "back", "{:,.0f}", True),
+         ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
+         ("Requests of the customers", "requests", "{:,.0f}", True), ("... not served", "lost", "{:,.0f}", False), ("... asked to panic, and answered 500", "panicked", "{:,.0f}", False),
+         ("Visits left out, nobody free for them", "left_out", "{:,.0f}", False), ("A customer pressed again", "pressed", "{:,.0f}", False),
+         ("Orders", "placed", "{:,.0f}", True), ("Orders a customer gave up on", "gave_up", "{:,.0f}", False),
+         ("Payments nobody knew the end of, paid a minute later", "paying", "{:,.0f}", False)]
+
+
+def report(result):
+    builds = list(result["builds"])
+    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, PostgreSQL {result['postgres']}, medians of {len(result['rounds'])}. "
+          f"A server that did not stand one round did not stand."
+          + (f" The customers ask for {SHARE * result['slowest']:,.0f} requests a second." if result.get("slowest") else ""))
+    for name, what in result["cases"]:
+        runs = {b: [r[name][b] for r in result["rounds"]] for b in builds}
+        print(f"\n### {name}\n\n{what}.\n")
+        print("| | " + " | ".join(builds) + " |\n|---|" + "---:|" * len(builds))
+        fell = {b: sum(bool(r["fell"]) for r in runs[b]) for b in builds}
+        print("| It stood | " + " | ".join(f"**no**, {fell[b]} of {len(runs[b])}" if fell[b] else "yes" for b in builds) + " |")
+        for what, key, written, always in SHOWN:
+            seen = {b: [v for r in runs[b] if (v := r.get(key)) is not None] for b in builds}
+            if any(some for some in seen.values()) and (always or any(any(some) for some in seen.values())):
+                print(f"| {what} | " + " | ".join(written.format(statistics.median(some)).replace("inf", "never") if some else "—" for some in seen.values()) + " |")
+        for b in builds:
+            for why in sorted({w for r in runs[b] for w in r["fell"]}):
+                print(f"\n{b}: {why}.")
+    if (late := max((r[name][b].get("lag", 0) for r in result["rounds"] for name, _ in result["cases"] for b in builds), default=0)) > 50:
+        print(f"\nWhat probes was behind its own time by up to {late:,.0f} ms.")
+
+
+# ---- the whole
+
+def self_test():
+    # The trouble from 10 to 12, the load to 20: a probe every 100 ms, none served from 10 to 12.5, one served late at 13, 2 ms as ever but 5 ms from 12.5 to 14.
+    def probe(number):
+        due = number / 10
+        if 10 <= due < 12.5:
+            return [due, 0.01, REFUSED if number % 2 else CLOSED, False]
+        return [due, 1.2 if number == 130 else 0.005 if due < 14 and due >= 12.5 else 0.002, RIGHT, False]
+    asked = [probe(number) for number in range(200)]
+    found = counted(asked, 10, 12, 20, well=13)
+    assert (found["asked"], found["unserved"], found["refused"], found["ended"], found["silent"], found["early"], found["fell"]) == (200, 25, 12, 13, 0, 0, []), found
+    assert round(found["first"]) == 505 and round(found["again"]) == 400 and round(found["dark"]) == 2603 and round(found["normal"]) == 2, found
+    assert found["during"] == math.inf and round(found["back"]) == 2000, found
+    assert "still not served 0.4 s" in counted(asked, 10, 12, 20, well=0.3)["fell"][0]
+    assert "1 probes were not over within 6 s, the slowest after 8.0 s" in counted([*asked[:150], [15.0, 8.0, SILENT, False], *asked[151:]], 10, 12, 20)["fell"][0]
+    # A program that stood still is not held to its limit for what it could not answer, and one that was never sent has no time.
+    assert counted([*asked[:110], [11.0, 8.0, SILENT, False], [11.1, 0.0, HELD, False], *asked[112:]], 10, 12, 20, still=True)["fell"] == []
+    assert counted([*asked[:150], [15.0, 0.0, HELD, False], *asked[151:]], 10, 12, 20)["silent"] == 1
+    assert "1 probes were answered 500" in counted([*asked[:50], [5.0, 0.01, BROKEN, False], *asked[51:]], 10, 12, 20)["fell"][0]
+    assert "were not served before the trouble began" in counted([*asked[:50], [5.0, 0.01, REFUSED, False], *asked[51:]], 10, 12, 20)["fell"][0]
+    # No right answer after the trouble from the database, though `/health` is answered all the time: that is no shop that is back.
+    gone = [a if a[0] < 10 else [a[0], 0.01, CLOSED, False] for a in asked]
+    never = counted(sorted([*gone, *([number + 0.05, 0.001, RIGHT, True] for number in range(20))]), 10, 12, 20, well=3)
+    assert never["first"] == never["back"] == math.inf and round(never["dark"]) == 10098 and never["fell"] == ["no probe that asks the database was served after the trouble"], never
+    assert (never["asked"], never["unserved"], never["health"]) == (220, 100, 0), never
+    # And one of `/health` that is not served counts, with no time of its own.
+    with_health = counted(sorted([*asked, [11.05, 8.0, SILENT, True], [15.05, 0.001, RIGHT, True]]), 10, 12, 20, still=True)
+    assert (with_health["unserved"], with_health["health"], with_health["silent"], round(with_health["first"]), with_health["fell"]) == (26, 1, 1, 505, []), with_health
+    assert within([]) is None and within([3.0]) == 3.0 and within(list(range(1, 101))) == 99 and within([1.0] * 99 + [math.inf] * 2) == math.inf
+    for closing in (False, True):
+        names = [case[0] for case in cases(closing)]
+        assert len(names) == len(set(names)) == len(CASES) and all(issubclass(case[2], Trouble) for case in cases(closing))
+    one_ = {**found, "lag": 1.0, "starts": 1, "lines": 7, "requests": 9000, "lost": 12, "left_out": 0, "placed": 40, "paid": 30, "pressed": 3, "panicked": 0, "unclear": 1, "paying": 2}
+    result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
+              "rounds": [{"kill": {"SG": one_, "Go": {**one_, "unserved": 0, "lines": 0, "back": math.inf, "fell": ["it fell"]}}}]}
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("### kill\n\nThe program is ended where it stands, once (`kill -9`).\n", "| It stood | yes | **no**, 1 of 1 |", "| Not served | 25 | 0 |",
+                 "| Lines of its log that were lost, at least | 7 | 0 |", "| ... twice that or less again, so long after it, ms | 2,000 | never |", "Go: it fell.",
+                 "The customers ask for 2,000 requests a second.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
+        assert line in written.getvalue(), written.getvalue()
+    assert "asked to panic" not in written.getvalue()
+    print("the probes are counted as they must be, and the tables hold")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("names", nargs="*", metavar="CASE", help="only the cases whose names begin so")
+    parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
+    parser.add_argument("--closing", action="store_true", help="the second input in place of the first")
+    parser.add_argument("--check", action="store_true", help="every case of both inputs, briefly")
+    parser.add_argument("--self-test", action="store_true", help="only the arithmetic")
+    parser.add_argument("--list", action="store_true", help="the cases, nothing started")
+    parser.add_argument("--only", default="sg,go,rust", help="only these servers, with commas between them")
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--slowest", type=float, help="the requests a second the load is two fifths of")
+    parser.add_argument("--seed", type=int, default=None, help="the seed the order of the servers is drawn from")
+    parser.add_argument("--cores", type=lambda said: tuple(map(int, said.split(","))), metavar="S,P,K", help="so many cores for the server, PostgreSQL and what asks, as 2,3,3")
+    parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing tried")
+    parser.add_argument("--part", choices=("first", "second"), help=argparse.SUPPRESS)
+    a = parser.parse_args()
+    if a.self_test:
+        return self_test()
+    if a.tables:
+        for path in a.tables:
+            report(json.loads(Path(path).read_text(encoding="utf-8")))
+        return None
+    if a.list:
+        for name, (first, _, second, _) in CASES.items():
+            print(f"{name:8} {first}\n{'':8} {second}")
+        return None
+    if a.linux:
+        settings = ("net.core.somaxconn=65535", "net.ipv4.tcp_max_syn_backlog=65535")
+        sys.exit(measure.on_linux("trials/shop/load/trouble.py", [w for w in sys.argv[1:] if w != "--linux"], [("shop/shop-go", HERE.parent / "go", [])], RUNS.name, settings, files=65536, share=0.8))
+    if MACOS and not a.check:
+        sys.exit("measured on Linux alone, where the server, PostgreSQL and what asks each have cores of their own: --linux")
+    chosen = [case for case in cases(a.closing) if not a.names or any(case[0].startswith(n) for n in a.names)]
+    if not chosen:
+        sys.exit("no case has such a name; --list tells them")
+    most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    with contextlib.suppress(ValueError, OSError):
+        resource.setrlimit(resource.RLIMIT_NOFILE, (most if most != resource.RLIM_INFINITY else 65536, most))
+    names = a.only.split(",")
+    programs = {name: check.OUT / f"shop-{name}" for name in names} if a.part else check.programs(names)
+    if a.check and not a.part:
+        return beside(programs, a.names)
+    # In a check many run side by side, and none has cores of its own.
+    cores = load.parts(a.cores) if not a.check else (None, None, None)
+    if cores[2]:
+        # This program and all it starts but the servers: k6 and the probes first of all.
+        os.sched_setaffinity(0, cores[2])
+    name = next(iter(programs))
+    database = postgres.Postgres(check.OUT, cores[1], f"postgres-{name}-trouble-{a.part}" if a.check else "postgres")
+    if a.check:
+        desk = Desk(programs, database, cores, seconds=2, steady=2, small=True, beside=f"_trouble_{a.part}")
+        desk.slowest, closing, unfit = 400, a.part == "second", []
+        for case, what, kind in (case for case in cases(closing) if not a.names or any(case[0].startswith(n) for n in a.names)):
+            began = time.monotonic()
+            found = one(desk, name, kind)
+            # How long an answer takes is not held to anything where so many run side by side.
+            why = [w for w in found["fell"] if "not over within" not in w and "still not served" not in w]
+            unfit += [f"{case}: {w}" for w in why]
+            print(f"  {NAMES[name]}: {case}{', the second input' if closing else ''}, {time.monotonic() - began:.1f} s: {found.get('unserved', '?')} of {found.get('asked', '?')} probes not served"
+                  f"{'; ' + '; '.join(found['fell']) if found['fell'] else ''}", file=sys.stderr, flush=True)
+            shown({"cases": [(case, what)], "rounds": [{case: {NAMES[name]: found}}], "builds": [NAMES[name]], "slowest": desk.slowest, "postgres": database.version})
+        database.stop()
+        if unfit:
+            sys.exit("\n".join(unfit))
+        return None
+    desk = Desk(programs, database, cores)
+    seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
+    draw, taken = random.Random(seed), datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    desk.slowest = a.slowest
+    if not desk.slowest:
+        slow = {name: load.ramp()(desk, name) for name in programs}
+        desk.slowest = min(one_["intime"] for one_ in slow.values())
+        print("  the most answered in time, a second: " + ", ".join(f"{NAMES[n]} {one_['intime']:,.0f}" for n, one_ in slow.items()), file=sys.stderr, flush=True)
+    rounds = []
+    for number in range(1, a.rounds + 1):
+        seen = {}
+        for case, _, kind in draw.sample(chosen, len(chosen)):
+            found = {name: one(desk, name, kind) for name in draw.sample(list(programs), len(programs))}
+            seen[case] = {NAMES[name]: found[name] for name in programs}
+            print(f"  round {number} of {a.rounds}: {case}" + "".join(f"\n    {NAMES[n]}: {why}" for n in programs for why in found[n]["fell"]), file=sys.stderr, flush=True)
+        rounds.append(seen)
+    database.stop()
+    result = {"cases": [case[:2] for case in chosen], "builds": [NAMES[name] for name in programs], "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest,
+              "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds, **measure.machine()}
+    RUNS.mkdir(parents=True, exist_ok=True)
+    path = RUNS / f"shop-trouble-{'closing' if a.closing else 'first'}-{sys.platform}-{taken}.json"
+    path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    print(f"  every number is in {path}", file=sys.stderr, flush=True)
+    report(result)
+    return None
+
+
+def beside(programs, names):
+    """The check: each input of each server in a process of its own, side by side."""
+    began, failed = time.monotonic(), False
+    # Fetched here if it is not there, or each of them would fetch it.
+    load.k6()
+    jobs = [(name, part) for name in programs for part in ("first", "second")]
+
+    def run(job):
+        return subprocess.run([sys.executable, *sys.argv, "--only", job[0], "--part", job[1]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # On a small machine fewer at once, or a request would wait longer for a processor than its customer does.
+    with concurrent.futures.ThreadPoolExecutor(max(1, os.cpu_count() * 3 // 4)) as pool:
+        for (name, part), done in zip(jobs, pool.map(run, jobs)):
+            failed |= done.returncode != 0
+            print(f"{NAMES[name]}, {part}: {'WRONG' if done.returncode else 'as it must be'}\n{done.stdout if done.returncode or names else ''}", end="", flush=True)
+    print(f"{time.monotonic() - began:.0f} s", flush=True)
+    sys.exit(failed)
+
+
+def shown(result):
+    """That the tables can be made of what a check saw."""
+    result = {"taken": "now", **result, **measure.machine()}
+    with contextlib.redirect_stdout(io.StringIO()) as text:
+        report(result)
+    assert all(f"### {case}" in text.getvalue() for case, _ in result["cases"]), text.getvalue()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    sys.exit(main())

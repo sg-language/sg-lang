@@ -83,7 +83,8 @@ C, under one load written in C, on Linux, with their tables in
 one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500), and
 [`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
 [`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
-[`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522).
+[`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522), and
+[what it does when something goes wrong](shop/load/trouble.md), a panic, an end where it stands, a database that is started again, a program or a table that stands still, tried by `trouble.py` (choice 4525).
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
@@ -170,6 +171,7 @@ python3 trials/web.py --linux           # a server of HTTP: what it answers, how
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room (--linux too)
 python3 trials/shop/load/load.py --linux # the shop: how long its customers wait, and whether a sale or a day loses anything
+python3 trials/shop/load/trouble.py --linux # the shop when it panics, is ended, loses its database or stands still
 python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
 
