@@ -39,9 +39,10 @@ that names no type of this module carries none of it, and a C file is compiled i
 program uses one of the functions its block declares.
 
 That C reads the headers of C's library, so a program built with `--freestanding` is refused the types of this
-module at the call it wrote (the C of fiat-crypto does not, but `sign` asks the system for random bytes and
-`verify` and `publicKey` reach HACL\* for the other kinds); the hashes, `Hmac` and `Hkdf` of [`hash`](../hash/README.md) are SG's own, and it
-has those.
+module at the call it wrote. The one it has is `P384`, the key exchange: the C under P-384 takes nothing from C's
+library, where it calls proven machine code and where it is fiat-crypto's C alike (a key of a signature over P-384
+is refused all the same, since `sign`, `verify` and `publicKey` reach the C of the other kinds). The hashes, `Hmac`
+and `Hkdf` of [`hash`](../hash/README.md) are SG's own, and it has those too.
 
 ## ChaCha20-Poly1305
 
