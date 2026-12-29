@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530, 4531): a request panics, the program is ended where it stands, its database is
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530, 4531, 4533): a request panics, the program is ended where it stands, its database is
 started again, the program or a table stands still, it may open no file more, its disk is full, it may take no more memory, its log is taken away
-again and again. trouble.md beside this file says what each case is for. Run from the repository's root:
+again and again, its servers are stopped one after the other as for a new version. trouble.md beside this file says what each case is for. Run from the repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -52,6 +52,7 @@ sys.path[:0] = [str(HERE)]
 
 import load  # noqa: E402
 import check  # noqa: E402
+import lasting  # noqa: E402
 import measure  # noqa: E402
 import postgres  # noqa: E402
 import web  # noqa: E402
@@ -105,6 +106,9 @@ BALANCER, OLDEST, ASKS, CHANGES = "haproxy", (2, 8), 100, 2
 # How often each of the two servers is stopped and started again, how many seconds lie between one stop and the next, and for how many
 # seconds a server that was told to stop is waited for: what it may take to answer what it has begun, with the time it goes on before that.
 TURNS, EVERY, ENDS = 5, 2.0, 25 + check.DRAIN / 1000 + 5
+# Where a server is stopped in the middle of something: how many customers wait at a stream of events, how many administrators read a report,
+# over how many seconds each reads one, and how many seconds lie between one stop and the next there, in which a server ends what it has begun.
+WAIT, READERS, READ, SLOWLY = 50, 4, 3.0, 5.0
 # Where the system keeps its groups (cgroup v2), and what gives the trial one of its own to make others in, run by `root` with the number of
 # the user and that of the process of the trial: that process goes into a group below it, and the user may write to both. A group with
 # processes of its own gives its children no say over memory, but for the first of all groups; in a container, where the first is not that
@@ -313,7 +317,7 @@ frontend customers
     bind 127.0.0.1:{self.port}
     default_backend shop
 backend shop
-    balance leastconn
+    balance roundrobin
     option httpchk
     http-check send meth GET uri /ready ver HTTP/1.1 hdr host 127.0.0.1 hdr connection close
     http-check expect status 200
@@ -449,6 +453,9 @@ class Trouble:
     def happen(self):
         time.sleep(self.lasts)
         return time.monotonic()
+
+    def let_go(self):
+        """The load is over: what a case still holds of the shop is let go, and what it finds then is in `seen` and `fell` as well."""
 
 
 class Panics(Trouble):
@@ -977,18 +984,18 @@ class Stopped(Trouble):
     every request of the customers is served. The customers speak HTTP/2, where a server can say that it takes no more over a connection
     (`GOAWAY`) and nothing that was already sent is in doubt: over HTTP/1.1 a request may be on its way while the server closes the
     connection it thought idle, and nobody can tell whether it was done."""
-    pair, whole, served, http2, turns, brief = True, True, True, True, TURNS, 1
+    pair, whole, served, http2, turns, brief, every = True, True, True, True, TURNS, 1, EVERY
 
     def __init__(self, desk, shop):
         super().__init__(desk, shop)
         self.turns = desk.few(self.turns, self.brief)
         self.ends = 2 * self.turns
-        self.lasts = self.ends * EVERY + 2
+        self.lasts = self.ends * self.every + 2
 
     def happen(self):
         shop, began, ended, back = self.shop, time.monotonic(), 0.0, 0.0
         for stop in range(self.ends):
-            time.sleep(max(0, began + stop * EVERY - time.monotonic()))
+            time.sleep(max(0, began + stop * self.every - time.monotonic()))
             copy = shop.copies[stop % 2]
             # What it had counted until then is asked first: its log must have as many lines when it has ended.
             counted, lives = None, len(copy.lives)
@@ -1025,6 +1032,43 @@ class Stopped(Trouble):
         return time.monotonic()
 
 
+class StoppedAmid(Stopped):
+    """The same while somebody is in the middle of something (`lasting.py`): fifty customers wait at an order for it to be sent, each with the
+    stream of its events open, and four administrators read the report of all sales one after another, each over three seconds. A server that
+    is told to stop ends its streams, as a stream ends, and whoever waited asks again and is told how the order stands by the other server. A
+    report it has begun it gives whole, which is why a stop takes seconds here, and why the stops are five seconds apart."""
+    def __init__(self, desk, shop):
+        self.every, self.waiting, self.readers = desk.few(SLOWLY, 2.5), None, None
+        super().__init__(desk, shop)
+
+    def ready(self):
+        self.waiting = lasting.Waiting(self.shop, self.desk.few(WAIT, 5))
+        # In a check a server is stopped but once, and twice as many read, so that one of them is with it then.
+        self.readers = lasting.Readers(self.shop, self.desk.few(READERS, 2 * READERS), self.desk.few(READ, 1.0))
+
+    def happen(self):
+        ended = super().happen()
+        # The report each reader is at is read to its end, after the last stop.
+        readers, self.readers = self.readers, None
+        seen, fell = readers.end()
+        if not seen["amid"]:
+            fell.append("no report was on its way with a server when that was told to stop: the case tried nothing")
+        self.seen |= seen
+        self.fell += fell
+        return ended
+
+    def let_go(self):
+        if self.readers:
+            self.readers.end()
+        if self.waiting:
+            waiting, self.waiting = self.waiting, None
+            seen, fell = waiting.end()
+            if not seen["streams_ended"]:
+                fell.append("no stream of events was open with a server when that stopped: the case tried nothing")
+            self.seen |= seen
+            self.fell += fell
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
@@ -1040,7 +1084,8 @@ CASES = {
     "rotate": (f"The log is taken away {TAKEN} times, a second apart: the file is given another name, and the program is told to open its log again (`SIGHUP`)", Rotated,
                f"The log is taken away {OFTEN} times, 100 ms apart", RotatedOften),
     "stop": (f"Two servers with a balancer before them (HAProxy, `mode tcp`, asks `/ready` every {ASKS} ms) are stopped and started again, one after the other, {TURNS} times", Stopped,
-             "The same", Stopped),
+             f"The same while {WAIT} customers wait at a stream of events and {READERS} administrators read the report of all sales, each over {READ:.0f} s; "
+             f"the stops are {SLOWLY:.0f} s apart", StoppedAmid),
 }
 
 
@@ -1215,6 +1260,7 @@ def one(desk, name, kind):
         over = start + lead + trouble.lasts + desk.after
         told = probes.end()
         probes = None
+        held(trouble.let_go)
         if over - ended < desk.after - 2:
             sys.exit(f"  {name}: the trouble took {ended - began:.1f} s and was given {trouble.lasts}: the load ended {over - ended:.1f} s after it, and not {desk.after}")
         if disk and disk.room() < MB:
@@ -1271,6 +1317,9 @@ def one(desk, name, kind):
         if probes:
             probes.process.kill()
             probes.process.wait()
+        # Where the case did not come to its end.
+        with contextlib.suppress(Exception, SystemExit):
+            trouble.let_go()
         shop.away()
         payments.server.shutdown()
         payments.server.server_close()
@@ -1300,6 +1349,14 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("The crowd, connections that say nothing", "crowd", "{:,.0f}", False), ("Started again", "starts", "{:,.0f}", False),
          ("The log was taken away", "rotations", "{:,.0f}", False), ("It was there again so long after `SIGHUP`, at most, ms", "opened", "{:,.1f}", False),
          ("Logs that were taken away and that it still had open a second after the last", "kept_open", "{:,.0f}", False),
+         ("A server had ended so long after it was told to stop, at most, ms", "stopped", "{:,.0f}", False),
+         ("The balancer held it to be ready again so long after that, at most, ms", "started", "{:,.0f}", False),
+         ("Connections the balancer handed to a server", "handed", "{:,.0f}", False), ("... that it could not hand on", "not_handed", "{:,.0f}", False),
+         ("... that a server ended as one that is broken off", "reset", "{:,.0f}", False),
+         ("Reports read slowly", "reports", "{:,.0f}", False), ("... on their way with a server when it was told to stop", "amid", "{:,.0f}", False),
+         ("... not given whole", "cut", "{:,.0f}", False),
+         ("Customers who wait at a stream of events", "streams", "{:,.0f}", False), ("Streams that a server ended when it stopped", "streams_ended", "{:,.0f}", False),
+         ("... broken off, and not ended", "broken_off", "{:,.0f}", False), ("A customer asked for a stream again and got none", "not_again", "{:,.0f}", False),
          ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False), ("Lines of its log that are there twice", "twice", "{:,.0f}", False),
          ("Lines of its log that are no whole line", "torn", "{:,.0f}", False),
          ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
