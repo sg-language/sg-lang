@@ -42,6 +42,7 @@ import ssl
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -614,6 +615,18 @@ def morning(http2=False):
     return run
 
 
+CUT = b"terminating connection due to administrator command"
+
+
+def end_alone(database):
+    """Ends the database where nobody is connected. PostgreSQL may still have a process for a connection that is gone, cuts it as it ends, and
+    says so (choice 4539); that is nothing a shop did, and what comes after reads the same log."""
+    size = database.log.stat().st_size
+    database.end()
+    said = database.log.read_bytes()
+    database.log.write_bytes(said[:size] + b"".join(line for line in said[size:].splitlines(True) if CUT not in line))
+
+
 def start(later=False):
     """From the start of the program to its first right answer that comes from the database, twenty times; with LATER the database is there five
     seconds after the program, and the time is from then."""
@@ -622,13 +635,8 @@ def start(later=False):
         with serving(desk, name, begin=False) as shop:
             for _ in range(desk.few(5 if later else 20, 2)):
                 if later:
-                    # Nobody is connected: the program has ended, or is not started yet. PostgreSQL may still have a process for a connection
-                    # that is gone, cuts it as it ends, and says so; that is nothing a shop did, and the cases after this one read the same log.
-                    database, cut = desk.database, b"terminating connection due to administrator command"
-                    size = database.log.stat().st_size
-                    database.end()
-                    said = database.log.read_bytes()
-                    database.log.write_bytes(said[:size] + b"".join(line for line in said[size:].splitlines(True) if cut not in line))
+                    # Nobody is connected: the program has ended, or is not started yet.
+                    end_alone(desk.database)
                 began = time.monotonic()
                 shop.start()
                 if later:
@@ -699,7 +707,8 @@ def lane():
         os.sched_setaffinity(0, cores[2])
     # Rows are changed all day, so what cleans up after them has to run.
     database = postgres.Postgres(check.OUT, cores[1], f"postgres-{name}")
-    database.end()
+    # No shop is there yet: the one connection was that of the question for the version of the server.
+    end_alone(database)
     database.start(autovacuum="on")
     desk = Desk({name: setting["program"]}, database, cores, small=setting["small"], beside="_day")
     with serving(desk, name) as shop:
@@ -958,6 +967,14 @@ def self_test():
     for there in (list(range(n)) for n in (4, 8, 12, 16, 64)):
         assert sum(split(there), []) == there and all(split(there))
     assert [[len(part) for part in split(list(range(n)))] for n in (4, 8, 12)] == [[1, 2, 1], [1, 4, 3], [1, 7, 4]]
+    # Of what a server said while it was ended alone, only that it cut a connection is taken away; what it said before stays.
+    with tempfile.TemporaryDirectory() as folder:
+        log = Path(folder) / "log"
+        before = b"LOG:  ready\nFATAL:  " + CUT + b"\n"
+        log.write_bytes(before)
+        alone = types.SimpleNamespace(log=log, end=lambda: log.write_bytes(log.read_bytes() + b"LOG:  fast shutdown\nFATAL:  " + CUT + b"\nFATAL:  the disk is full\n"))
+        end_alone(alone)
+        assert log.read_bytes() == before + b"LOG:  fast shutdown\nFATAL:  the disk is full\n", log.read_bytes()
     print("the visits make up their shares, and the arithmetic holds")
 
 
