@@ -247,9 +247,14 @@ fn load_tls(chain: &str, key: &str, protocol: &[u8]) -> Arc<ServerConfig> {
     let open = |path: &str| io::BufReader::new(std::fs::File::open(path).unwrap_or_else(|e| fail(&format!("{path}: {e}"))));
     let certs = rustls_pemfile::certs(&mut open(chain)).filter_map(|r| r.ok()).collect();
     let key = rustls_pemfile::private_key(&mut open(key)).ok().flatten().unwrap_or_else(|| fail("the key does not read"));
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    // A connection is TLS 1.3 with X25519 and AES-128-GCM and nothing else, as in the other servers of this folder (`../README.md`).
+    let provider = Arc::new(rustls::crypto::CryptoProvider {
+        cipher_suites: vec![rustls::crypto::aws_lc_rs::cipher_suite::TLS13_AES_128_GCM_SHA256],
+        kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519],
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    });
     let mut config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap_or_else(|e| fail(&e.to_string()))
         .with_no_client_auth()
         .with_single_cert(certs, key)

@@ -10,6 +10,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
@@ -290,7 +291,9 @@ func main() {
 	protocols.SetHTTP1(!http2)
 	protocols.SetHTTP2(http2)
 	protocols.SetUnencryptedHTTP2(http2)
-	server := &http.Server{Addr: ":" + port, Handler: mux, Protocols: &protocols}
+	// A connection of TLS is agreed on with X25519 and nothing else, as in the other servers of this folder (`../README.md`).
+	server := &http.Server{Addr: ":" + port, Handler: mux, Protocols: &protocols,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519}}}
 	if chain != "" {
 		fail(server.ListenAndServeTLS(chain, key))
 	}

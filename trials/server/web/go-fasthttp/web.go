@@ -12,6 +12,7 @@ package main
 import (
 	"bufio"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
@@ -285,6 +286,8 @@ func main() {
 				StreamRequestBody:  true,
 				// A form of parts is read as it comes, by `form`.
 				DisablePreParseMultipartForm: true,
+				// A connection of TLS is agreed on with X25519 and nothing else, as in the other servers of this folder (`../README.md`).
+				TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519}},
 			}
 			if chain != "" {
 				fail(server.ServeTLS(listener, chain, key))

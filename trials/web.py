@@ -9,7 +9,8 @@ actix-web. Run from the repository's root:
     python3 trials/web.py --linux         the same in the image `sg-server` (podman)
     python3 trials/web.py ping json       only the cases whose names begin so; a whole name is that case alone
     python3 trials/web.py --closing       the second input of each case, when the module is closed
-    python3 trials/web.py --check         only that every server answers what it must, byte for byte; on macOS too
+    python3 trials/web.py --check         only that every server answers what it must, byte for byte, and agrees on the
+                                          same TLS with each tool (choice 4545); on macOS too
     python3 trials/web.py --self-test     only the reading of what the tools tell and the arithmetic of the tables
     python3 trials/web.py --list          the cases, both inputs, nothing started
     python3 trials/web.py --rounds 1      one round instead of three
@@ -562,6 +563,82 @@ def read_ramp(text):
             "bends": next((s["rate"] for s in stages if s["availability"] < 0.999), stages[-1]["rate"])}
 
 
+# ---- what a connection of TLS is agreed on
+
+X25519, P256, P384, P521, X25519MLKEM768 = 0x001D, 0x0017, 0x0018, 0x0019, 0x11EC
+AES_128_GCM, AES_256_GCM, CHACHA20 = 0x1301, 0x1302, 0x1303
+AGREED_ON = {X25519: "X25519", P256: "P-256", P384: "P-384", P521: "P-521", X25519MLKEM768: "X25519MLKEM768",
+             AES_128_GCM: "AES-128-GCM", AES_256_GCM: "AES-256-GCM", CHACHA20: "ChaCha20-Poly1305"}
+# The first message of each tool that asks over TLS, as `oha` 1.17.0 (`rustls`) and `h2load` of nghttp2 1.72.0 (OpenSSL 3.5) write theirs:
+# the ciphers of TLS 1.3 and the groups for the exchange of keys in the tool's order, and the groups it sends a key of at once.
+FIRST_MESSAGES = {"oha": ([AES_256_GCM, AES_128_GCM, CHACHA20], [X25519MLKEM768, X25519, P256, P384], [X25519MLKEM768, X25519]),
+                  "h2load": ([AES_128_GCM, AES_256_GCM, CHACHA20], [X25519, P256, P384, P521], [X25519])}
+# What every server is held to, whatever it is offered (`server/web/README.md`).
+HELD_TO = "TLS 1.3, X25519, AES-128-GCM"
+# The random number of an answer that asks for the first message again, with a key of another group (RFC 8446, 4.1.3).
+ASKS_AGAIN = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+
+
+def first_message(ciphers, groups, keys, protocol):
+    """The record of a first message of TLS 1.3 that offers these, for the name `localhost`. Its key of X25519 is the point 9, and
+    its key of ML-KEM one whose numbers are all 0, which a server reads as a key: nothing is to come of either but the answer."""
+    block = lambda size, data: len(data).to_bytes(size, "big") + data
+    pairs = lambda numbers: b"".join(n.to_bytes(2, "big") for n in numbers)
+    key = {X25519: bytes([9]) + bytes(31), X25519MLKEM768: bytes(1184) + bytes([9]) + bytes(31)}
+    extensions = [(0, block(2, b"\x00" + block(2, b"localhost"))),                             # the name
+                  (43, block(1, b"\x03\x04")),                                                # TLS 1.3 alone
+                  (10, block(2, pairs(groups))),
+                  (13, block(2, pairs([0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0807]))),  # the signatures
+                  (16, block(2, block(1, protocol))),
+                  (51, block(2, b"".join(pairs([group]) + block(2, key[group]) for group in keys)))]
+    hello = (b"\x03\x03" + bytes(range(32)) + block(1, bytes(range(32, 64))) + block(2, pairs(ciphers)) + b"\x01\x00"
+             + block(2, b"".join(pairs([kind]) + block(2, data) for kind, data in extensions)))
+    return b"\x16\x03\x01" + block(2, b"\x01" + block(3, hello))
+
+
+def first_answer(record):
+    """What the record a server answers a first message with agrees to, in the words of `HELD_TO`; other words for any other answer."""
+    if record[:1] == b"\x15":
+        return f"an alert, {record[6]}"
+    if record[:1] != b"\x16" or record[5] != 2:
+        return "no answer of TLS"
+    at = 5 + 4 + 2
+    again = record[at:at + 32] == ASKS_AGAIN
+    at += 32
+    at += 1 + record[at]
+    cipher = int.from_bytes(record[at:at + 2], "big")
+    at += 3
+    end = at + 2 + int.from_bytes(record[at:at + 2], "big")
+    at += 2
+    version = group = None
+    while at < end:
+        kind, size = int.from_bytes(record[at:at + 2], "big"), int.from_bytes(record[at + 2:at + 4], "big")
+        if kind == 43:
+            version = record[at + 4:at + 6]
+        if kind == 51:
+            group = int.from_bytes(record[at + 4:at + 6], "big")
+        at += 4 + size
+    name = lambda number: AGREED_ON.get(number, number)
+    version = "1.3" if version == b"\x03\x04" else version
+    return ("the first message asked for again, " if again else "") + f"TLS {version}, {name(group)}, {name(cipher)}"
+
+
+def agrees(server, protocol):
+    """Holds a server of TLS to `HELD_TO` for the first message of each tool: a server that agreed to more with one tool than
+    another server does, or than it does with another tool, would be measured doing other work."""
+    for tool, offered in FIRST_MESSAGES.items():
+        with socket.create_connection(("127.0.0.1", server.port), timeout=10) as conn:
+            conn.sendall(first_message(*offered, protocol))
+            record = b""
+            while len(record) < 5 or len(record) < 5 + int.from_bytes(record[3:5], "big"):
+                more = conn.recv(65536)
+                if not more:
+                    server.fail(f"closes the connection on the first message of TLS that {tool} writes")
+                record += more
+        if first_answer(record) != HELD_TO:
+            server.fail(f"answers the first message of TLS that {tool} writes with {first_answer(record)}, and every server is held to {HELD_TO}")
+
+
 class Collector:
     """What the lines of a log are sent to: it counts them."""
 
@@ -748,6 +825,7 @@ def check(built, desk):
             trust = ssl.create_default_context(cafile=desk.keys / "root.pem")
             # The certificate of `peers.py` does not name the key it is signed with, which this flag asks for.
             trust.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            agrees(server, b"http/1.1")
             client = http.client.HTTPSConnection("localhost", server.port, context=trust, timeout=10)
             for path, wanted in (("/ping", b"pong"), ("/large", LARGE), ("/last", LARGE), ("/ping", b"pong")):
                 client.request("GET", path)
@@ -789,6 +867,7 @@ def check(built, desk):
             streams([call("call")], "--conns", 4, "--streams", 100, "--duration", 0.2)
             streams(of_a_page(), "--conns", 8, "--page", "--duration", 0.5)
         with Server(program, None, *http2_with_tls(desk, program)) as server:
+            agrees(server, b"h2")
             for path, wanted in (("/ping", b"pong"), ("/large", LARGE)):
                 came = OUT / f"{server.program}.came"
                 said = measure.run(["curl", "-sS", "--http2", "--cacert", desk.keys / "root.pem", "--max-time", "10", "-o", came, "-w", "%{http_version} %{http_code}",
@@ -892,6 +971,17 @@ def self_test():
                  "| | SG | Go net/http | Rust hyper | SG and the best of the others |", "| Answers a second | 100 | 100 | 100 | 1.00 (Go net/http) |",
                  "Not every request that was due went out: SG."):
         assert line in written.getvalue(), written.getvalue()
+    # An answer of TLS is read: what it agrees to, one that asks for the first message again, and an alert.
+    answer = lambda random, cipher, group: (lambda hello: b"\x16\x03\x03" + len(hello).to_bytes(2, "big") + hello)(
+        (lambda body: b"\x02" + len(body).to_bytes(3, "big") + body)(
+            b"\x03\x03" + random + b"\x00" + cipher.to_bytes(2, "big") + b"\x00" + b"\x00\x0c" + b"\x00\x2b\x00\x02\x03\x04" + b"\x00\x33\x00\x02" + group.to_bytes(2, "big")))
+    assert first_answer(answer(bytes(32), AES_128_GCM, X25519)) == HELD_TO
+    assert first_answer(answer(bytes(32), AES_256_GCM, X25519MLKEM768)) == "TLS 1.3, X25519MLKEM768, AES-256-GCM"
+    assert first_answer(answer(ASKS_AGAIN, AES_128_GCM, P384)) == "the first message asked for again, TLS 1.3, P-384, AES-128-GCM"
+    assert first_answer(b"\x15\x03\x03\x00\x02\x02\x28") == "an alert, 40"
+    for tool, (ciphers, groups, keys) in FIRST_MESSAGES.items():
+        assert X25519 in groups and X25519 in keys and AES_128_GCM in ciphers, tool
+        assert len(first_message(ciphers, groups, keys, b"h2")) == 5 + int.from_bytes(first_message(ciphers, groups, keys, b"h2")[3:5], "big")
     for closing in (False, True):
         names = [case[0] for case in cases(closing)]
         assert len(names) == len(set(names)), names

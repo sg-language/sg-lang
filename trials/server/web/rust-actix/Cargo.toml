@@ -6,8 +6,8 @@ publish = false
 
 # actix-web 4 with mimalloc and the profile of `frameworks/actix` of HttpArena (commit 3ac680cc). What it does not
 # have, a form of parts, a hash and the log, are what people take for each.
-# HttpArena has `rustls` on `ring`, which `rustls` has given up for want of the exchange of keys that stands a quantum
-# computer; this has `aws-lc-rs`, which it takes when nothing is said.
+# HttpArena has `rustls` on `ring`; this has `aws-lc-rs`, which `rustls` takes when nothing is said. The exchange of keys
+# and the cipher are those of every server of this folder (`../README.md`).
 [dependencies]
 actix-web = { version = "4.13", default-features = false, features = ["macros", "rustls-0_23"] }
 actix-multipart = "0.7"
