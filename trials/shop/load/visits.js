@@ -38,7 +38,7 @@ export const options = {
 const OVER = {}
 // How long a customer waits for an answer.
 const TIMEOUT = plan.timeout ?? '10s'
-let complaints = 0
+let complaints = 0, untold = 0
 // The minute of the load in which the visit was due.
 let minute = '0'
 // What a visit draws its panics from, where some requests are asked to panic; none of its other draws change by it.
@@ -69,8 +69,10 @@ function ask(name, method, path, want, more = {}) {
     const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes && !plan.broken ? 'none' : 'text', timeout: TIMEOUT })
     const nowhere = plan.broken && got.status === 500 && FILES.includes(name) && String(got.body).startsWith('{"error":"broken"}')
     if (nowhere) broken.add(1)
-    if (nowhere || lost(got)) {
+    if (nowhere || lost(got) && !(more.leaving && got.status === 503)) {
         unserved.add(1)
+        // The first of them are told, with what k6 has to say of each.
+        if (plan.told && ++untold <= plan.told) console.error(`not served: ${method} ${path}: ${got.status} over ${got.proto}, ${got.error_code} ${got.error}`)
         if (more.again) return null
         throw OVER
     }
@@ -332,7 +334,10 @@ const VISITS = {
     // What looks after the service itself.
     ops(d) {
         const which = d.weighed([['/health', 0.4], ['/ready', 0.4], ['/metrics', 0.2]])
-        ask(`GET ${which}`, 'GET', which, 200)
+        // Where the servers of a shop are stopped one after the other, one that is told to stop says for a while that it is not ready:
+        // that is its answer, and no request that was lost.
+        const leaving = plan.stops && which === '/ready'
+        ask(`GET ${which}`, 'GET', which, leaving ? [200, 503] : 200, { leaving })
     },
 
     // A request that is refused, as those of a wrong program, an old link and a scanner are.

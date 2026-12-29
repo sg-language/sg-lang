@@ -1,7 +1,7 @@
 # The shop when something goes wrong
 
 What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, when the
-program or a table stands still, when it may open no file more, when its disk is full, when it may take no more memory, and when its log is taken away again and again, in SG, Go and Rust (choices 4525, 4527, 4528, 4529, 4530 and 4531). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+program or a table stands still, when it may open no file more, when its disk is full, when it may take no more memory, when its log is taken away again and again, and when its servers are stopped one after the other for a new version, in SG, Go and Rust (choices 4525, 4527, 4528, 4529, 4530, 4531 and 4533). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
 does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
 [How it is measured](../../../benchmarks/method.md).
 
@@ -22,6 +22,7 @@ does to it what the case says, counts the money in the database afterwards and m
 | `disk` | The pictures and the log are on a disk of 256 MB, which is full for ten seconds, to the last byte, and then has its room again | The same disk has 24 MB left, and 32 pictures of 2 MB are sent at once, slowly, three quarters of each, by senders who then go: the shop fills its disk itself | A log nobody rotated, a neighbour that wrote too much, uploads that never end. **Does all that needs no room go on, is a picture with no place refused as the shop says, and is everything as before once there is room?** A program that ends when a line of its log cannot be written shows in the first, and so does a log that says nothing more after that. One that leaves the piece of a picture that was never whole has a disk that stays full, which shows in the second, and so does one that holds a picture in memory until it is whole |
 | `memory` | The program may take 128 MB of memory (`MemoryMax=`), with a thousand customers, and a hundred more sign in at one moment | The same limit with all the customers, and 200 pictures of 2 MB are sent at once, slowly, each of them whole | A container is given so much memory and no more, and the system ends the program that asks for more: the `kill` of the second case, at the moment the most customers are there. A password takes 19 MB while it is worked on, and a picture is 2 MB. **Does what the program holds grow with how many ask at once?** A shop that begins each password as it comes asks for 2 GB in the first, and one that holds a picture until it is whole asks for 400 MB in the second |
 | `rotate` | The log is taken away ten times, a second apart: the file is given another name, and the program is told to open its log again (`SIGHUP`) | A hundred times, 100 ms apart | What `logrotate` does every night, and every few minutes where a log is large. The second is a rotation that somebody set too close, or two tools that both do it. **Is every request in one of the files, once and whole, and does the program let go of the file that was taken?** A program that closes its log before the new one is open loses what is written between the two, one that keeps lines back and puts them into the new file has them out of their place or twice, and one that never closes the old file keeps a disk full that somebody thought was emptied. A program that asked for no `SIGHUP` is ended by it |
+| `stop` | The shop is two servers with a balancer before them (HAProxy). Each is told to stop (`SIGTERM`) and started again, one after the other, five times each, two seconds from one stop to the next | The same while fifty customers wait at a stream of events and four of those who run the shop read the report of all sales, each over three seconds; the stops are five seconds apart | How every new version of a service comes out, many times a day, and the one time the shop does what its page says of stopping. **Is any request lost, of anybody?** A server that takes no more connections while the balancer still sends it some shows here, and one that says it is ready until its door is closed, one that cuts off what it has begun, and one that ends before the last lines of its log are written. The second input is who is in the middle of something: a stream must end as a stream ends and be there again with the other server, and a report that was begun must come whole |
 
 ## How they are asked
 
@@ -69,6 +70,23 @@ does to it what the case says, counts the money in the database afterwards and m
   is read when the program has ended, so nothing is lost by the trial itself: a line the program still wrote to it is there. The next time comes when it is due, and not before the log is
   there again under its own name, which is waited for five seconds; how long that took at most is in the tables. A second after the last time the system is asked which files the program has
   open (`/proc`, on macOS `lsof`).
+- **Where the servers are stopped, the shop is two of them** with one database, one folder of pictures and one secret, and the port the customers know is that of HAProxy before them. It
+  hands each connection to one of the two in turn (`mode tcp`, `balance roundrobin`) and reads nothing of what is said: a customer speaks TLS and HTTP with the server itself, so it is the
+  server that sends its customers elsewhere when it stops, and not the balancer that hides it. It asks each server `GET /ready` every 100 ms, two answers in a row change what it holds of
+  one, and it tries nothing twice (`retries 0`): a connection it could not hand on is one a customer lost. Each server goes on for half a second once it is told to stop (`SHOP_DRAIN`),
+  which is the time the balancer needs. The next server is stopped when it is due and not before the balancer holds the last one to be ready again. HAProxy is the one the system has, 2.8 or
+  newer, and the tables name its version.
+- **The customers of that case speak HTTP/2.** There a server says on a connection that it takes no more over it (`GOAWAY`), and names the last request it took, so nothing that was sent
+  is in doubt. Over HTTP/1.1 a request may be on its way while the server closes the connection it held to be idle: nobody can tell whether it was done, and k6 asks again only where
+  that can do no harm. With the customers over HTTP/1.1, three checks of sixteen stops each lost one request twice, once with Go's shop and once with Rust's; that is the protocol and no
+  program, and no program was changed for it. The probes stay with HTTP/1.1, and one whose kept connection is closed before a byte of its answer came asks once more over a new one, as a
+  browser does. Who asks a server that is told to stop whether it is ready is told 503: that is its answer, and no request that was lost.
+- **Who waits at a stream of events and who reads a report** ([`lasting.py`](lasting.py)) come through the balancer as the customers do, from before the load until its end. A stream is asked
+  for over HTTP/1.1, for an order that is paid; when it ends, its customer asks again at once. A report is asked for over HTTP/2, each over a connection of its own, and its reader lets the
+  server send 16 KB and then as much again (the window of the stream), so that all of it takes three seconds: what the reader has not asked for yet is still with the server. Over HTTP/1.1
+  that could not be seen. The report is a third of a megabyte in a check, and the system took all of it from the program at once: the three had ended half a second after they were told
+  to, while their reader went on reading for three seconds. The reader reads whatever has come before it lets more be sent, as any client does. In a check twice as many read, since a
+  server is stopped only once there.
 - **In the second input of `descriptors` nothing happens at one moment.** The limit is there from the start, and every request of the customers and of the probes has a connection of its own, which the
   shop is asked to close with its answer (`connection: close`; k6 with `noConnectionReuse`). Each is a handshake, so the customers ask for a tenth of what they ask in the other cases.
 - **PostgreSQL writes a commit to its log before it answers** (`synchronous_commit` on), other than in the trials of the load: a server that falls must not lose an order a customer was told of. It still does not wait for the disk
@@ -92,6 +110,10 @@ check runs, and what it would add to a start is the same for the three. As syste
 - Where the log is taken away, every probe was served, the log was there again within five seconds of each `SIGHUP`, and the program did not end. Once it has ended as it was told to, the
   files together have one line for each request it counted, no more and no fewer, every line of every file is a whole line, and a second after the last time the program had none of the files
   open that were taken.
+- Where the servers are stopped, every probe and every request of the customers was served, the balancer could hand on every connection, each server ended with 0 within 30 seconds of being
+  told, the time it may take to answer what it has begun, and its log has a line for each request it had counted a moment before. Where somebody was in the middle of something, every
+  report came whole, every stream ended as a stream ends, with its last chunk, whoever asked for a stream again was told within five seconds how the order stands, and five seconds after
+  the customers went no server held a stream any more. A run in which no report and no stream was with a server when it stopped tried nothing, and does not count.
 - No probe went without its answer in the last two seconds of the load, and some probe that asks the database was served after the trouble: a shop that never finds its database again does not stand, however
   quickly it says 503.
 - Every new order is one a customer was told of, or one whose customer gave up on it or was cut off by the end of the load; the total of each is that of its lines; the payments the other service took are the
@@ -117,6 +139,10 @@ lost or wrote elsewhere while its disk was full.
   disk was full, the requests it counted in all, less the lines in the file and less those the program wrote to its standard error instead, which are told in a row of their own.
 - **Where the log was taken away:** how often, how long after `SIGHUP` the log was there again at most, how many of the files that were taken the program still had open, and the lines that
   are in no file, in two, or no whole line. Each of the last four is nothing where a shop stood.
+- **Where the servers are stopped:** how long after it was told a server had ended, at most, and how long after that the balancer held it to be ready again; the connections the balancer
+  handed to a server, those it could not hand on, and those a server ended as one that is broken off (`RST`), which is how a connection ends that is closed while something its other side
+  said was not read yet. That last number holds nobody: it is the customers who say whether they lost something by it. And the reports that were read, those of them whose server said
+  meanwhile that it stops, those that did not come whole; the streams a server ended when it stopped, those that were broken off, and how often a customer asked again and got none.
 - **The pictures that were sent to fill the disk,** by how they ended: 500 for want of room, or not answered when their sender went.
 - **The memory:** what the program may take; the most its group held of that, the program together with its files in the memory of the system, which is the limit itself as soon as the
   system had to give some of those back; and the most the program held itself (`VmHWM`), of its last life where it had more than one. That last number counts the pages of the program's own
@@ -135,6 +161,8 @@ Each is the middle one of three rounds, and a server that did not stand one roun
 - **Go is told of the limit, and the other two have nobody to tell.** `GOMEMLIMIT` is nine tenths of what the program may take, 115 MB: [Go's guide to its collector](https://go.dev/doc/gc-guide#Memory_limit)
   asks for it of a service in a container with a fixed amount of memory, and for a tenth left to what its runtime does not count. A collector that does not know of a limit lets what is
   no longer used lie until there is twice what is; SG and Rust give memory back when its owner ends.
+- **The balancer reads nothing of HTTP,** so no server is helped by one that tries a request again elsewhere, and none is held back by how the balancer speaks HTTP/2. What a server does
+  with a connection when it stops is its library's own matter: [SG's server](../../../website/docs/library/http.md#httpserver), `net/http` and hyper each say `GOAWAY` and end what they began.
 - **How soon a line of the log is in its file is each library's own matter,** and so is what a program does with its connections when the database is gone: those are what the cases are for.
 - **What becomes of a line the file has no room for is each library's own matter too,** and no program was written around it. [SG's `Log`](../../../website/docs/library/log.md) writes such a line to
   the standard error until the file takes lines again, where what runs a service keeps it. `log/slog` drops it and says nothing; `tracing` drops it and says on the standard error that a line

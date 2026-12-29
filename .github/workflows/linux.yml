@@ -340,14 +340,16 @@ jobs:
       # to those it ran for the others; the SG one takes Argon2 from libsodium. Then its customers (choice 4522): every load once,
       # briefly, by k6 of one version held to its SHA-256, and the money and the stock counted after each; and the same customers
       # while something goes wrong with the shop (choice 4525): a panic, an end where it stands, PostgreSQL started again, a
-      # program and a table that stand still, each briefly with both inputs. Twelve minutes.
+      # program and a table that stand still, each briefly with both inputs; and its two servers stopped one after the other
+      # behind HAProxy (choice 4533), which is Ubuntu's own and waits for nobody here. Twelve minutes.
       - name: The trials of PostgreSQL
         working-directory: .
         env:
           SG_PG_CONFIG: /usr/lib/postgresql/18/bin/pg_config
         run: |
           echo "create_main_cluster = false" | sudo tee -a /etc/postgresql-common/createcluster.conf
-          sudo apt-get install -y --no-install-recommends postgresql-18 libsodium-dev
+          sudo apt-get install -y --no-install-recommends postgresql-18 libsodium-dev haproxy
+          sudo systemctl disable --now haproxy
           timeout 600 python3 trials/measure.py std/postgres std/pool std/load std/report --check --short --only sg
           timeout 300 python3 trials/web_sql.py --check --short --only SG
           timeout 300 python3 trials/outage.py --self-test

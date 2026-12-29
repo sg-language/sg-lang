@@ -1051,7 +1051,7 @@ class StoppedAmid(Stopped):
         # The report each reader is at is read to its end, after the last stop.
         readers, self.readers = self.readers, None
         seen, fell = readers.end()
-        if not seen["amid"]:
+        if not seen["amid"] and not seen["cut"]:
             fell.append("no report was on its way with a server when that was told to stop: the case tried nothing")
         self.seen |= seen
         self.fell += fell
@@ -1244,6 +1244,9 @@ def one(desk, name, kind):
             more |= {"broken": True}
         if trouble.alone:
             more |= {"options": {"noConnectionReuse": True}}
+        if trouble.served:
+            # Where none may be lost, k6 tells the first that were; and who asks a server that is told to stop whether it is ready is told no.
+            more |= {"told": 3, "stops": True}
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             asking = pool.submit(desk.mix, shop, desk.slowest * SHARE * trouble.share, lead + trouble.lasts + desk.after, desk.few(trouble.clients or load.CUSTOMERS, 20), http2=trouble.http2, **more)
             try:
@@ -1293,7 +1296,9 @@ def one(desk, name, kind):
                 found["fell"].append("no request was asked to panic")
             # A visit that k6 cut off when it ended is none the shop lost.
             if trouble.served and (lost := seen["unserved"] - seen["cut"]) > 0:
-                found["fell"].append(f"{lost:,} requests of the customers were not served, and none may be lost where a server is stopped as a service is")
+                first = re.findall(r"^not served: (.*)$", (shop.folder / "k6").read_text(errors="replace"), re.M)
+                found["fell"].append(f"{lost:,} requests of the customers were not served, and none may be lost where a server is stopped as a service is"
+                                     + (f"; the first: {'; '.join(first)}" if first else ""))
         if not shop.gave_up:
             held(lambda: idle(shop))
             found["paying"] = held(lambda: paid_up(shop))
@@ -1375,7 +1380,8 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
 
 def report(result):
     builds = list(result["builds"])
-    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, PostgreSQL {result['postgres']}, medians of {len(result['rounds'])}. "
+    print(f"\nOn {result['machine']['system']}, {result['machine']['architecture']}, PostgreSQL {result['postgres']}"
+          f"{', HAProxy ' + result['balancer'] if result.get('balancer') else ''}, medians of {len(result['rounds'])}. "
           f"A server that did not stand one round did not stand."
           + (f" The customers ask for {SHARE * result['slowest']:,.0f} requests a second." if result.get("slowest") else ""))
     for name, what in result["cases"]:
@@ -1440,13 +1446,13 @@ def self_test():
         assert len(names) == len(set(names)) == len(CASES) and all(issubclass(case[2], Trouble) for case in cases(closing))
     one_ = {**found, "lag": 1.0, "starts": 1, "lines": 7, "requests": 9000, "lost": 12, "left_out": 0, "placed": 40, "paid": 30, "pressed": 3, "panicked": 0, "unclear": 1, "paying": 2,
             "broken": 0}
-    result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
+    result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "balancer": "3.0.11", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
               "rounds": [{"kill": {"SG": one_, "Go": {**one_, "unserved": 0, "lines": 0, "back": math.inf, "fell": ["it fell"]}}}]}
     with contextlib.redirect_stdout(io.StringIO()) as written:
         report(result)
     for line in ("### kill\n\nThe program is ended where it stands, once (`kill -9`).\n", "| It stood | yes | **no**, 1 of 1 |", "| Not served | 25 | 0 |",
                  "| Lines of its log that were lost, at least | 7 | 0 |", "| ... twice that or less again, so long after it, ms | 2,000 | never |", "Go: it fell.",
-                 "The customers ask for 2,000 requests a second.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
+                 "The customers ask for 2,000 requests a second.", "On Linux, arm64, PostgreSQL 18.1, HAProxy 3.0.11, medians of 1.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
         assert line in written.getvalue(), written.getvalue()
     assert "asked to panic" not in written.getvalue() and "a picture whose file" not in written.getvalue() and "for want of room" not in written.getvalue()
     # A disk that was full: the lines that are nowhere and those on the standard error are two numbers, and so are the pictures by how they ended.
@@ -1481,6 +1487,27 @@ def self_test():
                  "| Logs that were taken away and that it still had open a second after the last | 0 | 100 |", "| Lines of its log that were lost, at least | 0 | 12 |",
                  "| Lines of its log that are there twice | 0 | 3 |", "| Lines of its log that are no whole line | 0 | 1 |"):
         assert line in written.getvalue(), written.getvalue()
+    # Servers that are stopped one after the other: how long one took to end and to be there again, what the balancer handed on, and, where
+    # somebody was in the middle of something, the reports and the streams of events.
+    turned = {**one_, "starts": 10, "lines": 0, "stops": 10, "stopped": 3571.2, "started": 231.4, "handed": 7400, "not_handed": 0, "reset": 0, "reports": 80, "amid": 21, "cut": 0,
+              "streams": 50, "streams_ended": 240, "broken_off": 0, "not_again": 0}
+    result["cases"] = [("stop", CASES["stop"][2])]
+    result["rounds"] = [{"stop": {"SG": turned, "Go": {**turned, "not_handed": 3, "reset": 2, "cut": 1, "broken_off": 4, "not_again": 2, "fell": ["it fell"]}}}]
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("The same while 50 customers wait at a stream of events and 4 administrators read the report of all sales, each over 3 s; the stops are 5 s apart.",
+                 "| Started again | 10 | 10 |", "| A server had ended so long after it was told to stop, at most, ms | 3,571 | 3,571 |",
+                 "| The balancer held it to be ready again so long after that, at most, ms | 231 | 231 |", "| Connections the balancer handed to a server | 7,400 | 7,400 |",
+                 "| ... that it could not hand on | 0 | 3 |", "| ... that a server ended as one that is broken off | 0 | 2 |", "| Reports read slowly | 80 | 80 |",
+                 "| ... on their way with a server when it was told to stop | 21 | 21 |", "| ... not given whole | 0 | 1 |", "| Customers who wait at a stream of events | 50 | 50 |",
+                 "| Streams that a server ended when it stopped | 240 | 240 |", "| ... broken off, and not ended | 0 | 4 |", "| A customer asked for a stream again and got none | 0 | 2 |"):
+        assert line in written.getvalue(), written.getvalue()
+    # A server ends what it has begun before the next is stopped, and none is stopped so often that what runs it would give up.
+    assert SLOWLY > READ + check.DRAIN / 1000 + 1 and 2 * EVERY * STARTS > WITHIN and all(case[1].pair == case[3].pair == case[1].served for case in CASES.values())
+    # The numbers and the frames of HTTP/2 a reader of a report writes (RFC 7541, C.1; RFC 9113, 4.1).
+    assert lasting.number(10, 5) == b"\x0a" and lasting.number(1337, 5) == bytes([31, 154, 10]) and lasting.number(127, 7) == b"\x7f\x00"
+    assert lasting.named(4, "/a") == b"\x04\x02/a" and lasting.named(32, "b") == b"\x0f\x11\x01b"
+    assert lasting.frame(lasting.UPDATE, 0, 1, (16384).to_bytes(4, "big")) == bytes([0, 0, 4, 8, 0, 0, 0, 0, 1, 0, 0, 64, 0])
     assert torn(b"") == 0 and torn(b'{"a":1}\n{"b":2}\n') == 0 and torn(b'{"a":1}\n{"b"') == 1 and torn(b'{"a":1}\n:2}\n') == 1 and torn(b'{"a":1}\n\n') == 1
     print("the probes are counted as they must be, and the tables hold")
 
@@ -1571,7 +1598,9 @@ def main():
         rounds.append(seen)
     database.stop()
     result = {"cases": [case[:2] for case in chosen], "builds": [NAMES[name] for name in programs], "taken": taken, "seed": seed, "closing": a.closing, "slowest": desk.slowest,
-              "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds, **measure.machine()}
+              "cores": [len(some) for some in cores], "postgres": database.version, "rounds": rounds, **measure.machine(),
+              # Of the balancer, where a case had one.
+              **({"balancer": balancer.version} if hasattr(balancer, "version") else {})}
     RUNS.mkdir(parents=True, exist_ok=True)
     path = RUNS / f"shop-trouble-{'closing' if a.closing else 'first'}-{sys.platform}-{taken}.json"
     path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
