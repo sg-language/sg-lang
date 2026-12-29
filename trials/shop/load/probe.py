@@ -3,8 +3,10 @@
 before it were answered or not, and timed from then. `trouble.py` starts it in a process of its own, so that nothing else delays a request, tells
 it on its standard input whom to ask, ends it with SIGTERM and reads what came of each request from the file it named.
 
-Nine of ten ask for a product, which the shop reads from its database, and the tenth for `/health`, which it answers by itself. No more than
-`along` are on their way at once, each on a connection of its own: one that is due while so many still wait is not sent, and counts as not served.
+Nine of ten ask for a product, which the shop reads from its database, and the tenth for `/health`, which it answers by itself. A request goes
+over a connection an earlier one left, where one is free, and else over a new one. No more than `along` are on their way at once: one that is due
+while so many still wait, and that no connection is free for, is not sent, and counts as not served. With `keep` false every request has a
+connection of its own, which it asks the shop to close.
 """
 import asyncio
 import json
@@ -21,7 +23,7 @@ HOW = ("right", "refused", "broken", "closed", "silent", "held", "wrong")
 
 
 async def probing(setting):
-    port, gap, along, patience = setting["port"], setting["gap"], setting["along"], setting["patience"]
+    port, gap, along, patience, keep = setting["port"], setting["gap"], setting["along"], setting["patience"], setting.get("keep", True)
     context = ssl.create_default_context(cafile=setting["certificate"])
     draw, kept, asked, on_their_way, said = random.Random(setting["seed"]), [], [], set(), []
     over, loop = asyncio.Event(), asyncio.get_running_loop()
@@ -41,7 +43,9 @@ async def probing(setting):
             raise
         return await asyncio.open_connection(sock=made, ssl=context, server_hostname="127.0.0.1")
 
-    async def exchange(path):
+    last = "" if keep else "connection: close\r\n"
+
+    async def exchange(one, path):
         reader = None
         while kept and reader is None:
             reader, writer = kept.pop()
@@ -49,9 +53,11 @@ async def probing(setting):
                 writer.transport.abort()
                 reader = None
         if reader is None:
+            # It waits for the shop to take it, which one that has no file left to open does not.
+            one[4] = True
             reader, writer = await opened()
         try:
-            writer.write(f"GET {path} HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n".encode())
+            writer.write(f"GET {path} HTTP/1.1\r\nhost: 127.0.0.1\r\n{last}\r\n".encode())
             head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").lower()
             fields = dict(line.partition(":")[::2] for line in head.split("\r\n")[1:] if line)
             body = await reader.readexactly(int(fields["content-length"]))
@@ -59,7 +65,7 @@ async def probing(setting):
             # Not `close`, which would wait for the other side to say goodbye: it may stand still.
             writer.transport.abort()
             raise
-        if fields.get("connection", "").strip() == "close":
+        if not keep or fields.get("connection", "").strip() == "close":
             writer.close()
         else:
             kept.append((reader, writer))
@@ -68,7 +74,7 @@ async def probing(setting):
     async def ask(one, path, begins):
         try:
             async with asyncio.timeout(patience):
-                status, body = await exchange(path)
+                status, body = await exchange(one, path)
             one[2] = {200: "right", 500: "broken", 503: "refused"}.get(status, "wrong")
             if one[2] == "right" and not body.startswith(begins):
                 one[2] = "wrong"
@@ -92,10 +98,10 @@ async def probing(setting):
             await asyncio.sleep(ahead)
         lag = max(lag, time.monotonic() - due)
         number += 1
-        # When it was due, how long it took, how it ended, and whether it asked for `/health`.
-        one = [due, 0.0, "silent", number % 10 == 0]
+        # When it was due, how long it took, how it ended, whether it asked for `/health`, and whether it opened a connection for itself.
+        one = [due, 0.0, "silent", number % 10 == 0, False]
         asked.append(one)
-        if len(on_their_way) >= along:
+        if not kept and len(on_their_way) >= along:
             one[2] = "held"
             continue
         if number % 10 == 0:
@@ -113,7 +119,7 @@ async def probing(setting):
     for _, writer in kept:
         writer.transport.abort()
     with open(setting["to"], "w") as to:
-        json.dump({"asked": [[due, took, HOW.index(how), health] for due, took, how, health in asked], "said": said, "lag": lag}, to)
+        json.dump({"asked": [[due, took, HOW.index(how), health, fresh] for due, took, how, health, fresh in asked], "said": said, "lag": lag}, to)
 
 
 if __name__ == "__main__":

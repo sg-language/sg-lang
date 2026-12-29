@@ -1,7 +1,7 @@
 # The shop when something goes wrong
 
-What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, and when the
-program or a table stands still, in SG, Go and Rust (choice 4525). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, when the
+program or a table stands still, and when it may open no file more, in SG, Go and Rust (choices 4525 and 4527). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
 does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
 [How it is measured](../../../benchmarks/method.md).
 
@@ -18,6 +18,7 @@ does to it what the case says, counts the money in the database afterwards and m
 | `kill` | The program is ended where it stands, once (`kill -9`) | Five times, three seconds apart | What the system does to a program that takes too much memory, and what a machine that fails looks like to its customers. **How long until they are served again, and what is lost: an order, a payment, lines of the log?** Five times is a program that falls again as soon as it is up, as after a bad release |
 | `restart` | PostgreSQL is told to stop, with whoever is connected, and is started again at once | PostgreSQL falls and is away for ten seconds | The first is every upgrade of the database, the second its machine failing. **Does the shop answer 503 within its limit meanwhile, and does it find the database again by itself?** A pool that keeps connections that are dead shows here |
 | `freeze` | The program stands still for thirty seconds (`SIGSTOP`), and goes on | The table of the orders is locked for thirty seconds | A machine that has no memory left, a container that is moved, a debugger somebody left attached: the program is there and does nothing, and then all its clocks are due at once. A migration that locks a table does the same to the database for the requests that need it. **What becomes of the requests that waited, and how long until the shop is as fast as before?** |
+| `descriptors` | The program may have 256 files open (`ulimit -n`). A crowd opens as many connections to it, says nothing, stays for ten seconds and goes | The same limit, and every request comes over a connection of its own, at a tenth of the load | A limit somebody forgot to raise, and then a scanner, a balancer that checks too often or a client that leaks connections. A connection is a file of the program, and so are a picture it reads and a connection to its database. **Does it go on serving the customers it has, does it take new ones again as soon as there is room, and does it give back what a connection held when that is gone?** A program that ends, or spins, or sleeps long when `accept` fails shows in the first; one that keeps a file per connection has none left after some hundred requests of the second |
 
 ## How they are asked
 
@@ -30,9 +31,19 @@ does to it what the case says, counts the money in the database afterwards and m
   all of them must be paid, and charged once.
 - **A probe every 2 ms beside them,** from a process of its own ([`probe.py`](probe.py)): nine of ten ask for a product, which the shop reads from its database, the tenth for `/health`, which it answers
   by itself. A probe is sent when it is due, whether those before it were answered or not, and timed from then. k6 cannot tell when a shop is back: a visit ends at the first request that is not
-  served, and the next one comes when it is due. No more than 256 probes are on their way at once; one that is due while as many wait is not sent, and counts as not served.
+  served, and the next one comes when it is due. A probe goes over a connection an earlier one left where one is free, and opens one where none is. No more than 256 probes are on their
+  way at once; one that is due while as many wait, and that no connection is free for, is not sent, and counts as not served.
 - **A request that is asked to panic is sent twice:** first with `x-trial: panic`, which must be 500, then as it was, since the customer asks again. An order has the same key both times, and one
   that is sent again after its answer was lost is not asked to panic: it has no rows left to write.
+- **Where the program is held to 256 files, a hundred customers come at once** and not two thousand: each has a connection, and the shop has its log, its listener and up to 20
+  connections to its database beside them. The crowd is 256 connections that never send a byte. The program has no room for all of them. Go's server and Rust's take
+  connections while they have a file for one: the rest wait before the door, as the system keeps them, and take the place of whatever is closed, and no file can be opened until the crowd
+  goes. [SG's server](../../../website/docs/library/http.md#httpserver) keeps 64 of its files for the rest of its program and closes a connection that comes past that, so its pictures and its
+  database go on. Once the crowd is there the trial tries a connection of its own, which must not be greeted; otherwise nothing held the program to its limit, and the run is thrown away.
+- **A picture is a file.** While a program can open none, its shop answers 500 `broken` to a customer who asks for a picture or sends one, [as its page says](../README.md#every-request). That
+  counts as a request that was not served, and is told beside them; any other 500 is wrong.
+- **In the second input nothing happens at one moment.** The limit is there from the start, and every request of the customers and of the probes has a connection of its own, which the
+  shop is asked to close with its answer (`connection: close`; k6 with `noConnectionReuse`). Each is a handshake, so the customers ask for a tenth of what they ask in the other cases.
 - **PostgreSQL writes a commit to its log before it answers** (`synchronous_commit` on), other than in the trials of the load: a server that falls must not lose an order a customer was told of. It still does not wait for the disk
   (`fsync` off): it is the program that falls here, not the machine. Before each case it makes a checkpoint, so that after a fall it goes again through the load of that case and through nothing else.
 
@@ -43,9 +54,10 @@ check runs, and what it would add to a start is the same for the three. As syste
 
 ## When a shop stands
 
-- No answer was wrong, of a probe or of a customer. 500 is right for the requests that asked for a panic and for no other.
+- No answer was wrong, of a probe or of a customer. 500 is right for the requests that asked for a panic, and for a picture where the program is held to its files; for no other, and for no probe.
 - The program ended where the case ended it, and nowhere else.
-- Every probe had some answer within six seconds: the shop gives a request five with its database, and then says 503. What was due while the program stood still is not held to that.
+- Every probe had some answer within six seconds: the shop gives a request five with its database, and then says 503. What was due while the program stood still is not held to that, and neither is a
+  probe that opened a connection while the program could take none: it waited before the door, and the program never saw it. One that asked over a connection it had is.
 - No probe went without its answer in the last two seconds of the load, and some probe that asks the database was served after the trouble: a shop that never finds its database again does not stand, however
   quickly it says 503.
 - Every new order is one a customer was told of, or one whose customer gave up on it or was cut off by the end of the load; the total of each is that of its lines; the payments the other service took are the
@@ -63,7 +75,8 @@ What is counted and makes no shop fall: the requests that were not served while 
 - **Within how long 99 in 100 probes were answered:** in the five seconds before the trouble, while it lasted, and how long after its end the first second began in which it was twice the first of these or less.
 - **The probes that were not served,** by how: refused with 503; the connection closed or refused; no answer in eight seconds, or not sent; and how many of them asked for `/health`.
 - **The lines of the log that were lost, at least:** the requests the program had counted when it was last asked, a moment before it was ended, less the lines it had written.
-- **Of the customers:** their requests, those not served, how often one pressed again, the orders, those a customer gave up on, and the payments nobody knew the end of.
+- **Of the customers:** their requests, those not served, of those the pictures that were 500 for want of a file, how often one pressed again, the orders, those a customer gave up on, and
+  the payments nobody knew the end of.
 
 Each is the middle one of three rounds, and a server that did not stand one round did not stand.
 

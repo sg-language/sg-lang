@@ -24,6 +24,9 @@ const placed = new Counter('placed'), paid = new Counter('paid'), soldout = new 
 const panicked = new Counter('panicked'), unclear = new Counter('unclear')
 // And the customers who gave up on an order they heard nothing of: it may be there.
 const gaveUp = new Counter('gave_up')
+// And the pictures that were 500 `broken` where the program may open no file more (`plan.broken`): not served, and not wrong.
+const broken = new Counter('broken')
+const FILES = ['GET /products/{id}/image', 'PUT /products/{id}/image']
 // There a customer presses again for so many seconds when an order or a payment is not answered.
 const patient = plan.patience !== undefined
 
@@ -62,8 +65,11 @@ function ask(name, method, path, want, more = {}) {
             throw OVER
         }
     }
-    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes ? 'none' : 'text', timeout: TIMEOUT })
-    if (lost(got)) {
+    // Where a picture may be `broken`, its answer is read, to tell that from any other 500.
+    const got = http.request(method, plan.base + path, body, { headers, tags: { name, part: more.part ?? 'rest', minute }, responseType: more.bytes && !plan.broken ? 'none' : 'text', timeout: TIMEOUT })
+    const nowhere = plan.broken && got.status === 500 && FILES.includes(name) && String(got.body).startsWith('{"error":"broken"}')
+    if (nowhere) broken.add(1)
+    if (nowhere || lost(got)) {
         unserved.add(1)
         if (more.again) return null
         throw OVER

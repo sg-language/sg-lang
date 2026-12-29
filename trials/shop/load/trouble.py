@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choice 4525): a request panics, the program is ended where it stands, its database is started again,
-the program or a table stands still. trouble.md beside this file says what each case is for. Run from the repository's root:
+"""What the shop does when something goes wrong (choices 4525, 4527): a request panics, the program is ended where it stands, its database is started
+again, the program or a table stands still, it may open no file more. trouble.md beside this file says what each case is for. Run from the
+repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -35,6 +36,8 @@ import re
 import resource
 import shutil
 import signal
+import socket
+import ssl
 import statistics
 import subprocess
 import sys
@@ -70,7 +73,12 @@ SETTINGS = {"synchronous_commit": "on"}
 # What runs a service gives up when it had to start it so often in so many seconds (systemd: `StartLimitBurst`, `StartLimitIntervalSec`).
 STARTS, WITHIN = 5, 10.0
 SEED = 4525
+# How many files a program may have open where a case holds it to that (`ulimit -n`), and how many customers come at once there: each has a
+# connection, which is a file of the program.
+FILES, FEW = 256, 100
 RIGHT, REFUSED, BROKEN, CLOSED, SILENT, HELD, WRONG = range(len(HOW))
+# Where a probe says, after when it was due, how long it took, how it ended and whether it asked for `/health`, that it opened a connection for itself.
+FRESH = 4
 
 
 class Fell(Exception):
@@ -171,10 +179,10 @@ class Kept(load.Shop):
 
 class Probes:
     """The probes beside the load, in a process of their own."""
-    def __init__(self, desk, shop):
+    def __init__(self, desk, shop, keep=True):
         self.to = shop.folder / "probes.json"
         setting = {"port": shop.port, "certificate": str(check.OUT / "certificate.pem"), "products": shop.sizes[1], "gap": desk.gap, "along": ALONG, "patience": WAITS,
-                   "seed": SEED, "to": str(self.to)}
+                   "seed": SEED, "to": str(self.to), "keep": keep}
         self.process = subprocess.Popen([sys.executable, HERE / "probe.py"], stdin=subprocess.PIPE, text=True)
         self.process.stdin.write(json.dumps(setting) + "\n")
         self.process.stdin.close()
@@ -204,8 +212,11 @@ class Desk(load.Desk):
 class Trouble:
     """What a case does to a shop under its load. `panics` are the shares of all requests and of the orders that are asked to panic while it lasts,
     `ends` how often the case itself ends the program, `still` that the program can answer nothing meanwhile, `complaints` what PostgreSQL may
-    say of it in its log, and `lasts` the seconds it is given."""
+    say of it in its log, and `lasts` the seconds it is given. `files` is how many files the program may have open and `clients` how many
+    customers come at once, where those are not as ever; `queued` says that the program can take no new connection meanwhile, `alone` that every
+    request comes over a connection of its own, and `share` is the part of the load that is asked for."""
     panics, ends, still, complaints, lasts = None, 0, False, None, 0
+    files, clients, queued, alone, share = None, None, False, False, 1.0
 
     def __init__(self, desk, shop):
         self.desk, self.shop = desk, shop
@@ -312,12 +323,70 @@ class Locked(Trouble):
         return time.monotonic()
 
 
+def takes(shop, seconds=1.0):
+    """Whether the shop takes a new connection and greets it within SECONDS."""
+    context = ssl.create_default_context(cafile=check.OUT / "certificate.pem")
+    try:
+        with socket.create_connection(("127.0.0.1", shop.port), timeout=seconds) as plain, context.wrap_socket(plain, server_hostname="127.0.0.1"):
+            return True
+    except OSError:
+        return False
+
+
+class Crowded(Trouble):
+    """The program may have 256 files open. As many connections are opened to it, by a crowd that says nothing; it stays for ten seconds and goes.
+    The program has files of its own, so it cannot take them all. A server that takes connections while it has a file for one leaves the rest
+    before its door, where they take the place of whatever it closes, and can open no file meanwhile; one that keeps some files for the rest of
+    its program, as SG's does, closes them as they come. Either way nothing new is served until the crowd goes."""
+    files, clients, queued = FILES, FEW, True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.stays = desk.few(10, 3)
+        # The crowd is there within a second, and is looked at once.
+        self.lasts = self.stays + 3
+
+    def happen(self):
+        crowd = []
+        try:
+            for _ in range(self.files):
+                try:
+                    crowd.append(socket.create_connection(("127.0.0.1", self.shop.port), timeout=1))
+                except OSError:
+                    # No room before the door either: the rest would come no nearer.
+                    break
+            time.sleep(1)
+            # A program that ended under the crowd greets again as it is started, and is told of as one that ended.
+            if takes(self.shop) and not self.shop.lives:
+                sys.exit(f"  {self.shop.name}: with a crowd of {len(crowd)} it still greets a connection, and may have {self.files} files open: nothing held it to that")
+            time.sleep(self.stays)
+        finally:
+            for one in crowd:
+                one.close()
+        return time.monotonic()
+
+
+class Alone(Trouble):
+    """The same limit, and every request of the customers and of the probes comes over a connection of its own, which is closed with its answer: a
+    tenth of the load, each request a handshake. Nothing happens at one moment: a program that keeps a file of a connection that is gone, or is
+    slow to give them back, has none left after some hundred requests."""
+    files, clients, alone, share = FILES, FEW, True, 0.1
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.lasts = desk.few(30, 3)
+        # A check asks for so little that a tenth of it would be a few requests.
+        self.share = desk.few(self.share, 1.0)
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
     "kill": ("The program is ended where it stands, once (`kill -9`)", Killed, "The program is ended where it stands five times, three seconds apart", KilledOften),
     "restart": ("PostgreSQL is told to stop, with whoever is connected, and started again at once", Restarted, "PostgreSQL falls, and is away for ten seconds", Away),
     "freeze": ("The program stands still for thirty seconds (`SIGSTOP`)", Frozen, "The table of the orders is locked for thirty seconds", Locked),
+    "descriptors": (f"The program may have {FILES} files open, and a crowd of as many connections that say nothing holds them for ten seconds, with {FEW} customers", Crowded,
+                    f"The program may have {FILES} files open, and every request comes over a connection of its own, at a tenth of the load, with {FEW} customers", Alone),
 }
 
 
@@ -341,11 +410,11 @@ def within(took, share=0.99):
     return sorted(took)[max(0, math.ceil(share * len(took)) - 1)] if took else None
 
 
-def counted(asked, began, ended, over, still=False, well=None):
+def counted(asked, began, ended, over, still=False, well=None, queued=False):
     """The numbers of a run from its probes, each (when it was due, how long it took, how it ended, as `probe.HOW` counts it, whether it asked for
-    `/health`): the trouble lasted from BEGAN to ENDED and the load until OVER. STILL says that the program could answer nothing meanwhile, WELL how
-    long after the trouble a probe may still not be served. The times are those of the probes that ask the database: `/health` is answered
-    whatever has become of that."""
+    `/health`, whether it opened a connection for itself): the trouble lasted from BEGAN to ENDED and the load until OVER. STILL says that the
+    program could answer nothing meanwhile, QUEUED that it could take no new connection, WELL how long after the trouble a probe may still not be
+    served. The times are those of the probes that ask the database: `/health` is answered whatever has become of that."""
     ours = [a for a in asked if not a[3]]
     dues, took = [a[0] for a in ours], [a[1] if a[2] == RIGHT else math.inf for a in ours]
     part = lambda start, end: took[bisect.bisect_left(dues, start):bisect.bisect_left(dues, end)]
@@ -356,8 +425,9 @@ def counted(asked, began, ended, over, still=False, well=None):
     # From one right answer to the next, from the last before the trouble on; where none came any more, to the end.
     marks = [at for at in arrived if at < began][-1:] + [at for at in arrived if at >= began] + [over]
     dark = max((b - a for a, b in zip(marks, marks[1:])), default=0)
-    # One that was never sent has no time. Where the program stood still, those it could not answer are not held to its limit.
-    late = [a for a in asked if a[2] != HELD and a[1] > LIMIT + GRACE and not (still and a[0] <= ended and a[0] + a[1] >= began)]
+    # One that was never sent has no time. Where the program stood still, those it could not answer are not held to its limit; where it could take
+    # no new connection, those that opened one are not: they waited before its door, and it never saw them.
+    late = [a for a in asked if a[2] != HELD and a[1] > LIMIT + GRACE and not ((still or queued and a[FRESH]) and a[0] <= ended and a[0] + a[1] >= began)]
     early = sum(a[0] + a[1] < began for a in unserved)
     normal, during = within(part(began - 5, began)), within(part(began, ended))
     back, at = math.inf, ended
@@ -433,7 +503,7 @@ def one(desk, name, kind):
     # Where PostgreSQL falls, it goes again through what it did since its last checkpoint: the load of this case, and not the making of its database.
     database.ask("postgres", "checkpoint")
     trouble = kind(desk, shop)
-    shop.trial = trouble.panics is not None
+    shop.trial, shop.files = trouble.panics is not None, trouble.files
     found, probes, seen = {"fell": []}, None, None
 
     def held(step):
@@ -451,14 +521,19 @@ def one(desk, name, kind):
     try:
         shop.start()
         shop.until("/ready", 200)
-        probes = Probes(desk, shop)
+        probes = Probes(desk, shop, not trouble.alone)
         lead = desk.warm + desk.before
         # In a check a customer waits two seconds for an answer and not ten, so that some give up while the program stands still for four.
         more = {"patience": desk.patience, **({"timeout": "2s"} if desk.small else {})}
         if trouble.panics:
             more |= {"panics": trouble.panics, "window": [1000 * lead, 1000 * (lead + trouble.lasts)]}
+        if trouble.files:
+            # A picture is 500 `broken` where its file cannot be opened: not served, as the shop says, and not wrong.
+            more |= {"broken": True}
+        if trouble.alone:
+            more |= {"options": {"noConnectionReuse": True}}
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
-            asking = pool.submit(desk.mix, shop, desk.slowest * SHARE, lead + trouble.lasts + desk.after, desk.few(load.CUSTOMERS, 20), **more)
+            asking = pool.submit(desk.mix, shop, desk.slowest * SHARE * trouble.share, lead + trouble.lasts + desk.after, desk.few(trouble.clients or load.CUSTOMERS, 20), **more)
             try:
                 start = begun(shop, asking)
                 time.sleep(max(0, start + lead - time.monotonic()))
@@ -475,7 +550,7 @@ def one(desk, name, kind):
         probes = None
         if over - ended < desk.after - 2:
             sys.exit(f"  {name}: the trouble took {ended - began:.1f} s and was given {trouble.lasts}: the load ended {over - ended:.1f} s after it, and not {desk.after}")
-        numbers = counted([probe for probe in told["asked"] if probe[0] <= over], began, ended, over, trouble.still, desk.after - min(WELL, desk.after / 2))
+        numbers = counted([probe for probe in told["asked"] if probe[0] <= over], began, ended, over, trouble.still, desk.after - min(WELL, desk.after / 2), trouble.queued)
         found["fell"] += numbers.pop("fell")
         found |= numbers
         if told["said"]:
@@ -488,7 +563,7 @@ def one(desk, name, kind):
             found["fell"].append(f"it ended {len(shop.lives)} times (with {codes}), and the case ended it {trouble.ends} times")
         if seen:
             found |= {"requests": seen["answered"] + seen["unserved"], "lost": seen["unserved"], "left_out": seen["dropped"],
-                      "pressed": seen["again"], **{key: seen[key] for key in ("placed", "paid", "panicked", "unclear", "gave_up")}}
+                      "pressed": seen["again"], **{key: seen[key] for key in ("placed", "paid", "panicked", "unclear", "gave_up", "broken")}}
             if trouble.panics and not seen["panicked"]:
                 found["fell"].append("no request was asked to panic")
         if not shop.gave_up:
@@ -536,6 +611,7 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("... twice that or less again, so long after it, ms", "back", "{:,.0f}", True),
          ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
          ("Requests of the customers", "requests", "{:,.0f}", True), ("... not served", "lost", "{:,.0f}", False), ("... asked to panic, and answered 500", "panicked", "{:,.0f}", False),
+         ("... of those not served, a picture whose file could not be opened, 500", "broken", "{:,.0f}", False),
          ("Visits left out, nobody free for them", "left_out", "{:,.0f}", False), ("A customer pressed again", "pressed", "{:,.0f}", False),
          ("Orders", "placed", "{:,.0f}", True), ("Orders a customer gave up on", "gave_up", "{:,.0f}", False),
          ("Payments nobody knew the end of, paid a minute later", "paying", "{:,.0f}", False)]
@@ -582,6 +658,12 @@ def self_test():
     # A program that stood still is not held to its limit for what it could not answer, and one that was never sent has no time.
     assert counted([*asked[:110], [11.0, 8.0, SILENT, False], [11.1, 0.0, HELD, False], *asked[112:]], 10, 12, 20, still=True)["fell"] == []
     assert counted([*asked[:150], [15.0, 0.0, HELD, False], *asked[151:]], 10, 12, 20)["silent"] == 1
+    # Where the program could take no new connection, a probe that opened one waited before its door and is not held to the limit; one that asked
+    # over a connection it had is, and so is one that opened its own once the trouble was over.
+    waited = lambda due, fresh: [*asked[:int(due * 10)], [due, 8.0, SILENT, False, fresh], *asked[int(due * 10) + 1:]]
+    assert counted(waited(11.0, True), 10, 12, 20, queued=True)["fell"] == []
+    for those, queued in ((waited(11.0, True), False), (waited(11.0, False), True), (waited(15.0, True), True)):
+        assert "1 probes were not over within 6 s" in counted(those, 10, 12, 20, queued=queued)["fell"][0], (those[110], queued)
     assert "1 probes were answered 500" in counted([*asked[:50], [5.0, 0.01, BROKEN, False], *asked[51:]], 10, 12, 20)["fell"][0]
     assert "were not served before the trouble began" in counted([*asked[:50], [5.0, 0.01, REFUSED, False], *asked[51:]], 10, 12, 20)["fell"][0]
     # No right answer after the trouble from the database, though `/health` is answered all the time: that is no shop that is back.
@@ -596,7 +678,8 @@ def self_test():
     for closing in (False, True):
         names = [case[0] for case in cases(closing)]
         assert len(names) == len(set(names)) == len(CASES) and all(issubclass(case[2], Trouble) for case in cases(closing))
-    one_ = {**found, "lag": 1.0, "starts": 1, "lines": 7, "requests": 9000, "lost": 12, "left_out": 0, "placed": 40, "paid": 30, "pressed": 3, "panicked": 0, "unclear": 1, "paying": 2}
+    one_ = {**found, "lag": 1.0, "starts": 1, "lines": 7, "requests": 9000, "lost": 12, "left_out": 0, "placed": 40, "paid": 30, "pressed": 3, "panicked": 0, "unclear": 1, "paying": 2,
+            "broken": 0}
     result = {"builds": ["SG", "Go"], "cases": [("kill", CASES["kill"][0])], "postgres": "18.1", "slowest": 5000, "machine": {"system": "Linux", "architecture": "arm64"},
               "rounds": [{"kill": {"SG": one_, "Go": {**one_, "unserved": 0, "lines": 0, "back": math.inf, "fell": ["it fell"]}}}]}
     with contextlib.redirect_stdout(io.StringIO()) as written:
@@ -605,7 +688,8 @@ def self_test():
                  "| Lines of its log that were lost, at least | 7 | 0 |", "| ... twice that or less again, so long after it, ms | 2,000 | never |", "Go: it fell.",
                  "The customers ask for 2,000 requests a second.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
         assert line in written.getvalue(), written.getvalue()
-    assert "asked to panic" not in written.getvalue()
+    assert "asked to panic" not in written.getvalue() and "a picture whose file" not in written.getvalue()
+    assert all(case[1].files == case[3].files and (case[1].files is None or case[1].clients < case[1].files) for case in CASES.values())
     print("the probes are counted as they must be, and the tables hold")
 
 
@@ -633,7 +717,7 @@ def main():
         return None
     if a.list:
         for name, (first, _, second, _) in CASES.items():
-            print(f"{name:8} {first}\n{'':8} {second}")
+            print(f"{name:12} {first}\n{'':12} {second}")
         return None
     if a.linux:
         settings = ("net.core.somaxconn=65535", "net.ipv4.tcp_max_syn_backlog=65535")
