@@ -210,12 +210,15 @@ class Shop(check.Shop):
         del settings["SHOP_TRIAL"]
         return settings
 
-    # How many files the program may have open at once, where a case of `trouble.py` holds it to fewer than the system gives.
-    files = None
+    # How many files the program may have open at once, where a case of `trouble.py` holds it to fewer than the system gives, and the file a
+    # process writes its number to that is to be in a group of the system which holds it to so much memory.
+    files, into = None, None
 
     def start(self):
-        # By the shell and not by `preexec_fn`, which is not safe where threads run: the program is started again from one.
-        held = ["sh", "-c", f'ulimit -n {self.files} && exec "$@"', "sh"] if self.files else []
+        # By the shell and not by `preexec_fn`, which is not safe where threads run: the program is started again from one. It is in its group
+        # before it is itself: what a program took before it came into one stays with the group it left.
+        first = (f"echo $$ > {self.into} && " if self.into else "") + (f"ulimit -n {self.files} && " if self.files else "")
+        held = ["sh", "-c", f'{first}exec "$@"', "sh"] if first else []
         self.process = subprocess.Popen([*held, *pinned(self.cores), self.program], env=self.environment(), stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "a"))
 
     def fail(self, why):
