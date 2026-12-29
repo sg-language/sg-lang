@@ -92,7 +92,8 @@ once must not take 2 GB. An address that has no account is answered as slowly as
 **The log** has one line of JSON for each request once it is answered: `method`, `route` as this page writes it, `status`, `ms`, `customer`, 0 when
 nobody signed in, and an id of the request; the `route` of a path or a method the shop does not have is `-`, here and in `/metrics`. A request whose
 client went before its answer is 499, and what it asked of the database is ended there too. No address of a person, no mail address, no cookie and
-no query goes into it. After `SIGHUP` the file is opened again by its name, which is how a log is rotated.
+no query goes into it. After `SIGHUP` the file is opened again by its name, which is how a log is rotated. A line the file has no room
+for does not stop a request: it is lost, or goes where the library of each program sends it, and the file has its lines again once there is room.
 
 ## The routes
 

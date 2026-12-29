@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527): a request panics, the program is ended where it stands, its database is started
-again, the program or a table stands still, it may open no file more. trouble.md beside this file says what each case is for. Run from the
-repository's root:
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528): a request panics, the program is ended where it stands, its database is
+started again, the program or a table stands still, it may open no file more, its disk is full. trouble.md beside this file says what each case
+is for. Run from the repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -34,6 +34,7 @@ import os
 import random
 import re
 import resource
+import select
 import shutil
 import signal
 import socket
@@ -79,6 +80,16 @@ FILES, FEW = 256, 100
 RIGHT, REFUSED, BROKEN, CLOSED, SILENT, HELD, WRONG = range(len(HOW))
 # Where a probe says, after when it was due, how long it took, how it ended and whether it asked for `/health`, that it opened a connection for itself.
 FRESH = 4
+MB = 1024 * 1024
+# The megabytes of the disk a case keeps the pictures and the log of a shop on, and those of a check. Where the trial runs in a container, each
+# folder of `DISKS` is such a disk, made with the container (`--tmpfs`): one for each server and input that a check runs side by side.
+DISK, SMALL_DISK, DISKS = 256, 16, Path("/disks")
+# The pictures that are sent at once where they are to fill the disk, each as large as one may be, the share of it that is sent before its
+# sender goes, the bytes of a piece, and the room the disk has left when they come: half of what they send.
+SENDERS, SENT, PIECE, MOST = 32, 0.75, 16384, 2 * MB
+ROOM = int(SENDERS * SENT * MOST / 2)
+# The share of its requests a log must have lines for once its disk has room again: when the two were counted is not one moment.
+RESUMED = 0.9
 
 
 class Fell(Exception):
@@ -95,9 +106,22 @@ class Kept(load.Shop):
         # before the case ended it; and the seconds of the processor those lives took.
         self.trial, self.lives, self.asked, self.spent, self.last = False, [], {}, 0.0, 0.0
         self.guard, self.over, self.gave_up, self.watching = threading.Lock(), False, False, None
+        # The small disk its pictures and its log are on, where a case has one; what it had counted and the bytes of its log when that disk had
+        # room again; and the lines its log has not, with those of them the standard error has.
+        self.disk, self.marked, self.missing, self.aside = None, None, None, None
 
     def environment(self):
-        return {**super().environment(), **({"SHOP_TRIAL": "1"} if self.trial else {})}
+        return {**super().environment(), **({"SHOP_TRIAL": "1"} if self.trial else {}), **({"SHOP_FOLDER": str(self.disk.at / "images")} if self.disk else {})}
+
+    def on(self, disk):
+        """Its pictures and its log are on DISK from now on."""
+        shutil.move(self.folder / "images", disk.at / "images")
+        self.disk, self.log = disk, disk.at / "log"
+
+    def mark(self):
+        """The disk has room again: from here on the log must have its lines."""
+        with contextlib.suppress(OSError, AssertionError, ValueError):
+            self.marked = (self.counted(), self.log.stat().st_size if self.log.exists() else 0)
 
     def start(self):
         super().start()
@@ -172,8 +196,16 @@ class Kept(load.Shop):
         said = (self.folder / "stderr").read_text(errors="replace")
         if code != 0 and not (code == 1 and panicked and said.count("panic: ") == said.count("panic: asked to, ")):
             self.fail(f"ended with {code}")
-        start = self.lives[-1]["size"] if self.lives else 0
-        if (told := self.gone + self.log.read_bytes()[start:].count(b'"route"')) != lines:
+        start, log = self.lives[-1]["size"] if self.lives else 0, self.log.read_bytes() if self.log.exists() else b""
+        told = self.gone + log[start:].count(b'"route"')
+        if self.disk:
+            # What was written while the disk was full is gone, or is where the program wrote it instead; both are counted, and neither is held
+            # against it. A log that stays silent once there is room is.
+            self.missing = max(0, lines - told)
+            self.aside = min(self.missing, said.count('"route"'))
+            if self.marked and (wrote := log[self.marked[1]:].count(b'"route"')) < RESUMED * (since := lines - self.marked[0]):
+                self.fail(f"has {wrote:,} lines in its log for the {since:,} requests since its disk had room again")
+        elif told != lines:
             self.fail(f"has {told:,} lines in its log for the {lines:,} requests of its last life")
 
 
@@ -205,6 +237,8 @@ class Desk(load.Desk):
     def __init__(self, *args, **more):
         super().__init__(*args, **more)
         self.before, self.after, self.gap, self.patience = (1.5, 5.0, 0.01, 3) if self.small else (BEFORE, AFTER, GAP, PRESSES)
+        # Which of the small disks of a container is this one's.
+        self.spot = 0
 
 
 # ---- what goes wrong. `happen` does it and says when it was over.
@@ -214,12 +248,15 @@ class Trouble:
     `ends` how often the case itself ends the program, `still` that the program can answer nothing meanwhile, `complaints` what PostgreSQL may
     say of it in its log, and `lasts` the seconds it is given. `files` is how many files the program may have open and `clients` how many
     customers come at once, where those are not as ever; `queued` says that the program can take no new connection meanwhile, `alone` that every
-    request comes over a connection of its own, and `share` is the part of the load that is asked for."""
+    request comes over a connection of its own, and `share` is the part of the load that is asked for. `disk` says that the pictures and the log
+    are on a small disk of their own, and `whole` that the case takes nothing a probe needs, so that each must be served. What a case counted
+    itself is in `seen`, and what the shop did not stand in it in `fell`."""
     panics, ends, still, complaints, lasts = None, 0, False, None, 0
     files, clients, queued, alone, share = None, None, False, False, 1.0
+    disk, whole = False, False
 
     def __init__(self, desk, shop):
-        self.desk, self.shop = desk, shop
+        self.desk, self.shop, self.seen, self.fell = desk, shop, {}, []
 
     def happen(self):
         time.sleep(self.lasts)
@@ -379,6 +416,164 @@ class Alone(Trouble):
         self.share = desk.few(self.share, 1.0)
 
 
+class Disk:
+    """A small disk in the memory of the machine: macOS has one made and puts it into a folder of the shop, a container has those it was started
+    with, and elsewhere the system is asked for one (`sudo mount`), as on a machine of GitHub."""
+    def __init__(self, desk, shop):
+        self.megabytes, self.number, self.at, self.device = desk.few(DISK, SMALL_DISK), desk.spot, shop.folder / "disk", None
+        self.given = not MACOS and os.path.ismount(DISKS / str(self.number))
+
+    def make(self):
+        if self.given:
+            self.at = DISKS / str(self.number)
+            for old in self.at.iterdir():
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
+        else:
+            self.at.mkdir(exist_ok=True)
+            if os.path.ismount(self.at):
+                # One that a run before this left, which was ended before it took it away.
+                self.device = subprocess.run(["df", self.at], capture_output=True, text=True, check=True).stdout.splitlines()[-1].split()[0]
+                self.end()
+            if MACOS:
+                self.device = subprocess.run(["hdiutil", "attach", "-nomount", f"ram://{self.megabytes * 2048}"], capture_output=True, text=True, check=True).stdout.split()[0]
+                subprocess.run(["newfs_hfs", self.device], capture_output=True, check=True)
+                subprocess.run(["diskutil", "mount", "-mountPoint", self.at, self.device], capture_output=True, check=True)
+            else:
+                how = f"size={self.megabytes}m,uid={os.getuid()},gid={os.getgid()},mode=700"
+                if subprocess.run(["sudo", "-n", "mount", "-t", "tmpfs", "-o", how, "tmpfs", self.at], capture_output=True).returncode != 0:
+                    sys.exit(f"  no small disk: {DISKS}/{self.number} is none, as `--linux` makes it, and `sudo -n mount -t tmpfs` is refused")
+        if not 0.9 * self.megabytes * MB <= (has := self.room()) <= 1.1 * self.megabytes * MB:
+            sys.exit(f"  the small disk at {self.at} has {has / MB:,.1f} MB free, and is to have {self.megabytes}")
+
+    def end(self):
+        if self.given:
+            return
+        if MACOS:
+            subprocess.run(["hdiutil", "detach", self.device, "-force"], capture_output=True, check=False)
+        else:
+            subprocess.run(["sudo", "-n", "umount", "-l", self.at], capture_output=True, check=False)
+
+    def room(self):
+        """The bytes a program can still write to it."""
+        has = os.statvfs(self.at)
+        return has.f_bavail * has.f_frsize
+
+    def fill(self, leave=0):
+        """Takes its room but LEAVE bytes, with a file nobody reads; with none to leave, to the last byte."""
+        with open(self.at / "ballast", "ab", buffering=0) as file:
+            if (much := self.room() - max(leave, MB)) > 0 and hasattr(os, "posix_fallocate"):
+                os.posix_fallocate(file.fileno(), 0, much)
+                file.seek(0, os.SEEK_END)
+            for piece in (MB, 4096, 1):
+                with contextlib.suppress(OSError):
+                    while self.room() - leave >= piece or not leave:
+                        file.write(bytes(piece))
+
+    def empty(self):
+        (self.at / "ballast").unlink()
+
+
+class Full(Trouble):
+    """The pictures and the log are on a small disk, and that is full for ten seconds, to the last byte, and then has its room again. A picture that
+    is sent meanwhile has no place, and a line of the log has none either; whatever needs no room goes on."""
+    disk, whole = True, True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.stays = desk.few(10, 3)
+        self.lasts = self.stays + 2
+
+    def happen(self):
+        disk = self.shop.disk
+        disk.fill()
+        if disk.room():
+            sys.exit(f"  {self.shop.name}: the disk still has {disk.room():,} bytes of room once it was filled: nothing was tried")
+        time.sleep(self.stays)
+        disk.empty()
+        ended = time.monotonic()
+        time.sleep(0.5)
+        self.shop.mark()
+        return ended
+
+
+class Sent(Trouble):
+    """The disk has little room left, and those who run the shop send more pictures at once than it has room for, each as large as one may be
+    and slowly; they go with a quarter still to send. The shop fills its disk itself, with the pieces it keeps of each until it is whole. Those
+    that find no room are 500 `broken`, and the piece of each goes with its answer, or with its sender: a second after the last is gone, there
+    is room again, and no piece is left."""
+    disk, whole = True, True
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.stays, self.senders = desk.few(10, 3), desk.few(SENDERS, 8)
+        self.room = int(self.senders * SENT * MOST / 2)
+        self.lasts = self.stays + 3
+
+    def send(self, number, until, found):
+        """One picture, a piece at a time, until UNTIL or until it is answered: how it ended."""
+        shop, said = self.shop, b""
+        cookie = shop.model.cookie(1 + number % len(shop.admins), "admin", shop.admins[number % len(shop.admins)])
+        head = f"PUT /products/{1 + number % shop.sizes[1]}/image HTTP/1.1\r\nhost: 127.0.0.1\r\ncookie: shop={cookie}\r\ncontent-type: image/png\r\ncontent-length: {MOST}\r\n\r\n"
+        pieces, piece = int(SENT * MOST) // PIECE, os.urandom(PIECE)
+        try:
+            with socket.create_connection(("127.0.0.1", shop.port), timeout=5) as plain, shop.tls.wrap_socket(plain, server_hostname="127.0.0.1") as line:
+                line.sendall(head.encode() + check.PNG)
+                began = time.monotonic()
+                for turn in range(1, pieces + 1):
+                    # Whatever comes while a picture is sent is its answer, but for what TLS says of itself, which is no bytes of ours.
+                    while not said and select.select([line], [], [], max(0, began + turn * (until - began) / pieces - time.monotonic()))[0]:
+                        line.settimeout(0.01)
+                        try:
+                            if not (said := line.recv(4096)):
+                                return found.append("closed")
+                        except (ssl.SSLWantReadError, TimeoutError):
+                            break
+                        finally:
+                            line.settimeout(5)
+                    if said or time.monotonic() >= until:
+                        break
+                    line.sendall(piece)
+                # The rest of an answer that came in pieces.
+                while said and b"\r\n\r\n{" not in said and (more := line.recv(4096)):
+                    said += more
+        except OSError:
+            # Closed under what was still sent: an answer may have come before that, and is lost with the connection.
+            return found.append("closed")
+        if not said:
+            return found.append("unanswered")
+        status, body = said.partition(b"\r\n")[0].decode(errors="replace"), said.partition(b"\r\n\r\n")[2]
+        return found.append("full" if " 500" in status and body.startswith(b'{"error":"broken"}') else "refused" if " 503" in status else status)
+
+    def happen(self):
+        shop, found = self.shop, []
+        disk, images = shop.disk, shop.disk.at / "images"
+        disk.fill(self.room)
+        until = time.monotonic() + self.stays
+        crowd = [threading.Thread(target=self.send, args=(number, until, found)) for number in range(self.senders)]
+        for one_ in crowd:
+            one_.start()
+        for one_ in crowd:
+            one_.join()
+        ended = time.monotonic()
+        time.sleep(1)
+        # A customer's picture is on its way at any moment, and is small: what stays of those that were sent to fill the disk is not.
+        left = 0
+        for piece in images.glob("*.part"):
+            with contextlib.suppress(OSError):
+                left += piece.stat().st_size
+        if left > MOST:
+            self.fell.append(f"{left / MB:,.1f} MB of pictures that were never whole were still in its folder a second after those who sent them were gone")
+        disk.empty()
+        time.sleep(0.5)
+        shop.mark()
+        self.seen = {"sent": len(found), "full": found.count("full"), "unanswered": found.count("unanswered") + found.count("closed")}
+        if wrong := sorted({how for how in found if how not in ("full", "refused", "unanswered", "closed")}):
+            self.fell.append(f"a picture that was sent while the disk filled was answered {', '.join(wrong)}")
+        if not self.seen["full"]:
+            self.fell.append(f"none of the {len(found)} pictures that were sent at once was answered 500 `broken`, and they are more than the disk had room for")
+        return ended
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
@@ -387,6 +582,8 @@ CASES = {
     "freeze": ("The program stands still for thirty seconds (`SIGSTOP`)", Frozen, "The table of the orders is locked for thirty seconds", Locked),
     "descriptors": (f"The program may have {FILES} files open, and a crowd of as many connections that say nothing holds them for ten seconds, with {FEW} customers", Crowded,
                     f"The program may have {FILES} files open, and every request comes over a connection of its own, at a tenth of the load, with {FEW} customers", Alone),
+    "disk": (f"The pictures and the log are on a disk of {DISK} MB, which is full for ten seconds, to the last byte", Full,
+             f"The same disk has {ROOM // MB} MB left, and {SENDERS} pictures of {MOST // MB} MB are sent at once, slowly, three quarters of each: the shop fills it itself", Sent),
 }
 
 
@@ -410,11 +607,11 @@ def within(took, share=0.99):
     return sorted(took)[max(0, math.ceil(share * len(took)) - 1)] if took else None
 
 
-def counted(asked, began, ended, over, still=False, well=None, queued=False):
+def counted(asked, began, ended, over, still=False, well=None, queued=False, whole=False):
     """The numbers of a run from its probes, each (when it was due, how long it took, how it ended, as `probe.HOW` counts it, whether it asked for
     `/health`, whether it opened a connection for itself): the trouble lasted from BEGAN to ENDED and the load until OVER. STILL says that the
     program could answer nothing meanwhile, QUEUED that it could take no new connection, WELL how long after the trouble a probe may still not be
-    served. The times are those of the probes that ask the database: `/health` is answered whatever has become of that."""
+    served, WHOLE that the trouble took nothing a probe needs. The times are those of the probes that ask the database: `/health` is answered whatever has become of that."""
     ours = [a for a in asked if not a[3]]
     dues, took = [a[0] for a in ours], [a[1] if a[2] == RIGHT else math.inf for a in ours]
     part = lambda start, end: took[bisect.bisect_left(dues, start):bisect.bisect_left(dues, end)]
@@ -443,6 +640,8 @@ def counted(asked, began, ended, over, still=False, well=None, queued=False):
         fell.append(f"{broken:,} probes were answered 500")
     if early:
         fell.append(f"{early:,} probes were not served before the trouble began")
+    if whole and len(unserved) > early:
+        fell.append(f"{len(unserved) - early:,} probes were not served once the trouble began, and it takes nothing a probe needs")
     if late:
         slowest = max(late, key=lambda a: a[1])
         fell.append(f"{len(late):,} probes were not over within {LIMIT + GRACE:.0f} s, the slowest after {slowest[1]:.1f} s, due {slowest[0] - ended:+.2f} s from the end of the trouble")
@@ -504,7 +703,7 @@ def one(desk, name, kind):
     database.ask("postgres", "checkpoint")
     trouble = kind(desk, shop)
     shop.trial, shop.files = trouble.panics is not None, trouble.files
-    found, probes, seen = {"fell": []}, None, None
+    found, probes, seen, disk = {"fell": []}, None, None, Disk(desk, shop) if trouble.disk else None
 
     def held(step):
         """A step of the look at the shop: what it does not stand is written down, and the look goes on."""
@@ -519,6 +718,9 @@ def one(desk, name, kind):
         return None
 
     try:
+        if disk:
+            disk.make()
+            shop.on(disk)
         shop.start()
         shop.until("/ready", 200)
         probes = Probes(desk, shop, not trouble.alone)
@@ -527,8 +729,8 @@ def one(desk, name, kind):
         more = {"patience": desk.patience, **({"timeout": "2s"} if desk.small else {})}
         if trouble.panics:
             more |= {"panics": trouble.panics, "window": [1000 * lead, 1000 * (lead + trouble.lasts)]}
-        if trouble.files:
-            # A picture is 500 `broken` where its file cannot be opened: not served, as the shop says, and not wrong.
+        if trouble.files or disk:
+            # A picture is 500 `broken` where its file cannot be opened or has no room: not served, as the shop says, and not wrong.
             more |= {"broken": True}
         if trouble.alone:
             more |= {"options": {"noConnectionReuse": True}}
@@ -550,9 +752,12 @@ def one(desk, name, kind):
         probes = None
         if over - ended < desk.after - 2:
             sys.exit(f"  {name}: the trouble took {ended - began:.1f} s and was given {trouble.lasts}: the load ended {over - ended:.1f} s after it, and not {desk.after}")
-        numbers = counted([probe for probe in told["asked"] if probe[0] <= over], began, ended, over, trouble.still, desk.after - min(WELL, desk.after / 2), trouble.queued)
-        found["fell"] += numbers.pop("fell")
-        found |= numbers
+        if disk and disk.room() < MB:
+            sys.exit(f"  {name}: the disk of {disk.megabytes} MB had {disk.room():,} bytes left when the load ended: its log alone fills it, and the case is not what filled it")
+        numbers = counted([probe for probe in told["asked"] if probe[0] <= over], began, ended, over, trouble.still, desk.after - min(WELL, desk.after / 2), trouble.queued,
+                          trouble.whole)
+        found["fell"] += numbers.pop("fell") + trouble.fell
+        found |= numbers | trouble.seen
         if told["said"]:
             found["fell"].append("; ".join(told["said"]))
         found |= {"lag": 1000 * told["lag"], "starts": len(shop.lives), "lines": shop.lost() if shop.lives else None}
@@ -577,6 +782,10 @@ def one(desk, name, kind):
             if said:
                 found["fell"].append("PostgreSQL had something to say:\n" + "\n".join(said[:10]))
             held(lambda: shop.end(seen["panicked"] if seen else 0))
+            if disk:
+                found |= {"lines": shop.missing - shop.aside, "aside": shop.aside} if shop.missing is not None else {}
+                if left := sorted(piece.name for piece in (disk.at / "images").glob("*.part")):
+                    found["fell"].append(f"{len(left)} pictures that were never whole are still in its folder: {', '.join(left[:3])}")
     except (Fell, AssertionError) as e:
         found["fell"].append(str(e).strip())
     finally:
@@ -591,6 +800,8 @@ def one(desk, name, kind):
         payments.server.shutdown()
         payments.server.server_close()
         shutil.rmtree(shop.folder / "images", ignore_errors=True)
+        if disk and disk.at.exists():
+            disk.end()
     return found
 
 
@@ -610,8 +821,11 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("99 in 100 probes within, before the trouble, ms", "normal", "{:,.2f}", True), ("... while it lasted, ms", "during", "{:,.2f}", False),
          ("... twice that or less again, so long after it, ms", "back", "{:,.0f}", True),
          ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
+         ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
+         ("Pictures sent at once, to fill the disk", "sent", "{:,.0f}", False), ("... answered 500, no room for them", "full", "{:,.0f}", False),
+         ("... not answered when their sender went, or closed", "unanswered", "{:,.0f}", False),
          ("Requests of the customers", "requests", "{:,.0f}", True), ("... not served", "lost", "{:,.0f}", False), ("... asked to panic, and answered 500", "panicked", "{:,.0f}", False),
-         ("... of those not served, a picture whose file could not be opened, 500", "broken", "{:,.0f}", False),
+         ("... of those not served, a picture whose file could not be opened or had no room, 500", "broken", "{:,.0f}", False),
          ("Visits left out, nobody free for them", "left_out", "{:,.0f}", False), ("A customer pressed again", "pressed", "{:,.0f}", False),
          ("Orders", "placed", "{:,.0f}", True), ("Orders a customer gave up on", "gave_up", "{:,.0f}", False),
          ("Payments nobody knew the end of, paid a minute later", "paying", "{:,.0f}", False)]
@@ -666,6 +880,10 @@ def self_test():
         assert "1 probes were not over within 6 s" in counted(those, 10, 12, 20, queued=queued)["fell"][0], (those[110], queued)
     assert "1 probes were answered 500" in counted([*asked[:50], [5.0, 0.01, BROKEN, False], *asked[51:]], 10, 12, 20)["fell"][0]
     assert "were not served before the trouble began" in counted([*asked[:50], [5.0, 0.01, REFUSED, False], *asked[51:]], 10, 12, 20)["fell"][0]
+    # Where the trouble takes nothing a probe needs, each that was not served is held against the shop, and those before it are told once.
+    assert counted(asked, 10, 12, 20, whole=True)["fell"] == ["25 probes were not served once the trouble began, and it takes nothing a probe needs"]
+    assert counted([a if a[2] == RIGHT else [a[0], 0.002, RIGHT, False] for a in asked], 10, 12, 20, whole=True)["fell"] == []
+    assert len(counted([*asked[:50], [5.0, 0.01, REFUSED, False], *[a if a[2] == RIGHT else [a[0], 0.002, RIGHT, False] for a in asked[51:]]], 10, 12, 20, whole=True)["fell"]) == 1
     # No right answer after the trouble from the database, though `/health` is answered all the time: that is no shop that is back.
     gone = [a if a[0] < 10 else [a[0], 0.01, CLOSED, False] for a in asked]
     never = counted(sorted([*gone, *([number + 0.05, 0.001, RIGHT, True] for number in range(20))]), 10, 12, 20, well=3)
@@ -688,7 +906,17 @@ def self_test():
                  "| Lines of its log that were lost, at least | 7 | 0 |", "| ... twice that or less again, so long after it, ms | 2,000 | never |", "Go: it fell.",
                  "The customers ask for 2,000 requests a second.", "| A customer pressed again | 3 | 3 |", "| The last probe not served came so long after it, ms | 400 | 400 |"):
         assert line in written.getvalue(), written.getvalue()
-    assert "asked to panic" not in written.getvalue() and "a picture whose file" not in written.getvalue()
+    assert "asked to panic" not in written.getvalue() and "a picture whose file" not in written.getvalue() and "for want of room" not in written.getvalue()
+    # A disk that was full: the lines that are nowhere and those on the standard error are two numbers, and so are the pictures by how they ended.
+    full = {**one_, "starts": 0, "lines": 754, "aside": 0, "sent": 32, "full": 20, "unanswered": 12, "broken": 3}
+    result["cases"], result["rounds"] = [("disk", CASES["disk"][2])], [{"disk": {"SG": {**full, "lines": 0, "aside": 759}, "Go": full}}]
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("| Lines of its log that were lost, at least | 0 | 754 |", "| Lines of its log that it wrote to the standard error, for want of room | 759 | 0 |",
+                 "| Pictures sent at once, to fill the disk | 32 | 32 |", "| ... answered 500, no room for them | 20 | 20 |", "| ... not answered when their sender went, or closed | 12 | 12 |",
+                 "| ... of those not served, a picture whose file could not be opened or had no room, 500 | 3 | 3 |", "24 MB left, and 32 pictures of 2 MB"):
+        assert line in written.getvalue(), written.getvalue()
+    assert ROOM < SENDERS * SENT * MOST and DISK * MB > 4 * ROOM and all(case[1].disk == case[3].disk for case in CASES.values())
     assert all(case[1].files == case[3].files and (case[1].files is None or case[1].clients < case[1].files) for case in CASES.values())
     print("the probes are counted as they must be, and the tables hold")
 
@@ -721,7 +949,9 @@ def main():
         return None
     if a.linux:
         settings = ("net.core.somaxconn=65535", "net.ipv4.tcp_max_syn_backlog=65535")
-        sys.exit(measure.on_linux("trials/shop/load/trouble.py", [w for w in sys.argv[1:] if w != "--linux"], [("shop/shop-go", HERE.parent / "go", [])], RUNS.name, settings, files=65536, share=0.8))
+        disks = [(DISKS / str(number), SMALL_DISK) for number in range(2 * len(NAMES))] if a.check else [(DISKS / "0", DISK)]
+        sys.exit(measure.on_linux("trials/shop/load/trouble.py", [w for w in sys.argv[1:] if w != "--linux"], [("shop/shop-go", HERE.parent / "go", [])], RUNS.name, settings, files=65536, share=0.8,
+                                  disks=disks))
     if MACOS and not a.check:
         sys.exit("measured on Linux alone, where the server, PostgreSQL and what asks each have cores of their own: --linux")
     chosen = [case for case in cases(a.closing) if not a.names or any(case[0].startswith(n) for n in a.names)]
@@ -744,6 +974,8 @@ def main():
     if a.check:
         desk = Desk(programs, database, cores, seconds=2, steady=2, small=True, beside=f"_trouble_{a.part}")
         desk.slowest, closing, unfit = 400, a.part == "second", []
+        # Each of those that run side by side has a small disk of its own.
+        desk.spot = 2 * list(NAMES).index(name) + closing
         for case, what, kind in (case for case in cases(closing) if not a.names or any(case[0].startswith(n) for n in a.names)):
             began = time.monotonic()
             found = one(desk, name, kind)

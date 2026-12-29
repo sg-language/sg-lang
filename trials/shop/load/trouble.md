@@ -1,7 +1,7 @@
 # The shop when something goes wrong
 
 What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, when the
-program or a table stands still, and when it may open no file more, in SG, Go and Rust (choices 4525 and 4527). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+program or a table stands still, when it may open no file more, and when its disk is full, in SG, Go and Rust (choices 4525, 4527 and 4528). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
 does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
 [How it is measured](../../../benchmarks/method.md).
 
@@ -19,6 +19,7 @@ does to it what the case says, counts the money in the database afterwards and m
 | `restart` | PostgreSQL is told to stop, with whoever is connected, and is started again at once | PostgreSQL falls and is away for ten seconds | The first is every upgrade of the database, the second its machine failing. **Does the shop answer 503 within its limit meanwhile, and does it find the database again by itself?** A pool that keeps connections that are dead shows here |
 | `freeze` | The program stands still for thirty seconds (`SIGSTOP`), and goes on | The table of the orders is locked for thirty seconds | A machine that has no memory left, a container that is moved, a debugger somebody left attached: the program is there and does nothing, and then all its clocks are due at once. A migration that locks a table does the same to the database for the requests that need it. **What becomes of the requests that waited, and how long until the shop is as fast as before?** |
 | `descriptors` | The program may have 256 files open (`ulimit -n`). A crowd opens as many connections to it, says nothing, stays for ten seconds and goes | The same limit, and every request comes over a connection of its own, at a tenth of the load | A limit somebody forgot to raise, and then a scanner, a balancer that checks too often or a client that leaks connections. A connection is a file of the program, and so are a picture it reads and a connection to its database. **Does it go on serving the customers it has, does it take new ones again as soon as there is room, and does it give back what a connection held when that is gone?** A program that ends, or spins, or sleeps long when `accept` fails shows in the first; one that keeps a file per connection has none left after some hundred requests of the second |
+| `disk` | The pictures and the log are on a disk of 256 MB, which is full for ten seconds, to the last byte, and then has its room again | The same disk has 24 MB left, and 32 pictures of 2 MB are sent at once, slowly, three quarters of each, by senders who then go: the shop fills its disk itself | A log nobody rotated, a neighbour that wrote too much, uploads that never end. **Does all that needs no room go on, is a picture with no place refused as the shop says, and is everything as before once there is room?** A program that ends when a line of its log cannot be written shows in the first, and so does a log that says nothing more after that. One that leaves the piece of a picture that was never whole has a disk that stays full, which shows in the second, and so does one that holds a picture in memory until it is whole |
 
 ## How they are asked
 
@@ -40,8 +41,16 @@ does to it what the case says, counts the money in the database afterwards and m
   connections while they have a file for one: the rest wait before the door, as the system keeps them, and take the place of whatever is closed, and no file can be opened until the crowd
   goes. [SG's server](../../../website/docs/library/http.md#httpserver) keeps 64 of its files for the rest of its program and closes a connection that comes past that, so its pictures and its
   database go on. Once the crowd is there the trial tries a connection of its own, which must not be greeted; otherwise nothing held the program to its limit, and the run is thrown away.
-- **A picture is a file.** While a program can open none, its shop answers 500 `broken` to a customer who asks for a picture or sends one, [as its page says](../README.md#every-request). That
+- **A picture is a file.** While a program can open none, or its disk has no room, its shop answers 500 `broken` to a customer who asks for a picture or sends one, [as its page says](../README.md#every-request). That
   counts as a request that was not served, and is told beside them; any other 500 is wrong.
+- **The small disk is in the memory of the machine** and holds nothing but the folder of the pictures and the log; the database and what the program says on its standard error are elsewhere.
+  On Linux it is a `tmpfs`, which the container is started with or the system is asked for (`sudo mount`), on macOS, where the check runs, a disk in memory with HFS+. It is filled by
+  a file nobody reads, until a single byte more is refused, and has its room again when that file is taken away. A run in which the log alone had filled it by the end of the load is
+  thrown away: the case was not what filled it.
+- **Where the shop fills its disk itself,** the same file leaves 24 MB, and 32 of those who run the shop each send a picture as large as one may be, 2 MB, a piece of 16 KB at a time, so
+  that three quarters of it are sent in ten seconds. That is twice the room there is. The shop keeps what came of each in a file until the picture is whole, so its disk is full about
+  half way; whichever picture finds no room then is 500 `broken`, and its piece goes with that answer and makes room for the others. After ten seconds the senders go, each with a
+  quarter unsent. A second later the pieces of all of them must be gone, and only then is the other file taken away.
 - **In the second input nothing happens at one moment.** The limit is there from the start, and every request of the customers and of the probes has a connection of its own, which the
   shop is asked to close with its answer (`connection: close`; k6 with `noConnectionReuse`). Each is a handshake, so the customers ask for a tenth of what they ask in the other cases.
 - **PostgreSQL writes a commit to its log before it answers** (`synchronous_commit` on), other than in the trials of the load: a server that falls must not lose an order a customer was told of. It still does not wait for the disk
@@ -54,18 +63,24 @@ check runs, and what it would add to a start is the same for the three. As syste
 
 ## When a shop stands
 
-- No answer was wrong, of a probe or of a customer. 500 is right for the requests that asked for a panic, and for a picture where the program is held to its files; for no other, and for no probe.
+- No answer was wrong, of a probe or of a customer. 500 is right for the requests that asked for a panic, and for a picture where the program is held to its files or its disk is full; for no other, and for no probe.
 - The program ended where the case ended it, and nowhere else.
 - Every probe had some answer within six seconds: the shop gives a request five with its database, and then says 503. What was due while the program stood still is not held to that, and neither is a
   probe that opened a connection while the program could take none: it waited before the door, and the program never saw it. One that asked over a connection it had is.
+- Where the disk is full, every probe was served: a product is read from the database and `/health` from nothing, and neither needs room on a disk.
 - No probe went without its answer in the last two seconds of the load, and some probe that asks the database was served after the trouble: a shop that never finds its database again does not stand, however
   quickly it says 503.
 - Every new order is one a customer was told of, or one whose customer gave up on it or was cut off by the end of the load; the total of each is that of its lines; the payments the other service took are the
   orders that are paid, one each; of each product, what is left and what was sold is what there was.
 - The shop left nothing open in the database: no transaction, and no more than its 20 connections. PostgreSQL saw no deadlock, and said nothing but what the case made it say.
 - The server ends with 0 when it is told to stop, and the log of its last life has a line for each request it counted. A program of SG that saw a panic ends with 1, which is taken where every panic was asked for.
+- Where the disk was full, the file of the log need not have every line, but it has its lines again once there is room: half a second after that the requests are counted and the file is
+  measured, and from there on it has a line for nine requests in ten at least. The two are not read at one moment, so they are not held to each other exactly.
+- No piece of a picture that was never whole is in the folder when the server has ended, and no more than 2 MB of them a second after their senders went. Of the pictures that were sent to
+  fill the disk at least one was 500 `broken`, and none was answered with anything else: a shop that holds each in memory until it is whole never fills its disk, and takes that memory for as long as a sender likes.
 
-What is counted and makes no shop fall: the requests that were not served while the trouble lasted, and the lines of the log a program lost that was ended where it stood.
+What is counted and makes no shop fall: the requests that were not served while the trouble lasted, the lines of the log a program lost that was ended where it stood, and the lines it
+lost or wrote elsewhere while its disk was full.
 
 ## Which number counts
 
@@ -74,7 +89,9 @@ What is counted and makes no shop fall: the requests that were not served while 
 - **The longest time with no right answer.**
 - **Within how long 99 in 100 probes were answered:** in the five seconds before the trouble, while it lasted, and how long after its end the first second began in which it was twice the first of these or less.
 - **The probes that were not served,** by how: refused with 503; the connection closed or refused; no answer in eight seconds, or not sent; and how many of them asked for `/health`.
-- **The lines of the log that were lost, at least:** the requests the program had counted when it was last asked, a moment before it was ended, less the lines it had written.
+- **The lines of the log that were lost, at least:** the requests the program had counted when it was last asked, a moment before it was ended, less the lines it had written. Where the
+  disk was full, the requests it counted in all, less the lines in the file and less those the program wrote to its standard error instead, which are told in a row of their own.
+- **The pictures that were sent to fill the disk,** by how they ended: 500 for want of room, or not answered when their sender went.
 - **Of the customers:** their requests, those not served, of those the pictures that were 500 for want of a file, how often one pressed again, the orders, those a customer gave up on, and
   the payments nobody knew the end of.
 
@@ -86,3 +103,6 @@ Each is the middle one of three rounds, and a server that did not stand one roun
 - **The probes come from a program in Python,** and their times hold what that program takes itself. They tell when answers came again and how the times moved, not how fast a server is: [the load](README.md) tells that. Where the probe was
   more than 50 ms behind its own time, the tables say so.
 - **How soon a line of the log is in its file is each library's own matter,** and so is what a program does with its connections when the database is gone: those are what the cases are for.
+- **What becomes of a line the file has no room for is each library's own matter too,** and no program was written around it. [SG's `Log`](../../../website/docs/library/log.md) writes such a line to
+  the standard error until the file takes lines again, where what runs a service keeps it. `log/slog` drops it and says nothing; `tracing` drops it and says on the standard error that a line
+  could not be written, once for each. The tables tell the lines that are nowhere and those on the standard error apart, and hold neither against a shop.
