@@ -210,8 +210,13 @@ class Shop(check.Shop):
         del settings["SHOP_TRIAL"]
         return settings
 
+    # How many files the program may have open at once, where a case of `trouble.py` holds it to fewer than the system gives.
+    files = None
+
     def start(self):
-        self.process = subprocess.Popen([*pinned(self.cores), self.program], env=self.environment(), stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "a"))
+        # By the shell and not by `preexec_fn`, which is not safe where threads run: the program is started again from one.
+        held = ["sh", "-c", f'ulimit -n {self.files} && exec "$@"', "sh"] if self.files else []
+        self.process = subprocess.Popen([*held, *pinned(self.cores), self.program], env=self.environment(), stdout=open(self.folder / "stdout", "w"), stderr=open(self.folder / "stderr", "a"))
 
     def fail(self, why):
         said = (self.folder / "stderr").read_text(errors="replace")[-2000:]
@@ -447,8 +452,9 @@ class Desk:
                 "minutes": [times(seen[one]) for one in minutes if count(seen, one)],
                 "crossed": crossed(names), "placed": count(seen, "placed"), "paid": count(seen, "paid"),
                 # What `trouble.py` asks for beside that: the times a customer pressed again, the requests that panicked as they were asked to, the
-                # payments and the orders whose customer gave up before the end of them was known, and the visits k6 cut off when it ended.
-                **{what: count(seen, what) for what in ("again", "panicked", "unclear", "gave_up")}, "cut": count(seen, "late") - count(seen, "iterations{scenario:mix}")}
+                # payments and the orders whose customer gave up before the end of them was known, the pictures that were 500 for want of a file
+                # the program could open, and the visits k6 cut off when it ended.
+                **{what: count(seen, what) for what in ("again", "panicked", "unclear", "gave_up", "broken")}, "cut": count(seen, "late") - count(seen, "iterations{scenario:mix}")}
 
 
 def count(seen, name):
