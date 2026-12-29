@@ -145,7 +145,8 @@ functions.
   signature, R. So a signature holds only where R and the key are each written the one way RFC 8032 writes a
   point, and S is below the order. RFC 8032 lets a check multiply both sides by eight; this one does not, as
   HACL\*'s did not, and a key or an R that is no multiple of the base point is multiplied as it is.
-- A message holds at most 4,294,967,295 bytes.
+- A message is of any length ([choice 4430](../../../../design/decisions/2026-12-29.md#a-message-of-ed25519-of-any-length)):
+  its bytes go to `Sha512`, which counts them in 64 bits, and to nothing else.
 
 `tests/arithmetic/ed25519.c` holds the forms of this arithmetic to each other over the same numbers, the ends of
 their ranges among them, and to what is known beforehand: a signature it makes holds, a spoiled one does not, an S

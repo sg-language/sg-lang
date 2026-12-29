@@ -289,8 +289,7 @@ where they end. Their bytes lie in one place in memory, which the key takes with
 a key is made from are the program's own to wipe, with `Memory.zeroSecurely`, as the examples do. A public key
 is copied with `clone()`, and not compared or written: it is used to check.
 
-A message of Ed25519 holds at most 4,294,967,295 bytes; a longer one is a panic. ECDSA hashes the message first
-and takes any length.
+A message is of any length, with every algorithm.
 
 ## Keys in files
 

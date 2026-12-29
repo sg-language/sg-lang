@@ -161,7 +161,6 @@ public struct PublicKey : IClonable {
         match algorithm {
             Ed25519 => {
                 if this.kind == KeyKind.Ed25519 && signature.length() == 64 {
-                    messageFits(message.length())
                     right = holdsEd25519(this.held, message, signature)
                 }
             }
@@ -452,7 +451,6 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
                 if this.kind != KeyKind.Ed25519 {
                     return Error(CryptoError.Invalid)
                 }
-                messageFits(message.length())
                 var signature = List<byte>.repeat(0, 64)
                 bool was = System.timingBegin()
                 signEd25519(this.held, message, ref signature)
@@ -538,13 +536,6 @@ public struct PrivateKey : ISigner, IDisposable, IFormattable {
     void dispose(ref this) {
         Memory.zeroSecurely(ref this.held)
         rsaWipe(ref this.rsa)
-    }
-}
-
-// A message of Ed25519 holds at most 4,294,967,295 bytes.
-void messageFits(nint length) {
-    if length > 4294967295 {
-        panic($"Ed25519 signs a message of up to 4,294,967,295 bytes: this one has {length}")
     }
 }
 
