@@ -844,7 +844,8 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     side.newShare(group)
     var agreedSecret = byte[48]
     var ours = List<byte>()
-    nint agreed = side.agree(theirs, ref agreedSecret, ref ours)
+    side.publicShare(ref ours)
+    nint agreed = side.agree(theirs, ref agreedSecret)
     if agreed == 0 {
         Memory.zeroSecurely(ref agreedSecret)
         side.fail(TlsAlert.IllegalParameter)
@@ -1256,8 +1257,7 @@ void clientKeyExchange12(ref TlsSide side, read byte[] body) {
         return
     }
     var agreedSecret = byte[48]
-    var ours = List<byte>()
-    nint agreed = side.agree(body[point..point + length], ref agreedSecret, ref ours)
+    nint agreed = side.agree(body[point..point + length], ref agreedSecret)
     if agreed == 0 {
         Memory.zeroSecurely(ref agreedSecret)
         side.fail(TlsAlert.IllegalParameter)

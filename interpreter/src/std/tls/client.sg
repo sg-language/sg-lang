@@ -455,8 +455,9 @@ struct TlsSide {
 
     // The secret agreed with the other side's share `theirs` of the group of this side's secret,
     // into `agreed`, and how many bytes it is (32, or 48 for P-384); 0 for a share that is not
-    // one. This side's secret ends here, and its public value is added to `ours` first.
-    nint agree(ref this, read byte[] theirs, ref byte[48] agreed, ref List<byte> ours) {
+    // one. This side's secret ends here: a side that has yet to send its public value asks
+    // `publicShare` for it first.
+    nint agree(ref this, read byte[] theirs, ref byte[48] agreed) {
         nint length = 0
         if this.group == X25519Group && theirs.length() == 32 {
             var given = byte[32]
@@ -464,7 +465,6 @@ struct TlsSide {
             match this.x25519.take() {
                 null => {}
                 var key => {
-                    ours.addAll(key.publicValue())
                     var narrow = byte[32]
                     length = key.agree(given, ref narrow) is Ok ? 32 : 0
                     agreed[..32].copyFrom(narrow)
@@ -477,7 +477,6 @@ struct TlsSide {
             match this.p256.take() {
                 null => {}
                 var key => {
-                    ours.addAll(key.publicValue())
                     var narrow = byte[32]
                     length = key.agree(given, ref narrow) is Ok ? 32 : 0
                     agreed[..32].copyFrom(narrow)
@@ -490,7 +489,6 @@ struct TlsSide {
             match this.p384.take() {
                 null => {}
                 var key => {
-                    ours.addAll(key.publicValue())
                     length = key.agree(given, ref agreed) is Ok ? 48 : 0
                 }
             }
@@ -1337,8 +1335,7 @@ struct TlsSide {
         this.transcript.add(message)
         // The secret both sides agree on.
         var agreedSecret = byte[48]
-        var unused = List<byte>()
-        nint agreed = this.agree(extensions[shareAt..shareAt + shareLength], ref agreedSecret, ref unused)
+        nint agreed = this.agree(extensions[shareAt..shareAt + shareLength], ref agreedSecret)
         if agreed == 0 {
             Memory.zeroSecurely(ref agreedSecret)
             this.fail(TlsAlert.IllegalParameter)
@@ -1653,7 +1650,8 @@ struct TlsSide {
         this.newShare(group)
         var agreedSecret = byte[48]
         var ours = List<byte>()
-        nint agreed = this.agree(body[point..point + pointLength], ref agreedSecret, ref ours)
+        this.publicShare(ref ours)
+        nint agreed = this.agree(body[point..point + pointLength], ref agreedSecret)
         if agreed == 0 {
             Memory.zeroSecurely(ref agreedSecret)
             this.fail(TlsAlert.IllegalParameter)
