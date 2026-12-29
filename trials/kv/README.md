@@ -127,7 +127,8 @@ ended, and was not there again; neither was one that failed in one round of the 
 - **Nobody is told anything.** Go's collector is as it comes (`GOGC` 100, no `GOMEMLIMIT`): it lets the store grow to about twice what is in use before it looks, and looks on
   other processors while the log is read. So Go's time of the processor is more than the time that passed, and its memory more than its map. SG and Rust read the log on one
   processor and give a block back when its owner ends.
-- **A log in the memory of the system favours whoever is held up by the disk least,** which is nobody here: each reads it once from its start in blocks of 64 KB.
+- **A log in the memory of the system hides how a program reads a disk,** which is the same in the three: once, from its start to its end, through the reader of its
+  library that keeps a block of the file.
 
 ## Tests
 
