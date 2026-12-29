@@ -1,7 +1,7 @@
 # The shop when something goes wrong
 
 What [the shop](../README.md) does when a request panics, when the program is ended where it stands, when its database is started again, when the
-program or a table stands still, when it may open no file more, when its disk is full, and when it may take no more memory, in SG, Go and Rust (choices 4525, 4527, 4528, 4529 and 4530). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
+program or a table stands still, when it may open no file more, when its disk is full, when it may take no more memory, and when its log is taken away again and again, in SG, Go and Rust (choices 4525, 4527, 4528, 4529, 4530 and 4531). [`trouble.py`](trouble.py) starts each server under [the load of its customers](README.md),
 does to it what the case says, counts the money in the database afterwards and makes the tables. How anything here is measured is in
 [How it is measured](../../../benchmarks/method.md).
 
@@ -21,6 +21,7 @@ does to it what the case says, counts the money in the database afterwards and m
 | `descriptors` | The program may have 256 files open (`ulimit -n`). A crowd opens as many connections to it, says nothing, stays for ten seconds and goes | The same limit, and every request comes over a connection of its own, at a tenth of the load | A limit somebody forgot to raise, and then a scanner, a balancer that checks too often or a client that leaks connections. A connection is a file of the program, and so are a picture it reads and a connection to its database. **Does it go on serving the customers it has, does it take new ones again as soon as there is room, and does it give back what a connection held when that is gone?** A program that ends, or spins, or sleeps long when `accept` fails shows in the first; one that keeps a file per connection has none left after some hundred requests of the second |
 | `disk` | The pictures and the log are on a disk of 256 MB, which is full for ten seconds, to the last byte, and then has its room again | The same disk has 24 MB left, and 32 pictures of 2 MB are sent at once, slowly, three quarters of each, by senders who then go: the shop fills its disk itself | A log nobody rotated, a neighbour that wrote too much, uploads that never end. **Does all that needs no room go on, is a picture with no place refused as the shop says, and is everything as before once there is room?** A program that ends when a line of its log cannot be written shows in the first, and so does a log that says nothing more after that. One that leaves the piece of a picture that was never whole has a disk that stays full, which shows in the second, and so does one that holds a picture in memory until it is whole |
 | `memory` | The program may take 128 MB of memory (`MemoryMax=`), with a thousand customers, and a hundred more sign in at one moment | The same limit with all the customers, and 200 pictures of 2 MB are sent at once, slowly, each of them whole | A container is given so much memory and no more, and the system ends the program that asks for more: the `kill` of the second case, at the moment the most customers are there. A password takes 19 MB while it is worked on, and a picture is 2 MB. **Does what the program holds grow with how many ask at once?** A shop that begins each password as it comes asks for 2 GB in the first, and one that holds a picture until it is whole asks for 400 MB in the second |
+| `rotate` | The log is taken away ten times, a second apart: the file is given another name, and the program is told to open its log again (`SIGHUP`) | A hundred times, 100 ms apart | What `logrotate` does every night, and every few minutes where a log is large. The second is a rotation that somebody set too close, or two tools that both do it. **Is every request in one of the files, once and whole, and does the program let go of the file that was taken?** A program that closes its log before the new one is open loses what is written between the two, one that keeps lines back and puts them into the new file has them out of their place or twice, and one that never closes the old file keeps a disk full that somebody thought was emptied. A program that asked for no `SIGHUP` is ended by it |
 
 ## How they are asked
 
@@ -64,7 +65,11 @@ does to it what the case says, counts the money in the database afterwards and m
   beside them are a thousand at once. Each waits thirty seconds for its answer.
 - **Two hundred pictures are sent at once,** each 2 MB, a piece of 16 KB at a time, so that the last piece of each goes after ten seconds, and each sender waits thirty seconds for the answer.
   Each is the picture of a product that was put in for it before the load: the customers know the pictures of the products they look at, and one of those that changed would be a wrong answer to them.
-- **In the second input nothing happens at one moment.** The limit is there from the start, and every request of the customers and of the probes has a connection of its own, which the
+- **The log is taken away as `logrotate` does it:** the file is given another name in its folder (`log.1`, `log.2`, ...) and the program is sent `SIGHUP`. The file that was taken stays where it is and
+  is read when the program has ended, so nothing is lost by the trial itself: a line the program still wrote to it is there. The next time comes when it is due, and not before the log is
+  there again under its own name, which is waited for five seconds; how long that took at most is in the tables. A second after the last time the system is asked which files the program has
+  open (`/proc`, on macOS `lsof`).
+- **In the second input of `descriptors` nothing happens at one moment.** The limit is there from the start, and every request of the customers and of the probes has a connection of its own, which the
   shop is asked to close with its answer (`connection: close`; k6 with `noConnectionReuse`). Each is a handshake, so the customers ask for a tenth of what they ask in the other cases.
 - **PostgreSQL writes a commit to its log before it answers** (`synchronous_commit` on), other than in the trials of the load: a server that falls must not lose an order a customer was told of. It still does not wait for the disk
   (`fsync` off): it is the program that falls here, not the machine. Before each case it makes a checkpoint, so that after a fall it goes again through the load of that case and through nothing else.
@@ -84,6 +89,9 @@ check runs, and what it would add to a start is the same for the three. As syste
 - Where the program is held to its memory, the system did not end it and every probe was served: the limit takes nothing from a program that holds what it needs. Who signed in with the
   others was let in, and a picture that was sent with the others was kept; one that was refused with 503 or had no answer in thirty seconds is counted, any other answer is wrong, and
   so is a moment at which nobody was let in, or no picture kept.
+- Where the log is taken away, every probe was served, the log was there again within five seconds of each `SIGHUP`, and the program did not end. Once it has ended as it was told to, the
+  files together have one line for each request it counted, no more and no fewer, every line of every file is a whole line, and a second after the last time the program had none of the files
+  open that were taken.
 - No probe went without its answer in the last two seconds of the load, and some probe that asks the database was served after the trouble: a shop that never finds its database again does not stand, however
   quickly it says 503.
 - Every new order is one a customer was told of, or one whose customer gave up on it or was cut off by the end of the load; the total of each is that of its lines; the payments the other service took are the
@@ -107,6 +115,8 @@ lost or wrote elsewhere while its disk was full.
 - **The probes that were not served,** by how: refused with 503; the connection closed or refused; no answer in eight seconds, or not sent; and how many of them asked for `/health`.
 - **The lines of the log that were lost, at least:** the requests the program had counted when it was last asked, a moment before it was ended, less the lines it had written. Where the
   disk was full, the requests it counted in all, less the lines in the file and less those the program wrote to its standard error instead, which are told in a row of their own.
+- **Where the log was taken away:** how often, how long after `SIGHUP` the log was there again at most, how many of the files that were taken the program still had open, and the lines that
+  are in no file, in two, or no whole line. Each of the last four is nothing where a shop stood.
 - **The pictures that were sent to fill the disk,** by how they ended: 500 for want of room, or not answered when their sender went.
 - **The memory:** what the program may take; the most its group held of that, the program together with its files in the memory of the system, which is the limit itself as soon as the
   system had to give some of those back; and the most the program held itself (`VmHWM`), of its last life where it had more than one. That last number counts the pages of the program's own

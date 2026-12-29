@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530): a request panics, the program is ended where it stands, its database is
-started again, the program or a table stands still, it may open no file more, its disk is full, it may take no more memory. trouble.md beside this
-file says what each case is for. Run from the repository's root:
+"""What the shop does when something goes wrong (choices 4525, 4527, 4528, 4529, 4530, 4531): a request panics, the program is ended where it stands, its database is
+started again, the program or a table stands still, it may open no file more, its disk is full, it may take no more memory, its log is taken away
+again and again. trouble.md beside this file says what each case is for. Run from the repository's root:
 
     python3 trials/shop/load/trouble.py --linux          every case, three rounds, in the image `sg-server` (podman); on Linux itself without `--linux`
     python3 trials/shop/load/trouble.py panic kill       only the cases whose names begin so
@@ -96,6 +96,9 @@ RESUMED = 0.9
 # The megabytes of memory a case holds a program to, the share of them Go's collector is told of, how many sign in at one moment, how many send a
 # picture at once, and for how many seconds one of either waits for its answer.
 MEMORY, TOLD, SIGNERS, UPLOADS, WAITED = 128, 0.9, 100, 200, 30
+# How often the log is taken away, how many seconds apart, and the same where it is taken often; and for how many seconds the program is
+# waited for until the log is there again under its name.
+TAKEN, APART, OFTEN, CLOSE, OPENS = 10, 1.0, 100, 0.1, 5.0
 # Where the system keeps its groups (cgroup v2), and what gives the trial one of its own to make others in, run by `root` with the number of
 # the user and that of the process of the trial: that process goes into a group below it, and the user may write to both. A group with
 # processes of its own gives its children no say over memory, but for the first of all groups; in a container, where the first is not that
@@ -133,6 +136,8 @@ class Kept(load.Shop):
         self.disk, self.marked, self.missing, self.aside = None, None, None, None
         # The bytes of memory Go's collector is told to stay below, where a case holds the program to some.
         self.told = None
+        # The logs that were taken away from it, each under the name it was given, and the lines of all its logs that are no whole line.
+        self.taken, self.torn = [], 0
 
     def environment(self):
         # `GOMEMLIMIT` is read by the runtime of Go, and by nothing in the other two.
@@ -224,6 +229,14 @@ class Kept(load.Shop):
             self.fail(f"ended with {code}")
         start, log = self.lives[-1]["size"] if self.lives else 0, self.log.read_bytes() if self.log.exists() else b""
         told = self.gone + log[start:].count(b'"route"')
+        if self.taken:
+            # Each request has its line in one of the files, whichever the program had open when it wrote it, and a line is whole where it is.
+            parts = [taken.read_bytes() for taken in self.taken]
+            told += sum(part.count(b'"route"') for part in parts)
+            self.torn = sum(torn(part) for part in (*parts, log))
+            self.missing = lines - told
+            if self.torn:
+                self.fail(f"has {self.torn:,} lines in its logs that are no whole line")
         if self.disk:
             # What was written while the disk was full is gone, or is where the program wrote it instead; both are counted, and neither is held
             # against it. A log that stays silent once there is room is.
@@ -232,7 +245,13 @@ class Kept(load.Shop):
             if self.marked and (wrote := log[self.marked[1]:].count(b'"route"')) < RESUMED * (since := lines - self.marked[0]):
                 self.fail(f"has {wrote:,} lines in its log for the {since:,} requests since its disk had room again")
         elif told != lines:
-            self.fail(f"has {told:,} lines in its log for the {lines:,} requests of its last life")
+            self.fail(f"has {told:,} lines in its log{'s' if self.taken else ''} for the {lines:,} requests of its last life")
+
+
+def torn(text):
+    """How many lines of a log are no whole line: each is what one event says, from its first brace to its last, and ends where the next begins."""
+    *lines, last = text.split(b"\n")
+    return sum(not (line.startswith(b"{") and line.endswith(b"}")) for line in lines) + bool(last)
 
 
 class Probes:
@@ -754,6 +773,61 @@ class Uploaded(Trouble):
         return time.monotonic()
 
 
+def opened(process):
+    """The names of the files a process has open, each as the system calls the file now."""
+    if (files := Path(f"/proc/{process}/fd")).exists():
+        names = []
+        for file in files.iterdir():
+            with contextlib.suppress(OSError):
+                names.append(os.readlink(file))
+        return names
+    return [line[1:] for line in subprocess.run(["lsof", "-a", "-p", str(process), "-Fn"], capture_output=True, text=True).stdout.splitlines() if line.startswith("n")]
+
+
+class Rotated(Trouble):
+    """The log is taken away ten times, a second apart, as by what rotates logs: the file is given another name, and the program is told to open
+    its log again by the name it has (`SIGHUP`). What it writes until it has done so goes to the file that was taken, which nobody reads before
+    the program has ended. A request has its line in one of the files and in one only, a line is whole where it is, and a second after the last
+    time the program has none of the files open that were taken."""
+    whole, times, apart, brief = True, TAKEN, APART, (3, 0.5)
+
+    def __init__(self, desk, shop):
+        super().__init__(desk, shop)
+        self.times, self.apart = desk.few((self.times, self.apart), self.brief)
+        self.lasts = self.times * self.apart + 2
+
+    def happen(self):
+        shop, slowest, began = self.shop, 0.0, time.monotonic()
+        for turn in range(1, self.times + 1):
+            time.sleep(max(0, began + (turn - 1) * self.apart - time.monotonic()))
+            taken = shop.log.with_name(f"log.{turn}")
+            shop.log.rename(taken)
+            shop.taken.append(taken)
+            told = time.monotonic()
+            shop.process.send_signal(signal.SIGHUP)
+            # The next time is not before the log is there again: what rotates logs takes a file that is there.
+            while not shop.log.exists():
+                if time.monotonic() - told > OPENS or shop.lives:
+                    self.seen = {"rotations": turn}
+                    self.fell.append(f"its log was not there again {time.monotonic() - told:.1f} s after `SIGHUP`, when it was taken away for time {turn} of {self.times}")
+                    return time.monotonic()
+                time.sleep(0.0005)
+            slowest = max(slowest, time.monotonic() - told)
+        ended = time.monotonic()
+        time.sleep(1)
+        names = {os.path.realpath(taken) for taken in shop.taken}
+        kept = sum(os.path.realpath(name) in names for name in opened(shop.process.pid))
+        if kept:
+            self.fell.append(f"it still had {kept} of the {len(shop.taken)} logs open that were taken away, a second after the last")
+        self.seen = {"rotations": self.times, "opened": 1000 * slowest, "kept_open": kept}
+        return ended
+
+
+class RotatedOften(Rotated):
+    """A hundred times, 100 ms apart: the program is told again while it may still be about the time before."""
+    times, apart, brief = OFTEN, CLOSE, (10, 0.1)
+
+
 # Name -> what it is, the trouble of the first input, what the second is, its trouble.
 CASES = {
     "panic": ("One request in a thousand panics, for thirty seconds", Panics, "One order in ten panics once its rows are written, for thirty seconds", OrderPanics),
@@ -766,6 +840,8 @@ CASES = {
              f"The same disk has {ROOM // MB} MB left, and {SENDERS} pictures of {MOST // MB} MB are sent at once, slowly, three quarters of each: the shop fills it itself", Sent),
     "memory": (f"The program may take {MEMORY} MB of memory, and {SIGNERS} sign in at one moment, with {Signed.clients:,} customers", Signed,
                f"The program may take {MEMORY} MB of memory, and {UPLOADS} pictures of {MOST // MB} MB are sent at once, slowly, with all the customers", Uploaded),
+    "rotate": (f"The log is taken away {TAKEN} times, a second apart: the file is given another name, and the program is told to open its log again (`SIGHUP`)", Rotated,
+               f"The log is taken away {OFTEN} times, 100 ms apart", RotatedOften),
 }
 
 
@@ -983,6 +1059,8 @@ def one(desk, name, kind):
                 found |= {"lines": shop.missing - shop.aside, "aside": shop.aside} if shop.missing is not None else {}
                 if left := sorted(piece.name for piece in (disk.at / "images").glob("*.part")):
                     found["fell"].append(f"{len(left)} pictures that were never whole are still in its folder: {', '.join(left[:3])}")
+            if shop.taken and shop.missing is not None:
+                found |= {"lines": max(0, shop.missing), "twice": max(0, -shop.missing), "torn": shop.torn}
     except (Fell, AssertionError) as e:
         found["fell"].append(str(e).strip())
     finally:
@@ -1019,7 +1097,11 @@ SHOWN = [("Probes", "asked", "{:,.0f}", True), ("Not served", "unserved", "{:,.0
          ("The last probe not served came so long after it, ms", "again", "{:,.0f}", False),
          ("99 in 100 probes within, before the trouble, ms", "normal", "{:,.2f}", True), ("... while it lasted, ms", "during", "{:,.2f}", False),
          ("... twice that or less again, so long after it, ms", "back", "{:,.0f}", True),
-         ("The crowd, connections that say nothing", "crowd", "{:,.0f}", False), ("Started again", "starts", "{:,.0f}", False), ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False),
+         ("The crowd, connections that say nothing", "crowd", "{:,.0f}", False), ("Started again", "starts", "{:,.0f}", False),
+         ("The log was taken away", "rotations", "{:,.0f}", False), ("It was there again so long after `SIGHUP`, at most, ms", "opened", "{:,.1f}", False),
+         ("Logs that were taken away and that it still had open a second after the last", "kept_open", "{:,.0f}", False),
+         ("Lines of its log that were lost, at least", "lines", "{:,.0f}", False), ("Lines of its log that are there twice", "twice", "{:,.0f}", False),
+         ("Lines of its log that are no whole line", "torn", "{:,.0f}", False),
          ("Lines of its log that it wrote to the standard error, for want of room", "aside", "{:,.0f}", False),
          ("Pictures sent at once, to fill the disk", "sent", "{:,.0f}", False), ("... answered 500, no room for them", "full", "{:,.0f}", False),
          ("... not answered when their sender went, or closed", "unanswered", "{:,.0f}", False),
@@ -1133,6 +1215,16 @@ def self_test():
     # Who begins every password as it comes, or holds every picture until it is whole, asks for more than there is, in a check too.
     assert all(case[1].memory == case[3].memory for case in CASES.values()) and SIGNERS * 19 > 2 * MEMORY and 80 * MOST > MEMORY * MB and UPLOADS * MOST > 2 * MEMORY * MB
     assert all(case[1].files == case[3].files and (case[1].files is None or case[1].clients < case[1].files) for case in CASES.values())
+    # A log that was taken away: how often, how long the program took, and the lines that are nowhere, in two files, or no whole line.
+    moved = {**one_, "starts": 0, "lines": 0, "twice": 0, "torn": 0, "rotations": 100, "opened": 1.4, "kept_open": 0}
+    result["cases"], result["rounds"] = [("rotate", CASES["rotate"][2])], [{"rotate": {"SG": moved, "Go": {**moved, "lines": 12, "twice": 3, "torn": 1, "kept_open": 100, "fell": ["it fell"]}}}]
+    with contextlib.redirect_stdout(io.StringIO()) as written:
+        report(result)
+    for line in ("The log is taken away 100 times, 100 ms apart.", "| The log was taken away | 100 | 100 |", "| It was there again so long after `SIGHUP`, at most, ms | 1.4 | 1.4 |",
+                 "| Logs that were taken away and that it still had open a second after the last | 0 | 100 |", "| Lines of its log that were lost, at least | 0 | 12 |",
+                 "| Lines of its log that are there twice | 0 | 3 |", "| Lines of its log that are no whole line | 0 | 1 |"):
+        assert line in written.getvalue(), written.getvalue()
+    assert torn(b"") == 0 and torn(b'{"a":1}\n{"b":2}\n') == 0 and torn(b'{"a":1}\n{"b"') == 1 and torn(b'{"a":1}\n:2}\n') == 1 and torn(b'{"a":1}\n\n') == 1
     print("the probes are counted as they must be, and the tables hold")
 
 
