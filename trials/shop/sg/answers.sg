@@ -15,6 +15,8 @@ union Failure {
     Refused(int status, string body)
     // The database refused, is gone or took too long.
     Database(DbError cause)
+    // A file could not be opened, read, written or given its name: what the log says of it.
+    Broken(string said)
     // The answer could not be written: its client is gone.
     Client(IoError cause)
     // The library answered: a body past its limit, or its client went.
@@ -53,6 +55,11 @@ Failure invalid(read string field) {
 
 Failure soldOut(long product) {
     return Failure.Refused(409, encoded(SoldOut { error = "sold out", product = product }))
+}
+
+// What a file refused. `try` takes an `IoError` for the client's, so a call of a file says this by itself.
+Failure broken(read IoError cause) {
+    return Failure.Broken($"{cause}".toString())
 }
 
 Failure notFound() {

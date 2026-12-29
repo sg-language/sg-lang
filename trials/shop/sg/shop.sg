@@ -52,20 +52,16 @@ struct Shop : IHttpApplication {
                 return Error(cause)
             }
             Error(Database(cause)) => {
-                if ctx.aborted.isCancelled() {
-                    // Its client is gone, and hears nothing of this.
-                    served.status = 499
-                    ctx.abort()
-                    return Ok()
+                if !ctx.aborted.isCancelled() {
+                    Log.warn($"the database: {cause}")
                 }
-                served.status = 503
-                Log.warn($"the database: {cause}")
-                if ctx.response.hasStarted() {
-                    // Cut, so that its client does not take the half for the whole.
-                    ctx.abort()
-                    return Ok()
+                return await failAsync(ref ctx, ref served, 503, "try again")
+            }
+            Error(Broken(said)) => {
+                if !ctx.aborted.isCancelled() {
+                    Log.error($"what a request needs is broken: {said}")
                 }
-                return await ctx.response.respondAsync(503, "application/json", encoded(Complaint { error = "try again" }).asBytes())
+                return await failAsync(ref ctx, ref served, 500, "broken")
             }
         }
     }
@@ -200,6 +196,23 @@ struct Turn : IDisposable {
 
 struct State : IEncodable {
     string status
+}
+
+// The answer of a request that the database or a file failed.
+async Result<void, IoError> failAsync(ref HttpContext ctx, ref Served served, int status, read string error) {
+    if ctx.aborted.isCancelled() {
+        // Its client is gone, and hears nothing of this.
+        served.status = 499
+        ctx.abort()
+        return Ok()
+    }
+    served.status = status
+    if ctx.response.hasStarted() {
+        // Cut, so that its client does not take the half for the whole.
+        ctx.abort()
+        return Ok()
+    }
+    return await ctx.response.respondAsync(status, "application/json", encoded(Complaint { error = error.clone() }).asBytes())
 }
 
 // A header of the answer, one the program wrote.

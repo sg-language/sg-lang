@@ -749,6 +749,58 @@ def refused(shop):
         shop.count(ask, 401)
 
 
+def broken(held, admin):
+    """A file that cannot be made, named or opened: the answer is 500 `broken` each time and one no cache keeps, nothing of the file stays in
+    the folder, and what is asked next is served as if nothing had been. How often it happened is given, for the log to be held to."""
+    shop, images, aside = held.shop, held.shop.folder / "images", held.shop.folder / "aside"
+    product = next(number for number, one in held.model.products.items() if one["active"])
+    picture = PNG + os.urandom(70_000)
+    name = hashlib.sha256(picture).hexdigest()
+    put, get = asked("PUT", f"/products/{product}/image", picture, admin), asked("GET", f"/products/{product}/image")
+    failed = 0
+
+    def fails(ask, when):
+        nonlocal failed
+        failed += 1
+        got = held.client.send(ask)
+        said = (got.status, got.bytes, got.headers["content-type"], got.headers["cache-control"], got.headers["etag"])
+        assert said == (500, b'{"error":"broken"}', "application/json", "no-store", None), f"{ask.method} {ask.path} {when} is answered {said}"
+
+    def holds(must):
+        end = time.monotonic() + 2
+        while (left := sorted(file.name for file in images.iterdir())) != must and time.monotonic() < end:
+            time.sleep(0.01)
+        assert left == must, f"the folder holds {left}, and must hold {must}"
+
+    # What an upload that was refused before this left behind is let go of a moment after its answer.
+    there = sorted(file.name for file in images.iterdir() if file.suffix != ".part")
+    holds(there)
+    # The name the picture would take is a folder's: it is received whole and cannot be named.
+    (images / name).mkdir()
+    fails(put, "while a folder holds the name it would take")
+    (images / name).rmdir()
+    holds(there)
+    # The folder is a file: nothing is made in it.
+    images.rename(aside)
+    images.write_bytes(b"")
+    fails(put, "while its folder is a file")
+    images.unlink()
+    aside.rename(images)
+    holds(there)
+    # Neither changed what the product has.
+    held.ask(get)
+    held.ask(put, 200)
+    held.ask(get, 200)
+    # The file of a picture is gone and its row is there. Whether it is still that picture is answered from the row alone.
+    (images / name).rename(aside)
+    fails(get, "while its file is gone")
+    held.ask(asked("GET", get.path, if_none_match=f'"{name}"'), 304)
+    aside.rename(images / name)
+    held.ask(get, 200)
+    holds(sorted([*there, name]))
+    return failed
+
+
 def lines(shop, *files):
     """How often the log has each method, route and status."""
     found = collections.Counter()
@@ -761,6 +813,12 @@ def lines(shop, *files):
                 found[(said["method"], said["route"], said["status"])] += 1
             assert "@example.com" not in line and shop.secret not in line, f"what does not belong into the log: {line}"
     return found
+
+
+def failures(*files):
+    """How often the log says, as an error, that a file failed."""
+    said = [json.loads(line) for file in files for line in file.read_text().splitlines()]
+    return sum(1 for line in said if line.get("level", "").lower() == "error" and (line.get("msg") or line.get("message") or "").startswith("what a request needs is broken"))
 
 
 def counters(shop):
@@ -829,6 +887,7 @@ def tried(shop, short, seed):
     streams(shop, admin, many(shop, held, admin))
     gone(shop)
     refused(shop)
+    failed = broken(held, admin)
     client = Client(shop)
     assert client.send(asked("GET", "/health", x_trial="panic")).status == 500, "a panic is not 500"
     client.send(asked("GET", "/health"))
@@ -866,6 +925,8 @@ def tried(shop, short, seed):
     assert code == 0 or code == 1 and panics == said.count("panic: asked to, by a trial") == 1, f"ended with {code}: {said[-2000:]}"
     got = lines(shop, shop.folder / "log.1", shop.log)
     assert got == shop.tally, f"the log and what was asked: {(got - shop.tally) + (shop.tally - got)}"
+    said = failures(shop.folder / "log.1", shop.log)
+    assert said == failed, f"a file failed {failed} times, and the log says so {said} times"
     return first, sum(held.seen.values()) - first
 
 
