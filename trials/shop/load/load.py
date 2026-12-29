@@ -622,7 +622,13 @@ def start(later=False):
         with serving(desk, name, begin=False) as shop:
             for _ in range(desk.few(5 if later else 20, 2)):
                 if later:
-                    desk.database.end()
+                    # Nobody is connected: the program has ended, or is not started yet. PostgreSQL may still have a process for a connection
+                    # that is gone, cuts it as it ends, and says so; that is nothing a shop did, and the cases after this one read the same log.
+                    database, cut = desk.database, b"terminating connection due to administrator command"
+                    size = database.log.stat().st_size
+                    database.end()
+                    said = database.log.read_bytes()
+                    database.log.write_bytes(said[:size] + b"".join(line for line in said[size:].splitlines(True) if cut not in line))
                 began = time.monotonic()
                 shop.start()
                 if later:

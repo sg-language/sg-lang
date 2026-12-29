@@ -67,7 +67,8 @@ By what is asked for, that is 55 lists and searches in a hundred, 22 products, 1
 - Every new order is one a customer was told of, or one whose customer heard nothing; the total of each is that of its lines.
 - The payments the other service took are the orders that are paid, one each.
 - Of each product, what is left and what was sold is what there was. After the `sale` nothing is left and nobody bought what was not there.
-- PostgreSQL saw no deadlock and had nothing to complain of.
+- PostgreSQL saw no deadlock and had nothing to complain of. Where `start` ends the database before the program is there, a connection that was closed a moment before may still have its
+  process, which PostgreSQL cuts and tells of; no program runs then, and that line is not held against a shop.
 - The server ends with 0 when it is told to stop, and its log has a line for each request it counted.
 
 ## Which number counts
