@@ -3629,3 +3629,193 @@ fn many_mistakes_and_long_texts_are_answered_soon() {
     assert!(started.elapsed() < limit, "{:?}", started.elapsed());
     assert_eq!(client.finish(), 0);
 }
+
+impl Client {
+    /// The text of `uri` after the action that writes the fields the value at the `|` of `text`
+    /// leaves out, with its title; `None` when the action is not offered there. `only`: the kinds
+    /// of actions the editor asks for, when it names them.
+    fn fields_written(&mut self, uri: &str, text: &str, only: Option<&str>) -> Option<(String, String)> {
+        let at = text.find('|').expect("a cursor");
+        let text = text.replacen('|', "", 1);
+        self.change(uri, &text);
+        let line = text[..at].matches('\n').count();
+        let start = text[..at].rfind('\n').map_or(0, |end| end + 1);
+        let place = Json::obj(vec![("line", Json::num(line as u32)), ("character", Json::num(text[start..at].encode_utf16().count() as u32))]);
+        let mut context = vec![("diagnostics", Json::Arr(Vec::new()))];
+        if let Some(only) = only {
+            context.push(("only", Json::Arr(vec![Json::str(only)])));
+        }
+        let params = Json::obj(vec![("textDocument", Json::obj(vec![("uri", Json::str(uri))])), ("range", Json::obj(vec![("start", place.clone()), ("end", place)])), ("context", Json::obj(context))]);
+        let reply = self.request("textDocument/codeAction", params);
+        let actions = reply.get("result").as_array();
+        let action = actions.iter().find(|action| action.get("kind").as_str() == Some("refactor.rewrite"))?;
+        let Json::Obj(changes) = action.get("edit").get("changes").clone() else { panic!("no changes: {action:?}") };
+        assert_eq!(changes.len(), 1, "{action:?}");
+        assert_eq!(changes[0].0, uri);
+        Some((action.get("title").as_str().unwrap().to_string(), apply_all(&text, changes[0].1.as_array())))
+    }
+}
+
+/// The action that writes the fields a value of a struct leaves out (choice 4540): every field
+/// not written there yet, in the order the struct declares them, after those that are written and
+/// each with its value still to come; on one line, or a field on each line where the value is
+/// written so. Nothing that is written is taken away.
+#[test]
+fn writes_the_fields_a_value_leaves_out() {
+    let dir = folder("writes_the_fields");
+    let head = "struct Point : ICopyable {\n    int x\n    int y = 7\n}\n\nstruct Line {\n    Point from\n    Point to\n}\n\nstruct Pair<A, B> {\n    A first\n    B second\n}\n\nunion Word {\n    int whole\n    float real\n}\n\nalias Place = Point\n\nvoid show(Point p) {\n    print(p.x)\n}\n\n";
+    let main = |body: &str| format!("{head}void main() {{\n    {body}\n}}\n");
+    let path = dir.join("main.sg");
+    std::fs::write(&path, main("print(1)")).unwrap();
+    let uri = sg::lsp::path_to_uri(&path);
+    let mut client = Client::start();
+    client.open(&uri, &main("print(1)"));
+    let _ = client.diagnostics(&uri);
+    // The body of `main` with the cursor in it, and the body the action leaves.
+    let bodies: &[(&str, &str)] = &[
+        ("var p = Point { | }", "var p = Point { x = , y = }"),
+        ("var p = Point {|}", "var p = Point { x = , y = }"),
+        ("var p = Point {  |  }", "var p = Point { x = , y = }"),
+        ("var p = Po|int { }", "var p = Point { x = , y = }"),
+        ("var p = |Point { }", "var p = Point { x = , y = }"),
+        ("var p = Point| { }", "var p = Point { x = , y = }"),
+        // After the fields that are written, in whatever order they are.
+        ("var p = Point { x = 1| }", "var p = Point { x = 1, y = }"),
+        ("var p = Point { |y = 1 }", "var p = Point { y = 1, x = }"),
+        ("var p = Point { y = 1,| }", "var p = Point { y = 1, x = }"),
+        ("var p = Point {x = 1|}", "var p = Point {x = 1, y = }"),
+        ("var p = Point { x = show(Point { x = 2, y = 3 })| }", "var p = Point { x = show(Point { x = 2, y = 3 }), y = }"),
+        // A field on each line.
+        ("var p = Point {|\n    }", "var p = Point {\n        x = ,\n        y =\n    }"),
+        ("var p = Point {\n        |\n    }", "var p = Point {\n        x = ,\n        y =\n        \n    }"),
+        ("var p = Point {\n          x = 1|\n    }", "var p = Point {\n          x = 1,\n          y =\n    }"),
+        ("var p = Point {\n        x = 1,|\n    }", "var p = Point {\n        x = 1,\n        y = ,\n    }"),
+        ("var p = Point {\n        x = 1 // the first|\n    }", "var p = Point {\n        x = 1, // the first\n        y =\n    }"),
+        ("var p = Point { // a point|\n    }", "var p = Point { // a point\n        x = ,\n        y =\n    }"),
+        ("var p = Point { x = 1,\n        |}", "var p = Point { x = 1,\n        y = ,\n        }"),
+        ("var p = Point {\n        x = 1| }", "var p = Point {\n        x = 1,\n        y = }"),
+        ("var p = Point {\n        x = 1|}", "var p = Point {\n        x = 1,\n        y = }"),
+        ("var l = Line { from = Point {\n        x = 1,\n        y = 2\n    }| }", "var l = Line { from = Point {\n        x = 1,\n        y = 2\n    },\n        to = }"),
+        // The value the cursor is in, and no other.
+        ("var l = Line { from = Point { | }, to = Point { x = 1, y = 2 } }", "var l = Line { from = Point { x = , y = }, to = Point { x = 1, y = 2 } }"),
+        ("var l = Line { from = Point { x = 1 },| }", "var l = Line { from = Point { x = 1 }, to = }"),
+        ("var l = List<Point> { Point { x = 1 }, Point { | } }", "var l = List<Point> { Point { x = 1 }, Point { x = , y = } }"),
+        ("show(Point { | })", "show(Point { x = , y = })"),
+        ("var p = new Point { | }", "var p = new Point { x = , y = }"),
+        ("print($\"{Point { | }.x}\")", "print($\"{Point { x = , y = }.x}\")"),
+        // A generic struct, its types written or not, and an alias.
+        ("var p = Pair<int, string> { | }", "var p = Pair<int, string> { first = , second = }"),
+        ("var p = Pa|ir<int, string> { first = 1 }", "var p = Pair<int, string> { first = 1, second = }"),
+        ("var p = Pair { first = 1, | }", "var p = Pair { first = 1, second = }"),
+        ("var p = Place { | }", "var p = Place { x = , y = }"),
+    ];
+    let mut wrong = Vec::new();
+    for (body, wanted) in bodies {
+        let found = client.fields_written(&uri, &main(body), None).map(|(_, text)| text);
+        if found.as_deref() != Some(main(wanted).as_str()) {
+            wrong.push(format!("{body}\n  wanted {wanted:?}\n  made {:?}", found.map(|text| text[head.len()..].to_string())));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Its title names the struct, and the field when there is one.
+    assert_eq!(client.fields_written(&uri, &main("var p = Point { | }"), None).unwrap().0, "sg: write the 2 fields this `Point` leaves out");
+    assert_eq!(client.fields_written(&uri, &main("var p = Place { x = 1| }"), None).unwrap().0, "sg: write `y`, the field this `Place` leaves out");
+    // Nothing where no field is left out, where the braces are of no value of a struct, of a
+    // union of fields, which is built with one, and of `with`, which changes a few.
+    for body in [
+        "var p = Point { x = 1, y = 2| }",
+        "var p = Point { x = show(|Point { x = 2, y = 3 }) }",
+        "var p = Point { x = (|1) }",
+        "var l = List<int> { | }",
+        "int[2] a = { | }",
+        "if true { | }",
+        "var p = Point { x = 1 }\n    if p is Point { | }",
+        "var w = Word { | }",
+        "var w = Word { whole = 1| }",
+        "var p = Point { x = 1 }\n    var q = p with { | }",
+        "var p = Pont { | }",
+        "var p = Point { x = 1 }|",
+    ] {
+        assert_eq!(client.fields_written(&uri, &main(body), None), None, "{body}");
+    }
+    for outside in ["struct Bo|x {\n    int side\n}", "struct Box {|\n    int side\n}", "test Point {|\n    print(1)\n}"] {
+        assert_eq!(client.fields_written(&uri, &format!("{}\n\n{outside}\n", main("print(1)")), None), None, "{outside}");
+    }
+    // Outside a body.
+    for (outside, wanted) in [("const Point Origin = Point { | }", "const Point Origin = Point { x = , y = }"), ("struct Box {\n    Point at = Point { | }\n}", "struct Box {\n    Point at = Point { x = , y = }\n}")] {
+        let found = client.fields_written(&uri, &format!("{}\n{outside}\n", main("print(1)")), None).map(|(_, text)| text);
+        assert_eq!(found, Some(format!("{}\n{wanted}\n", main("print(1)"))), "{outside}");
+    }
+    // An editor that asks for the kinds of actions it names gets it among those that write anew.
+    let asked = main("var p = Point { | }");
+    assert_eq!(client.fields_written(&uri, &asked, Some("quickfix")), None);
+    assert_eq!(client.fields_written(&uri, &asked, Some("source")), None);
+    assert!(client.fields_written(&uri, &asked, Some("refactor")).is_some());
+    assert!(client.fields_written(&uri, &asked, Some("refactor.rewrite")).is_some());
+    assert_eq!(client.finish(), 0);
+}
+
+/// The action that writes the fields a value leaves out (choice 4540) is offered for a type of
+/// another module and of `std` where the value may be built field by field, and in a body the
+/// check did not read to its end, where the type is told by its name.
+#[test]
+fn writes_the_fields_of_a_type_of_another_module_and_after_a_mistake() {
+    let dir = folder("writes_the_fields_elsewhere");
+    std::fs::create_dir_all(dir.join("tools")).unwrap();
+    std::fs::write(dir.join("tools").join("math.sg"), "public struct Box {\n    public int side\n    public int deep = 2\n}\n\npublic struct Kept {\n    public int seen\n    int hidden\n}\n\npublic alias Crate = Box\n").unwrap();
+    let head = "use tools\nuse std.http\n\nstruct Sign {\n    char mark\n    int size\n}\n\n";
+    let main = |body: &str| format!("{head}void main() {{\n    {body}\n}}\n");
+    let path = dir.join("main.sg");
+    std::fs::write(&path, main("print(1)")).unwrap();
+    let uri = sg::lsp::path_to_uri(&path);
+    let mut client = Client::start();
+    client.open(&uri, &main("print(1)"));
+    let _ = client.diagnostics(&uri);
+    let options = "httpOnly = , secure = , sameSite = , path = , domain = , maxAge = , expires = ";
+    let bodies: &[(&str, &str)] = &[
+        ("var b = tools.Box { |}", "var b = tools.Box { side = , deep = }"),
+        ("var b = to|ols.Box { }", "var b = tools.Box { side = , deep = }"),
+        ("var b = Box { |}", "var b = Box { side = , deep = }"),
+        ("var b = tools.Crate { side = 1| }", "var b = tools.Crate { side = 1, deep = }"),
+        ("var c = http.CookieOptions { |}", &format!("var c = http.CookieOptions {{ {options}}}")),
+        ("var c = CookieOptions { |}", &format!("var c = CookieOptions {{ {options}}}")),
+        // A value that is missing a field, which the check says, and one in what is wrong.
+        ("var s = Sign { |}", "var s = Sign { mark = , size = }"),
+        ("var s = Sign { size = 1| }", "var s = Sign { size = 1, mark = }"),
+        ("var s = nothing(Sign { |})", "var s = nothing(Sign { mark = , size = })"),
+        ("var s = Sign { mark = 'a'| }\n    print(nothing)", "var s = Sign { mark = 'a', size = }\n    print(nothing)"),
+        ("var s = Sign { mark = 'a'| }\n    var t = (1 +", "var s = Sign { mark = 'a', size = }\n    var t = (1 +"),
+        // After a mistake of the body, where the check did not come.
+        ("print(nothing)\n    var s = Sign { mark = 'a'| }", "print(nothing)\n    var s = Sign { mark = 'a', size = }"),
+        ("print(nothing)\n    var b = tools.Crate { |}", "print(nothing)\n    var b = tools.Crate { side = , deep = }"),
+        ("print(nothing)\n    var b = Box { |}", "print(nothing)\n    var b = Box { side = , deep = }"),
+        ("print(nothing)\n    var c = http.CookieOptions { |}", &format!("print(nothing)\n    var c = http.CookieOptions {{ {options}}}")),
+        // A value still to be written: the action asked a second time, of a field written since.
+        ("var s = Sign { mark = | }", "var s = Sign { mark = , size = }"),
+        ("var s = Sign { mark = ,| }", "var s = Sign { mark = , size = }"),
+        // Places counted as the editor counts them, in UTF-16.
+        ("print(\"ğ𝄞\", Sign { |})", "print(\"ğ𝄞\", Sign { mark = , size = })"),
+    ];
+    let mut wrong = Vec::new();
+    for (body, wanted) in bodies {
+        let found = client.fields_written(&uri, &main(body), None).map(|(_, text)| text);
+        if found.as_deref() != Some(main(wanted).as_str()) {
+            wrong.push(format!("{body}\n  wanted {wanted:?}\n  made {:?}", found.map(|text| text[head.len()..].to_string())));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // A struct with a field that is not seen from here is not built field by field here; a name
+    // that is no type, or the name of two, says nothing.
+    for body in [
+        "var k = tools.Kept { |}",
+        "print(nothing)\n    var k = tools.Kept { |}",
+        "print(nothing)\n    var k = Nothing { |}",
+        "print(nothing)\n    var k = http.Sign { |}",
+        "print(nothing)\n    for each in nothing { |}",
+        "print(nothing)\n    if nothing is Sign { |}",
+        "var s = Sign { mark = , size = | }",
+    ] {
+        assert_eq!(client.fields_written(&uri, &main(body), None), None, "{body}");
+    }
+    assert_eq!(client.finish(), 0);
+}

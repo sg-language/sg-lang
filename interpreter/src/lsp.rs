@@ -553,7 +553,7 @@ fn capabilities() -> Json {
                 // The one way a column is counted here (choice 2486): the protocol's own.
                 ("positionEncoding", Json::str("utf-16")),
                 ("textDocumentSync", Json::obj(vec![("openClose", Json::Bool(true)), ("change", Json::num(1)), ("save", Json::Bool(true))])),
-                ("codeActionProvider", Json::obj(vec![("codeActionKinds", Json::Arr(vec![Json::str("quickfix")])), ("resolveProvider", Json::Bool(true))])),
+                ("codeActionProvider", Json::obj(vec![("codeActionKinds", Json::Arr(vec![Json::str("quickfix"), Json::str(REWRITE)])), ("resolveProvider", Json::Bool(true))])),
                 ("documentFormattingProvider", Json::Bool(true)),
                 ("documentRangeFormattingProvider", Json::Bool(true)),
                 // A `}` and a line end lay out the statement they end (choice 3283).
@@ -2103,13 +2103,45 @@ fn code_actions(state: &Arc<Mutex<State>>, params: &Json) -> Json {
             .collect()
     });
     let renames = naming_actions(&locked, uri, first, last);
+    let fields = fields_action(&locked, params);
     let resolves = locked.resolves_edits;
     drop(locked);
     match resolves {
         true => actions.extend(renames),
         false => actions.extend(renames.into_iter().filter_map(|action| resolve_action(state, &action).ok())),
     }
+    actions.extend(fields);
     Json::Arr(actions)
+}
+
+/// The kind of the action that writes the fields a value leaves out: it mends nothing, so it is
+/// no `quickfix`.
+const REWRITE: &str = "refactor.rewrite";
+
+/// The action that writes the fields the value of a struct at the cursor leaves out (choice
+/// 4540), each with its value still to be written: `Point { }` becomes `Point { x = , y = }`. Of
+/// the text as it was checked, and not for an editor that asks for other kinds of actions only.
+fn fields_action(state: &State, params: &Json) -> Option<Json> {
+    let only = params.get("context").get("only");
+    if !only.is_null() && !only.as_array().iter().filter_map(Json::as_str).any(|kind| REWRITE == kind || REWRITE.strip_prefix(kind).is_some_and(|rest| rest.starts_with('.'))) {
+        return None;
+    }
+    let uri = params.get("textDocument").get("uri");
+    let Cursor { analysis, file, shift, at, .. } = cursor(state, uri, params.get("range").get("start"))?;
+    if !shift.same() {
+        return None;
+    }
+    let (index, sources) = (analysis.index.as_ref()?, analysis.sources.as_ref()?);
+    let fill = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::fill::fields_left(index, sources, file, at))).ok()??;
+    let text = &sources.text[sources.files[file].start..sources.files[file].end];
+    let lines = Lines::of(text);
+    let edits = fill.edits.iter().map(|(span, written)| Json::obj(vec![("range", range_json(lines.range(text, *span))), ("newText", Json::str(written.clone()))])).collect();
+    let changes = Json::Obj(vec![(uri.as_str()?.to_string(), Json::Arr(edits))]);
+    let title = match fill.fields.as_slice() {
+        [field] => format!("sg: write `{field}`, the field this `{}` leaves out", fill.name),
+        fields => format!("sg: write the {} fields this `{}` leaves out", fields.len(), fill.name),
+    };
+    Some(Json::obj(vec![("title", Json::str(title)), ("kind", Json::str(REWRITE)), ("edit", Json::obj(vec![("changes", changes)]))]))
 }
 
 /// The names against the naming rule a file writes, when it is open and the newest check of its

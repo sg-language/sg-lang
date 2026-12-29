@@ -313,7 +313,8 @@ many places write its name, and lists them when clicked. The editor lists who ca
 (its call hierarchy), and goes from an interface after `:`, such as `IEquatable`, to the types that say it. Some hints are fixes applied with one click: a conversion `(int)x`, `.clone()` of a text that is only
 borrowed, `_ = ` before a value dropped on purpose, a missing `use`, and the hints of the syntax that name what to
 write (`count += 1` for `count++`). A name that is not known comes with the nearest one as a quick fix the editor
-never makes on its own. Asked to format a file, or the lines
+never makes on its own. In the braces of a value of a struct an action writes every field the value leaves out,
+each with its value still to come (`Point { x = , y = }`). Asked to format a file, or the lines
 picked, it lays them out as `sg fmt` does, with the same `sg.format`, and a name against the naming rule is a
 warning on it. The extension for VS Code
 (`editors/vscode`) brings colours, an icon for `.sg` files, brackets, comments and indentation, snippets for the

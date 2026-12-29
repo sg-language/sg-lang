@@ -689,12 +689,10 @@ struct Braces {
     written: Vec<String>,
 }
 
-/// The braces of a value of a struct the word at `at` is in, where the name of a field is written:
-/// after the `{` or after a `,`. Told from the words alone, so also where the check does not
-/// come: in a function whose head is wrong, in the block of a condition that is.
-fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
+/// The tokens of the code the byte `at` of `text` is in: those of the file, or those of the code
+/// of a `{...}` of a text when it is in one.
+pub(crate) fn tokens_about(text: &str, at: usize) -> Vec<lexer::Token> {
     let (mut tokens, _) = lexer::lex_all(text, Span::new(0, text.len()), None);
-    // In the code of a `{...}` of a text, the words are those of that code.
     let code = |tokens: &[lexer::Token]| {
         let token = tokens[..tokens.partition_point(|token| token.span.start < at)].last()?;
         let Tok::Interp(parts) = &token.tok else { return None };
@@ -706,14 +704,35 @@ fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
     while let Some(inside) = code(&tokens) {
         tokens = lexer::lex_all(text, inside, None).0;
     }
+    tokens
+}
+
+/// Whether the name at `named` of `tokens` is the one a declaration gives its body: `struct Point
+/// {`, `test Point {`, whose braces hold no value.
+pub(crate) fn names_a_body(text: &str, tokens: &[lexer::Token], named: usize) -> bool {
+    let line_start = text[..tokens[named].span.start].rfind('\n').map_or(0, |end| end + 1);
+    let line = tokens.partition_point(|token| token.span.start < line_start);
+    (line..named).any(|at| match &tokens[at].tok {
+        Tok::Struct | Tok::Enum => true,
+        Tok::Ident(word) => ["union", "interface", "test"].contains(&word.as_str()) && matches!(tokens[at + 1].tok, Tok::Ident(_)),
+        _ => false,
+    })
+}
+
+/// The braces of a value of a struct the word at `at` is in, where the name of a field is written:
+/// after the `{` or after a `,`. Told from the words alone, so also where the check does not
+/// come: in a function whose head is wrong, in the block of a condition that is.
+fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
+    let tokens = tokens_about(text, at);
     let next = tokens.partition_point(|token| token.span.start < at);
     if !tokens[..next].iter().rev().find(|token| token.tok != Tok::Newline).is_some_and(|token| matches!(token.tok, Tok::LBrace | Tok::Comma)) {
         return None;
     }
     let mut written = Vec::new();
+    // The name of a field may be a word of the language: `read = true`.
     let mut field = |at: usize| {
-        if let (Tok::Assign, Some(Tok::Ident(name))) = (&tokens[at].tok, at.checked_sub(1).map(|before| &tokens[before].tok)) {
-            written.push(name.clone());
+        if let (Tok::Assign, Some(before)) = (&tokens[at].tok, at.checked_sub(1)) {
+            written.push(text[tokens[before].span.start..tokens[before].span.end].to_string());
         }
     };
     let mut depth = 0;
@@ -763,14 +782,7 @@ fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
         return Some(Braces { name: None, written });
     }
     // The body of a type, `struct Point {`, and of an example, `test Point {`, are no value.
-    let line_start = text[..tokens[named].span.start].rfind('\n').map_or(0, |end| end + 1);
-    let line = tokens.partition_point(|token| token.span.start < line_start);
-    let of_declaration = (line..named).any(|at| match &tokens[at].tok {
-        Tok::Struct | Tok::Enum => true,
-        Tok::Ident(word) => ["union", "interface", "test"].contains(&word.as_str()) && matches!(tokens[at + 1].tok, Tok::Ident(_)),
-        _ => false,
-    });
-    (name.starts_with(char::is_uppercase) && !of_declaration).then(|| Braces { name: Some(tokens[named].span), written })
+    (name.starts_with(char::is_uppercase) && !names_a_body(text, &tokens, named)).then(|| Braces { name: Some(tokens[named].span), written })
 }
 
 /// The fields not written yet of the value the hole is in the braces of, by the name of its struct:
