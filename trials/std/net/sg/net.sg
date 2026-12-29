@@ -48,6 +48,8 @@ List<byte> pattern(nint size) {
 
 // What a client sends, `total` bytes, sent back; then the connection is let go.
 async Result<void, IoError> echoBack(TcpStream conn, nint size, long total) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var buffer = List<byte>.repeat(0, size)
     long left = total
     while left > 0 {
@@ -336,6 +338,8 @@ async Result<void, IoError> sendHalf(IWriteHalf* to, long pieces, nint size) {
 
 // One side of a connection: a task of its own sends while this one reads what the other side sends.
 async Result<Streamed, IoError> side(TcpStream conn, long pieces, nint size) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var halves = conn.split()
     var sending = sendHalf(halves.writer, pieces, size)
     var buffer = List<byte>.repeat(0, size)
@@ -417,6 +421,8 @@ const int Kept = 30000
 const int Passed = 10
 
 async Result<void, IoError> echoWithin(TcpStream conn, nint size, int rounds, bool passing) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var buffer = List<byte>.repeat(0, size)
     var ping = byte[1](1)
     var limit = CancellationSource()
@@ -532,6 +538,8 @@ byte computed(byte seed, long turns) {
 }
 
 async Result<void, IoError> workBack(TcpStream conn, int rounds, long turns) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var buffer = List<byte>.repeat(0, Question)
     for _ in 0..rounds {
         nint got = 0
@@ -591,6 +599,8 @@ async Result<void, IoError> answer(ref TcpStream conn, long bytes) {
 
 // One client: a byte of it is answered, and at the next, when all the others have come, it goes.
 async Result<void, IoError> hold(TcpStream accepted, long bytes) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var conn = accepted
     var asked = byte[1]
     if try await conn.readBytesAsync(ref asked) == 1 {

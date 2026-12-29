@@ -45,6 +45,8 @@ In the case of 1,000 connections the first had done their rounds before the last
 - **Both sides are measured at once**, the server's and the clients', in one program of the same language. A server alone, with one load for all languages, is among [the servers](../server).
 - **Most of the time is the system's.** Over the loopback it copies memory and wakes threads, and no network stands between. What a language adds is best seen in the time of the processor and in the memory.
 - **Go has one way to wait**, a goroutine and no thread, so its program is the same in the async and in the blocking case.
+- **The task of a connection begins on the pool in all three.** A goroutine and a task of `tokio::spawn` do so by themselves. An async function of SG runs on the thread that called it until it first waits, so the function of a connection awaits
+  `Task.yield()` as its first line: the loop takes the next connection, and a thread with nothing to do serves this one.
 - **The blocking `connect` favours SG.** Rust's standard library starts a thread for each connection, as its people write it, and `Task.run` of SG gives a task a thread that has ended another. Whoever has so many connections takes Tokio, which stands
   beside it in the async case.
 - **SG and Go send a small message at once, and Rust is told to** (`set_nodelay`) where messages go back and forth. In `stream` and `both` it is left as it comes: it then waits until a packet is full, which favours it where the pieces have 1,000 bytes.

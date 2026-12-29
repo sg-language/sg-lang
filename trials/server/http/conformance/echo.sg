@@ -50,6 +50,8 @@ async Result<long?, IoError> counted(ref HttpConnection<TcpStream> conn) {
 }
 
 async void connection(TcpStream stream) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     _ = await serve(stream)
 }
 

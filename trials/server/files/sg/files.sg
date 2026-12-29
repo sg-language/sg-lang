@@ -385,6 +385,8 @@ async Result<void, IoError> serve(TcpStream stream, HttpOptions options, string 
 
 // A connection that fails, or is too slow, ends alone.
 async void connection(TcpStream stream, HttpOptions options, string root, shared DirectoryRoot? inside) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     _ = await serve(stream, options, root, inside)
 }
 

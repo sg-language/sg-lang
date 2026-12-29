@@ -67,6 +67,8 @@ async Result<void, IoError> tunnel(TcpStream tcp, shared TlsServerOptions option
 // ---- the service behind it, which knows nothing of TLS
 
 async Result<void, IoError> answer(TcpStream tcp, Work work) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     var stream = tcp
     var asked = List<byte>.repeat(0, work.request)
     var page = List<byte>.repeat(0, work.answer)

@@ -19,6 +19,8 @@ Three servers, each written in SG, Rust, Zig and C, and one load that drives the
 | [measure.py](measure.py) | Builds everything and runs every case on Linux in the image of [Containerfile](Containerfile) |
 
 What every version does the same way is written at the top of `resp/c/resp.c` and `http/c/http.c`.
+The servers of SG that take their connections themselves (`resp`, `http/sg-by-hand`, `http/sg-connection`, `files`) await `Task.yield()` as the
+first line of a connection, so that a thread of the pool serves it while the loop takes the next, as a task of `tokio::spawn` begins.
 Rust is `tokio` (and hyper for HTTP), Zig is `std.Io` on `Io.Threaded` (and `std.http.Server`), C
 is the program a C programmer writes for speed: a thread on each core, each with a listener of its
 own (`SO_REUSEPORT`) and a loop of its own on epoll.

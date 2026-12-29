@@ -122,7 +122,8 @@ token is made once and comes back with each request, so each is checked many tim
 ### tunnel
 
 `tunnel` is what stands before most services: a proxy that takes TLS off at the door, and carries the bytes to a service that speaks none, and those of the service back, without looking at them. It cannot know who speaks next, so it reads both sides at
-once.
+once. The service behind it, in the same program, gives each connection to the pool as it is taken: a goroutine, a task of `tokio::spawn`, and in SG a function that
+awaits `Task.yield()` first.
 
 | | First input | Second input, and why |
 |---|---|---|

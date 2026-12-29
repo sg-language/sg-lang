@@ -334,6 +334,8 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
 
 // A connection that fails, or is too slow, ends alone.
 async void connection(TcpStream conn, int idleLimit) {
+    // A thread of the pool serves the connection, and the loop that took it takes the next.
+    await Task.yield()
     _ = await serve(conn, idleLimit)
 }
 
