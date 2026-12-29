@@ -25,9 +25,13 @@ d not below n: the key cannot be read: the private exponent of the RSA key is no
 dP not below p: the key cannot be read: an exponent or the coefficient of the RSA key is not below its prime
 qInv not below p: the key cannot be read: an exponent or the coefficient of the RSA key is not below its prime
 qInv that is not the inverse: the key cannot be read: the coefficient of the RSA key is not the inverse of q modulo p
-dP that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
-d that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
-e that does not agree: the key cannot be read: the exponents of the RSA key do not agree: a signature made with it does not check
+dP that does not agree: the key cannot be read: the exponents of the RSA key do not agree: dP is not d modulo p − 1, or dQ is not d modulo q − 1
+dQ that does not agree: the key cannot be read: the exponents of the RSA key do not agree: dP is not d modulo p − 1, or dQ is not d modulo q − 1
+d that does not agree: the key cannot be read: the exponents of the RSA key do not agree: dP is not d modulo p − 1, or dQ is not d modulo q − 1
+e that does not agree: the key cannot be read: the exponents of the RSA key do not agree: e · dP is not 1 modulo p − 1, or e · dQ is not 1 modulo q − 1
+d that undoes e modulo p − 1 alone: the key cannot be read: the exponents of the RSA key do not agree: e · dP is not 1 modulo p − 1, or e · dQ is not 1 modulo q − 1
+d that undoes e modulo q − 1 alone: the key cannot be read: the exponents of the RSA key do not agree: e · dP is not 1 modulo p − 1, or e · dQ is not 1 modulo q − 1
+a p that is not prime: read, and what it signs is refused: Invalid
 a modulus of 1,024 bits: the key cannot be read: the modulus of the RSA key has 1024 bits, and SG reads one of 2,048 to 8,192
 RSASSA-PSS in PKCS #8: the key cannot be read: the key's algorithm RSASSA-PSS (1.2.840.113549.1.1.10) is not one SG reads: it reads Ed25519, ECDSA over P-256 and P-384, and RSA
 PKCS #8 of RSA without its NULL: the key cannot be read: the parameters of the algorithm RSA are not the NULL RFC 3279 gives it

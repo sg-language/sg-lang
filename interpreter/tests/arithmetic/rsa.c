@@ -152,14 +152,15 @@ int main(int count, char **arguments) {
     long rounds = count > 1 ? atol(arguments[1]) : 20;
     state = count > 2 ? strtoull(arguments[2], NULL, 10) : 1;
     static const uint64_t lengths[] = { 16, 24, 32, 40, 48, 56, 64, 96, 128 };
-    enum { KEPT, REDUCED, POWER, PUBLIC, EXPONENT, PRODUCT, SUM, DIFFERENCE, COMPARED, SUMS };
-    sum sums[SUMS] = { { "what is kept of a modulus", 0 }, { "numbers reduced", 0 }, { "powers of a secret", 0 }, { "powers of a public exponent", 0 }, { "exponents of a prime", 0 }, { "products", 0 }, { "sums", 0 }, { "differences", 0 }, { "numbers compared", 0 } };
+    enum { KEPT, REDUCED, POWER, PUBLIC, EXPONENT, TIMES, PRODUCT, SUM, DIFFERENCE, COMPARED, SUMS };
+    sum sums[SUMS] = { { "what is kept of a modulus", 0 }, { "numbers reduced", 0 }, { "powers of a secret", 0 }, { "powers of a public exponent", 0 }, { "exponents of a prime", 0 }, { "exponents times a public one", 0 }, { "products", 0 }, { "sums", 0 }, { "differences", 0 }, { "numbers compared", 0 } };
     for (int length = 0; length < 9; length++) {
         uint64_t words = lengths[length];
         used = 0;
         uint64_t *modulus = place(words), *kept = place(2 * words + 8), *a = place(2 * words), *b = place(words), *c = place(words);
         uint64_t *exponent = place(words + 1), *wide = place(2 * words), *out = place(words);
         uint64_t *room = place(sg_rsa_room(words, false)), *more = place(sg_rsa_room(words, true));
+        uint64_t *times = place(words), *longhand = place(words);
         /* A round of the longest takes HACL* a hundred times as long as one of the shortest. */
         long most = words > 32 ? (rounds + 3) / 4 : rounds;
         for (long round = 0; round < most; round++) {
@@ -202,6 +203,20 @@ int main(int count, char **arguments) {
 
             sg_rsa_exponent(words, modulus, 2 * words, a, out, room);
             put(&sums[EXPONENT], out, words);
+
+            /* The exponent times a public one, below 2 to the 32, is what their whole product leaves,
+               a word longer, taken in bit by bit. */
+            uint64_t carry = 0;
+            for (uint64_t i = 0; i < words; i++) {
+                uint64_t low = (out[i] & 0xffffffff) * e + carry, high = (out[i] >> 32) * e + (low >> 32);
+                wide[i] = high << 32 | (low & 0xffffffff);
+                carry = high >> 32;
+            }
+            wide[words] = carry;
+            sg_rsa_exponent(words, modulus, words + 1, wide, longhand, room);
+            sg_rsa_exponent_times(words, modulus, e, out, times, room);
+            check(memcmp(times, longhand, 8 * words) == 0, "an exponent times a public one", words, round);
+            put(&sums[TIMES], times, words);
 
             sg_rsa_mul(words, b, out, wide, room);
             put(&sums[PRODUCT], wide, 2 * words);

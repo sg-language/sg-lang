@@ -1,10 +1,16 @@
 // RSA keys in DER that are read and that are refused, each with the message it is refused with
-// (choices 3117 and 3370). The lines of the input are `read` or `refused`, `private` or `public`,
-// a name, and the DER in hex; a key of 2,048 bits made for the test is read, and each refused one
-// is made from it or from a key of its own: a modulus out of 2,048 to 8,192 bits or even, a public
-// exponent that is not odd, at least 3 and below 2³², RSASSA-PSS and a NULL missing, more than two
-// primes, numbers missing or too many, and numbers that do not agree. A message never holds a byte
-// of a key.
+// (choices 3117, 3370 and 4543). The lines of the input are `read`, `refused` or `unsound`,
+// `private` or `public`, a name, and the DER in hex; a key of 2,048 bits made for the test is read,
+// and each refused one is made from it or from a key of its own: a modulus out of 2,048 to 8,192
+// bits or even, a public exponent that is not odd, at least 3 and below 2³², RSASSA-PSS and a NULL
+// missing, more than two primes, numbers missing or too many, and numbers that do not agree: each
+// exponent wrong by itself, and a private exponent that undoes the public one modulo one prime
+// less 1 and not the other. A message never holds a byte of a key.
+//
+// The `unsound` key has a p that is the product of two primes, with every number made for it as
+// for a prime. Its numbers agree, so it is read: whether a prime is prime is not looked for. What
+// it signs is wrong, and the check after each signature gives `Invalid` in place of it. Each
+// private key that is read signs once, and only that one is refused.
 
 Result<void, IoError> main() {
     string line = ""
@@ -24,7 +30,11 @@ Result<void, IoError> main() {
         string told = "read"
         if parts[1] == "private" {
             match PrivateKey.fromDer(der) {
-                Ok(_) => told = "read"
+                Ok(key) => {
+                    if key.sign(Signature.RsaPkcs1Sha256, "signed".asBytes()) is Error(cause) {
+                        told = $"read, and what it signs is refused: {cause}".toString()
+                    }
+                }
                 Error(e) => told = $"{e}".toString()
             }
         } else {
@@ -33,7 +43,13 @@ Result<void, IoError> main() {
                 Error(e) => told = $"{e}".toString()
             }
         }
-        if (parts[0] == "read") != (told == "read") {
+        string kind = "refused"
+        if told == "read" {
+            kind = "read"
+        } else if told.startsWith("read, ") {
+            kind = "unsound"
+        }
+        if parts[0] != kind {
             print($"WRONG, {parts[0]} expected: {name}: {told}")
         } else {
             print($"{name}: {told}")
