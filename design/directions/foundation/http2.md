@@ -102,8 +102,8 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
 
 8. **`GOAWAY` in two steps, as RFC 9113 advises:** the first says the server takes no new streams but those already
    on their way, a `PING` makes sure the client has seen it, and the second names the last stream the server will
-   answer; the streams below it are answered within the stop of [part 5](http-server.md#stopping-gracefully).
-   *Choice 3516.*
+   answer; the streams below it are answered within the stop of [part 5](http-server.md#stopping-gracefully), and a
+   stream opened between the two is one of them. *Choices 3516 and 4535.*
 
 ## The client
 

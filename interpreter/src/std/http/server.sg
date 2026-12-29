@@ -559,7 +559,11 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     writing.closing = core.closing.token()
     writing.overHttp2 = overHttp2
     var reading = HttpReading.create(options)
-    reading.idle = CancellationSource.linked(core.closing.token())
+    // A connection of HTTP/1.1 that waits for a request is closed when the server stops. A stream
+    // of HTTP/2 is a request that came: the connection took it, and names it in its last `GOAWAY`.
+    if !overHttp2 {
+        reading.idle = CancellationSource.linked(core.closing.token())
+    }
     var gone = aborted.token()
     var given = aborted.token()
     var kept = aborted.token()
