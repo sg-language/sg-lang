@@ -2,7 +2,7 @@
 # whole repository once a week, read for the faults CodeQL knows: the workflows, the C of the run
 # time, the JavaScript of the editors and the site, Rust and Python, each read as it is, built by
 # nothing. A pull request runs nothing here, as it runs no test (2672): the default setup could not
-# be told so, and its analysis of Rust took eight minutes of each pull request. The actions are
+# be told so, and read Rust, by far the longest of the five, for each pull request. The actions are
 # GitHub's own, pinned to their commits; only the job that sends what it found may write it.
 name: codeql
 
@@ -19,16 +19,21 @@ permissions:
 concurrency:
   group: codeql-${{ github.ref }}
   # On `main` a run that has started goes to its end, as the tests' do (choice 2667): its analysis
-  # of Rust takes eight minutes, and a run stopped by each push would leave Rust unread through a
-  # morning of merges. Of the runs waiting behind it GitHub keeps only the newest, which reads what
-  # the ones it stopped brought. A newer run started by hand on another branch stops the older one.
+  # of Rust is long (the limit of the job tells how long), and a run stopped by each push would
+  # leave Rust unread through a morning of merges. Of the runs waiting behind it GitHub keeps only
+  # the newest, which reads what the ones it stopped brought. A newer run started by hand on
+  # another branch stops the older one.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # An hour, for the analysis of Rust (choice 4432): it loads every manifest of the repository
+    # with the crates that manifest names, most of them those of the programs under `trials`, and
+    # takes from 18 minutes to a little more than 30 from one run to the next. Each other language
+    # is read in under two.
+    timeout-minutes: 60
     permissions:
       contents: read
       security-events: write
