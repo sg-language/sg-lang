@@ -1591,17 +1591,19 @@ pub enum SystemCall {
     Adler32Hardware,
     /// `System.sha256Hardware(ref state, blocks)`: whole blocks of 64 bytes taken into the
     /// eight words of a SHA-256 by the processor's SHA instructions (choice 1657); `false`, with
-    /// nothing done, where there are none (and always when interpreted).
+    /// nothing done, where there are none. Interpreted, the interpreter takes them in itself, in
+    /// Rust (choice 4431), unless `SG_HARDWARE=none` leaves that aside.
     Sha256Hardware,
     /// `System.sha256EndHardware(start, bytes, length, ref hash)`: the 32 bytes of the SHA-256
     /// whose words before the bytes are `start` and whose length is `length`, by the same
-    /// instructions in one call (choice 4388); `false`, with nothing done, where there are none
-    /// (and always when interpreted).
+    /// instructions in one call (choice 4388); `false`, with nothing done, where there are none.
+    /// Interpreted, it is the interpreter's own work as the blocks are (choice 4431).
     Sha256EndHardware,
     /// `System.sha512Hardware(ref state, blocks)`: whole blocks of 128 bytes taken into the
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
     /// choice 3317) or, on x86-64, in its wide registers (AVX2 and BMI2; choice 4365); `false`, with
-    /// nothing done, where there are none (and always when interpreted).
+    /// nothing done, where there are none. Interpreted, the interpreter takes them in itself, as
+    /// it does those of SHA-256 (choice 4431).
     Sha512Hardware,
     /// `System.aesHardware()`: whether AES-GCM runs by the processor's own instructions here,
     /// those of ARM64 (3333) or the ones the proven assembly of x86-64 asks for (3331), so that

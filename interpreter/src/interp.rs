@@ -3682,6 +3682,68 @@ fn byte_values(value: &Value) -> Vec<u8> {
     }
 }
 
+/// What `with` makes of the bytes a `read byte[]` looks at: read where they lie when a store
+/// keeps them as bytes, with no copy made of them (a message may be of gigabytes), and else as
+/// `byte_values` gives them.
+fn with_bytes<R>(value: &Value, with: impl FnOnce(&[u8]) -> R) -> R {
+    match value {
+        Value::Bytes(text, start, end) => with(&text.as_bytes()[*start..*end]),
+        Value::Str(text) => with(text.as_bytes()),
+        Value::List(items) | Value::Array(items) | Value::Slice(items) => {
+            let mut with = Some(with);
+            let made = items.bytes(|kind, bytes| (kind == Kind::Int(IntTy::Byte)).then(|| with.take().expect("asked once")(bytes))).flatten();
+            match made {
+                Some(made) => made,
+                None => with.take().expect("not asked before")(&byte_values(value)),
+            }
+        }
+        other => with(&byte_values(other)),
+    }
+}
+
+/// `System.sha256Hardware`, `System.sha256EndHardware` and `System.sha512Hardware`, interpreted
+/// (choice 4431): the blocks go through `sha256.rs` and `sha512.rs`, the words out of their
+/// items and back into them. `false`, with nothing done, where a compiled program answers so
+/// whatever its processor has (words that are not eight, a room for the hash that is not 32
+/// bytes), and with `SG_HARDWARE=none`, which leaves the work to the rounds of `std`.
+fn hashed(call: SystemCall, values: &[Value]) -> bool {
+    let words = cells_of(&values[0]);
+    if !crate::hardware_aes::allowed() || words.len() != 8 {
+        return false;
+    }
+    let word = |at: usize| match words.get(at) {
+        Some(Value::Int(_, number)) => number,
+        _ => unreachable!("the checker makes the items whole numbers"),
+    };
+    match call {
+        SystemCall::Sha256Hardware => {
+            let mut state: [u32; 8] = std::array::from_fn(|at| word(at) as u32);
+            with_bytes(&values[1], |data| crate::sha256::blocks(&mut state, data));
+            for (at, word) in state.into_iter().enumerate() {
+                words.set(at, Value::Int(IntTy::Uint, i128::from(word)));
+            }
+        }
+        SystemCall::Sha512Hardware => {
+            let mut state: [u64; 8] = std::array::from_fn(|at| word(at) as u64);
+            with_bytes(&values[1], |data| crate::sha512::blocks(&mut state, data));
+            for (at, word) in state.into_iter().enumerate() {
+                words.set(at, Value::Int(IntTy::Ulong, i128::from(word)));
+            }
+        }
+        _ => {
+            let room = cells_of(&values[3]);
+            let Value::Int(_, length) = &values[2] else { unreachable!("the checker makes the length a `ulong`") };
+            if room.len() != 32 {
+                return false;
+            }
+            let start: [u32; 8] = std::array::from_fn(|at| word(at) as u32);
+            let hash = with_bytes(&values[1], |data| crate::sha256::end(&start, data, *length as u64));
+            room.put_bytes(&hash);
+        }
+    }
+    true
+}
+
 /// What a method of a list finds when it is called on an array or a slice: the same cells.
 fn as_list(value: Value) -> Value {
     match value {
@@ -11937,13 +11999,16 @@ impl<'a, 'e> Interp<'a, 'e> {
             let nearest = format!("{digits}e{exponent}").parse::<f64>().unwrap_or(f64::NAN);
             return Ok(Value::Float(FloatTy::Double, nearest));
         }
-        // The processor's instructions are the compiled program's: interpreted, `std` works the
-        // checksums out itself.
+        // The processor's instructions for CRC-32 and Adler-32 are the compiled program's:
+        // interpreted, `std` works the two sums out itself.
         if matches!(call, SystemCall::Crc32Hardware | SystemCall::Adler32Hardware) {
             return Ok(Value::Int(IntTy::Long, -1));
         }
+        // The blocks of SHA-256 and SHA-512 are the interpreter's own work (choice 4431), in Rust
+        // and by no instruction of the processor: `std`'s rounds, interpreted, take in a few hundred
+        // KB a second, too slow for a signature of a long message or a file's hash.
         if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha256EndHardware | SystemCall::Sha512Hardware) {
-            return Ok(Value::Bool(false));
+            return Ok(Value::Bool(hashed(call, &values)));
         }
         if call == SystemCall::AesHardware {
             return Ok(Value::Bool(crate::hardware_aes::aes_here()));

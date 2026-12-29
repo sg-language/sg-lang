@@ -220,4 +220,5 @@ key of the first step) before they return, and `HmacSha256`, `HmacSha384` and `H
 
 A compiled program uses the processor's SHA instructions where it has them. For SHA-384 and SHA-512 those are
 the ones of ARM64; on x86-64 it uses the processor's wide registers (AVX2) in their place. The hash is the same
-either way.
+either way. Run by the interpreter, `sg program.sg`, a program has its blocks hashed by the interpreter's own
+code, which asks for no such instructions.

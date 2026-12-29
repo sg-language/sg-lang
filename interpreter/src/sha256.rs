@@ -1,5 +1,7 @@
 //! SHA-256 (FIPS 180-4), for the hash of the files of a package (choice 1572): `sg` has no
-//! dependencies, so it is written here, as `std/hash/hash.sg` writes it for programs.
+//! dependencies, so it is written here, as `std/hash/hash.sg` writes it for programs. A program
+//! that is interpreted has its blocks taken in by `blocks` and its hash ended by `end` too, with
+//! which `System.sha256Hardware` and `System.sha256EndHardware` answer there (choice 4431).
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
@@ -30,38 +32,30 @@ impl Sha256 {
             self.filled += take;
             data = &data[take..];
             if self.filled == 64 {
-                let block = self.block;
-                self.compress(&block);
+                blocks(&mut self.state, &self.block);
                 self.filled = 0;
             }
         }
     }
 
-    pub fn finish(mut self) -> [u8; 32] {
-        let bits = self.length.wrapping_mul(8);
-        self.update(&[0x80]);
-        while self.filled != 56 {
-            self.update(&[0]);
-        }
-        self.update(&bits.to_be_bytes());
-        let mut out = [0; 32];
-        for (chunk, word) in out.chunks_mut(4).zip(self.state) {
-            chunk.copy_from_slice(&word.to_be_bytes());
-        }
-        out
+    pub fn finish(self) -> [u8; 32] {
+        end(&self.state, &self.block[..self.filled], self.length)
     }
+}
 
-    fn compress(&mut self, block: &[u8; 64]) {
+/// Each block of 64 bytes of `data`, a whole number of them, taken into the eight words.
+pub fn blocks(state: &mut [u32; 8], data: &[u8]) {
+    for block in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for (i, chunk) in block.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
         }
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let choose = (e & f) ^ (!e & g);
@@ -78,10 +72,31 @@ impl Sha256 {
             b = a;
             a = t1.wrapping_add(t2);
         }
-        for (word, add) in self.state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
+        for (word, add) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
             *word = word.wrapping_add(add);
         }
     }
+}
+
+/// The 32 bytes of the SHA-256 whose words before `data` are `start` and whose bytes are `length`
+/// in all: the whole blocks among `data`, then its last bytes, a one bit, zeros and the length in
+/// bits, in one block or two.
+pub fn end(start: &[u32; 8], data: &[u8], length: u64) -> [u8; 32] {
+    let mut state = *start;
+    let whole = data.len() / 64 * 64;
+    blocks(&mut state, &data[..whole]);
+    let left = &data[whole..];
+    let mut last = [0u8; 128];
+    last[..left.len()].copy_from_slice(left);
+    last[left.len()] = 0x80;
+    let size = if left.len() < 56 { 64 } else { 128 };
+    last[size - 8..size].copy_from_slice(&length.wrapping_mul(8).to_be_bytes());
+    blocks(&mut state, &last[..size]);
+    let mut hash = [0; 32];
+    for (chunk, word) in hash.chunks_mut(4).zip(state) {
+        chunk.copy_from_slice(&word.to_be_bytes());
+    }
+    hash
 }
 
 /// The bytes in hexadecimal, small letters.
@@ -112,5 +127,37 @@ mod tests {
             sum.update(piece);
         }
         assert_eq!(hex(&sum.finish()), of(&data));
+    }
+
+    /// `end` from the first words is the whole hash, at each length around the room the length
+    /// takes in the last block; from the words after some of the whole blocks it is the same.
+    #[test]
+    fn the_end_of_a_hash() {
+        let first = Sha256::default().state;
+        let known = [
+            (55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"),
+            (56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"),
+            (63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"),
+            (64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"),
+            (119, "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"),
+            (120, "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c"),
+        ];
+        for (length, hash) in known {
+            let data = vec![b'a'; length];
+            assert_eq!(hex(&end(&first, &data, length as u64)), hash, "{length} bytes");
+            assert_eq!(of(&data), hash, "{length} bytes, piece by piece");
+        }
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
+        for taken in [0, 64, 640, 960] {
+            let mut state = first;
+            blocks(&mut state, &data[..taken]);
+            assert_eq!(hex(&end(&state, &data[taken..], 1000)), "89f4ff56a25dd1db06a4ce6033603775d705fb96f30f8693733fef602a1ca532", "after {taken} bytes");
+        }
+        // Bytes after the last whole block are not `blocks`'s to take.
+        let mut state = first;
+        blocks(&mut state, &data[..700]);
+        let mut whole = first;
+        blocks(&mut whole, &data[..640]);
+        assert_eq!(state, whole);
     }
 }

@@ -4075,6 +4075,65 @@ fn the_trials_of_crypto_and_tls() {
     assert_eq!(ran(&without), (0, "bytes 1\nsum 0\nTLS 1.3, AES-128-GCM, X25519 false\n".to_string(), String::new()));
 }
 
+/// A program that is interpreted has the blocks of SHA-256 and SHA-512 taken in by the interpreter
+/// itself (choice 4431), and by the rounds of `std` where the processor's instructions are left
+/// unused (`SG_HARDWARE=none`). The hashes are the known ones both ways, by each of the three calls:
+/// all of a SHA-256 at once, its blocks alone, and the blocks of a SHA-512; and with a cell for each
+/// item, where the interpreter gathers the bytes and writes the words back cell by cell. Its own
+/// come a thousand times sooner; twenty times is asked for, so that a machine that is busy fails
+/// nothing, and a call that went back to the rounds of `std` is still found.
+#[test]
+fn an_interpreted_program_hashes_by_the_interpreter() {
+    let dir = work("an_interpreted_program_hashes_by_the_interpreter");
+    let program = "void main() {\n    \
+                   var data = List<byte>.repeat(0, 100000)\n    \
+                   for i in 0..data.length() {\n        \
+                   data[i] = (i * 7 + i / 256).wrappingToByte()\n    \
+                   }\n    \
+                   var began = Instant.now()\n    \
+                   var whole = Sha256.of(data)\n    \
+                   var first = began.elapsed().nanoseconds()\n    \
+                   began = Instant.now()\n    \
+                   var hash = Sha256()\n    \
+                   hash.update(data)\n    \
+                   var pieces = hash.finish()\n    \
+                   var second = began.elapsed().nanoseconds()\n    \
+                   began = Instant.now()\n    \
+                   var wide = Sha512.of(data)\n    \
+                   var third = began.elapsed().nanoseconds()\n    \
+                   print(Hex.encode(whole))\n    \
+                   print(Hex.encode(pieces))\n    \
+                   print(Hex.encode(wide))\n    \
+                   print($\"{first} {second} {third}\")\n\
+                   }\n";
+    write(&dir, "hashes.sg", program);
+    let narrow = "55af394c980c7a7fb68aa904c4afdd93d76e5f826487105fc06f92a25bab8cbe";
+    let wide = "5c917cb5cb57ecad27bdd6bf4c102ccbbd4b07807a73850068774e4abe25a3e1efc88656d51292a7c22a85b88ea703cee4838df4a07dd5e68b26f240f7090d4b";
+    // The nanoseconds each of the three took, once the hashes are seen to be the known ones.
+    let timed = |own: bool, cells: bool| -> Vec<u128> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sg"));
+        command.arg("hashes.sg").current_dir(&dir).stdin(Stdio::null()).env_remove("SG_HARDWARE").env_remove("SG_ITEMS");
+        if !own {
+            command.env("SG_HARDWARE", "none");
+        }
+        if cells {
+            command.env("SG_ITEMS", "cells");
+        }
+        let (code, printed, error) = ran(&command.finished());
+        assert_eq!((code, error.as_str()), (0, ""), "the interpreter's own: {own}, a cell for each item: {cells}");
+        let (hashes, times) = printed.trim_end().rsplit_once('\n').unwrap();
+        assert_eq!(hashes, format!("{narrow}\n{narrow}\n{wide}"), "the interpreter's own: {own}, a cell for each item: {cells}");
+        times.split(' ').map(|time| time.parse().unwrap()).collect()
+    };
+    // The best of three for the quick way, which a busy machine holds up the most.
+    let own = (0..3).map(|_| timed(true, false)).reduce(|best, next| best.into_iter().zip(next).map(|(a, b)| a.min(b)).collect()).unwrap();
+    let rounds = timed(false, false);
+    timed(true, true);
+    for (call, (own, rounds)) in ["sha256EndHardware", "sha256Hardware", "sha512Hardware"].into_iter().zip(own.into_iter().zip(rounds)) {
+        assert!(own * 20 < rounds, "`System.{call}`: {own} ns by the interpreter, {rounds} ns by the rounds of `std`");
+    }
+}
+
 /// What a program run beside another task writes comes out as it writes it (choice 4048), interpreted
 /// and compiled: the program says a line and then waits for the input, which it is given only once
 /// that line has come out.

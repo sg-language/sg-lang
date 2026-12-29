@@ -8,15 +8,20 @@
 //! does where `SG_HARDWARE=none` is set: the tests run every program a second time that way,
 //! so that the code of `std` without the instructions is still run on a processor that has them.
 //! `aes_here` is `System.aesHardware`, which answers on x86-64 too (choice 4049).
+//!
+//! `SG_HARDWARE=none` leaves aside the interpreter's own SHA-256 and SHA-512 as well (`allowed`,
+//! which `interp.rs` asks; choice 4431): they are Rust and no instruction of the processor, but
+//! they stand where a compiled program has its instructions, and the rounds of `std` are to stay
+//! run by the interpreter too.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Whether the instructions may be used: 0 not yet asked, 1 yes, 2 no.
 static HARDWARE: AtomicU8 = AtomicU8::new(0);
 
-/// Whether `SG_HARDWARE=none` leaves the processor's instructions unused.
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-fn allowed() -> bool {
+/// Whether what stands for the processor's instructions here may be used: not with
+/// `SG_HARDWARE=none`, which leaves them unused.
+pub(crate) fn allowed() -> bool {
     match HARDWARE.load(Ordering::Relaxed) {
         0 => {
             let none = std::env::var_os("SG_HARDWARE").is_some_and(|how| how == "none");
@@ -27,8 +32,8 @@ fn allowed() -> bool {
     }
 }
 
-/// Uses the processor's instructions from now on, or not, whatever `SG_HARDWARE` says: for the
-/// tests, which run the programs both ways in one process.
+/// Uses the processor's instructions and the interpreter's own SHA from now on, or not, whatever
+/// `SG_HARDWARE` says: for the tests, which run the programs both ways in one process.
 #[doc(hidden)]
 pub fn use_hardware(hardware: bool) {
     HARDWARE.store(if hardware { 1 } else { 2 }, Ordering::Relaxed);
