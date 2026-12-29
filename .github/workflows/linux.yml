@@ -359,6 +359,14 @@ jobs:
           timeout 600 python3 trials/shop/load/load.py --check
           timeout 300 python3 trials/shop/load/trouble.py --self-test
           timeout 600 python3 trials/shop/load/trouble.py --check
+      # The last of the cases in which a service falls has no shop and no PostgreSQL: the store of `trials/kv` in SG, Go and Rust
+      # started on short forms of its two logs of 1 GB, as `trials/kv/reload.py` times it (choice 4534). Its first answer must be
+      # what the log says, and the log left as it was. It is here since Go and Rust are. A minute, most of it the builds.
+      - name: The store that is started again
+        working-directory: .
+        run: |
+          timeout 120 python3 trials/kv/reload.py --self-test
+          timeout 600 python3 trials/kv/reload.py --check
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

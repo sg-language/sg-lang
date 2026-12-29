@@ -109,7 +109,7 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `web.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `reload.py` of the store of `trials/kv`, `web.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
 `trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last five, whose servers may have more files open (524,288, and 65,536 for the four with a database) and
 as many clients waiting to be taken as they ask for. That of `trouble.py` has small disks in its memory beside that, and a group of the system in which the trial makes others that hold a
 program to so much memory; `root` makes it before the trial goes on as its user, and the labels of SELinux, which keep a container from the groups of the system, are off for that container.
@@ -161,6 +161,12 @@ in the database after each. Its [page](../trials/shop/load/README.md) says what 
 
 **What a whole service does when something goes wrong** is tried by `trials/shop/load/trouble.py` (choices 4525, 4527, 4528, 4529, 4530, 4531 and 4533), with the same shop, the same split of the processors and the same customers at two fifths of what the slowest answers in time, who press again when an order or a payment is not answered. A request panics, the program is ended where it stands and started again at once, PostgreSQL is started again, the program or a table stands still, the program is held to 256 open files while a crowd holds them or every request comes over a connection of its own, the small disk of its pictures and its log is full for ten seconds or is filled by pictures that are sent at once, the program is held to 128 MB of memory while a hundred sign in at one moment or 200 pictures of 2 MB are sent at once, its log is taken away and it is told to open it again (`SIGHUP`), ten times a second apart or a hundred times 100 ms apart, and it is two servers behind a balancer (HAProxy) that are stopped and started again one after the other, as for a new version, also while customers wait at streams of events and reports are read slowly. A table says first whether the shop stood: no answer wrong, every request answered in some way within a second of the shop's own limit, all well again before the end, every order
 charged once and the stock right. A probe every 2 ms from a process of its own tells how long nobody was served and when answers came as fast as before. Its [page](../trials/shop/load/trouble.md) says what each case is for.
+
+**How soon a store is there again that fell with a log of 1 GB** is tried by `trials/kv/reload.py` (choice 4534), the last of those cases and the one without the shop. The store of
+[`trials/kv`](../trials/kv/README.md#opening-a-log-of-1-gb) in SG, Go and Rust is started on that log, which is in the memory of the system, with a question in its input from before
+its start, for the key of the last record. What counts is the time from the start to the answer, with the time of the processor until then and in all, the most memory, and
+how long the program takes to end; each is the middle one of ten rounds, in which the three come in an order drawn anew. A store whose answer is not what the log says, that
+says anything else, does not end with 0 or does not leave its log as it was, was not there again.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and

@@ -2,7 +2,7 @@
 
 A store of keys and values held in memory, every change written first to a log, so that what it answered
 `OK` is there again when it starts after a crash: written in SG, in Go, in Rust and in Zig, the same algorithm each
-time (choices 1844-1853, 4523). Redis's append-only file is the same idea. The four write the same log, byte for
+time (choices 1844-1853, 4523, 4534). Redis's append-only file is the same idea. The four write the same log, byte for
 byte, and each reads the others'.
 
 ```
@@ -86,12 +86,49 @@ slice of the buffer the line lies in. Before them the store of the server lane k
 ## Opening a log of 1 GB
 
 How long a store that fell is away is how long it reads its log, and that grows with the log. So the store is started on one of 1 GB, and what counts is the time until
-its first answer, with the processor and the memory it took. It has two inputs, and the second is not run while SG is mended (choice 4057):
+its first answer, with the processor and the memory it took. [`reload.py`](reload.py) does that with the versions in SG, Go and Rust (choice 4534); it is one of the cases in
+which [a whole service falls and comes back](../shop/load/trouble.md), and the only one without the shop. How anything here is measured is in
+[How it is measured](../../benchmarks/method.md).
+
+**Nothing here has been measured yet.** It has two inputs, chosen before a number was seen, and the second is not run while SG is mended (choice 4057):
 
 - **Records that are alike:** a million keys, values of 100 bytes, a record in twenty a delete; 8.1 million records. Counters, sessions and what a user chose look so. Most of the work is
   finding a key in a large map, which waits for the memory of the machine, and a small block given and taken back for each record.
 - **Records of every length:** half a million keys, values of 1 to 10,000 bytes, as many of them between 10 and 100 as between 1,000 and 10,000, a record in four a delete; 1.2 million
   records. Pages and pictures kept for a while look so. Most of the work is copying and the CRC-32, and blocks of every size come and go, so that memory is left in pieces.
+
+**How it is asked.**
+
+- **A question waits for the store.** A `GET` lies in its input before it is started, and the time runs from that start to the line of its answer: what somebody waits who asked
+  while the store was away. The time a program takes to be started at all is in it, and is that program's own.
+- **The key is that of the last record of the log,** so the answer is right only where the whole log was read. Python reads the log by itself and knows what must be said.
+- **The log is in the memory of the system** when the store starts: a round that does not count comes first, and the three read the same file. That is a program that was ended
+  and is started again on a machine that went on. A machine that was started again reads the log from its disk first, which is the time of that disk, and the same for the three.
+- **Then the input is closed,** and the store ends as it ends when it has nothing more to do.
+- **The store has the machine to itself:** no limit of memory, and every processor.
+- **Ten rounds,** the three in an order drawn anew in each, and of each number the middle one counts.
+
+**When a store is there again.** Its first answer is what the log says, and it says nothing else, on its output or on its standard error. It ends with 0 once its input is
+closed. Its log is as it was and nothing lies beside it: a store that was asked one question has nothing to write. A store that has not ended 300 seconds after its start is
+ended, and was not there again; neither was one that failed in one round of the ten.
+
+**Which number counts.**
+
+- **From its start to its first answer:** how long the store was away.
+- **The time of the processor until that answer, and in all.** The first is told on Linux, where the system says it of a program that still runs, in hundredths of a second.
+  It is more than the time that passed where a program works on several processors at once.
+- **The most memory it held.** A store that comes back in a container that gives it less than this does not come back. On Linux it is read as the store answers (`VmHWM`):
+  what the system tells at the end of a program there counts what the program that started it held.
+- **From the close of its input to its end:** what a program does with a map of a million keys when it is over. It keeps nobody waiting, and explains the processor's time in all.
+
+**Whom it favours.**
+
+- **The three read the same log, byte for byte, with the same algorithm,** and none was written for this case: they are the programs of the other trials of the store.
+- **Nobody is told anything.** Go's collector is as it comes (`GOGC` 100, no `GOMEMLIMIT`): it lets the store grow to about twice what is in use before it looks, and looks on
+  other processors while the log is read. So Go's time of the processor is more than the time that passed, and its memory more than its map. SG and Rust read the log on one
+  processor and give a block back when its owner ends.
+- **A log in the memory of the system hides how a program reads a disk,** which is the same in the three: once, from its start to its end, through the reader of its
+  library that keeps a block of the file.
 
 ## Tests
 
@@ -115,4 +152,7 @@ its first answer, with the processor and the memory it took. It has two inputs, 
   with 1 and an error, answers no set whose record did not reach the system, and once there is room every set
   it answered is there with its value; the compaction is then done. A sync that fails (`EIO`) is not tested:
   a tmpfs has nothing to sync, and a disk that fails cannot be made without the rights of root.
+- `python3 trials/kv/reload.py --check` starts the versions in SG, Go and Rust on short forms of both logs of 1 GB, 4 MB each with as many records for a key, as the
+  numbers are taken: the first answer must be the one Python reads from the log, the log must be left byte for byte, and then 500 keys are asked for, some never set.
+  `--self-test` holds its own reading of a log and its tables.
 - `interpreter/tests/cli.rs`, `the_trial_of_kv`, runs the SG version interpreted and compiled on every test run.
