@@ -2,10 +2,13 @@
    from the hash's place on, each further than the last (0, 8, 24, 48...), which reaches every group
    of a table whose size is a power of two; a group with a slot never used ends the search. Put
    where it is called, as hashbrown's is: a call would keep the next search from starting while
-   this one waits on its hash. */
+   this one waits on its hash. The control bytes and the places of the entries are two blocks, and
+   a table that is not in the cache waits for memory at each in turn: the places of the group are
+   asked for as the search starts, so the two waits pass together. */
 __attribute__((always_inline)) static inline int64_t sg_slot_@N(const sg_@N* m, @P key, uint64_t hash) {
     uint64_t mask = (uint64_t)m->mask, at = hash & mask, step = 0;
     uint8_t tag = (uint8_t)(hash >> 57);
+    __builtin_prefetch(&m->index[at]);
     for (;;) {
         uint64_t group = sg_ctrl_at(m->ctrl + at);
         for (uint64_t hits = sg_ctrl_tag(group, tag); hits; hits &= hits - 1) {
@@ -59,9 +62,11 @@ SG_COLD static void sg_guard_@N(sg_@N* m) {
     m->sip = 1;
     sg_fill_@N(m);
 }
-@G}/* The slots are made anew from the entries, which lie one after the other, when none is left: twice
-   as many when the entries fill more than half of seven eighths of them, as many again (the slots
-   taken out made free) when not. */
+@G}/* The slots are made anew from the entries, which lie one after the other, when none is left: as
+   many as the entries fill no more than half of the seven eighths that may be filled. That is four
+   times as many for a table nothing was taken out of, whose entries fill all seven eighths; twice
+   as many where slots taken out are among them and the entries fill more than half; as many again
+   (the slots taken out made free) when not. */
 static __attribute__((noinline)) void sg_widen_@N(sg_@N* m) {
     if (m->len == m->cap) {
         if (m->len >= 0x7fffffff) abort();
