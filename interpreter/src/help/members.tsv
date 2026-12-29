@@ -488,6 +488,7 @@ Task	delay	static	Task<Result<void, Cancelled>> Task.delay(int ms, read Cancella
 Task	whenAll	static	Task<List<R>> Task.whenAll(List<Task<R>> tasks)	What every task gave, in the order of the list	https://sg-lang.org/library/tasks#taskr
 Task	whenAny	static	Task<R> Task.whenAny(ref List<Task<R>> tasks)	What the first task to end gave; it is taken out of the list	https://sg-lang.org/library/tasks#taskr
 Task	processorCount	static	nint Task.processorCount()	How many processors the program may run on, at least 1: on Linux those of its affinity, no more than its cgroup's quota; on macOS those on line; on Windows those of its affinity. The number of workers a pool takes by default	https://sg-lang.org/library/tasks#taskr
+Task	yield	static	Task<void> Task.yield()	Gives the turn of the task away, as await Task.yield(): the task goes to the back of the queue, a thread with nothing to do takes it, and whoever called it without await goes on. Awaited where it is written, in an async function	https://sg-lang.org/library/tasks#taskr
 TaskGroup	add	method	void add(read this, Task<void> task)	The task is the group's from now on; add neither waits nor refuses	https://sg-lang.org/library/tasks#taskgroup
 TaskGroup	count	method	nint count(read this)	How many of its tasks have not ended	https://sg-lang.org/library/tasks#taskgroup
 TaskGroup	whenRoom	method	Task<void> whenRoom(read this)	Ends once fewer than the limit run; at once without a limit	https://sg-lang.org/library/tasks#taskgroup

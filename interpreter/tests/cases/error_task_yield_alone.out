@@ -1,0 +1,6 @@
+error: `Task.yield` is awaited where it is written
+  the task that gives its turn away is the one that awaits it
+  --> error_task_yield_alone.sg:2:16
+ 2 |     var turn = Task.yield()
+   |                ^^^^^^^^^^^^
+  hint: `await Task.yield()`

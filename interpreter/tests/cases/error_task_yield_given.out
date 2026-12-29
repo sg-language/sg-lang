@@ -1,0 +1,6 @@
+error: `Task.yield` is awaited where it is written
+  the task that gives its turn away is the one that awaits it
+  --> error_task_yield_given.sg:3:15
+ 3 |     turns.add(Task.yield())
+   |               ^^^^^^^^^^^^
+  hint: `await Task.yield()`

@@ -1,0 +1,3 @@
+async void main() {
+    await Task.yield(1)
+}

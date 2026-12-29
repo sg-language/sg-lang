@@ -1,0 +1,5 @@
+async void main() {
+    var turns = List<Task<void>>()
+    turns.add(Task.yield())
+    _ = await Task.whenAll(turns)
+}

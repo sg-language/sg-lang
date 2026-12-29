@@ -26,12 +26,47 @@ page is built into the language, but `MemoryOrder`, which `std` defines.
 | `Task<List<R>> Task.whenAll(List<Task<R>> tasks)` | What every task gave, in the order of the list |
 | `Task<R> Task.whenAny(ref List<Task<R>> tasks)` | What the first task to end gave; it is taken out of the list |
 | `nint Task.processorCount()` | How many processors the program may run on, at least 1: on Linux those of its affinity, no more than its cgroup's quota; on macOS those on line; on Windows those of its affinity. The number of workers a pool takes by default |
+| `Task<void> Task.yield()` | Gives the turn of the task away, as `await Task.yield()`: the task goes to the back of the queue, a thread with nothing to do takes it, and whoever called it without `await` goes on. Awaited where it is written, in an async function |
 
 An `async` function gives a `Task<R>` when it is called, as in C#: `async int count(string path)` is called as
 `var t = count(path)`, and the task runs until it first waits. What is left of it runs on a pool of threads, one
 for each processor, and a task that computes for long does not hold up another it has woken: a free thread
 takes that one about a millisecond later. A list of tasks has only `add` and `length`, and
 is given to `Task.whenAll` or emptied by a loop `while tasks.length() > 0`.
+
+A task that has work to do before it first waits does it on the thread of whoever called it, and that code
+stands still meanwhile. `await Task.yield()` gives the turn away: the task goes to the back of the queue, where a
+thread with nothing to do takes it, and the code that called it goes on at once. Written as the first line of a
+function, it starts the whole of it on the pool, as `go` does in Go and `tokio::spawn` in Rust; written in a long
+loop, it lets the tasks that wait for a thread run in between, as `Task.Yield` in C# and `yield_now` of tokio. It
+is awaited where it is written, so a `Task.yield()` kept in a variable or written outside an async function is an
+error.
+
+```sg
+// Three steps of a long computation, with the others let in between.
+async long sum(int steps) {
+    long total = 0
+    for _ in 0..steps {
+        for i in 0..1000 {
+            total += i
+        }
+        await Task.yield()
+    }
+    return total
+}
+
+async void main() {
+    var first = sum(3)
+    var second = sum(3)
+    print(await first + await second)
+}
+```
+
+It prints:
+
+```text
+2997000
+```
 
 A task kept in a variable is waited for on every path, so no error is lost and no work cut off:
 
@@ -279,8 +314,14 @@ the tasks left were cut, and have ended
 
 ### Writing a server
 
-A server takes a connection, starts a task for it and takes the next. Four things keep it standing when the
-clients misbehave or the machine is asked to stop, and none of them costs a server that does not use it:
+A server takes a connection, starts a task for it and takes the next. The task of a connection begins on the
+thread of the loop that took it, and a client's request has mostly come by then: without a wait, the request
+would be read, worked on and answered there, one connection after another, while the other processors have
+nothing to do. So the function of a connection awaits `Task.yield()` first: the loop takes the next connection
+at once, and a thread of the pool serves this one. `HttpServer` does it for its own connections.
+
+Four things keep a server standing when the clients misbehave or the machine is asked to stop, and none of them
+costs a server that does not use it:
 
 - **A group for the connections.** `TaskGroup` lets go of a connection's task, and of the memory of its frame,
   when the connection ends. A `List<Task<R>>` emptied with `Task.whenAny` keeps every task until it is taken,
@@ -327,6 +368,8 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
 }
 
 async void connection(TcpStream conn) {
+    // The loop takes the next connection, and a thread of the pool serves this one.
+    await Task.yield()
     if await serve(conn, 30000) is Error(e) {
         var line = $"a connection ended: {e}".toString()
         Log.warn($"{line}")

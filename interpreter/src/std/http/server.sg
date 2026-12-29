@@ -464,7 +464,7 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
 // the queue, where a thread with nothing to do takes it, and the listener's task takes the next
 // connection at once, as Go's `go` and the thread pool under Kestrel hand one over (choice 3465).
 async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpProtocols protocols, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
-    await System.yieldAsync()
+    await Task.yield()
     await httpServePlain(share core, stream, protocols, info, aborted)
     _ = slot
 }
@@ -510,7 +510,7 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, HttpStream stream, H
 // within 10 seconds and until the stop's time runs out, then its requests (choice 3501). A
 // handshake that fails closes the connection.
 async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication where S : IStream {
-    await System.yieldAsync()
+    await Task.yield()
     await httpSecure(share core, stream, share options, info, aborted, false)
     _ = slot
 }
@@ -646,7 +646,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         // Go's scheduler takes a goroutine off its thread after 10 ms.
         served += 1
         if served % HttpRequestsPerTurn == 0 {
-            await System.yieldAsync()
+            await Task.yield()
         }
     }
     ref ctx.request.cell as c {

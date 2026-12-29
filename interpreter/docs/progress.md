@@ -1498,3 +1498,7 @@ A task is not let go under a lock ([choice 4355](../../design/decisions/2026-12-
 `return Error(...)` in a `lock` block that lets go of a task started there is an error, and so is a call there of a function that lets
 one go as it leaves with an error, since either waits for it. And a line that is left without an error leaves no writer, no value of an
 `IClosable` type and no `Process` behind ([choice 4356](../../design/decisions/2026-12-25.md#a-writer-a-line-leaves-open)).
+
+A task gives its turn away ([choice 4546](../../design/decisions/2026-12-30.md#a-task-gives-its-turn-away)): `await Task.yield()` sends it
+to the back of the queue, where a thread with nothing to do takes it, and whoever called it without `await` goes on. The library's
+`HttpServer` writes the same call, and `System.yieldAsync()` is gone.

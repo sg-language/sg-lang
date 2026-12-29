@@ -1,0 +1,5 @@
+error: `Task.yield` takes no argument, 1 given
+  --> error_task_yield_args.sg:2:11
+ 2 |     await Task.yield(1)
+   |           ^^^^^^^^^^^^^
+  hint: `await Task.yield()` lets the tasks that are ready run, and goes on after them

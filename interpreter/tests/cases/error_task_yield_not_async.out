@@ -1,0 +1,5 @@
+error: `Task.yield` gives the turn of a task away, and is awaited in an async function
+  code that is not async holds its thread, and the system shares the processors among the threads
+  --> error_task_yield_not_async.sg:2:5
+ 2 |     Task.yield().wait()
+   |     ^^^^^^^^^^^^

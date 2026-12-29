@@ -16408,8 +16408,8 @@ impl<'a> Emitter<'a> {
                 let ctype = self.ctype(&expr.ty, expr.span)?;
                 result(self, format!("({wait}.state == SG_CANCELLED ? ({ctype}){{ .tag = 1 }} : ({ctype}){{ .tag = 0 }})"))
             }
-            // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
-            // another thread may take it, and runs on from here when one does (choice 3465).
+            // `await Task.yield()`: the task goes to the back of its thread's queue, where
+            // another thread may take it, and runs on from here when one does (choices 3465, 4546).
             // `await System.leaveCallerAsync()`: the same while the task runs on its caller's thread, and
             // nothing once it does not (choice 4437); `leaveCallerInTurnAsync`, two such tasks at a time
             // (choice 4416).

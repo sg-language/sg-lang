@@ -1809,11 +1809,11 @@ pub enum SystemCall {
     /// side of the connection closes it or breaks it off, as long as the connection is open; the
     /// bytes that wait to be read do not hide the close. In place of the source given before.
     HangUp,
-    /// `await System.yieldAsync()` (choice 3465): the task goes to the back of the queue of its
-    /// thread, where a thread with nothing to do takes it, and whoever started it goes on, as
-    /// Go's `go` and the thread pool under Kestrel hand a connection over.
+    /// `await Task.yield()` (choices 3465, 4546), which any code may write, and no call of `System`: the task
+    /// goes to the back of the queue of its thread, where a thread with nothing to do takes it, and whoever
+    /// started it goes on, as Go's `go` and the thread pool under Kestrel hand a connection over.
     YieldAsync,
-    /// `await System.leaveCallerAsync()` (choice 4437): `yieldAsync` for a task that still runs on the
+    /// `await System.leaveCallerAsync()` (choice 4437): `Task.yield()` for a task that still runs on the
     /// thread of the code that called it without `await`, before its first wait; any other task goes on.
     LeaveCallerAsync,
     /// `await System.leaveCallerInTurnAsync()` (choice 4416): the same, and the tasks that leave so go on

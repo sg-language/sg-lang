@@ -1,0 +1,55 @@
+// `await Task.yield()` gives the turn of a task away (choice 4546): the task goes to the back of the
+// queue, the code that called it without `await` goes on, and the task goes on in its turn. Every
+// function here would stand still, or keep its caller for ever, without it: none of them waits for
+// anything else.
+
+// Looks again and again whether it was told, and lets the others run in between.
+async int told(shared atomic bool word) {
+    var looks = 0
+    while !word.load() {
+        looks += 1
+        await Task.yield()
+    }
+    return looks > 0 ? 7 : 0
+}
+
+// Adds its share one at a time, and gives the turn away after each.
+async void add(shared atomic int sum, int times) {
+    for _ in 0..times {
+        _ = sum.fetchAdd(1)
+        await Task.yield()
+    }
+}
+
+// Awaited as a part of its caller's task, which is the one that gives its turn away.
+async int inner(int steps) {
+    for _ in 0..steps {
+        await Task.yield()
+    }
+    return steps
+}
+
+async void main() {
+    // The call comes back at the first `yield`: the caller says the word the task looks for.
+    var word = new shared atomic false
+    var waiting = told(share word)
+    print("the caller goes on")
+    word.store(true)
+    print(await waiting)
+
+    // Many tasks that take turns, each of them started on this one.
+    var sum = new shared atomic 0
+    var adding = List<Task<void>>()
+    for i in 0..20 {
+        adding.add(add(share sum, 50 + i))
+    }
+    await Task.whenAll(adding)
+    print(sum.load())
+
+    // In a function that is awaited, and in a loop of this one.
+    print(await inner(1000))
+    for _ in 0..1000 {
+        await Task.yield()
+    }
+    print("done")
+}

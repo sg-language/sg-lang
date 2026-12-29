@@ -2478,7 +2478,7 @@ SG_COLD static _Noreturn void sg_took_panicked(sg_task* t) {
 #else
 #define SG_TOOK(t) ((void)0)
 #endif
-/* `await System.yieldAsync()` (choice 3465): the machine says it waits, and the task goes on the
+/* `await Task.yield()` (choices 3465, 4546): the machine says it waits, and the task goes on the
    back of its thread's ring, not in the slot, so that a thread with nothing to do takes it while
    this one goes on with what started it, as `go` does in Go. */
 typedef struct {

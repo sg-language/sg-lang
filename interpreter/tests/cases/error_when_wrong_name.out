@@ -1,4 +1,4 @@
-error: `Task` has the functions `run`, `delay`, `whenAll`, `whenAny` and `processorCount`, not `whenAl`
+error: `Task` has the functions `run`, `delay`, `whenAll`, `whenAny`, `processorCount` and `yield`, not `whenAl`
   --> error_when_wrong_name.sg:8:22
  8 |     print(await Task.whenAl(tasks))
    |                      ^^^^^^

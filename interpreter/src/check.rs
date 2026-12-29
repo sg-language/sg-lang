@@ -1907,6 +1907,8 @@ fn number_error() -> EnumDecl {
 
 /// What a cancelled wait gives: `token.check()`, `Task.delay(ms, token)`.
 pub const CANCELLED: &str = "std.Cancelled";
+/// The name of the function of `Task` that gives the turn of a task away (choice 4546): `await Task.yield()`.
+pub const TASK_YIELD: &str = "yield";
 
 /// The built-in `struct Cancelled : ICopyable, IFormattable, IEquatable { }`: the token of the
 /// work was cancelled. It carries nothing; `Cancelled { }` makes one.
@@ -26471,9 +26473,31 @@ impl<'a> Checker<'a> {
             *callee = Callee::ProcessorCount;
             return Ok(Ty::Int(IntTy::Nint));
         }
+        // `await Task.yield()` (choice 4546): the task gives its turn away, and goes on when a thread takes it from
+        // the back of the queue. Awaited where it is written, in an async function: the task that gives its turn
+        // away is the one that awaits. What compiled code and the interpreter make of it is `SystemCall::YieldAsync`.
+        if name == TASK_YIELD {
+            if !args.is_empty() {
+                return Err(Diag::error(span, format!("`Task.{TASK_YIELD}` takes no argument, {} given", args.len()))
+                    .hint(format!("`await Task.{TASK_YIELD}()` lets the tasks that are ready run, and goes on after them")));
+            }
+            if !self.is_async {
+                return Err(Diag::error(span, format!("`Task.{TASK_YIELD}` gives the turn of a task away, and is awaited in an async function"))
+                    .note("code that is not async holds its thread, and the system shares the processors among the threads"));
+            }
+            if !awaited {
+                let text = &self.src[span.start..span.end];
+                return Err(Diag::error(span, format!("`Task.{TASK_YIELD}` is awaited where it is written"))
+                    .note("the task that gives its turn away is the one that awaits it")
+                    .hint(format!("`await {text}`"))
+                    .fix(span, format!("await {text}")));
+            }
+            *callee = Callee::System(SystemCall::YieldAsync);
+            return Ok(Ty::Task(Box::new(Ty::Void)));
+        }
         if name != "run" {
-            let diag = Diag::error(name_span, format!("`Task` has the functions `run`, `delay`, `whenAll`, `whenAny` and `processorCount`, not `{name}`"));
-            return Err(match nearest(name, ["run", "delay", "whenAll", "whenAny", "processorCount"].into_iter()) {
+            let diag = Diag::error(name_span, format!("`Task` has the functions `run`, `delay`, `whenAll`, `whenAny`, `processorCount` and `{TASK_YIELD}`, not `{name}`"));
+            return Err(match nearest(name, ["run", "delay", "whenAll", "whenAny", "processorCount", TASK_YIELD].into_iter()) {
                 Some(close) => diag.hint(format!("`Task.{close}`")).guess(name_span, close),
                 None => diag.hint("`Task.run(work, x)` starts `work(x)` as a task"),
             });
@@ -27886,7 +27910,6 @@ impl<'a> Checker<'a> {
                 Ty::Task(Box::new(Ty::Result(Box::new(Ty::Void), Box::new(Ty::Struct(CANCELLED.to_string()))))),
             ),
             "watchStop" => (SystemCall::WatchStop, vec![Ty::Int(IntTy::Long)], Ty::Void),
-            "yieldAsync" => (SystemCall::YieldAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "leaveCallerAsync" => (SystemCall::LeaveCallerAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "leaveCallerInTurnAsync" => (SystemCall::LeaveCallerInTurnAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "rootClose" => (SystemCall::RootClose, vec![Ty::Int(IntTy::Long)], Ty::Void),
@@ -27941,7 +27964,7 @@ impl<'a> Checker<'a> {
         self.args(name, args, &params, span)?;
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync | SystemCall::LogFeedNextAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync | SystemCall::LogFeedNextAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));

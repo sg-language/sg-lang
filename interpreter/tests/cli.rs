@@ -7435,6 +7435,66 @@ Result<void, IoError> main(List<string> args) {
     assert_eq!(ran(&out), (0, "answered\nthe handshake read on another thread\nasked\n".to_string(), String::new()));
 }
 
+/// `await Task.yield()` hands a task that was called without `await` to a thread of the tasks (choice 4546):
+/// the code that calls is not async, so no thread of the tasks runs it, and the line after the `yield` runs
+/// on another thread than the one that called. Compiled alone: the interpreter gives each task a thread of
+/// its own.
+#[test]
+fn a_task_that_yields_leaves_the_thread_that_called_it() {
+    const SOURCE: &str = r#"extern {
+    nuint pthread_self()
+    uint GetCurrentThreadId()
+}
+
+// The thread this code runs on, as the system names it.
+nuint thread() {
+    if OperatingSystem.isWindows() {
+        return unsafe GetCurrentThreadId()
+    }
+    return unsafe pthread_self()
+}
+
+// The threads the lines before and after the `yield` ran on, 0 before them.
+struct Seen {
+    nuint before
+    nuint after
+}
+
+async void leave(shared locked Seen seen) {
+    lock seen as s {
+        s.before = thread()
+    }
+    await Task.yield()
+    lock seen as s {
+        s.after = thread()
+    }
+}
+
+void main() {
+    var seen = new shared locked Seen { before = 0, after = 0 }
+    // Called without `await`, by code that is not async: no thread of the tasks runs this.
+    var leaving = leave(share seen)
+    nuint here = thread()
+    lock seen as s {
+        print(s.before == here ? "it began on the thread that called it" : "it began on another thread")
+    }
+    leaving.wait()
+    lock seen as s {
+        print(s.after == here ? "after the yield it ran on the thread that called it" : "after the yield it ran on another thread")
+    }
+}
+"#;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_task_that_yields_leaves_the_thread_that_called_it");
+    write(&dir, "leaves.sg", SOURCE);
+    let built = sg(&dir, &["build", "leaves.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(program(&dir, "leaves")).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "it began on the thread that called it\nafter the yield it ran on another thread\n".to_string(), String::new()));
+}
+
 /// `File.copy` on macOS, which has the disk make a clone of a file of 128 KB or more (choice 4415): the copy holds the
 /// same, is written to without the other changing, and is as new as one whose bytes were copied: its times are
 /// now, it has the permissions without setuid and sticky, none of the extended attributes, and no flag, so

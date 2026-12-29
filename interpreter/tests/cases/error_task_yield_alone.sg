@@ -1,0 +1,4 @@
+async void main() {
+    var turn = Task.yield()
+    await turn
+}
