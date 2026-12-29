@@ -1260,7 +1260,8 @@ build. The first half of the third slice is built ([choices 3335 to
 3342](../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)):
 `X25519` and `P256` exchange keys, and `PrivateKey` and `PublicKey` sign and check by Ed25519 and ECDSA over
 P-256, over the C of HACL\* (since [choice 4420](../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code)
-P-256 over the machine code of s2n-bignum on ARM64 and x86-64), with the number of each ECDSA signature made as
+P-256, and since [choice 4434](../../design/decisions/2026-12-29.md#x25519-by-proven-machine-code) X25519, over the
+machine code of s2n-bignum on ARM64 and x86-64), with the number of each ECDSA signature made as
 RFC 6979 makes it with random bytes mixed in, and its DER written and read in SG. The other half is built too ([choices 3343 to
 3346](../../design/decisions/2026-12-11.md#signatures-ecdsa-over-p-384)): ECDSA over P-384, its field and its
 scalars the C of fiat-crypto in `src/runtime/fiat/`, its points SG's own by complete formulas, with the multiples

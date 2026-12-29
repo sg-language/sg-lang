@@ -4,14 +4,15 @@ The module `std.crypto`, inside the language's own module (see [`std`](../README
 key both sides hold, with a tag that says nothing of it was changed: ChaCha20-Poly1305 (RFC 8439) and AES-GCM
 (NIST SP 800-38D). A message signed by a private key and checked by its public key: Ed25519 (RFC 8032), ECDSA
 over P-256 and P-384 (FIPS 186-5), and RSA with PKCS #1 v1.5 and PSS (RFC 8017). A secret two sides come to over the open network: X25519 (RFC 7748) and ECDH
-over P-256 and P-384. The arithmetic is HACL\*'s and s2n-bignum's (P-256, P-384, RSA and Ed25519 where the processor is ARM64 or
+over P-256 and P-384. The arithmetic is HACL\*'s and s2n-bignum's (P-256, P-384, RSA, Ed25519 and X25519 where the processor is ARM64 or
 x86-64), with fiat-crypto's for P-384 on any other processor, all proven correct, but for
 long texts of AES-GCM on newer processors of x86-64, which BoringSSL's code does
 ([choices 3115](../../../../design/decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from),
 [4420](../../../../design/decisions/2026-12-28.md#p-256-by-proven-machine-code),
 [4427](../../../../design/decisions/2026-12-28.md#rsa-by-proven-machine-code),
-[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code) and
-[4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code)); what is around it (the lengths,
+[4428](../../../../design/decisions/2026-12-29.md#ed25519-by-proven-machine-code),
+[4433](../../../../design/decisions/2026-12-29.md#p-384-by-proven-machine-code) and
+[4434](../../../../design/decisions/2026-12-29.md#x25519-by-proven-machine-code)); what is around it (the lengths,
 the key as a type, the errors, the DER of a signature, the steps of a signature over a curve, the powers and the paddings of RSA, the
 files of keys) is SG's. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
 
@@ -26,7 +27,7 @@ The types are seen from every file of a program, with no `require` line and no `
 
 ## The C under it
 
-`x25519.sg` reaches HACL\* as a program reaches a C file of its own: an `extern "./hacl/x25519.c"`
+`x25519.sg` reaches its arithmetic as a program reaches a C file of its own: an `extern "./s2n/x25519.c"`
 block declares the functions of that file it calls, inside `unsafe`, and nothing outside the file sees them;
 `signature.sg` does the same with `extern "./s2n/ed25519.c"`, `p256.sg` with `extern "./s2n/p256.c"`, `p384.sg` with
 `extern "./s2n/p384.c"`, and `rsa.sg` with `extern "./s2n/rsa.c"`. The two ciphers lie in [`std.internal`](../internal/README.md), since `std.tls`
@@ -156,6 +157,32 @@ their ranges among them, and to what is known beforehand: a signature it makes h
 of one less than the order holds and the order does not, and under a key with the point of order 2 added a
 signature holds with the R that follows from it.
 
+## X25519
+
+`x25519.sg` holds a secret and wipes it; `s2n/x25519.c` gives it the function of RFC 7748 ([choice
+4434](../../../../design/decisions/2026-12-29.md#x25519-by-proven-machine-code)): machine code of s2n-bignum on
+ARM64 and x86-64, and the C of HACL\* on any other processor, behind the same two functions. The machine code is
+proven to give what the RFC says for every 32 bytes of a secret and of a public value: it sets and clears the bits
+of a secret that the RFC names, does not read the highest bit of a public value, and takes a value that is not
+below the prime for what the prime leaves of it.
+
+- A public value is the base point multiplied by the secret, by a function that takes the multiples of that point
+  from a table of 48 KB in its own file, every entry of a row read for each digit of the secret.
+- A secret agreed on is the public value of the other side multiplied by the secret, by the other function, in a
+  time that depends on neither.
+- The machine code does not look at what it gives, so `s2n/x25519.c` does: a public value of small order gives
+  zeros under every secret, which is no secret (RFC 7748, 6.1), and `agree` gives `CryptoError.Invalid`. Whether
+  it is so depends on the public value alone.
+- On x86-64 the function for any point is in the program in both its forms, and the one for the base point in one,
+  so that the table is there once: a processor without BMI2 and ADX makes a public value by the function for any
+  point, of the value 9, which is the same value and takes nearly four times as long.
+
+`tests/arithmetic/x25519.c` holds the forms of this arithmetic to each other over the same bytes, and to what is
+known beforehand: the vectors of RFC 7748, two sides that come to one secret, the bits of a secret and of a public
+value that the RFC does not read, a value at or above the prime, and the values of small order. A program built
+with `-DSG_NO_ASSEMBLY` runs the C of HACL\*, and on x86-64 one with `-DSG_NO_HARDWARE` the machine code that asks
+nothing of the processor.
+
 ## P-256
 
 `s2n/p256.c` gives `p256.sg` the arithmetic of the field, of the scalars and of the points ([choice
@@ -282,7 +309,7 @@ Each file is read for a program that names one of its types.
 - `s2n/p384.c`: the arithmetic of P-384, of s2n-bignum and, where a processor has none of that, of fiat-crypto
   under points in C, with fiat-crypto's licence (its files carry none of their own).
 - `s2n/ed25519.c`: the arithmetic of Ed25519, of s2n-bignum and of HACL\*.
-- `hacl/x25519.c`: the file of HACL\* of Curve25519.
+- `s2n/x25519.c`: the arithmetic of X25519, of s2n-bignum and of HACL\*.
 
 The tests are in [`tests/std/crypto/`](../../../tests/std/crypto): the examples of RFC 8439, RFC 7748, RFC 8032
 and RFC 6979 (P-256 and P-384) and of the paper of GCM, the vectors of Wycheproof (RSA's signatures of PKCS #1
@@ -290,6 +317,6 @@ v1.5 and of PSS, and its signing keys, whose PKCS #8 and SPKI are written again 
 odd shapes and every way one is refused, every length of text up to 300 bytes (200 for AES-GCM, and longer ones) against
 a hash worked out apart from SG, every bit of a sealed message changed in turn, the first keys of a program
 made by eight tasks at once, the lengths that are a panic, and what does not compile. `tests/golden.rs` runs
-those of AES-GCM, of P-256, of P-384, of RSA and of Ed25519 once more with each of the other forms a processor may run, AES-GCM also over a
+those of AES-GCM, of P-256, of P-384, of RSA, of Ed25519 and of X25519 once more with each of the other forms a processor may run, AES-GCM also over a
 text of every length up to 1,100 bytes against what OpenSSL seals (`tests/arithmetic/aes_gcm.sg`), and `tests/constant_time.rs` the test of time, which measures the signatures of ECDSA, of RSA and of Ed25519, the
-public key of P-384 and the exchanges over P-256 and P-384 too.
+public key of P-384, the public value of X25519 and the exchanges over P-256, P-384 and X25519 too.

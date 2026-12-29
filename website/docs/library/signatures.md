@@ -369,11 +369,11 @@ sets the processor's bit for time that does not depend on data (DIT) while it wo
 ## Where the arithmetic comes from
 
 The arithmetic is code that others wrote and proved: to be memory safe, to compute what the standards say, and
-to take a time that does not depend on a secret. `X25519` is the C of [HACL\*](https://hacl-star.github.io) on
-every processor. P-256, for ECDSA and for `P256`, is the
+to take a time that does not depend on a secret. `X25519` is the
 machine code of [s2n-bignum](https://github.com/awslabs/s2n-bignum) on ARM64 and x86-64, which AWS's own
-cryptography runs too, and the C of HACL\* on any other processor; that a point is on the curve, and the steps of a
-signature, are SG's. Ed25519 has its points, and its numbers modulo the order of its base point, from the same two;
+cryptography runs too, and the C of [HACL\*](https://hacl-star.github.io) on any other processor; that a public
+value gives a secret at all is SG's to look at. P-256, for ECDSA and for `P256`, is of the same two; that a point is
+on the curve, and the steps of a signature, are SG's. Ed25519 has its points, and its numbers modulo the order of its base point, from the same two;
 its hashes and its steps are SG's. RSA multiplies, adds and compares its numbers by the machine code of s2n-bignum in the same way;
 the power of a number modulo another that is made of those products is SG's own on ARM64 and x86-64, with no branch and
 no read of memory that depends on a secret, and so are the paddings of RSA, its blinding and the sum of its two halves.
