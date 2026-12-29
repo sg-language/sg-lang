@@ -377,14 +377,15 @@ signature, are SG's. Ed25519 has its points, and its numbers modulo the order of
 its hashes and its steps are SG's. RSA multiplies, adds and compares its numbers by the machine code of s2n-bignum in the same way;
 the power of a number modulo another that is made of those products is SG's own on ARM64 and x86-64, with no branch and
 no read of memory that depends on a secret, and so are the paddings of RSA, its blinding and the sum of its two halves.
-Neither has P-384: its field and its scalars are the C that [fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven
-correct and free of branches on what it computes, as Go and RustCrypto take it, and its points are SG's own, by
-the complete formulas of Renes, Costello and Batina, which add any two points with no branch. A program that
-signs or checks over P-384 works out the multiples of the generator the first time it does, about 203 KB it then
-keeps. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
+P-384, for ECDSA and for `P384`, is the machine code of s2n-bignum on ARM64 and x86-64 as well: a multiple of the
+base point for a signature or a public key, a multiple of any point for an exchange, and for a check the sum of two
+multiples at once. HACL\* has no P-384, so on any other processor its field and its scalars are the C that
+[fiat-crypto](https://github.com/mit-plv/fiat-crypto) generates, proven correct and free of branches on what it
+computes, as Go and RustCrypto take it, under points written in C by the complete formulas of Renes, Costello and
+Batina, which add any two points with no branch. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
 with [encryption](crypto.md), a program that uses a key of this page carries that code, under the MIT licence of
 HACL\* and of fiat-crypto and the MIT-0 licence of s2n-bignum; one that does not carries none of it, and a program built with `--freestanding`
-cannot sign, check or exchange with these keys. A key of RSA works out a few numbers of its modulus and its primes
+cannot sign or check with these keys, nor exchange with them but over P-384, whose code asks nothing of a system. A key of RSA works out a few numbers of its modulus and its primes
 once, as it is read, and keeps them.
 
 An Ed25519 key of small or mixed order, which RFC 8032 lets a verifier take or refuse, is taken, as by a verifier

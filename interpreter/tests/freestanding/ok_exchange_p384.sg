@@ -1,0 +1,115 @@
+// The key exchange over P-384 is what a program without an operating system has of `std.crypto`: the C under it
+// takes nothing from C's library (choice 4433). Where the processor is Arm or x86 its arithmetic is the proven
+// machine code of s2n-bignum, elsewhere the C of fiat-crypto. The public value of the secret 1 is the base point; a
+// secret of RFC 6979 (A.2.6) gives the public value written there; a case of Wycheproof comes to its shared secret;
+// two sides come to the same one; and what is no point, or no secret, is refused.
+extern {
+    void board_write(raw byte text, nuint length)
+    raw byte board_memory()
+    nuint board_memory_size()
+}
+
+void say(read string text) {
+    var bytes = text.asBytes()
+    unsafe board_write(bytes.pointer(), (nuint)bytes.length())
+    var newline = "\n".asBytes()
+    unsafe board_write(newline.pointer(), 1)
+}
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+byte[48] scalarOf(read string hex) {
+    var out = byte[48]
+    out.copyFrom(bytesOf(hex))
+    return out
+}
+
+byte[97] pointOf(read string hex) {
+    var out = byte[97]
+    out.copyFrom(bytesOf(hex))
+    return out
+}
+
+P384 secretOf(read string hex) {
+    return P384(scalarOf(hex)) ?? panic("a secret of P-384")
+}
+
+void notASecret(read string name, read string hex) {
+    match P384(scalarOf(hex)) {
+        Ok(_) => say($"{name}: a secret".toString())
+        Error(e) => say($"{name}: {e}".toString())
+    }
+}
+
+const string OfRfc = "6b9d3dad2e1b8c1c05b19875b6659f4de23c3b667bf297ba9aa47740787137d896d5724e4c70a825f872c9ea60d2edf5"
+const string OfWycheproof = "766e61425b2da9f846c09fc3564b93a6f8603b7392c785165bf20da948c49fd1fb1dee4edd64356b9f21c588b75dfd81"
+
+export void start() {
+    var one = secretOf("000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001")
+    say(Hex.encode(one.publicValue()))
+    say($"{one}".toString())
+
+    var mine = secretOf(OfRfc)
+    var fromMe = mine.publicValue()
+    say(Hex.encode(fromMe))
+
+    // The first case of Wycheproof's `ecdh_secp384r1_ecpoint_test`: its secret against its public value.
+    var known = secretOf(OfWycheproof)
+    var answer = byte[48]
+    match known.agree(pointOf("04790a6e059ef9a5940163183d4a7809135d29791643fc43a2f17ee8bf677ab84f791b64a6be15969ffa012dd9185d8796d9b954baa8a75e82df711b3b56eadff6b0f668c3b26b4b1aeb308a1fcc1c680d329a6705025f1c98a0b5e5bfcb163caa"), ref answer) {
+        Ok() => say(Hex.encode(answer))
+        Error(e) => say($"the case of Wycheproof: {e}".toString())
+    }
+
+    // Two sides, each with the public value of the other.
+    var theirs = secretOf(OfWycheproof)
+    var fromThem = theirs.publicValue()
+    var here = byte[48]
+    var there = byte[48]
+    bool agreed = mine.agree(fromThem, ref here) is Ok() && theirs.agree(fromMe, ref there) is Ok()
+    say($"the two sides: {agreed && Bytes.equalInConstantTime(here, there)}, {Hex.encode(here)}".toString())
+
+    // The base point with its last bit turned is no point of the curve.
+    var refused = secretOf(OfRfc)
+    var kept = scalarOf("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    match refused.agree(pointOf("04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5e"), ref kept) {
+        Ok() => say("off the curve: taken")
+        Error(e) => say($"off the curve: {e}, {Hex.encode(kept)}".toString())
+    }
+
+    notASecret("zero", "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
+    notASecret("the order", "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")
+}
+
+raw Heap heap() {
+    return unsafe (raw Heap)board_memory()
+}
+
+struct Heap {
+    nuint used
+}
+
+raw byte allocate(nuint size, nuint align) {
+    var h = heap()
+    unsafe {
+        if h[0].used == 0 {
+            h[0].used = 64
+        }
+        var start = (h[0].used + align - 1) & ~(align - 1)
+        if start + size > board_memory_size() {
+            return null
+        }
+        h[0].used = start + size
+        return (raw byte)h + (nint)start
+    }
+}
+
+void release(raw byte block, nuint size, nuint align) {
+}
+
+void onPanic(read string message) {
+    var bytes = message.asBytes()
+    unsafe board_write(bytes.pointer(), (nuint)bytes.length())
+}

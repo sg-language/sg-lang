@@ -1,7 +1,7 @@
-// ECDSA over P-384 with SHA-384, whose points are SG's own (choice 3346): the signatures of RFC
+// ECDSA over P-384 with SHA-384 (choices 3346 and 4433): the signatures of RFC
 // 6979 (appendix A.2.6) checked by the key of the RFC and by the one its private key gives; the
 // keys 1 and n - 1, whose public keys are G and -G, the first and the last multiples of the
-// tables; signatures made here, which differ each time (choice 3338) and are DER; a message or a
+// generator; signatures made here, which differ each time (choice 3338) and are DER; a message or a
 // signature changed; a key used with an algorithm not its own; scalars and points that are not
 // keys; many keys drawn at random; and a key that is never written.
 
