@@ -300,6 +300,18 @@ impl Offer<'_> {
         }
     }
 
+    /// The fields of a struct that may be named at the cursor, in the order they are given, each
+    /// with its type and its default; those the file sees.
+    fn fields(&mut self, fields: &[usize], sources: &crate::source::Sources) {
+        for (at, id) in fields.iter().enumerate() {
+            let symbol = &self.index.symbols[*id];
+            if self.sees(symbol) {
+                let detail = format!("{} {}", symbol.shown, default_written(symbol, sources)).trim_end().to_string();
+                self.push(Item { label: symbol.name.clone(), kind: FIELD, detail, doc: self.index.told(*id), sort: format!("0{at:05}") });
+            }
+        }
+    }
+
     fn symbol(&mut self, id: usize, sort: &str) {
         let symbol = &self.index.symbols[id];
         let item = Item { label: symbol.name.clone(), kind: symbol_kind(symbol.kind), detail: symbol.shown.clone(), doc: self.index.told(id), sort: format!("{sort}{}", symbol.name) };
@@ -1111,6 +1123,10 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
     let code = format!("{}{}", &text[line_start..start], &text[end..line_end]);
     let inner = [" match ", "(match ", " select (", "(select ("].iter().filter_map(|word| code.find(word).map(|at| at + 1)).min();
     let heads = ["if ", "else if ", "} else if ", "while ", "for ", "await for ", "match ", "lock ", "await lock ", "select (", "await select ("];
+    // `0 => if `: an arm whose body is the head of a block, which opens it as a line of its own
+    // does (choice 4542).
+    let in_arms = opener(text, line_start).map(str::trim).is_some_and(|opener| opener.ends_with('{') && (has(opener, "match ") || has(opener, "select {") || has(opener, "select (")));
+    let arm_head = in_arms && code.split_once(" => ").is_some_and(|(_, body)| heads.iter().any(|word| body.trim_start().starts_with(word)));
     // A line that ends with an operator goes on in the line below it, written further in.
     let goes_on = |code: &str| {
         let code = code.trim_end();
@@ -1118,7 +1134,7 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
     };
     // The head of a block goes on below when the line below opens the block and what follows
     // it is not written further in than it (that would be a block inside the body).
-    let head_line = heads.iter().any(|word| words.starts_with(word)) || head_of_function(words) || inner.is_some() || arm.is_some();
+    let head_line = heads.iter().any(|word| words.starts_with(word)) || head_of_function(words) || inner.is_some() || arm.is_some() || arm_head;
     let mut deeper = text[line_end..].lines().skip(1).filter(|below| !below.trim().is_empty());
     let (first_below, second_below) = (deeper.next(), deeper.next());
     let head_goes_on = first_below.is_some_and(|below| below.trim_end().ends_with('{')) && !second_below.zip(first_below).is_some_and(|(second, first)| indent(second) > indent(first));
@@ -1156,7 +1172,7 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
         Some(first) => next.is_some_and(|next| indent(next) > indent(first)),
         None => body_below,
     };
-    let keyword = (heads.iter().any(|word| words.starts_with(word)) || inner.is_some() || continued.is_some()) && !brace;
+    let keyword = (heads.iter().any(|word| words.starts_with(word)) || inner.is_some() || continued.is_some() || arm_head) && !brace;
     // `int compare(read this, read Ver`: the head of a function, its body below; and that of a
     // type, `struct Stack<T> : IHol`.
     let of_type = {
@@ -1648,6 +1664,9 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
                 offer.push(Item { label: name.clone(), kind: MODULE, detail: format!("module {name}"), doc: String::new(), sort: format!("0{name}") });
             }
         }
+        // Behind a dot of the path `Memory.offsetOf` takes, the fields of the field in front of
+        // it, and nothing a value of its type has besides (choice 4542).
+        Context::Member(_) if index.hole_fields.is_some() => offer.fields(index.hole_fields.as_deref().unwrap_or_default(), sources),
         Context::Member(end) => member(&mut offer, file, *end, text),
         Context::Example(owner) => {
             let declared = |symbol: &Symbol| symbol.file == file && symbol.origin != crate::index::Origin::Std && !symbol.full.contains('#') && symbol.name != HOLE;
@@ -1699,13 +1718,7 @@ fn items(index: &Index, file: usize, context: &Context, visible: &[usize], modul
             // The name of a field in the braces of a value: the fields not written there yet, in
             // the order the struct declares them, and nothing else (choice 4403).
             if let Some(fields) = index.hole_fields.clone().or_else(|| fields_by_name(index, visible, text)) {
-                for (at, id) in fields.iter().enumerate() {
-                    let symbol = &index.symbols[*id];
-                    if offer.sees(symbol) {
-                        let detail = format!("{} {}", symbol.shown, default_written(symbol, sources)).trim_end().to_string();
-                        offer.push(Item { label: symbol.name.clone(), kind: FIELD, detail, doc: index.told(*id), sort: format!("0{at:05}") });
-                    }
-                }
+                offer.fields(&fields, sources);
                 return offer.items;
             }
             // After `where T :` an interface is written, and nothing else (choices 2816, 2834).
@@ -2035,6 +2048,12 @@ mod tests {
         assert_eq!(closed("var a = compare(x, y|\n    z)\n"), "");
         assert_eq!(closed("} else if ok(a|\n"), ") {}");
         assert_eq!(closed("for x in xs|"), " {}");
+        // The body of an arm that is the head of a block.
+        assert_eq!(closed("match s {\n    0 => if a.b|\n    _ => 0\n"), " {}");
+        assert_eq!(closed("match s {\n    0 => if ok(a|\n"), ") {}");
+        assert_eq!(closed("match s {\n    0 => while a|\n        body()\n    _ => 0\n"), " {");
+        assert_eq!(closed("print(match s {\n    Rect(w, h) => for x in w|\n    _ => 0\n})\n"), " {}");
+        assert_eq!(closed("var check = n => iffy(n|\n"), ")");
         assert_eq!(closed("await for x in each(read xs|"), ") {}");
         assert_eq!(closed("rows: await for x in lines(|\n    body()\n"), ") {");
         assert_eq!(closed("if x| {"), "");

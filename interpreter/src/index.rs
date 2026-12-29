@@ -196,6 +196,8 @@ pub struct Index {
     /// their symbols: those it names and every interface they are over. For an interface, the
     /// interfaces it is over, near or far.
     pub own_interfaces: HashMap<usize, Vec<usize>>,
+    /// The names of the types written with `ICopyable`, for `check::is_copyable_among`.
+    pub copyable: HashSet<String>,
     /// The casts that change nothing (choice 3287), in the order they are written. Their
     /// places are those of the whole program, as the checker gives them, not of a file.
     pub idle_casts: Vec<crate::check::CastSeen>,
@@ -849,7 +851,7 @@ impl Index {
     /// Builds the index of a program that was checked with its names noted. `cache`: the folders
     /// of the cache of packages, to tell whose code a file is.
     pub fn build(prog: &Program, decls: &Decls, sources: &Sources, cache: &[PathBuf]) -> Index {
-        let index = Index { files: sources.files.iter().map(|_| FileIndex::default()).collect(), ..Index::default() };
+        let index = Index { files: sources.files.iter().map(|_| FileIndex::default()).collect(), copyable: decls.copyable().clone(), ..Index::default() };
         let mut builder = Builder { sources, decls, cache, extents: &prog.extents, index, members: HashMap::new(), locals: HashMap::new(), params: HashSet::new(), declared: HashSet::new(), defaults: prog.consts.iter().filter(|decl| decl.name.contains('#')).map(|decl| (decl.name.as_str(), decl.init.span)).collect() };
         for file in 0..sources.files.len() {
             builder.index.files[file].origin = builder.origin(file);

@@ -3107,7 +3107,7 @@ fn shows_the_parameters_of_a_call() {
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var c = \"a b\".split(|")), Some((vec![("split(read string separator)".to_string(), vec!["read string separator".to_string()]), ("split(char separator)".to_string(), vec!["char separator".to_string()])], 0, 0)));
     // With the types of what it is called on in the place of their names (choice 4405).
     let way = |given: &str| (format!("void addAll({given})"), vec![given.to_string()]);
-    let ways = vec![way("read string[] items"), way("List<string> items"), way("string[N] items")];
+    let ways = vec![way("List<string> items"), way("string[N] items")];
     assert_eq!(signatures_at(&mut client, &uri, &in_main("var names = List<string>()\n    names.addAll(|")), Some((ways, 0, 0)));
     // With fewer arguments than the call takes yet: a function, a method, a function of a type,
     // a member of the language's own.

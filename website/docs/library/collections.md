@@ -84,7 +84,7 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `List<T> List<T>.repeat(T item, nint count)` | `count` copies of an `ICopyable` item, in one block: `List<byte>.repeat(0, 65536)` is a buffer of a size known when the program runs. Zeros come from fresh zeroed memory, nothing written; fewer than 0 items is a panic |
 | `List<T> List<T>.withCapacity(nint count)` | An empty list with room for `count` items, taken at once, so that adding that many never moves it; fewer than 0 is a panic |
 | `void add(ref this, T item)` | Adds the item at the end |
-| `void addAll(ref this, read T[] items)` | Of `ICopyable` items: copies those of a list, an array or a part of one to the end, and what is given keeps them |
+| `void addAll(ref this, read T[] items) where T : ICopyable` | Of `ICopyable` items: copies those of a list, an array or a part of one to the end, and what is given keeps them |
 | `void addAll(ref this, List<T> items)`, `void addAll(ref this, T[N] items)` | Of any other items: moves them to the end, as `add` moves one, so the list or the array given is used up; `items.clone()` gives a copy |
 | `nint length(read this)` | The number of items |
 | `List<T> clone(read this)` | A copy that owns its items: each one cloned, for items that can be |

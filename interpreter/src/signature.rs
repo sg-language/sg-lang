@@ -300,14 +300,29 @@ fn type_params(symbol: &Symbol, sources: &Sources) -> Vec<String> {
     types_written(&sources.text, at).into_iter().filter(|name| !name.contains(' ')).collect()
 }
 
+/// What stands in front of the dot of a call whose name is at `name`, `names` of `names.add(` and
+/// of `names?.add(`; `None` for a call with no dot.
+fn called_on(text: &str, name: Span) -> Option<&str> {
+    text[..name.start].trim_end().strip_suffix('.').map(|front| front.strip_suffix('?').unwrap_or(front).trim_end())
+}
+
+/// Whether the items of what a call at `name` is called on are `ICopyable`, of a list, a set, an
+/// array or a part of one; `None` where what they are is not known.
+fn copies_items(index: &Index, known: &FileIndex, text: &str, name: Span) -> Option<bool> {
+    let front = called_on(text, name)?;
+    match behind(&crate::complete::type_before(index, known, front.len())?) {
+        Ty::List(item) | Ty::Set(item) | Ty::Slice(item) | Ty::Array(item, _) => Some(crate::check::is_copyable_among(&index.copyable, item)),
+        _ => None,
+    }
+}
+
 /// What the names of types in the declaration of `target` stand for in a call whose name is at
 /// `name`: the types of what it is called on, `string` for the `T` of a `List<string>`, and those
 /// the call writes itself, `larger<int>(`.
 fn types_known(index: &Index, known: &FileIndex, sources: &Sources, text: &str, name: Span, target: &Target, label: &str) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
     let plain = |ty: &Ty| crate::source::plain(&ty.to_string());
-    let front = text[..name.start].trim_end().strip_suffix('.').map(|front| front.strip_suffix('?').unwrap_or(front).trim_end());
-    if let Some(front) = front {
+    if let Some(front) = called_on(text, name) {
         let (owner, names): (&str, Vec<String>) = match target {
             Target::Symbol(id) => match index.symbols[*id].container.map(|owner| &index.symbols[owner]) {
                 Some(owner) => ("", type_params(owner, sources)),
@@ -397,7 +412,9 @@ fn types_held(owner: &str, ty: &Ty) -> Vec<String> {
 
 /// The signatures of the member `full` of a type of the language's own, `List.add`, from the rows
 /// of its page (choice 2480), each way once. `known`: what the names of types in a way stand for.
-fn of_language(full: &str, known: impl Fn(&str) -> Vec<(String, String)>) -> Vec<Signature> {
+/// `copies`: whether the items of what it is called on are `ICopyable`, where that is known; a way
+/// that asks it of items that are not is no way to call it there, and is left out (choice 4541).
+fn of_language(full: &str, known: impl Fn(&str) -> Vec<(String, String)>, copies: Option<bool>) -> Vec<Signature> {
     // A function of the language's own is a row of no type (choice 2544).
     let (owner, name) = full.rsplit_once('.').unwrap_or(("", full));
     let mut found: Vec<Signature> = Vec::new();
@@ -408,6 +425,9 @@ fn of_language(full: &str, known: impl Fn(&str) -> Vec<(String, String)>) -> Vec
         let told = crate::lsp::markdown_text(row.summary);
         let link = crate::lsp::library_link(owner, row.address);
         for way in ways_of_row(row.signature, name) {
+            if copies == Some(false) && way.split(" where ").skip(1).any(|asked| asked.strip_prefix("T : ").is_some_and(|of| of.split(", ").any(|each| each == "ICopyable"))) {
+                continue;
+            }
             let signature = as_called(&way, name, &known(&way), format!("{told}\n\n{link}"));
             if !found.iter().any(|each| each.label == signature.label) {
                 found.push(signature);
@@ -499,7 +519,7 @@ pub fn at_cursor(root: &Path, every: bool, texts: HashMap<PathBuf, String>, path
                 _ => return None,
             }
         }
-        Target::Language(full) => of_language(full, |way| types_known(&index, known, &sources, &checked, name, &called.target, way)),
+        Target::Language(full) => of_language(full, |way| types_known(&index, known, &sources, &checked, name, &called.target, way), copies_items(&index, known, &checked, name)),
         Target::Module(_) => Vec::new(),
     };
     if signatures.is_empty() {

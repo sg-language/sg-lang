@@ -520,6 +520,26 @@ fn the_fields_of_a_value_are_offered_in_its_braces() {
         // A field named by a word of the language is written already.
         ("var d = Door { read = true, | }", &["size"]),
         ("if nothing {\n        var d = Door { read = true, | }\n    }", &["size"]),
+        // The second value of a line that is not ended yet.
+        ("var l = Line { from = Point { x = 1 }, to = Point { |", both),
+        ("var l = Line { from = Point { x = 1 }, to = Point { x = 2, |", &["y"]),
+        ("var l = Line { from = Point { }, to = Point { |", both),
+        ("show(Point { x = 1 }, made(n => Point { |", both),
+        // The path of fields `Memory.offsetOf` takes (choice 4542): the fields of the type, and
+        // behind a dot those of the field in front of it.
+        ("var at = Memory.offsetOf<Point>(|)", both),
+        ("var at = Memory.offsetOf<Point>(|", both),
+        ("var at = Memory.offsetOf<Point>(x|)", both),
+        ("var at = Memory.offsetOf<Place>(|)", both),
+        ("var at = Memory.offsetOf<Line>(|)", &["from", "to"]),
+        ("var at = Memory.offsetOf<Line>(from.|)", both),
+        ("var at = Memory.offsetOf<Line>(to.|", both),
+        ("var at = Memory.offsetOf<Pair<int, Point>>(second.|)", both),
+        ("var at = Memory.offsetOf<Word>(|)", &["whole", "real"]),
+        ("print(Memory.offsetOf<Point>(x) + Memory.offsetOf<Line>(|", &["from", "to"]),
+        // A field that has no fields, and a type that has none.
+        ("var at = Memory.offsetOf<Point>(x.|)", &[]),
+        ("var at = Memory.offsetOf<int>(|)", &[]),
         // No struct of that name: nothing may be written there.
         ("var p = Pont { | }", &[]),
     ];
@@ -547,6 +567,11 @@ fn the_fields_of_a_value_are_offered_in_its_braces() {
         assert!(found.iter().any(|name| name == "Point") && !found.iter().any(|name| name == "x"), "{body}: {found:?}");
         // And a `{` or a space that is typed there opens no list (choice 4404).
         assert_eq!(offered(&main(body), sg::complete::offered_as_typed), None, "{body}");
+    }
+    // In an arm of a `match` whose line is not ended yet, what the body sees.
+    for body in ["var n = 1\n    match n {\n        0 => if |", "var n = 1\n    match n {\n        0 => if |\n        _ => print(2)\n    }", "var n = 1\n    match n {\n        0 => if n > 0 && |", "var n = 1\n    var m = match n {\n        0 => if |", "var n = 1\n    match n {\n        0 => while |", "var n = 1\n    match n {\n        0 => print(1)\n        _ => if |"] {
+        let found = offered(&main(body), sg::complete::offered).unwrap_or_default();
+        assert!(found.iter().any(|name| name == "n") && found.iter().any(|name| name == "show"), "{body}: {:?}", found.iter().take(8).collect::<Vec<_>>());
     }
     for body in ["var p = Point {|", "var p = Point { |", "var p = Point { x = 1, |"] {
         assert!(offered(&main(body), sg::complete::offered_as_typed).is_some(), "{body}");

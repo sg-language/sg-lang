@@ -327,6 +327,13 @@ pub(crate) struct AllSaid {
     plain_enums: HashSet<String>,
 }
 
+/// Whether a type is `ICopyable` in a program whose types written with it are `names`, as
+/// `Decls::copyable` gives them: what an editor asks once the check is over.
+pub(crate) fn is_copyable_among(names: &HashSet<String>, ty: &Ty) -> bool {
+    let all = Rc::new(AllSaid { copyable: names.clone(), ..AllSaid::default() });
+    ty.is_copyable(&Said::of(&all, "ICopyable"))
+}
+
 /// The types that have one interface: those written with it after `:`. A generic struct
 /// written with it has it for the types that have it too (choice 2825): `Pair<int>` of
 /// `struct Pair<T> : ICopyable` is `ICopyable`, and `Pair<string>` is not.
@@ -2578,6 +2585,11 @@ impl Decls {
     /// The modules of the program besides the root.
     pub fn modules(&self) -> impl Iterator<Item = &str> {
         self.names.modules.iter().map(String::as_str)
+    }
+
+    /// The names of the types written with `ICopyable`.
+    pub fn copyable(&self) -> &HashSet<String> {
+        &self.copyable.all.copyable
     }
 
     /// Whether `fromBytes` of the struct reads it: plain data that every pattern of bits is a
@@ -12532,6 +12544,21 @@ impl<'a> Checker<'a> {
     fn offset_path(&self, ty: &Ty, path: &mut [FieldStep]) -> Res<()> {
         let mut at = ty.clone();
         for step in 0..path.len() {
+            // An editor asks at `HOLE` which fields the path may name there (choice 4542): those
+            // that have an address, and none of what has no fields.
+            if path[step].name == HOLE {
+                if let Some(record) = self.names.record.as_ref() {
+                    let named = match &at {
+                        Ty::Struct(owner) => {
+                            let info = &self.structs[owner];
+                            let fields = info.fields.iter().enumerate().filter(|(index, _)| info.shape.bits.get(*index).copied().flatten().is_none());
+                            (owner.clone(), fields.map(|(_, (field, _))| field.clone()).collect())
+                        }
+                        _ => (String::new(), Vec::new()),
+                    };
+                    record.borrow_mut().fields = Some(named);
+                }
+            }
             let Ty::Struct(owner) = &at else {
                 let span = path[step].span;
                 return Err(match step {
