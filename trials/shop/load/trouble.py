@@ -261,7 +261,6 @@ class Kept(load.Shop):
         elif told != lines:
             self.fail(f"has {told:,} lines in its log{'s' if self.taken else ''} for the {lines:,} requests of its last life")
 
-
     def away(self):
         """Nothing of it goes on running, however its case ended."""
         with self.guard:
