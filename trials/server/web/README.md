@@ -91,8 +91,11 @@ One connection carries many requests at once, each a stream of its own, and the 
   was read: they are set to SG's.
 - **Rust and Go have the log in a library made for it**: `log/slog`, which writes each line at once, and `tracing` with `tracing-appender`, which hands it to a thread of its own. SG's `Log` is in `std`.
 - **An event of SG waits for a whole millisecond**, as `tokio`'s clock does, and Go's does not. An answer that is a tenth of a second apart from the next does not see it; the table of `events` does.
-- **TLS is each library's own.** Go has it in its library, SG in `std.tls`, and Rust has `rustls` with the arithmetic of `aws-lc-rs`, which it takes when nothing is said. HttpArena's entries have it with `ring`, which `rustls` has given up since: it lacks the exchange of keys the
-  others offer first.
+- **TLS is each library's own.** Go has it in its library, SG in `std.tls`, and Rust has `rustls` with the arithmetic of `aws-lc-rs`, which it takes when nothing is said. HttpArena's entries have it with `ring`, which `rustls` has given up since.
+- **Every connection of TLS is TLS 1.3 with X25519 and AES-128-GCM, in all five, whatever a tool offers.** Left to themselves the servers agree to different work with the same tool. `oha` offers X25519MLKEM768 first, the exchange of keys that
+  stands a quantum computer: Go and Rust take it, and SG does not have it. Rust takes the cipher a client names first, which is AES-256-GCM with `oha`. And with what `h2load` offers, Rust asks for the first message again to have P-384, a turn more for each
+  handshake. So the two servers of Go are told the group (`CurvePreferences`), and the two of Rust the group and the cipher; SG takes these by itself. They are told in the servers and not in the tools, since `oha` has no word for either, and a server
+  answers every tool the same so. It is what [the trials of TLS](../../std/crypto.md) do. What the exchange of keys that stands a quantum computer costs Go and Rust is not measured here.
 - **No session of TLS is taken up again**, in any of the five: `h2load` does not ask for it.
 
 **Left out:** files, which have [a lane of their own](../files); a database behind the server, which has [a trial of its own](../sql/README.md); compression, which [`bytes`](../../std/bytes.md) has; bodies and events over HTTP/2, which `--check` holds to their bytes and nothing times; and a router, since `std` has none.
@@ -113,3 +116,6 @@ ended there, and not some other program of the machine.
 
 On Linux itself the two tools are built into `trials/target/web/tools` at the first run, which needs cmake, pkg-config and the headers of libev, OpenSSL and zlib. The source of nghttp2's library is fetched there too, held to its SHA-256, and built
 with `streams.c`; `--check` looks at HTTP/2 over TLS with `curl`. Nothing is installed.
+
+`--check` also sends each server the first message of TLS as `oha` writes it and as `h2load` writes it (their ciphers and groups in their order, and the keys they send at once), and holds the answer to TLS 1.3, X25519 and AES-128-GCM; a server that
+asks for the message again fails it too. It needs neither tool, so it runs on every system.

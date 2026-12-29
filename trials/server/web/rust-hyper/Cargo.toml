@@ -7,8 +7,8 @@ publish = false
 # hyper 1 on `tokio`, with the versions, the features and the profile of `frameworks/hyper` of HttpArena
 # (commit 3ac680cc); `mimalloc` it does not have, and neither has this. What reads a form (`multer`, which axum
 # takes, and `form_urlencoded`), a hash, JSON and the log are what people take for each.
-# HttpArena has `rustls` on `ring`, which `rustls` has given up for want of the exchange of keys that stands a quantum
-# computer; this has `aws-lc-rs`, which it takes when nothing is said.
+# HttpArena has `rustls` on `ring`; this has `aws-lc-rs`, which `rustls` takes when nothing is said. The exchange of keys
+# and the cipher are those of every server of this folder (`../README.md`).
 [dependencies]
 hyper = { version = "1", features = ["server", "http1", "http2"], default-features = false }
 hyper-util = { version = "0.1", features = ["http1", "http2", "server", "service", "tokio"] }
