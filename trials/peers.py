@@ -27,6 +27,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -81,10 +82,28 @@ http {{
 """
 
 
+LISTENERS = range(20000, 32768)
+GIVEN, GIVING = set(), threading.Lock()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port for a server this script starts (choice 4538): one that nothing holds now, that this script has not given before,
+    and below those the system gives to connections that go out (from 32768 on Linux, from 49152 on macOS and Windows). A port
+    the system names itself is one of those, and a connection of the script took it now and then before the server had it."""
+    chance = random.SystemRandom()
+    with GIVING:
+        for _ in range(100):
+            port = chance.choice(LISTENERS)
+            if port in GIVEN:
+                continue
+            with socket.socket() as s:
+                try:
+                    s.bind(("127.0.0.1", port))
+                except OSError:
+                    continue
+            GIVEN.add(port)
+            return port
+    sys.exit(f"peers.py: no port from {LISTENERS[0]} to {LISTENERS[-1]} was free in a hundred tries")
 
 
 def unpack(url, sha256, source):
