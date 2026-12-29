@@ -8466,10 +8466,10 @@ async void main() {
     }
 }
 
-/// The KB a program holds, while it waits for a line, in the memory that asks for huge pages (`hg`) in such pages, and in the
-/// memory that asks for none (`nh`). It is given `count` and has to say it when it has done its work.
+/// What Linux says of the memory of a program (`smaps`) while it waits for a line. It is given `count` and has to say it when it
+/// has done its work.
 #[cfg(target_os = "linux")]
-fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
+fn memory_told(program: &Path, count: &str) -> String {
     use std::io::{BufRead, Write};
     let mut child = Command::new(program).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut said = String::new();
@@ -8478,8 +8478,15 @@ fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
     child.stdin.take().unwrap().write_all(b"\n").unwrap();
     assert!(child.wait().unwrap().success());
     assert_eq!(said.trim(), count);
+    maps
+}
+
+/// The KB a program holds, while it waits for a line, in the memory that asks for huge pages (`hg`) in such pages, and in the
+/// memory that asks for none (`nh`).
+#[cfg(target_os = "linux")]
+fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
     let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
-    for line in maps.lines() {
+    for line in memory_told(program, count).lines() {
         let mut words = line.split_whitespace();
         let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
         match name {
@@ -8493,16 +8500,35 @@ fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
     (in_huge, in_small)
 }
 
-/// Choice 4128: on Linux a program that needs little memory takes none of it in the huge pages its allocator asks for, and
-/// one that needs much does. Where the system gives nobody huge pages, there is nothing to tell apart.
+/// Whether the tests of choice 4436 have something to tell apart: a compiler, and a system that gives huge pages of 2 MB to a
+/// program that asks for them. `mimalloc_pages.h` counts the pages of 4 KB of a place of 2 MB, so where the system's pages are
+/// of another size it leaves the first gigabyte in them.
+#[cfg(target_os = "linux")]
+fn gives_huge_pages() -> bool {
+    let read = |name: &str| std::fs::read_to_string(format!("/sys/kernel/mm/transparent_hugepage/{name}")).unwrap_or_default();
+    let enabled = read("enabled");
+    has_compiler() && !enabled.is_empty() && !enabled.contains("[never]") && read("hpage_pmd_size").trim() == "2097152"
+}
+
+/// Builds `program` for release in the folder of the test `name`, and gives the path of what was built.
+#[cfg(target_os = "linux")]
+fn built_for_pages(name: &str, program: &str) -> PathBuf {
+    let dir = work(name);
+    write(&dir, "pages.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "pages.sg", "--release", "-o", "pages"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    dir.join("pages")
+}
+
+/// Choice 4436: on Linux a program that needs little memory takes none of it in the huge pages its allocator asks for, and
+/// one that fills place after place with small blocks does. Where the system gives nobody huge pages, there is nothing to tell
+/// apart.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_small_program_takes_no_huge_page() {
-    let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
-    if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
+    if !gives_huge_pages() {
         return;
     }
-    let dir = work("a_small_program_takes_no_huge_page");
     let program = "void main(List<string> args) {
     var count = int.parse(args[0]) ?? 0
     var names = List<string>()
@@ -8515,27 +8541,22 @@ fn a_small_program_takes_no_huge_page() {
     _ = Stdin.readLine(ref line)
 }
 ";
-    write(&dir, "names.sg", program);
-    let (code, _, err) = ran(&sg(&dir, &["build", "names.sg", "--release", "-o", "names"]));
-    assert_eq!((code, err.as_str()), (0, ""));
-    let held = |count: &str| held_in_pages(&dir.join("names"), count);
-    let (in_huge, in_small) = held("1000");
+    let names = built_for_pages("a_small_program_takes_no_huge_page", program);
+    let (in_huge, in_small) = held_in_pages(&names, "1000");
     assert!(in_huge == 0 && in_small > 0, "a small program holds {in_huge} KB in huge pages, {in_small} KB in small ones");
-    let (in_huge, _) = held("2000000");
+    let (in_huge, _) = held_in_pages(&names, "2000000");
     assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
 }
 
-/// Choice 4417: on Linux a program whose tasks start other programs takes none of its memory in huge pages either, though each
-/// thread that starts one has places of its own in the allocator. The list that grows first leaves half a megabyte
-/// of addresses for each size it had.
+/// Choice 4436: on Linux a program whose tasks start other programs takes none of its memory in huge pages either, though each
+/// thread that starts one has pages of its own in the allocator, for each size of block, and they lie past the first 4 MB: it
+/// fills none of those places. The list that grows first leaves half a megabyte of addresses for each size it had.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_of_tasks_that_start_others_takes_no_huge_page() {
-    let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
-    if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
+    if !gives_huge_pages() {
         return;
     }
-    let dir = work("a_program_of_tasks_that_start_others_takes_no_huge_page");
     let program = "async Result<string, ProcessError> said(nint number) {
     var echo = Command(\"echo\")
     echo.arg($\"{number}\".toString())
@@ -8568,11 +8589,76 @@ Result<void, ProcessError> main(List<string> args) {
     return Ok()
 }
 ";
-    write(&dir, "starts.sg", program);
-    let (code, _, err) = ran(&sg(&dir, &["build", "starts.sg", "--release", "-o", "starts"]));
-    assert_eq!((code, err.as_str()), (0, ""));
-    let (in_huge, in_small) = held_in_pages(&dir.join("starts"), "80");
+    let starts = built_for_pages("a_program_of_tasks_that_start_others_takes_no_huge_page", program);
+    let (in_huge, in_small) = held_in_pages(&starts, "80");
     assert!(in_huge == 0 && in_small > 0, "a program that starts others holds {in_huge} KB in huge pages, {in_small} KB in small ones");
+}
+
+/// Choice 4436: on Linux a block the program asks for alone, as the room of a list or the table of a map is, lies in huge pages
+/// from the place it begins, though the program has filled no place with small blocks before it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_block_lies_in_huge_pages() {
+    if !gives_huge_pages() {
+        return;
+    }
+    let program = "void main(List<string> args) {
+    var count = nint.parse(args[0]) ?? 0
+    var numbers = List<long>.withCapacity(count)
+    for i in 0..count {
+        numbers.add(i)
+    }
+    print(numbers.length())
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+}
+";
+    let numbers = built_for_pages("a_large_block_lies_in_huge_pages", program);
+    // 16 MB, of which the system may refuse a page or two.
+    let (in_huge, _) = held_in_pages(&numbers, "2000000");
+    assert!(in_huge >= 8 << 10, "a list of 16 MB holds {in_huge} KB in huge pages");
+}
+
+/// Choice 4436: what the allocator reserves after its first gigabyte it takes whole, as memory that can be written to and asks
+/// for huge pages. Taken piece by piece, as the first gigabyte is, it got none. The program asks for 1.1 GB in rooms it never
+/// writes to, more than the first gigabyte holds however they are laid in it: with what follows taken whole, 2 GB and more can
+/// be written to, and with it in pieces the 1.1 GB alone. Where the system counts what a program may write to
+/// (`overcommit_memory` 2), mimalloc takes nothing whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn memory_past_the_first_gigabyte_is_taken_whole() {
+    let counted = std::fs::read_to_string("/proc/sys/vm/overcommit_memory").unwrap_or_default();
+    if !gives_huge_pages() || counted.trim() == "2" {
+        return;
+    }
+    let program = "void main(List<string> args) {
+    var count = nint.parse(args[0]) ?? 0
+    var rooms = List<List<long>>()
+    for _ in 0..count {
+        rooms.add(List<long>.withCapacity(2000000))
+    }
+    print(rooms.length())
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+}
+";
+    let rooms = built_for_pages("memory_past_the_first_gigabyte_is_taken_whole", program);
+    // 70 rooms of 16 MB, of which mimalloc lays one in each 32 MB of what it reserved.
+    let (mut open, mut written, mut size) = (0, false, 0);
+    for line in memory_told(&rooms, "70").lines() {
+        let mut words = line.split_whitespace();
+        let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+        match name {
+            "Size:" => size = first.parse::<u64>().unwrap(),
+            "VmFlags:" if written && line.contains(" hg") => open += size,
+            "VmFlags:" => {}
+            _ if name.contains('-') && first.len() == 4 => written = first.starts_with("rw"),
+            _ => {}
+        }
+    }
+    assert!(open >= 3 << 19, "{open} KB can be written to and ask for huge pages");
 }
 
 /// Choice 4394: a program whose bytes the C compiler knows the number of is built with no word of it. GCC 13 warned, with

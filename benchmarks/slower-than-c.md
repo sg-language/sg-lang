@@ -148,7 +148,7 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 - **The fields of a logger in a line of JSON** (`log`, ten fields, 1.37 to 1.89 times the processor of Go's `zap` for 0.42 to 1.27 times the time, 1.58 for 0.97 on the Mac; choice 4363). **Why**: our library. `zap` makes the text of the fields once, when the logger is given them; SG puts each field into each line, and the
   thread that writes makes its text each time. Candidate: a logger that keeps its fields as the bytes a line holds.
 - **The two programs** (`backup` 1.10 to 1.14 / 1.11 to 1.16 times Go with `klauspost/compress`, 0.76 to 0.79 / 0.11 to 0.12 of Rust; `upload` 1.04 to 1.10 / 1.19 to 1.24). **Why**: for `backup` the compressor; `upload` was not looked into.
-- **Memory of 2 MB or more** (what compresses 4.6 to 5.0 MB against 2.0 to 2.4, `backup` 7.8 to 8.0 against 2.3 to 2.7). **Why**: our library, a trade: the first block past 64 KB lies in a page of 2 MB, which maps gain by ([the page](bytes.md#two-megabytes-more-on-linux), choice 4128). Lines from 64 tasks (6.4 to 10.7 against 2.6 to 3.0),
+- **Memory of 2 MB or more** (what compresses 4.6 to 5.0 MB against 2.0 to 2.4, `backup` 7.8 to 8.0 against 2.3 to 2.7). **Why**: our library, a trade: the first block past 80 KB lies in a page of 2 MB, which maps gain by ([the page](bytes.md#two-megabytes-more-on-linux), choice 4436). Lines from 64 tasks (6.4 to 10.7 against 2.6 to 3.0),
   entries of up to 1 MB read (12.9 to 13.3 against 4.3 to 5.1), workbooks (9.6 to 10.0 against 5.1 to 5.9) and uploads of 2 MB (46.3 to 46.8 against 34.3 to 34.9). **Why**: not looked into, none of them.
 
 ## Files and the system against Go and Rust

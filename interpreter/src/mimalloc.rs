@@ -11,7 +11,7 @@ include!(concat!(env!("OUT_DIR"), "/mimalloc_files.rs"));
 /// The licence of the files (MIT), which goes with the compiler.
 pub const LICENSE: &str = include_str!("runtime/mimalloc/LICENSE");
 
-/// Compiled in front of the files on Linux: which pages it asks the system for (choice 4128).
+/// Compiled in front of the files on Linux: which pages it asks the system for (choice 4436).
 pub(crate) const PAGES: (&str, &str) = ("mimalloc_pages.h", include_str!("runtime/mimalloc_pages.h"));
 
 /// How it is compiled: as its own build for release does, without its profiler, and reading no
@@ -35,6 +35,9 @@ pub(crate) const FLAGS: &[&str] = &[
     "-DMI_DEBUG=0",
     "-DMI_PROFILE=0",
     "-DMI_NO_GETENV=1",
+    // On Linux it takes what it reserved piece by piece, so that `mimalloc_pages.h` sees each (choice 4436).
+    #[cfg(target_os = "linux")]
+    "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0",
     "-fvisibility=hidden",
     "-ffunction-sections",
     "-fdata-sections",
