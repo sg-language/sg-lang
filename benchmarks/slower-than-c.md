@@ -45,8 +45,11 @@ the best build of either.
 - **A few numbers sorted** (`sort-numbers` 1.27 and `sort-sorted` 1.14 with 1,000 items, 0.75 and 1.02 with a million).
   **Why**: not found. Comparing them in place of going byte by byte was tried and is slower, 0.157 s for 0.127.
 - **A text gone over by its characters** (`text-characters`, 1.09 and 1.50 times Go; Rust takes as long as SG). **Why**:
-  our code: a character of one byte and one of several share the end of the step. Kept apart, English took 0.76 of the
-  time, Turkish 1.6 times and Chinese 2.2 times as much, so it was left.
+  not found for Clang. With a function of their own for the characters of several bytes English took 0.76 of the time,
+  Turkish 1.6 times and Chinese 2.2 times as much, so that was left. With GCC a character of one byte and one of several
+  shared the end of the step; each has a step of its own since 30 December 2026
+  ([4556](../design/decisions/2026-12-30.md#a-character-of-a-text-steps-on-in-the-branch-of-its-length)), and English on
+  Linux takes 0.95 to 1.17 times the best of Go and Rust, where it took 1.10 to 1.89.
 - **`mandelbrot`** (1.11 times Rust, 0.263 s against 0.237, and 8.4 MB against 5.0). **Why**: not looked into yet.
 - **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
   allocator keeps the blocks a list left as it grew. In [a service that lives long](core.md#a-service-that-lives-long),
