@@ -57,44 +57,48 @@ DESCRIPTION
      does not write, the default holds, which is the layout of the language's
      own files.
 
-     indent spaces at each step in, 1 to 8, or tabs
+     indent spaces at each step in, 1 to 8, or tabs (default: 4)
 
      continuationIndent
             steps further in for a line that goes on with a statement, 0 to 4
+            (default: 1)
 
      blankLines
-            the most empty lines in a row, 0 to 5
+            the most empty lines in a row, 0 to 5 (default: 1)
 
      blankAfterOpen
-            an empty line may follow { and come before }
+            an empty line may follow { and come before } (default: no)
 
      lineEnd
-            lf or crlf
+            lf or crlf (default: lf)
 
      spaceAroundOperators
-            a + b or a+b
+            a + b or a+b (default: yes)
 
      spaceInParens
-            f( a ) or f(a)
+            f( a ) or f(a) (default: no)
 
      spaceInBrackets
-            xs[ i ] or xs[i]
+            xs[ i ] or xs[i] (default: no)
 
      spaceInBraces
-            Point { x = 1 } or Point {x = 1}
+            Point { x = 1 } or Point {x = 1} (default: yes)
 
      commentGap
             the fewest spaces before a comment at the end of a line, 1 to 8
+            (default: 2)
 
      alignComments
             comments at the ends of lines that follow each other start in one
-            column
+            column (default: yes)
 
      sortUses
             use lines that follow each other in the order of their names
+            (default: yes)
 
      removeUnusedUses
             a use that brings no name goes; it checks the program of each file
+            (default: no)
 
      A line of sg.format that cannot be taken, a name that is not a setting, a
      value it does not take or a setting written twice, is a warning with the
