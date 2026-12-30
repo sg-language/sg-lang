@@ -371,6 +371,17 @@ fn ready(mut cc: std::process::Command, code: &str) -> std::process::Command {
     cc
 }
 
+/// `cc`, which builds a program of the C `code` in `c_file`, with that C compiled in units, as `sg
+/// build` compiles it (choice 4561).
+fn in_units(cc: &std::process::Command, c_file: &Path, code: &str, name: &str) -> Result<std::process::Command, String> {
+    let work = sg::cc::Work::new().unwrap();
+    match sg::units::build(cc, code, work.path(), true) {
+        Ok(built) => Ok(built.linked(cc, c_file)),
+        Err(sg::units::Not::Asked) => Err(format!("--- {name}: the C compiler rejected it, or it was not built in units")),
+        Err(sg::units::Not::Failed(why)) => Err(format!("--- {name}: it was not built in units: {why}")),
+    }
+}
+
 /// Whether `compiled` passes over a program that passed before as it is now (choice 3759): on a
 /// machine of a person, not on CI (`CI`, which GitHub sets), and not when `GOLDEN_ALL` or
 /// `UPDATE_GOLDEN` is set.
@@ -1452,7 +1463,7 @@ fn compiled() {
         std::fs::write(&c_file, &code).unwrap();
         let mut cc = c_command();
         cc.args(["-std=c11", "-O1", "-ffp-contract=off"]).args(BLOCK_SITES_BY_FRAMES).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
-        let mut cc = ready(cc, &code);
+        let cc = ready(cc, &code);
         // The same C again under the address and undefined-behaviour sanitizers (below). A large C
         // is not optimized (see `address_level`).
         let checked_binary = program_at(&work, &format!("{stem}-san"));
@@ -1481,6 +1492,13 @@ fn compiled() {
             }
             done.record = Some((record, key));
         }
+        let mut cc = match in_units(&cc, &c_file, &code, &name) {
+            Ok(cc) => cc,
+            Err(failure) => {
+                done.failures.push(failure);
+                return done;
+            }
+        };
         let cc = cc.output().unwrap();
         if !cc.status.success() {
             done.failures.push(format!("--- {name}: the C compiler rejected it\n{}", String::from_utf8_lossy(&cc.stderr)));

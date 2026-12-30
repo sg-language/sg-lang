@@ -7,7 +7,7 @@
 //! `std` in units of that module, what is made for a type of the program (its drops, its lists) in
 //! units of their own. A unit holds besides what its functions need to be compiled: the types, the
 //! declarations, and the bodies of small functions of other units, which the C compiler may write
-//! into their callers and makes no code of otherwise (`gnu_inline`), so that a program is as quick
+//! into their callers and makes no code of otherwise (`inline` in C11), so that a program is as quick
 //! in units as in one text and hardly larger. An object is kept under the sum of its unit's text,
 //! so an edit compiles the units it changed and no other.
 //!
@@ -67,6 +67,10 @@ struct Item {
     array: bool,
     has_value: bool,
     root: bool,
+    /// The names it uses in a loop that waits for nothing, in `Text::looped`.
+    looped: (u32, u32),
+    /// How many names its body has, and how many of them in such a loop.
+    counted: (u32, u32),
     /// The names of places in it (`sg_loc_12`), in `Text::numbered`.
     numbered: (u32, u32),
     /// The line and the file it starts at.
@@ -79,6 +83,7 @@ struct Text {
     items: Vec<Item>,
     given: Vec<u32>,
     used: Vec<u32>,
+    looped: Vec<u32>,
     /// Where a name of a place stands, and which it is.
     numbered: Vec<(u32, u32)>,
     /// Where each name first stands, and how long it is.
@@ -93,7 +98,7 @@ struct Text {
 const ADDRESSED: u8 = 1;
 /// A name of a place, a call or a sum, numbered in the order they were written.
 const NUMBERED: u8 = 2;
-/// A name used as a whole, neither with `[` nor with `.` after it: of an array, its address.
+/// A name used as a whole, with neither `[`, `.` nor `(` after it: of an array or a function, its address.
 const WHOLE: u8 = 4;
 /// A name whose size is asked for: of an array that leaves it to its value, that is known only where the value is.
 const SIZED: u8 = 8;
@@ -102,7 +107,7 @@ const SIZED: u8 = 8;
 const KNOWN: &[&str] = &[
     "static", "inline", "__inline", "__inline__", "__forceinline", "extern", "typedef", "struct", "union", "enum", "const", "__const", "volatile", "__volatile__", "_Thread_local", "__thread", "_Noreturn", "register", "restrict", "__restrict",
     "__restrict__", "__extension__", "__attribute__", "__attribute", "__declspec", "_Alignas", "__asm__", "asm", "__asm", "__typeof__", "typeof", "__typeof", "_Atomic", "_BitInt", "_Static_assert", "static_assert", "__cdecl", "__stdcall",
-    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main",
+    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main", "for", "while", "sg_go",
 ];
 const STATIC: u32 = 0;
 /// `inline` in its spellings.
@@ -130,6 +135,10 @@ const STAYING: std::ops::RangeInclusive<u32> = 42..=45;
 /// What the system starts or keeps by itself.
 const ROOTS: std::ops::RangeInclusive<u32> = 46..=48;
 const MAIN: u32 = 49;
+/// What starts a loop.
+const LOOPS: std::ops::RangeInclusive<u32> = 50..=51;
+/// Where a function that awaits goes on: a loop that asks it has an `await` in it.
+const GOES_ON: u32 = 52;
 
 /// A quick sum of a name, for the table of the names of one text.
 #[derive(Default, Clone, Copy)]
@@ -230,6 +239,8 @@ impl Item {
             array: false,
             has_value: false,
             root: false,
+            looped: (0, 0),
+            counted: (0, 0),
             numbered: (0, 0),
             line: (0, 0),
         }
@@ -250,6 +261,30 @@ impl Text {
     fn uses(&self, item: &Item) -> &[u32] {
         &self.used[item.used.0 as usize..item.used.2 as usize]
     }
+    fn uses_in_loops(&self, item: &Item) -> &[u32] {
+        &self.looped[item.looped.0 as usize..item.looped.1 as usize]
+    }
+}
+
+/// A loop of the function that is read.
+struct Loop {
+    /// How deep in brackets it stands.
+    depth: usize,
+    /// How far it is read.
+    at: LoopAt,
+    /// It has an `await` in it: a round of it takes as long as what it waits for.
+    waits: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum LoopAt {
+    /// What is asked in each round, in the parentheses.
+    Asked,
+    /// After those.
+    Next,
+    /// What each round does: a block, or one statement.
+    Block,
+    Statement,
 }
 
 /// What `scan` has read of the item it is in.
@@ -270,17 +305,50 @@ struct Reading {
     numbered: usize,
     /// The body has a `static` of its own.
     lasting: bool,
+    looped: usize,
+    counted: (u32, u32),
+    /// The loops it is in, and whether the parentheses of one come next.
+    loops: Vec<Loop>,
+    loop_begins: bool,
 }
 
 impl Reading {
     fn new() -> Self {
-        Reading { started: false, from: 0, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false }
+        Reading { started: false, from: 0, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, looped: 0, counted: (0, 0), loops: Vec::new(), loop_begins: false }
+    }
+    /// A sign of a body is read, before which it was `depth` deep.
+    fn loops_at(&mut self, sign: u8, depth: usize) {
+        if let Some(last) = self.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
+            last.at = if sign == b'{' { LoopAt::Block } else { LoopAt::Statement };
+        }
+        if std::mem::take(&mut self.loop_begins) && sign == b'(' {
+            self.loops.push(Loop { depth, at: LoopAt::Asked, waits: false });
+            return;
+        }
+        while let Some(last) = self.loops.last_mut() {
+            match (sign, &last.at) {
+                (b')', LoopAt::Asked) if depth == last.depth + 1 => last.at = LoopAt::Next,
+                (b'}', LoopAt::Block | LoopAt::Statement) if depth == last.depth + 1 => {
+                    self.loops.pop();
+                    continue;
+                }
+                // The end of the block a loop of one statement is in ends the loop, as `;` does.
+                (b';', LoopAt::Statement) | (b'}', _) if depth <= last.depth => {
+                    self.loops.pop();
+                    continue;
+                }
+                _ => {}
+            }
+            return;
+        }
     }
     /// Ready for the item after this one.
     fn next(&mut self, text: &Text) {
         self.words.clear();
         (self.started, self.body, self.value, self.in_value, self.lasting) = (false, None, None, false, false);
-        (self.used, self.numbered) = (text.used.len(), text.numbered.len());
+        (self.used, self.numbered, self.looped) = (text.used.len(), text.numbered.len(), text.looped.len());
+        self.loops.clear();
+        (self.loop_begins, self.counted) = (false, (0, 0));
     }
 }
 
@@ -300,7 +368,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     if end >= NONE as usize {
         return Err("the C is too long".to_string());
     }
-    let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new() };
+    let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), looped: Vec::new(), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new() };
     let mut table: Table<&[u8], u32> = Table::with_capacity_and_hasher(1 << 15, Default::default());
     for (number, &(from, len)) in names.iter().enumerate() {
         table.insert(&bytes[from as usize..(from + len) as usize], number as u32);
@@ -308,6 +376,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     let mut marks = vec![0u8; names.len()];
     // The item each name was last seen in.
     let mut last_in = vec![NONE; names.len()];
+    let mut looped_in = vec![NONE; names.len()];
     let mut files: Table<&[u8], u32> = Table::default();
     let mut reading = Reading::new();
     let mut line = (1u32, 0u32);
@@ -384,12 +453,31 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 names.push((at as u32, (to - at) as u32));
                 marks.push(if is_numbered(&bytes[at..to]) { NUMBERED } else { 0 });
                 last_in.push(NONE);
+                looped_in.push(NONE);
                 next
             });
             let current = text.items.len() as u32;
             if last_in[id as usize] != current && id >= KNOWN.len() as u32 {
                 last_in[id as usize] = current;
                 text.used.push(id);
+            }
+            if reading.body.is_some() {
+                if LOOPS.contains(&id) {
+                    reading.loops_at(0, reading.depth);
+                    reading.loop_begins = true;
+                } else if id == GOES_ON {
+                    reading.loops.iter_mut().for_each(|one| one.waits = true);
+                } else if let Some(last) = reading.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
+                    last.at = LoopAt::Statement;
+                }
+                reading.counted.0 += 1;
+                if reading.loops.iter().any(|one| !one.waits) {
+                    reading.counted.1 += 1;
+                    if looped_in[id as usize] != current && id >= KNOWN.len() as u32 {
+                        looped_in[id as usize] = current;
+                        text.looped.push(id);
+                    }
+                }
             }
             let known = &mut marks[id as usize];
             if *known & NUMBERED != 0 {
@@ -400,7 +488,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 *known |= match before.last() {
                     Some(b'&') => ADDRESSED,
                     Some(b'f') if before.ends_with(b"sizeof") => SIZED,
-                    _ if matches!(after, Some(b'[' | b'.')) => 0,
+                    _ if matches!(after, Some(b'[' | b'.' | b'(')) => 0,
                     _ => WHOLE,
                 };
             }
@@ -432,6 +520,9 @@ fn scan(source: &[u8]) -> Result<Text, String> {
         }
         let sign = Word { from: at as u32, to: at as u32 + 1, name: NONE, sign: byte };
         at += 1;
+        if reading.body.is_some() {
+            reading.loops_at(byte, reading.depth);
+        }
         match byte {
             b'(' | b'[' | b'{' => {
                 if byte == b'{' && reading.depth == 0 && in_head && opens_body(&reading.words) {
@@ -624,6 +715,8 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
     text.given.push(found.name);
     item.used = (reading.used as u32, used_before as u32, text.used.len() as u32);
     item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
+    item.looped = (reading.looped as u32, text.looped.len() as u32);
+    item.counted = reading.counted;
     item.line = reading.line;
     said_of(words, &mut item);
     item.stays |= reading.lasting;
@@ -756,8 +849,12 @@ fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, St
 
 /// How large units are and what of other units they hold (measured, see `trials/build.md`).
 struct Sizes {
-    /// Up to how many bytes of C a function of another unit is given with its body.
+    /// Up to how many bytes of C a function of another unit is given with its body, where a loop calls it.
     copied: usize,
+    /// The same where no loop does.
+    tiny: usize,
+    /// How many calls on what a loop calls counts as in it.
+    deep: usize,
     /// Up to how many a function that one other calls stands in the unit of that one.
     near: usize,
     /// How much C of its own a unit of the program takes at least, and at most.
@@ -872,6 +969,11 @@ struct Plan<'t> {
     /// The names the numbered places have in the units, by the function they are in.
     renamed: Table<u32, String>,
     copied: usize,
+    tiny: usize,
+    /// Each function a loop that waits for nothing calls, or one that such a function calls.
+    hot: Vec<bool>,
+    /// A lent function is a copy of the unit's own.
+    copies: bool,
 }
 
 /// Whether a name was made for a type or a function of the program, not of `std` or the runtime.
@@ -911,8 +1013,9 @@ impl<'t> Plan<'t> {
             }
             (starts, items)
         };
-        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied };
+        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, tiny: sizes.tiny, hot: Vec::new(), copies: std::env::var_os("SG_UNITS_COPIES").is_none_or(|said| said != "off") };
         let reached = plan.reached();
+        plan.hot = plan.hot(&reached, sizes.deep);
         // What stands once. A constant whose address nothing takes is known in each unit.
         let once: Vec<bool> = text
             .items
@@ -972,6 +1075,44 @@ impl<'t> Plan<'t> {
             }
         }
         reached
+    }
+
+    /// The functions that a loop reaches in each of its rounds.
+    fn hot(&self, reached: &[bool], deep: usize) -> Vec<bool> {
+        let text = self.text;
+        let mut hot = vec![false; text.items.len()];
+        let mut left: Vec<u32> = Vec::new();
+        let mut take = |name: u32, left: &mut Vec<u32>| {
+            for other in self.givers(name) {
+                if text.items[*other as usize].kind == Kind::Function && !std::mem::replace(&mut hot[*other as usize], true) {
+                    left.push(*other);
+                }
+            }
+        };
+        for (_, item) in text.items.iter().enumerate().filter(|(number, _)| reached[*number]) {
+            for name in text.uses_in_loops(item) {
+                take(*name, &mut left);
+            }
+        }
+        for _ in 0..deep {
+            for number in std::mem::take(&mut left) {
+                for name in text.uses(&text.items[number as usize]) {
+                    take(*name, &mut left);
+                }
+            }
+        }
+        hot
+    }
+
+    /// How much of what a unit does is done in loops, in hundredths.
+    fn looped(&self, unit: usize) -> u32 {
+        let (mut all, mut looped) = (0, 0);
+        for number in &self.units[unit].1 {
+            let counted = self.text.items[*number as usize].counted;
+            all += counted.0;
+            looped += if self.hot[*number as usize] { counted.0 } else { counted.1 };
+        }
+        (looped * 100).checked_div(all).unwrap_or(0)
     }
 
     /// Names each place by the function it is in and its turn there, so that one more place in a
@@ -1034,14 +1175,24 @@ impl<'t> Plan<'t> {
         }
         // Two that only call each other lead from no group: they stand with what is made for the program.
         let mut placed = vec![false; text.items.len()];
-        let mut cluster = |head: u32, follows: &mut Vec<Vec<u32>>| -> Vec<u32> {
+        // What stands beside `head`, and those that would but for how long it is all together by then.
+        let long = |number: u32| (text.items[number as usize].to - text.items[number as usize].from) as usize;
+        let mut cluster = |head: u32, most: usize, follows: &mut Vec<Vec<u32>>, apart: &mut Vec<u32>| -> Vec<u32> {
             let mut all = Vec::new();
-            let mut left = vec![head];
-            while let Some(number) = left.pop() {
-                if !std::mem::replace(&mut placed[number as usize], true) {
-                    all.push(number);
-                    left.append(&mut follows[number as usize]);
+            let mut left = std::collections::VecDeque::from([head]);
+            let mut size = 0;
+            while let Some(number) = left.pop_front() {
+                if placed[number as usize] {
+                    continue;
                 }
+                if size > 0 && size + long(number) > most {
+                    apart.push(number);
+                    continue;
+                }
+                placed[number as usize] = true;
+                size += long(number);
+                all.push(number);
+                left.extend(std::mem::take(&mut follows[number as usize]));
             }
             all
         };
@@ -1054,8 +1205,14 @@ impl<'t> Plan<'t> {
             let (least, most) = if own { sizes.own } else { sizes.std };
             let mut unit: Vec<u32> = Vec::new();
             let (mut size, mut count) = (0, 0);
-            for head in members {
-                let cluster = cluster(head, &mut follows);
+            let mut members: std::collections::VecDeque<u32> = members.into();
+            while let Some(head) = members.pop_front() {
+                let mut apart = Vec::new();
+                let cluster = cluster(head, least, &mut follows, &mut apart);
+                apart.into_iter().rev().for_each(|number| members.push_front(number));
+                if cluster.is_empty() {
+                    continue;
+                }
                 let adds: usize = cluster.iter().map(|number| (text.items[*number as usize].to - text.items[*number as usize].from) as usize).sum();
                 // Where a unit ends is told by the name after it, so that a function more moves no other end.
                 let mut sum = Quick::default();
@@ -1110,8 +1267,37 @@ impl<'t> Plan<'t> {
     }
 
     /// Whether other units have the body of a function that stands once.
-    fn lent(&self, item: &Item) -> bool {
-        item.kind == Kind::Function && item.is_static && !item.stays && !item.root && (item.to - item.head) as usize <= self.copied
+    fn lent(&self, item: &Item, most: usize) -> bool {
+        item.kind == Kind::Function && item.is_static && !item.stays && !item.root && (item.to - item.head) as usize <= most && self.text.given(item).iter().all(|name| self.text.marks[*name as usize] & (ADDRESSED | WHOLE) == 0)
+    }
+
+    /// The functions of other units whose bodies `unit` has: those it calls in a loop, and those that is reached
+    /// from in one, up to `copied` bytes long.
+    fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
+        let text = self.text;
+        let mut wanted = std::collections::HashSet::new();
+        // The functions of the unit, and whether a round of a loop goes through all of each.
+        let mut left: Vec<(u32, bool)> = self.units[unit as usize].1.iter().map(|number| (*number, self.hot[*number as usize])).collect();
+        let mut seen: std::collections::HashSet<u32> = left.iter().filter(|(_, hot)| *hot).map(|(number, _)| *number).collect();
+        while let Some((number, hot)) = left.pop() {
+            let item = &text.items[number as usize];
+            for name in if hot { text.uses(item) } else { text.uses_in_loops(item) } {
+                for other in self.givers(*name) {
+                    let next = &text.items[*other as usize];
+                    if next.kind != Kind::Function || !seen.insert(*other) {
+                        continue;
+                    }
+                    // One of the unit itself, or one every unit has.
+                    if self.unit[*other as usize] == unit || self.unit[*other as usize] == NONE {
+                        left.push((*other, true));
+                    } else if self.lent(next, self.copied) {
+                        wanted.insert(*other);
+                        left.push((*other, true));
+                    }
+                }
+            }
+        }
+        wanted
     }
 
     /// What a unit holds, in the order it was written. `seen`: which items were looked at, by the
@@ -1121,6 +1307,7 @@ impl<'t> Plan<'t> {
         seen.resize(text.items.len(), NONE);
         let mut needs: Vec<(u32, Role, u32)> = Vec::new();
         let mut left: Vec<(u32, Role)> = Vec::new();
+        let wanted = self.wanted(unit);
         for number in &self.units[unit as usize].1 {
             seen[*number as usize] = unit;
             left.push((*number, Role::Whole));
@@ -1155,7 +1342,7 @@ impl<'t> Plan<'t> {
                     seen[*other as usize] = unit;
                     left.push((*other, match self.unit[*other as usize] {
                         NONE => Role::Whole,
-                        _ if self.lent(next) => Role::Lent,
+                        _ if self.lent(next, self.tiny) || wanted.contains(other) => Role::Lent,
                         _ => Role::Seen,
                     }));
                 }
@@ -1178,6 +1365,7 @@ impl<'t> Plan<'t> {
         // the instructions of a processor have dozens.
         let mut away: Vec<(usize, usize)> = Vec::new();
         let mut written = 0usize;
+        let lent: std::collections::HashSet<u32> = needs.iter().filter(|(_, role, _)| *role == Role::Lent).map(|(_, _, number)| *number).collect();
         for (_, role, number) in needs {
             let item = &text.items[*number as usize];
             let once = self.unit[*number as usize] != NONE;
@@ -1206,9 +1394,11 @@ impl<'t> Plan<'t> {
                 }
             }
             match (item.kind, role) {
-                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared, &mut out),
+                (Kind::Function, Role::Seen) if self.copies && lent.contains(number) => self.declare(*number, false, false, &mut out),
+                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared, lent.contains(number), &mut out),
+                (Kind::Function, Role::Lent) if self.copies => self.put(item, item.from, item.to, false, &mut out),
                 (Kind::Function, Role::Lent) => {
-                    out.extend_from_slice(b"extern __inline__ __attribute__((__gnu_inline__)) ");
+                    out.extend_from_slice(b"__inline__ ");
                     self.put(item, item.from, item.to, true, &mut out);
                 }
                 (Kind::Function, Role::Whole) if shared && item.is_static => {
@@ -1237,13 +1427,18 @@ impl<'t> Plan<'t> {
     /// The declaration of a function or a variable that stands once, as it was first written, since
     /// what comes later may not be known there: hidden and under a name for the linker that no C
     /// has for the units that share it, `static` where one unit has it alone.
-    fn declare(&self, number: u32, shared: bool, out: &mut Vec<u8>) {
+    fn declare(&self, number: u32, shared: bool, lent: bool, out: &mut Vec<u8>) {
         let text = self.text;
         let item = &text.items[number as usize];
         let first = &text.items[self.seen_at[number as usize] as usize];
         let hidden = shared && item.is_static;
         if hidden {
             out.extend_from_slice(HIDDEN);
+        }
+        // A definition is `inline` without code of its own in C11 only where each declaration says `inline`, and
+        // none `extern`. What `gnu_inline` marks GCC writes into its caller however large it is.
+        if lent {
+            out.extend_from_slice(b"__inline__ ");
         }
         if first.kind == Kind::Function {
             self.put(first, first.from, first.head, hidden, out);
@@ -1322,6 +1517,20 @@ pub struct Built {
     pub said: Vec<u8>,
 }
 
+impl Built {
+    /// `cc`, which builds the program of `c_file`, with the objects in place of that file.
+    pub fn linked(&self, cc: &Command, c_file: &Path) -> Command {
+        let mut link = Command::new(cc.get_program());
+        for arg in cc.get_args() {
+            match Path::new(arg) == c_file {
+                true => link.args(&self.objects),
+                false => link.arg(arg),
+            };
+        }
+        link
+    }
+}
+
 /// Why a program was not built in units.
 #[derive(Debug)]
 pub enum Not {
@@ -1350,7 +1559,7 @@ fn needs_one_text(flag: &str) -> bool {
 /// optimises has any use for.
 pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built, Not> {
     let words: Vec<String> = cc.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    if words.iter().any(|word| needs_one_text(word)) {
+    if words.iter().any(|word| needs_one_text(word)) || std::env::var("SG_UNITS").is_ok_and(|said| said == "off") {
         return Err(Not::Asked);
     }
     let begun = std::time::Instant::now();
@@ -1382,8 +1591,10 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     lap("scan", &mut laps);
     let number = |name: &str, otherwise: usize| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(otherwise);
     let sizes = Sizes {
-        copied: if lent { number("SG_UNITS_COPIED", 1000) } else { 0 },
-        near: number("SG_UNITS_NEAR", 4000),
+        copied: if lent { number("SG_UNITS_COPIED", 500) } else { 0 },
+        tiny: if lent { number("SG_UNITS_TINY", 120) } else { 0 },
+        deep: number("SG_UNITS_DEEP", 0),
+        near: number("SG_UNITS_NEAR", 20_000),
         own: (number("SG_UNITS_OWN", 40_000), number("SG_UNITS_OWN_MOST", 160_000)),
         std: (number("SG_UNITS_STD", 200_000), number("SG_UNITS_STD_MOST", 400_000)),
     };
@@ -1395,7 +1606,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let needs: Vec<Vec<(u32, Role, u32)>> = beside(threads, count, Vec::new, |seen: &mut Vec<u32>, unit| {
         let needs = plan.needs(unit as u32, seen);
         for (_, role, number) in &needs {
-            if *role != Role::Whole && plan.unit[*number as usize] != unit as u32 {
+            if *role != Role::Whole && plan.unit[*number as usize] != unit as u32 && !(plan.copies && needs.iter().any(|(_, role, other)| other == number && *role == Role::Lent)) {
                 shared[*number as usize].store(true, Ordering::Relaxed);
             }
         }
@@ -1403,9 +1614,17 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     });
     lap("needs", &mut laps);
     // What every object is made with besides its text.
-    let extra = ["-ffunction-sections", "-fdata-sections"];
+    let tried = std::env::var("SG_UNITS_FLAGS").unwrap_or_default();
+    let extra: Vec<&str> = ["-ffunction-sections", "-fdata-sections"].into_iter().chain(tried.split_whitespace()).collect();
+    // How much larger GCC may make a unit as it writes functions into their callers.
+    let (least, most) = (number("SG_UNITS_GROWTH", 10) as u32, number("SG_UNITS_GROWTH_MOST", 200) as u32);
+    let budgets = std::env::var_os("SG_UNITS_GROWTH").is_some();
+    let room: Vec<Vec<String>> = (0..count).map(|unit| match budgets {
+        true => vec!["--param".to_string(), format!("inline-unit-growth={}", least + (most - least) * plan.looped(unit) / 100), "--param".to_string(), "large-unit-insns=1000".to_string()],
+        false => Vec::new(),
+    }).collect();
     let mut with = crate::sha256::Sha256::default();
-    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())).chain(extra.iter().map(std::ffi::OsStr::new)) {
+    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())).chain(extra.iter().map(|flag| std::ffi::OsStr::new(*flag))) {
         with.update(part.as_encoded_bytes());
         with.update(&[0]);
     }
@@ -1414,11 +1633,17 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let texts: Vec<(Vec<u8>, String)> = beside(threads, count, || (), |(), unit| {
         let written = plan.write(&needs[unit], &shared, lines);
         let mut sum = with.clone();
+        room[unit].iter().for_each(|flag| sum.update(flag.as_bytes()));
         sum.update(&[0]);
         sum.update(&written);
         (written, crate::sha256::hex(&sum.finish()[..16]))
     });
     lap("write", &mut laps);
+    if let Some(folder) = std::env::var_os("SG_UNITS_TEXTS") {
+        for (unit, (written, _)) in texts.iter().enumerate() {
+            let _ = std::fs::write(Path::new(&folder).join(format!("{unit}-{}.i", plan.units[unit].0)), written);
+        }
+    }
     // The largest first, so that none of them is left alone at the end.
     let mut order: Vec<usize> = (0..count).collect();
     order.sort_by_key(|unit| std::cmp::Reverse(texts[*unit].0.len()));
@@ -1436,9 +1661,11 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         let begun = std::time::Instant::now();
         let c_file = work.join(format!("{unit}-{name}.i"));
         std::fs::write(&c_file, written).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
-        let fresh = place.join(format!(".{key}.{}-{unit}.o", std::process::id()));
+        // The tests build many programs at once, two of which may have the same unit.
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let fresh = place.join(format!(".{key}.{}-{}.o", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
         let mut compile = Command::new(&compiler);
-        compile.args(&flags).args(extra);
+        compile.args(&flags).args(&extra).args(&room[unit]);
         if !own_c {
             compile.arg("-w");
         }
@@ -1477,10 +1704,11 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
             line.push_str(&format!("{name} {:.0} ms, ", (at - last) * 1000.0));
             last = *at;
         }
+        line.push_str(&format!("hot {} of {}, lent {}, ", plan.hot.iter().filter(|hot| **hot).count(), text.items.iter().filter(|item| item.kind == Kind::Function).count(), needs.iter().flatten().filter(|(_, role, _)| *role == Role::Lent).count()));
         line.push_str(&format!("units {count}, compiled {}, C {} KB\n", times.iter().filter(|time| **time > 0.0).count(), texts.iter().map(|(text, _)| text.len()).sum::<usize>() / 1000));
         for (unit, (name, members)) in plan.units.iter().enumerate() {
             let own: u32 = members.iter().map(|number| text.items[*number as usize].to - text.items[*number as usize].from).sum();
-            line.push_str(&format!("  {name}: {:.2} s, {} KB of {} KB, {} functions\n", times[unit], own / 1000, texts[unit].0.len() / 1000, members.len()));
+            line.push_str(&format!("  {name}: {:.2} s, {} KB of {} KB, {} functions, looped {}\n", times[unit], own / 1000, texts[unit].0.len() / 1000, members.len(), plan.looped(unit)));
         }
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = file.write_all(line.as_bytes());

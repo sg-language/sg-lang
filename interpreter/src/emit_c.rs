@@ -849,6 +849,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         // An iterator function that waits is written as a copy for each loop, as one that does
         // not wait is, and has no task (choice 3044).
+        held_funcs: HashSet::new(),
         asyncs: prog.funcs.iter().filter(|func| func.is_async && !func.yields).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
@@ -1253,7 +1254,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // A task started through a function value is named by the function's address.
     if emitter.made.contains("tasks") {
         let mut tests = String::new();
-        for name in &emitter.funcs {
+        for name in emitter.funcs.iter().filter(|name| emitter.held_funcs.contains(**name)) {
             let _ = write!(tests, " if (f == (void (*)(void))f_{}) return {};", cname(name), c_string(short_name(name)));
         }
         let _ = writeln!(emitter.glue_protos, "static const char* sg_func_name(void (*f)(void));");
@@ -3645,6 +3646,8 @@ struct Emitter<'a> {
     /// The functions of the program: a task started through a function value finds the name
     /// of its function by its address (`sg_func_name`).
     funcs: Vec<&'a str>,
+    /// Those of them whose address the program takes: no other can be behind a function value.
+    held_funcs: HashSet<String>,
     /// The async functions of the program, by name.
     asyncs: HashSet<&'a str>,
     /// Where each function of C is declared, by its full name.
@@ -18293,7 +18296,10 @@ impl<'a> Emitter<'a> {
                 }
                 Ok(format!("(&{record})"))
             }
-            ExprKind::FuncRef(name) => Ok(format!("f_{}", cname(name))),
+            ExprKind::FuncRef(name) => {
+                self.held_funcs.insert(name.clone());
+                Ok(format!("f_{}", cname(name)))
+            }
             ExprKind::CVar(name) => Ok(format!("sg_cv_{}()", cname(name))),
             ExprKind::Constant { ty, name } => Ok(constant(ty, name)),
             // A const of a number, a `bool` or a `char` is its value; one of an array, a struct or

@@ -258,14 +258,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         match sg::units::build(&cc, &code, work.path(), release) {
             Ok(built) => {
                 end_if_closed(std::io::stderr().write_all(&built.said));
-                let mut link = std::process::Command::new(cc.get_program());
-                for arg in cc.get_args() {
-                    match Path::new(arg) == c_file {
-                        true => link.args(&built.objects),
-                        false => link.arg(arg),
-                    };
-                }
-                cc = link;
+                cc = built.linked(&cc, &c_file);
             }
             Err(sg::units::Not::Asked) => {}
             Err(sg::units::Not::Failed(why)) => tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be compiled beside each other: {why}"),
