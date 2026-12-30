@@ -237,7 +237,7 @@ pages for the first few KB; it takes small ones for those now ([choice
 | `sort-texts`, `sort-records` with a million | Not looked into further: SG's `sort` keeps equal items in order, Rust's program asks for the sort that does not | SG has no other `sort`. *Since 25 December 2026 texts are put in order [where they are](../design/decisions/2026-12-25.md#a-sort-with-no-room-beside-the-list), as Rust's are; the tables are from before* |
 | `sort-numbers`, `sort-sorted` with a thousand | Not found. Sorting so few by comparing, and not byte by byte, was tried and is slower | Open |
 | `text-characters` | Go steps over a character of one byte in less. Written that way, SG went from 0.43 s to 0.32 s here, but took 1.6 times as long for Turkish and 2.2 times for Chinese | Left as it is, for every text |
-| `text-write`, `text-replace`, `text-split` | Small: 6 to 15% | Left |
+| `text-write`, `text-replace`, `text-split` | Small: 6 to 15% | Left. *Since 30 December 2026 a short piece is written into a text [with no call](../design/decisions/2026-12-30.md#a-short-piece-is-written-into-a-text-with-no-call): `text-write` takes 0.27 to 0.31 of its time on this Mac, `text-join` 0.69 to 0.82 and `text-replace` 0.74 to 0.85; the tables are from before* |
 | `mandelbrot` | Not found; 10% | Open |
 | `fannkuch-redux`, `knucleotide` in time | Go's programs work on several cores, as the site has them; the time of the processor is the one to compare | Tasks are a module of their own |
 | Memory of lists that grow and texts put together (18 MB for 12, 16 for 9.5) | The allocator keeps the blocks a list left as it grew | Left: in [a service that lives long](#a-service-that-lives-long), where such blocks are used again, SG holds the least |
