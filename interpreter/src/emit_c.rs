@@ -7522,8 +7522,8 @@ impl<'a> Emitter<'a> {
             // The items in order where they are, in the list or the array that the window
             // looks at; the same sort as a list's.
             "sort" => {
-                let under = self.item_under(item, slice, span)?;
-                let sort = self.sort_call(&held, "v.", Some(item), &under, "NULL");
+                let before = self.item_before(item, slice, span)?;
+                let sort = self.sort_call(&held, "v.", Some(item), &before, "NULL");
                 let _ = writeln!(self.glue, "static void {helper}({window} v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
@@ -8099,8 +8099,8 @@ impl<'a> Emitter<'a> {
                 self.sigs.insert(helper.clone(), vec![key]);
             }
             "sort" => {
-                let under = self.item_under(item, list, span)?;
-                let sort = self.sort_call(&held, "v->", Some(item), &under, "NULL");
+                let before = self.item_before(item, list, span)?;
+                let sort = self.sort_call(&held, "v->", Some(item), &before, "NULL");
                 let _ = writeln!(self.glue, "static void {helper}({list_c}* v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
@@ -8173,12 +8173,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The body of a function that sorts the items of `v` (a window for `v.`, a list for `v->`),
-    /// each `held` in C, by the function `under`, which is given `by` and tells whether an item
+    /// each `held` in C, by the function `before`, which is given `by` and tells whether an item
     /// goes before another. The room for a few items and for the pivot of the quicksort is on the
     /// stack, where the C compiler knows their type. Items in their own order (`plain`, their
-    /// type where `under` is theirs) may be put in order with no comparison, integers and
+    /// type where `before` is theirs) may be put in order with no comparison, integers and
     /// characters, or with no room, those that are `alike`.
-    fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, under: &str, by: &str) -> String {
+    fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, before: &str, by: &str) -> String {
         let (number, alike) = match plain {
             Some(Ty::Int(int)) if int.signed() => (-1, 0),
             Some(Ty::Int(_) | Ty::Char) => (1, 0),
@@ -8188,7 +8188,7 @@ impl<'a> Emitter<'a> {
         self.made.insert("sort".to_string());
         format!(
             "{held} sg_few[SG_SORT_KEPT(sizeof({held}), {alike})]; {held} sg_pivot; \
-             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {under}, {by});"
+             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {before}, {by});"
         )
     }
 
@@ -8302,28 +8302,28 @@ impl<'a> Emitter<'a> {
     /// once. A sort asks nothing else of two items, so the function tells that alone: of two
     /// integers or characters it is `x < y`, which GCC makes one comparison of, as it does not
     /// of `(x > y) - (x < y)` asked whether it is below zero.
-    fn item_under(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
+    fn item_before(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
         self.item_order(item, holder, true, span)
     }
 
-    /// `sg_order_…` of a type, or its `sg_under_…`.
-    fn item_order(&mut self, item: &Ty, holder: &Ty, under: bool, span: Span) -> Res<String> {
+    /// `sg_order_…` of a type, or its `sg_before_…`.
+    fn item_order(&mut self, item: &Ty, holder: &Ty, before: bool, span: Span) -> Res<String> {
         let name = mangle(item).ok_or_else(|| not_yet(span, &format!("putting the items of a `{holder}` in order")))?;
-        let helper = format!("sg_{}_{name}", if under { "under" } else { "order" });
+        let helper = format!("sg_{}_{name}", if before { "before" } else { "order" });
         if !self.made.insert(helper.clone()) {
             return Ok(helper);
         }
         let held = self.ctype(item, span)?;
-        let (gives, below) = if under { ("bool", " < 0") } else { ("int", "") };
+        let (gives, below) = if before { ("bool", " < 0") } else { ("int", "") };
         let compare = match item {
-            Ty::Int(_) | Ty::Char if under => format!("return *(const {held}*)a < *(const {held}*)b;"),
+            Ty::Int(_) | Ty::Char if before => format!("return *(const {held}*)a < *(const {held}*)b;"),
             Ty::Int(_) | Ty::Char => format!("{held} x = *(const {held}*)a, y = *(const {held}*)b; return (x > y) - (x < y);"),
             Ty::Float(_) => format!("return sg_fcmp(*(const {held}*)a, *(const {held}*)b){below};"),
             Ty::Str => format!("return sg_cmp(sg_view((const sg_string*)a), sg_view((const sg_string*)b)){below};"),
             Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "compare") => format!("return f_{}_compare(({held}*)a, ({held}*)b){below};", cname(owner)),
             // A list of borrows (1732) is put in the order of what its items point at.
             _ if is_text_view(item) => format!("return sg_cmp(*(const sg_str*)a, *(const sg_str*)b){below};"),
-            Ty::Read(inner) => format!("return {}(*(const void* const*)a, *(const void* const*)b, NULL);", self.item_order(inner, holder, under, span)?),
+            Ty::Read(inner) => format!("return {}(*(const void* const*)a, *(const void* const*)b, NULL);", self.item_order(inner, holder, before, span)?),
             _ => return Err(not_yet(span, &format!("putting the items of a `{holder}` in order"))),
         };
         let _ = writeln!(self.glue, "static {gives} {helper}(const void* a, const void* b, const void* by) {{ (void)by; {compare} }}");
@@ -8736,7 +8736,7 @@ impl<'a> Emitter<'a> {
                     (None, Some(given)) => (format!("(*(const {}*)by)({a})", given.ctype), format!("(*(const {}*)by)({b})", given.ctype), "&f"),
                 };
                 let key_c = self.ctype(ret, span)?;
-                let under = self.item_under(ret, &slice, span)?;
+                let before = self.item_before(ret, &slice, span)?;
                 let owns = self.droppable(ret);
                 let (cleanup, dropped) = match (owns, self.unwinds) {
                     (false, _) => (String::new(), String::new()),
@@ -8747,7 +8747,7 @@ impl<'a> Emitter<'a> {
                 let sort = self.sort_call(&held, "v.", None, &compare, by);
                 format!(
                     "static bool {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
-                     bool c = {under}(&ka, &kb, NULL); {dropped}return c; }}\n\
+                     bool c = {before}(&ka, &kb, NULL); {dropped}return c; }}\n\
                      static void {helper}({window} v{extra}) {{ {sort} }}"
                 )
             }

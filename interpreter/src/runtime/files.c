@@ -2,7 +2,7 @@
    3 anything else). `key`: what the names are put in order by first (`sg_fs_sort`). */
 typedef struct { char* name; int64_t len; uint64_t key; uint8_t kind; } sg_fs_entry;
 /* Whether a name goes before another: in the order of the bytes, a name before a longer one it starts. */
-static inline bool sg_fs_under(const void* x, const void* y, const void* by) {
+static inline bool sg_fs_before(const void* x, const void* y, const void* by) {
     (void)by;
     const sg_fs_entry* a = x;
     const sg_fs_entry* b = y;
@@ -31,7 +31,7 @@ static void sg_fs_sort(sg_fs_entry* entries, int64_t n) {
     }
     /* No two names in a folder are the same, so none keeps its place before its like. */
     sg_fs_entry few[SG_SORT_KEPT(sizeof(sg_fs_entry), true)], pivot;
-    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_under, NULL);
+    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_before, NULL);
 }
 #if defined(_WIN32)
 #include <sddl.h>
