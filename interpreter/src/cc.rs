@@ -257,6 +257,9 @@ impl Drop for Work {
     }
 }
 
+/// Has the linker leave out what nothing calls of what stands in a section of its own.
+pub(crate) const LEAVES_OUT: &str = if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" };
+
 /// What makes a static library of an object: `ar` on Linux and macOS; on Windows LLVM's
 /// `llvm-lib`, from the folder of the C compiler when it is named with one, else from `PATH`.
 pub fn archive(out: &Path, object: &Path) -> std::process::Command {
@@ -475,7 +478,7 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
         // An object between these two is taken in as one of a library is.
         true => cc.arg("-Wl,/start-lib").arg(&library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
         // What nothing calls is left out, which halves what the library adds.
-        false => cc.arg(&library).arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }),
+        false => cc.arg(&library).arg(LEAVES_OUT),
     };
     Ok(())
 }

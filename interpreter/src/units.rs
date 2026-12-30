@@ -1947,8 +1947,10 @@ fn units(source: &[u8], before: &Before, sizes: &Sizes, lines: bool, threads: us
 /// What a build in units came to: what is linked in place of the C file, and what the C compiler
 /// said of the program's own files of C.
 pub struct Built {
-    pub objects: Vec<PathBuf>,
+    objects: Vec<PathBuf>,
     pub said: Vec<u8>,
+    /// Some units have bodies of functions of others, which may then stand there for nothing.
+    lent: bool,
 }
 
 impl Built {
@@ -1961,7 +1963,35 @@ impl Built {
                 false => link.arg(arg),
             };
         }
+        if self.lent && !cfg!(windows) && cc.get_args().all(|arg| arg != crate::cc::LEAVES_OUT) {
+            link.arg(crate::cc::LEAVES_OUT);
+        }
         link
+    }
+
+    /// The one object of a static library, at `object`, where `cc`, which compiles `c_file` to it, would write it: the
+    /// linker joins the objects there, and what they show each other is hidden in it, as all but the functions of the library
+    /// is in one text, so that a program may link two libraries of SG. What the last step came to.
+    pub fn joined(&self, cc: &Command, c_file: &Path, object: &Path) -> Result<std::process::Output, String> {
+        let run = |command: &mut Command| match command.stdin(std::process::Stdio::null()).output() {
+            Ok(output) if output.status.success() => Ok(output),
+            Ok(output) => Err(format!("{}: {}", command.get_program().to_string_lossy(), crate::cc::first_lines(&output.stderr))),
+            Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
+        };
+        let mut join = Command::new(cc.get_program());
+        for arg in cc.get_args().filter(|arg| *arg != "-c") {
+            match Path::new(arg) == c_file {
+                true => join.args(&self.objects),
+                false => join.arg(arg),
+            };
+        }
+        let joined = run(join.args(["-r", "-nostdlib"]))?;
+        // The linker of macOS hides them as it joins.
+        if cfg!(target_os = "macos") {
+            return Ok(joined);
+        }
+        let named = run(Command::new(cc.get_program()).arg("-print-prog-name=objcopy"))?;
+        run(Command::new(String::from_utf8_lossy(&named.stdout).trim()).arg("--localize-hidden").arg(object))
     }
 }
 
@@ -2120,7 +2150,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
             let _ = file.write_all(line.as_bytes());
         }
     }
-    Ok(Built { objects, said })
+    Ok(Built { objects, said, lent })
 }
 
 /// Whether the cache has an object, whose time says when it was last used: to half a day, since the

@@ -199,10 +199,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         Made::Program | Made::Tests => {
             cc.arg("-o").arg(os_path(&out)).arg(&c_file).args(sg::link::folder_flags(dirs, true)).args(&libs).args(&system);
         }
-        // Code that may be placed anywhere is all Windows has.
+        // Code that may be placed anywhere is all Windows has. What is hidden here is of the library's one object
+        // alone (`units::Built::joined`), so that a program may link two libraries of SG.
         Made::Static => {
             if !cfg!(windows) {
-                cc.arg("-fPIC");
+                cc.args(["-fPIC", "-fvisibility=hidden"]);
             }
             cc.args(["-c", "-o"]).arg(&object).arg(&c_file);
         }
@@ -240,9 +241,13 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     }
     // The flags after `--` last, whatever was made.
     cc.args(&machine.flags);
-    // A program's C files of `std` from the cache, compiled once for these flags (choice 3519).
-    // Where that fails they are compiled in the program, as its C has them.
-    let apart = matches!(made, Made::Program | Made::Tests) && sg::cc::apart(&mut cc, &code).is_ok();
+    // The C files of `std` from the cache, compiled once for these flags (choice 3519). Where that fails
+    // they are compiled in the program, as its C has them. A static library is one object, which takes them in only
+    // where its units are joined.
+    let whole = made == Made::Static;
+    let mut one_text = std::process::Command::new(cc.get_program());
+    one_text.args(cc.get_args());
+    let apart = made != Made::Freestanding && !(whole && cfg!(windows)) && sg::cc::apart(&mut cc, &code).is_ok();
     if !apart {
         cc = sg::cc::together(cc, &code);
     }
@@ -254,12 +259,20 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
     }
     // In units beside each other, those that did not change from the cache (choice 4561).
-    if apart && matches!(made, Made::Program | Made::Tests | Made::Shared) {
-        match sg::units::build(&cc, &code, work.path(), release) {
-            Ok(built) => {
-                end_if_closed(std::io::stderr().write_all(&built.said));
-                cc = built.linked(&cc, &c_file);
+    let mut joined = None;
+    if apart {
+        let built = sg::units::build(&cc, &code, work.path(), release).and_then(|built| {
+            match whole {
+                true => joined = Some(built.joined(&cc, &c_file, &object)?),
+                false => cc = built.linked(&cc, &c_file),
             }
+            Ok(built.said)
+        });
+        if whole && built.is_err() {
+            cc = sg::cc::together(one_text, &code);
+        }
+        match built {
+            Ok(said) => end_if_closed(std::io::stderr().write_all(&said)),
             Err(sg::units::Not::Asked) => {}
             Err(sg::units::Not::Failed(why)) => tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be compiled beside each other: {why}"),
         }
@@ -273,7 +286,8 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     };
     let before = std::fs::metadata(&written).and_then(|meta| meta.modified()).ok();
     cc.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped());
-    let ran = cc.output();
+    let ready = joined.is_some();
+    let ran = joined.map_or_else(|| cc.output(), Ok);
     let said = match &ran {
         Ok(output) => {
             end_if_closed(std::io::stderr().write_all(&output.stderr));
@@ -282,7 +296,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         Err(_) => String::new(),
     };
     let status = ran.map(|output| output.status);
-    let fresh = std::fs::metadata(&written).and_then(|meta| meta.modified()).is_ok_and(|after| before != Some(after));
+    let fresh = std::fs::metadata(&written).and_then(|meta| meta.modified()).is_ok_and(|after| ready || before != Some(after));
     let cc_named = std::env::var("CC").is_ok_and(|cc| !cc.is_empty());
     let what_cc = || match cc_named {
         true => format!("is `{compiler}` a C compiler? `CC` names it"),
