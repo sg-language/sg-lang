@@ -1,15 +1,15 @@
 /* A name in a folder: its bytes, ended by a zero, and its kind (0 a file, 1 a folder, 2 a link,
    3 anything else). `key`: what the names are put in order by first (`sg_fs_sort`). */
 typedef struct { char* name; int64_t len; uint64_t key; uint8_t kind; } sg_fs_entry;
-/* In the order of the bytes, a name before a longer one it starts. */
-static inline int sg_fs_order(const void* x, const void* y, const void* by) {
+/* Whether a name goes before another: in the order of the bytes, a name before a longer one it starts. */
+static inline bool sg_fs_under(const void* x, const void* y, const void* by) {
     (void)by;
     const sg_fs_entry* a = x;
     const sg_fs_entry* b = y;
-    if (a->key != b->key) return a->key < b->key ? -1 : 1;
+    if (a->key != b->key) return a->key < b->key;
     int64_t n = a->len < b->len ? a->len : b->len;
     int c = memcmp(a->name, b->name, (size_t)n);
-    return c ? c : (a->len > b->len) - (a->len < b->len);
+    return c ? c < 0 : a->len < b->len;
 }
 /* Puts the names in that order. The names of a folder are often alike at their beginning
    (`report-2026-...`), so the key of each is the eight bytes that follow what all of them begin with,
@@ -31,7 +31,7 @@ static void sg_fs_sort(sg_fs_entry* entries, int64_t n) {
     }
     /* No two names in a folder are the same, so none keeps its place before its like. */
     sg_fs_entry few[SG_SORT_KEPT(sizeof(sg_fs_entry), true)], pivot;
-    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_order, NULL);
+    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_under, NULL);
 }
 #if defined(_WIN32)
 #include <sddl.h>
