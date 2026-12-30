@@ -253,6 +253,24 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
         }
     }
+    // In units beside each other, those that did not change from the cache (choice 4561).
+    if apart && matches!(made, Made::Program | Made::Tests | Made::Shared) {
+        match sg::units::build(&cc, &code, work.path(), release) {
+            Ok(built) => {
+                end_if_closed(std::io::stderr().write_all(&built.said));
+                let mut link = std::process::Command::new(cc.get_program());
+                for arg in cc.get_args() {
+                    match Path::new(arg) == c_file {
+                        true => link.args(&built.objects),
+                        false => link.arg(arg),
+                    };
+                }
+                cc = link;
+            }
+            Err(sg::units::Not::Asked) => {}
+            Err(sg::units::Not::Failed(why)) => tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be compiled beside each other: {why}"),
+        }
+    }
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is. A file the C compiler should write is looked at
     // afterwards: one that ends with 0 and writes nothing has built nothing.

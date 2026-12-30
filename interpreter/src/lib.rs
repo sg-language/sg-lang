@@ -89,6 +89,7 @@ pub mod trust;
 pub mod types;
 pub mod unicode;
 pub mod unicode_tables;
+pub mod units;
 pub mod unread;
 pub mod unwritten;
 pub mod waits;

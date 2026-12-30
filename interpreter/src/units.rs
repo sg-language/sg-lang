@@ -1,0 +1,1528 @@
+//! A program's C compiled in units beside each other, each kept until its text changes (choice 4561).
+//!
+//! `sg` writes a program as one text of C, which one run of the C compiler takes on one core, all
+//! of it again after every edit. Here the text goes through the preprocessor, is parted into what
+//! stands at its top level (`scan`), and each function and each variable gets one unit it is
+//! compiled in: the functions of a file of the program in units of that file, those of a module of
+//! `std` in units of that module, what is made for a type of the program (its drops, its lists) in
+//! units of their own. A unit holds besides what its functions need to be compiled: the types, the
+//! declarations, and the bodies of small functions of other units, which the C compiler may write
+//! into their callers and makes no code of otherwise (`gnu_inline`), so that a program is as quick
+//! in units as in one text and hardly larger. An object is kept under the sum of its unit's text,
+//! so an edit compiles the units it changed and no other.
+//!
+//! What a unit shows the others is hidden from the rest of the world, and its name for the linker
+//! starts with `sg.`, which no name of C has: a library of C with an `f_open` of its own and a
+//! function `open` of the program stay apart, as they do where all of it is `static`.
+//!
+//! Where a text cannot be parted, or a unit does not compile, the program is compiled in one text
+//! as before (`main.rs`), which also words the errors of a program's own files of C.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+/// What an item of the top level is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    /// A line of the preprocessor that is left: it stands in every unit.
+    Pragma,
+    /// A type, or the declaration of something that stands outside the program.
+    Shown,
+    /// The declaration of a function of the program (`static int f(int);`).
+    Declared,
+    Function,
+    Variable,
+    /// `_Static_assert`, or `asm`: what nothing names.
+    Alone,
+    /// A file of C of the program's own, as it is.
+    File,
+}
+
+/// One item of the top level of the C.
+struct Item {
+    /// Where its text starts and ends.
+    from: u32,
+    to: u32,
+    kind: Kind,
+    /// The names it gives, in `Text::given`.
+    given: (u32, u32),
+    /// The names it uses, in `Text::used`: those of its head first, up to the second number.
+    used: (u32, u32, u32),
+    /// Of a function, where its body starts.
+    head: u32,
+    /// Its words `static` and `inline`, left out where other units see it.
+    left_out: Vec<(u32, u32)>,
+    /// Of a variable, where each of its declarators starts and ends, without its value.
+    ends: Vec<(u32, u32)>,
+    is_static: bool,
+    inline: bool,
+    /// It is always written into its caller, so each unit has it.
+    always: bool,
+    /// Its body is of no use in another unit, or may not stand there: it is never written into its
+    /// caller, or it has a variable of its own that lasts.
+    stays: bool,
+    constant: bool,
+    array: bool,
+    has_value: bool,
+    root: bool,
+    /// The names of places in it (`sg_loc_12`), in `Text::numbered`.
+    numbered: (u32, u32),
+    /// The line and the file it starts at.
+    line: (u32, u32),
+}
+
+/// The text of the C after the preprocessor, and what stands in it.
+struct Text {
+    bytes: Vec<u8>,
+    items: Vec<Item>,
+    given: Vec<u32>,
+    used: Vec<u32>,
+    /// Where a name of a place stands, and which it is.
+    numbered: Vec<(u32, u32)>,
+    /// Where each name first stands, and how long it is.
+    names: Vec<(u32, u32)>,
+    /// What is known of each name from how it is used.
+    marks: Vec<u8>,
+    /// The files the marks of lines name.
+    files: Vec<String>,
+}
+
+/// A name whose address is taken with `&`.
+const ADDRESSED: u8 = 1;
+/// A name of a place, a call or a sum, numbered in the order they were written.
+const NUMBERED: u8 = 2;
+/// A name used as a whole, neither with `[` nor with `.` after it: of an array, its address.
+const WHOLE: u8 = 4;
+/// A name whose size is asked for: of an array that leaves it to its value, that is known only where the value is.
+const SIZED: u8 = 8;
+
+/// The words the parting asks for; the number of a word is its place here.
+const KNOWN: &[&str] = &[
+    "static", "inline", "__inline", "__inline__", "__forceinline", "extern", "typedef", "struct", "union", "enum", "const", "__const", "volatile", "__volatile__", "_Thread_local", "__thread", "_Noreturn", "register", "restrict", "__restrict",
+    "__restrict__", "__extension__", "__attribute__", "__attribute", "__declspec", "_Alignas", "__asm__", "asm", "__asm", "__typeof__", "typeof", "__typeof", "_Atomic", "_BitInt", "_Static_assert", "static_assert", "__cdecl", "__stdcall",
+    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main",
+];
+const STATIC: u32 = 0;
+/// `inline` in its spellings.
+const INLINE: std::ops::RangeInclusive<u32> = 1..=4;
+const FORCED: u32 = 4;
+const EXTERN: u32 = 5;
+const TYPEDEF: u32 = 6;
+/// `struct`, `union` and `enum`.
+const TAGS: std::ops::RangeInclusive<u32> = 7..=9;
+const ENUM: u32 = 9;
+const CONST: std::ops::RangeInclusive<u32> = 10..=11;
+/// The words of a declaration that say nothing of what is declared: how it is kept and reached.
+const KEPT: std::ops::RangeInclusive<u32> = 10..=21;
+const EXTENSION: u32 = 21;
+/// The words that, with the parentheses after them, are said aside.
+const ASIDE: std::ops::RangeInclusive<u32> = 22..=28;
+const ASM: std::ops::RangeInclusive<u32> = 26..=28;
+/// The words that make a type with what stands in parentheses after them.
+const OF_TYPE: std::ops::RangeInclusive<u32> = 29..=33;
+const ASSERTS: std::ops::RangeInclusive<u32> = 34..=35;
+/// How a function is called on Windows, which may stand before the star of a pointer to one.
+const CALLED: std::ops::RangeInclusive<u32> = 36..=39;
+const ALWAYS: std::ops::RangeInclusive<u32> = 40..=41;
+const STAYING: std::ops::RangeInclusive<u32> = 42..=45;
+/// What the system starts or keeps by itself.
+const ROOTS: std::ops::RangeInclusive<u32> = 46..=48;
+const MAIN: u32 = 49;
+
+/// A quick sum of a name, for the table of the names of one text.
+#[derive(Default, Clone, Copy)]
+struct Quick(u64);
+
+impl Quick {
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for Quick {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut parts = bytes.chunks_exact(8);
+        for part in &mut parts {
+            self.add(u64::from_le_bytes(part.try_into().expect("eight bytes")));
+        }
+        let mut last = [0u8; 8];
+        last[..parts.remainder().len()].copy_from_slice(parts.remainder());
+        self.add(u64::from_le_bytes(last));
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.add(u64::from(n));
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.add(u64::from(n));
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 29)
+    }
+}
+
+type Table<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Quick>>;
+
+/// A word or a sign of the head of an item: a sign has no name (`NONE`).
+#[derive(Clone, Copy)]
+struct Word {
+    from: u32,
+    to: u32,
+    name: u32,
+    sign: u8,
+}
+
+const NONE: u32 = u32::MAX;
+
+/// Whether a byte goes on a name.
+fn in_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
+}
+
+/// Whether a name is one of a place, a call, a sum or a template, which each program numbers in the
+/// order it writes them.
+fn is_numbered(name: &[u8]) -> bool {
+    const STARTS: [&[u8]; 6] = [b"sg_loc_", b"sg_site_", b"sg_sum_", b"sg_template_call_", b"sg_template_", b"sg_place_"];
+    name.starts_with(b"sg_") && STARTS.iter().any(|start| name.strip_prefix(*start).is_some_and(|rest| !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit() || *b == b'_')))
+}
+
+/// Whether the number that ends `before` is written in hexadecimal, where `e` is a digit.
+fn hexadecimal(before: &[u8]) -> bool {
+    let from = before.iter().rposition(|b| !in_name(*b) && *b != b'.').map_or(0, |n| n + 1);
+    let number = &before[from..];
+    number.len() > 1 && number[0] == b'0' && matches!(number[1], b'x' | b'X') && !number.iter().any(|b| matches!(b, b'p' | b'P'))
+}
+
+/// The marks `before` writes around a file of C of the program, as they come out of the
+/// preprocessor.
+const OWN_BEGINS: &str = "#pragma sg own begins";
+const OWN_ENDS: &str = "#pragma sg own ends";
+
+/// The line and the file of a mark of lines (`# 12 "x.c" 2`), where a line is one.
+fn line_mark(line: &[u8]) -> Option<(u32, Option<&[u8]>)> {
+    let rest = line.strip_prefix(b"#line ").or_else(|| line.strip_prefix(b"# "))?;
+    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+    let number = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+    let file = rest[digits..].strip_prefix(b" \"").and_then(|file| file.iter().rposition(|b| *b == b'"').map(|to| &file[..to]));
+    Some((number, file))
+}
+
+impl Item {
+    fn new(kind: Kind, from: u32, to: u32) -> Self {
+        Item {
+            from,
+            to,
+            kind,
+            given: (0, 0),
+            used: (0, 0, 0),
+            head: to,
+            left_out: Vec::new(),
+            ends: Vec::new(),
+            is_static: false,
+            inline: false,
+            always: false,
+            stays: false,
+            constant: false,
+            array: false,
+            has_value: false,
+            root: false,
+            numbered: (0, 0),
+            line: (0, 0),
+        }
+    }
+}
+
+impl Text {
+    fn name(&self, id: u32) -> &[u8] {
+        let (from, len) = self.names[id as usize];
+        &self.bytes[from as usize..(from + len) as usize]
+    }
+    fn given(&self, item: &Item) -> &[u32] {
+        &self.given[item.given.0 as usize..item.given.1 as usize]
+    }
+    fn head_uses(&self, item: &Item) -> &[u32] {
+        &self.used[item.used.0 as usize..item.used.1 as usize]
+    }
+    fn uses(&self, item: &Item) -> &[u32] {
+        &self.used[item.used.0 as usize..item.used.2 as usize]
+    }
+}
+
+/// What `scan` has read of the item it is in.
+struct Reading {
+    started: bool,
+    from: usize,
+    line: (u32, u32),
+    /// How deep in brackets.
+    depth: usize,
+    /// The words of its head: all of them but those of a body and of a value.
+    words: Vec<Word>,
+    /// Where the body of a function starts, and how many names were used before it.
+    body: Option<(usize, usize)>,
+    /// The same of the first value of a variable.
+    value: Option<(usize, usize)>,
+    in_value: bool,
+    used: usize,
+    numbered: usize,
+    /// The body has a `static` of its own.
+    lasting: bool,
+}
+
+impl Reading {
+    fn new() -> Self {
+        Reading { started: false, from: 0, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false }
+    }
+    /// Ready for the item after this one.
+    fn next(&mut self, text: &Text) {
+        self.words.clear();
+        (self.started, self.body, self.value, self.in_value, self.lasting) = (false, None, None, false, false);
+        (self.used, self.numbered) = (text.used.len(), text.numbered.len());
+    }
+}
+
+/// Parts the text of a C file that went through the preprocessor into what stands at its top level.
+fn scan(source: &[u8]) -> Result<Text, String> {
+    // The words asked for stand in front of the text, so that every name lies in one place.
+    let mut bytes: Vec<u8> = Vec::with_capacity(source.len() + 1024);
+    let mut names = Vec::with_capacity(1 << 15);
+    for word in KNOWN {
+        names.push((bytes.len() as u32, word.len() as u32));
+        bytes.extend_from_slice(word.as_bytes());
+        bytes.push(b'\n');
+    }
+    let start = bytes.len();
+    bytes.extend_from_slice(source);
+    let end = bytes.len();
+    if end >= NONE as usize {
+        return Err("the C is too long".to_string());
+    }
+    let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new() };
+    let mut table: Table<&[u8], u32> = Table::with_capacity_and_hasher(1 << 15, Default::default());
+    for (number, &(from, len)) in names.iter().enumerate() {
+        table.insert(&bytes[from as usize..(from + len) as usize], number as u32);
+    }
+    let mut marks = vec![0u8; names.len()];
+    // The item each name was last seen in.
+    let mut last_in = vec![NONE; names.len()];
+    let mut files: Table<&[u8], u32> = Table::default();
+    let mut reading = Reading::new();
+    let mut line = (1u32, 0u32);
+    let mut line_starts = true;
+    // Where the file of C of the program that is read begins.
+    let mut own: Option<usize> = None;
+    let mut at = start;
+    while at < end {
+        let byte = bytes[at];
+        match byte {
+            b'\n' => {
+                line_starts = true;
+                line.0 += 1;
+                at += 1;
+                continue;
+            }
+            b' ' | b'\t' | b'\r' | 0x0b | 0x0c => {
+                at += 1;
+                continue;
+            }
+            b'#' if line_starts => {
+                let stop = bytes[at..].iter().position(|b| *b == b'\n').map_or(end, |n| at + n);
+                let said = &bytes[at..stop];
+                if let Some((number, file)) = line_mark(said) {
+                    line.0 = number;
+                    if let Some(file) = file {
+                        let next = files.len() as u32;
+                        line.1 = *files.entry(file).or_insert_with(|| {
+                            text.files.push(String::from_utf8_lossy(file).into_owned());
+                            next
+                        });
+                    }
+                    // The mark numbers the line after it.
+                    at = (stop + 1).min(end);
+                } else if said.starts_with(OWN_BEGINS.as_bytes()) {
+                    if reading.started || own.is_some() {
+                        return Err("a file of C of the program stands inside an item".to_string());
+                    }
+                    (own, reading.line) = (Some(stop), line);
+                    at = stop;
+                } else if said.starts_with(OWN_ENDS.as_bytes()) {
+                    let Some(begun) = own.take() else { return Err("the end of a file of C stands alone".to_string()) };
+                    let used = (reading.used as u32, reading.used as u32, text.used.len() as u32);
+                    text.items.push(Item { used, root: true, line: reading.line, ..Item::new(Kind::File, begun as u32, at as u32) });
+                    reading.next(&text);
+                    at = stop;
+                } else {
+                    if own.is_none() && !reading.started {
+                        text.items.push(Item { root: true, ..Item::new(Kind::Pragma, at as u32, stop as u32) });
+                    }
+                    at = stop;
+                }
+                continue;
+            }
+            _ => line_starts = false,
+        }
+        if !reading.started && own.is_none() {
+            (reading.started, reading.from, reading.line) = (true, at, line);
+        }
+        // The words of a head are looked at when it ends; of a body, a value or a whole file only the names count.
+        let in_head = reading.body.is_none() && own.is_none() && !reading.in_value;
+        if in_name(byte) && !byte.is_ascii_digit() {
+            let mut to = at + 1;
+            while to < end && in_name(bytes[to]) {
+                to += 1;
+            }
+            // The start of a string or of a letter (`L"x"`, `u8"x"`) is no name.
+            if to < end && matches!(bytes[to], b'"' | b'\'') && to - at <= 2 {
+                at = to;
+                continue;
+            }
+            let next = names.len() as u32;
+            let id = *table.entry(&bytes[at..to]).or_insert_with(|| {
+                names.push((at as u32, (to - at) as u32));
+                marks.push(if is_numbered(&bytes[at..to]) { NUMBERED } else { 0 });
+                last_in.push(NONE);
+                next
+            });
+            let current = text.items.len() as u32;
+            if last_in[id as usize] != current && id >= KNOWN.len() as u32 {
+                last_in[id as usize] = current;
+                text.used.push(id);
+            }
+            let known = &mut marks[id as usize];
+            if *known & NUMBERED != 0 {
+                text.numbered.push((at as u32, id));
+            } else if *known & ADDRESSED == 0 {
+                let before = bytes[start..at].iter().rposition(|b| !b.is_ascii_whitespace() && *b != b'(').map_or(&bytes[..0], |last| &bytes[..=start + last]);
+                let after = bytes[to..].iter().find(|b| !b.is_ascii_whitespace());
+                *known |= match before.last() {
+                    Some(b'&') => ADDRESSED,
+                    Some(b'f') if before.ends_with(b"sizeof") => SIZED,
+                    _ if matches!(after, Some(b'[' | b'.')) => 0,
+                    _ => WHOLE,
+                };
+            }
+            if in_head {
+                reading.words.push(Word { from: at as u32, to: to as u32, name: id, sign: 0 });
+            } else {
+                reading.lasting |= id == STATIC;
+            }
+            at = to;
+            continue;
+        }
+        if byte.is_ascii_digit() || (byte == b'.' && bytes.get(at + 1).is_some_and(u8::is_ascii_digit)) {
+            at += 1;
+            while at < end && (in_name(bytes[at]) || bytes[at] == b'.' || (matches!(bytes[at], b'+' | b'-') && matches!(bytes[at - 1], b'e' | b'E' | b'p' | b'P') && !hexadecimal(&bytes[start..at]))) {
+                at += 1;
+            }
+            continue;
+        }
+        if matches!(byte, b'"' | b'\'') {
+            at += 1;
+            while at < end && bytes[at] != byte {
+                if bytes[at] == b'\n' {
+                    return Err("a string of the C does not end on its line".to_string());
+                }
+                at += 1 + usize::from(bytes[at] == b'\\');
+            }
+            at += 1;
+            continue;
+        }
+        let sign = Word { from: at as u32, to: at as u32 + 1, name: NONE, sign: byte };
+        at += 1;
+        match byte {
+            b'(' | b'[' | b'{' => {
+                if byte == b'{' && reading.depth == 0 && in_head && opens_body(&reading.words) {
+                    reading.body = Some((at - 1, text.used.len()));
+                } else if in_head {
+                    reading.words.push(sign);
+                }
+                reading.depth += 1;
+            }
+            b')' | b']' | b'}' => {
+                reading.depth = reading.depth.checked_sub(1).ok_or("a bracket of the C closes nothing")?;
+                if in_head {
+                    reading.words.push(sign);
+                }
+                if reading.depth == 0 && byte == b'}' && reading.body.is_some() {
+                    let item = function(&reading, &mut text, at)?;
+                    text.items.push(item);
+                    reading.next(&text);
+                }
+            }
+            b';' if reading.depth == 0 && own.is_none() => {
+                if !reading.words.is_empty() {
+                    let item = declaration(&reading, &mut text, at)?;
+                    text.items.push(item);
+                }
+                reading.next(&text);
+            }
+            b'=' if reading.depth == 0 && in_head => {
+                reading.value = reading.value.or(Some((at - 1, text.used.len())));
+                reading.in_value = true;
+                reading.words.push(sign);
+            }
+            b',' if reading.depth == 0 && reading.body.is_none() && own.is_none() => {
+                reading.in_value = false;
+                reading.words.push(sign);
+            }
+            _ if in_head => reading.words.push(sign),
+            _ => {}
+        }
+    }
+    if reading.started || own.is_some() || reading.depth != 0 {
+        return Err("the C ends inside an item".to_string());
+    }
+    drop((table, files));
+    (text.bytes, text.names, text.marks) = (bytes, names, marks);
+    Ok(text)
+}
+
+/// A part of a head at its top level: a word, a sign, or what stands in a pair of brackets, by the places in the words.
+#[derive(Clone, Copy)]
+enum Part {
+    Name(usize),
+    Sign(usize),
+    /// The bracket that opens and the place after the one that closes.
+    Group(usize, usize),
+}
+
+/// The place after the bracket that closes the one at `open`.
+fn closed(words: &[Word], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (at, word) in words.iter().enumerate().skip(open) {
+        match word.sign {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return at + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    words.len()
+}
+
+/// The parts of a head from `from` on, without what is said aside (attributes, names for the
+/// assembler) and how a thing is kept.
+fn parts(words: &[Word], from: usize) -> Vec<Part> {
+    let mut found = Vec::with_capacity(words.len());
+    let mut at = from;
+    while at < words.len() {
+        let word = words[at];
+        let opens = words.get(at + 1).is_some_and(|next| next.sign == b'(');
+        if word.name != NONE && opens && (ASIDE.contains(&word.name) || OF_TYPE.contains(&word.name)) {
+            at = closed(words, at + 1);
+            continue;
+        }
+        if matches!(word.sign, b'(' | b'[' | b'{') {
+            let to = closed(words, at);
+            found.push(Part::Group(at, to));
+            at = to;
+            continue;
+        }
+        if word.name == NONE {
+            found.push(Part::Sign(at));
+        } else if !KEPT.contains(&word.name) && !INLINE.contains(&word.name) && !matches!(word.name, STATIC | EXTERN | TYPEDEF) {
+            found.push(Part::Name(at));
+        }
+        at += 1;
+    }
+    found
+}
+
+/// Whether the brace after these words opens the body of a function: they end with the parameters
+/// of one after its name, and give nothing a value.
+fn opens_body(words: &[Word]) -> bool {
+    if words.iter().any(|word| word.name == TYPEDEF) {
+        return false;
+    }
+    let is_group = |part: &Part| matches!(part, Part::Group(open, _) if words[*open].sign == b'(');
+    match &parts(words, 0)[..] {
+        [.., Part::Name(_), last] => is_group(last),
+        [.., before, last] => is_group(before) && is_group(last),
+        _ => false,
+    }
+}
+
+/// What a declarator gives.
+struct Declared {
+    name: u32,
+    function: bool,
+    array: bool,
+    /// Where it ends in the text, before what is said aside of it.
+    end: u32,
+}
+
+/// What the parts of one declarator give, the first with the words of its type in front.
+fn declared(words: &[Word], parts: &[Part]) -> Option<Declared> {
+    let end = match parts.last()? {
+        Part::Name(at) | Part::Sign(at) => words[*at].to,
+        Part::Group(_, to) => words[*to - 1].to,
+    };
+    let sign = |part: &Part| match part {
+        Part::Group(open, _) => words[*open].sign,
+        _ => 0,
+    };
+    let first = parts.iter().position(|part| matches!(sign(part), b'(' | b'['));
+    if let Some((at, Part::Group(open, close))) = first.map(|at| (at, parts[at])) {
+        if words[open].sign == b'(' {
+            // `(*name)(...)`, `(*name[2])(...)` and `(name)(...)`: the name stands in the parentheses.
+            let inside = &words[open + 1..close - 1];
+            let pointer = inside.iter().find(|word| word.name == NONE || !CALLED.contains(&word.name)).is_some_and(|word| matches!(word.sign, b'*' | b'^'));
+            let called = parts.get(at + 1).is_some_and(|part| sign(part) == b'(');
+            if pointer || called {
+                let inner: Vec<Part> = self::parts(inside, 0).into_iter().filter(|part| !matches!(part, Part::Sign(_)) && !matches!(part, Part::Name(at) if CALLED.contains(&inside[*at].name))).collect();
+                let found = declared(inside, &inner)?;
+                return Some(Declared { function: found.function || !pointer, end, ..found });
+            }
+        }
+    }
+    let name = parts[..first.unwrap_or(parts.len())].iter().rev().find_map(|part| match part {
+        Part::Name(at) => Some(words[*at].name),
+        _ => None,
+    })?;
+    let after = first.map_or(0, |at| sign(&parts[at]));
+    Some(Declared { name, function: after == b'(', array: after == b'[', end })
+}
+
+/// What the words of a head say of a function or a variable of the program.
+fn said_of(words: &[Word], item: &mut Item) {
+    let mut depth = 0usize;
+    for word in words {
+        match word.sign {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (word.name == STATIC || INLINE.contains(&word.name)) {
+            item.is_static |= word.name == STATIC;
+            item.inline |= word.name != STATIC;
+            item.left_out.push((word.from, word.to));
+        }
+        if word.name == NONE {
+            continue;
+        }
+        item.always |= word.name == FORCED || ALWAYS.contains(&word.name);
+        item.stays |= STAYING.contains(&word.name);
+        item.root |= ROOTS.contains(&word.name);
+    }
+}
+
+/// The function that ends at `to`.
+fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, String> {
+    let words = &reading.words;
+    let (body, used_before) = reading.body.unwrap_or_default();
+    let mut item = Item::new(Kind::Function, reading.from as u32, to as u32);
+    let Some(found) = declared(words, &parts(words, 0)) else { return Err("a function of the C has no name".to_string()) };
+    item.head = body as u32;
+    item.given = (text.given.len() as u32, text.given.len() as u32 + 1);
+    text.given.push(found.name);
+    item.used = (reading.used as u32, used_before as u32, text.used.len() as u32);
+    item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
+    item.line = reading.line;
+    said_of(words, &mut item);
+    item.stays |= reading.lasting;
+    let shown = words.iter().any(|word| word.name == EXTERN);
+    if shown {
+        // One of the system's headers (`extern inline`), which each unit has as it is.
+        item.always = true;
+    }
+    item.root |= found.name == MAIN || (!item.is_static && !shown && !item.inline);
+    Ok(item)
+}
+
+/// The names the types in a head give: their tags, and those of an `enum`.
+fn tags(words: &[Word], given: &mut Vec<u32>) {
+    for (at, word) in words.iter().enumerate() {
+        if word.name == NONE || !TAGS.contains(&word.name) {
+            continue;
+        }
+        let mut next = at + 1;
+        while words.get(next).is_some_and(|word| word.name != NONE && ASIDE.contains(&word.name)) {
+            next = closed(words, next + 1);
+        }
+        let tag = words.get(next).filter(|word| word.name != NONE).map(|word| word.name);
+        next += usize::from(tag.is_some());
+        if words.get(next).is_none_or(|word| word.sign != b'{') {
+            continue;
+        }
+        given.extend(tag);
+        if word.name != ENUM {
+            continue;
+        }
+        let (mut depth, mut fresh) = (0usize, true);
+        for word in &words[next + 1..closed(words, next) - 1] {
+            match word.sign {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => fresh = true,
+                0 if fresh => {
+                    given.push(word.name);
+                    fresh = false;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The declaration, with or without a value, that ends at `to`.
+fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, String> {
+    let words = &reading.words;
+    let mut item = Item::new(Kind::Shown, reading.from as u32, to as u32);
+    item.used = (reading.used as u32, reading.value.map_or(text.used.len(), |(_, used)| used) as u32, text.used.len() as u32);
+    item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
+    item.line = reading.line;
+    item.has_value = reading.value.is_some();
+    let first = words.iter().find(|word| word.name != EXTENSION).map_or(NONE, |word| word.name);
+    if first != NONE && (ASSERTS.contains(&first) || ASM.contains(&first)) {
+        (item.kind, item.root) = (Kind::Alone, true);
+        return Ok(item);
+    }
+    let given = text.given.len();
+    tags(words, &mut text.given);
+    // A type may be written out in front: what is declared comes after its braces.
+    let all = parts(words, 0);
+    let value = all.iter().position(|part| matches!(part, Part::Sign(at) if words[*at].sign == b'=')).unwrap_or(all.len());
+    let braces = all[..value].iter().position(|part| matches!(part, Part::Group(open, _) if words[*open].sign == b'{'));
+    let is_tag = matches!(all.first(), Some(Part::Name(at)) if TAGS.contains(&words[*at].name));
+    let rest = match braces {
+        Some(at) => &all[at + 1..],
+        None if is_tag && all.len() <= 2 => &all[all.len()..],
+        None => &all[..],
+    };
+    if rest.is_empty() {
+        if let Some(Part::Name(at)) = all.get(1) {
+            text.given.push(words[*at].name);
+        }
+    }
+    // The declarators, each without its value.
+    let mut functions = 0;
+    let mut declarators: Vec<Vec<Part>> = Vec::new();
+    let mut in_value = false;
+    for (number, part) in rest.iter().enumerate() {
+        let sign = match part {
+            Part::Sign(at) => words[*at].sign,
+            _ => 0,
+        };
+        if number == 0 || sign == b',' {
+            declarators.push(Vec::new());
+            in_value = false;
+        }
+        in_value |= sign == b'=';
+        if !in_value && sign != b',' {
+            declarators.last_mut().expect("the first part makes one").push(*part);
+        }
+    }
+    for (number, declarator) in declarators.iter().enumerate() {
+        let Some(found) = declared(words, declarator) else { return Err("a declaration of the C names nothing".to_string()) };
+        text.given.push(found.name);
+        functions += usize::from(found.function);
+        item.array |= found.array;
+        let start = match declarator.first() {
+            Some(Part::Name(at) | Part::Sign(at) | Part::Group(at, _)) if number > 0 => words[*at].from,
+            _ => item.from,
+        };
+        item.ends.push((start, found.end));
+    }
+    item.given = (given as u32, text.given.len() as u32);
+    if declarators.is_empty() || words.iter().any(|word| matches!(word.name, TYPEDEF | EXTERN)) {
+        return Ok(item);
+    }
+    said_of(words, &mut item);
+    if functions == declarators.len() {
+        item.kind = Kind::Declared;
+        return Ok(item);
+    }
+    item.kind = Kind::Variable;
+    // `const` counts where it is of the variable: of a pointer, the one after the star.
+    let mut depth = 0usize;
+    for word in words.iter().take_while(|word| word.sign != b'=') {
+        match word.sign {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'*' if depth == 0 => item.constant = false,
+            0 if depth == 0 && CONST.contains(&word.name) => item.constant = true,
+            _ => {}
+        }
+    }
+    Ok(item)
+}
+
+/// How large units are and what of other units they hold (measured, see `trials/build.md`).
+struct Sizes {
+    /// Up to how many bytes of C a function of another unit is given with its body.
+    copied: usize,
+    /// Up to how many a function that one other calls stands in the unit of that one.
+    near: usize,
+    /// How much C of its own a unit of the program takes at least, and at most.
+    own: (usize, usize),
+    /// The same for the units of `std` and of the runtime, which no edit touches.
+    std: (usize, usize),
+}
+
+/// The C as it goes to the preprocessor, and which file of SG each function comes from.
+struct Before {
+    text: String,
+    files: Vec<String>,
+    of: HashMap<String, u32>,
+    /// The program has files of C of its own.
+    own: bool,
+}
+
+/// The C `code` made ready for the preprocessor: without the C files of `std`, which are compiled
+/// apart, and without the marks of lines unless `lines`, since a line that moves would make every
+/// unit after it another; the program's own files of C stand between two marks.
+fn before(code: &str, lines: bool) -> Before {
+    use crate::emit_c::{STD_C_BEGIN, STD_C_END};
+    let mut made = Before { text: String::with_capacity(code.len() / 2), files: Vec::new(), of: HashMap::new(), own: false };
+    let (front, back) = match code.split_once(STD_C_BEGIN).and_then(|(front, rest)| Some((front, rest.split_once(STD_C_END)?.1))) {
+        Some((front, back)) => (front, back),
+        None => (code, ""),
+    };
+    let mut known: HashMap<&str, u32> = HashMap::new();
+    let mut file: Option<u32> = None;
+    for line in front.split_inclusive('\n').chain(back.split_inclusive('\n')) {
+        if let Some(mark) = line.strip_prefix("#line ") {
+            if let Some((_, path)) = mark.trim_end().split_once(' ') {
+                let path = path.trim_matches('"');
+                file = path.ends_with(".sg").then(|| {
+                    *known.entry(path).or_insert_with(|| {
+                        made.files.push(path.to_string());
+                        made.files.len() as u32 - 1
+                    })
+                });
+            }
+            if lines {
+                made.text.push_str(line);
+            }
+            continue;
+        }
+        if line.starts_with("#include \"") {
+            made.own = true;
+            for text in [OWN_BEGINS, "\n", line, OWN_ENDS, "\n"] {
+                made.text.push_str(text);
+            }
+            continue;
+        }
+        made.text.push_str(line);
+        // The head of a function starts its line and ends it with the brace of the body.
+        if let Some(file) = file {
+            if line.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && line.trim_end().ends_with('{') {
+                if let Some(name) = head_name(line) {
+                    made.of.insert(name.to_string(), file);
+                }
+            }
+        }
+    }
+    made
+}
+
+/// The name of the function whose head a line is: the one before its parameters.
+fn head_name(line: &str) -> Option<&str> {
+    let mut rest = line;
+    loop {
+        let open = rest.find('(')?;
+        let before = rest[..open].trim_end();
+        let from = before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |at| at + 1);
+        let name = &before[from..];
+        if name != "__attribute__" {
+            return (!name.is_empty()).then_some(name);
+        }
+        let mut depth = 0usize;
+        let close = rest[open..].bytes().position(|byte| {
+            depth = match byte {
+                b'(' => depth + 1,
+                b')' => depth - 1,
+                _ => depth,
+            };
+            depth == 0
+        })?;
+        rest = &rest[open + close + 1..];
+    }
+}
+
+/// What a unit has of an item.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Role {
+    /// The declaration of a function or a variable that stands once.
+    Seen,
+    /// The body of a function of another unit, for the C compiler to write into its callers.
+    Lent,
+    /// All of it, as it is: here alone where it stands once, else in every unit that needs it.
+    Whole,
+}
+
+/// Which item stands in which unit.
+struct Plan<'t> {
+    text: &'t Text,
+    /// The items that give a name: those from `gives.0[name]` to `gives.0[name + 1]` of `gives.1`.
+    gives: (Vec<u32>, Vec<u32>),
+    /// The unit an item stands in alone, or `NONE` for one that each unit has that needs it.
+    unit: Vec<u32>,
+    /// Where the declaration of an item that stands once goes: the first that was written.
+    seen_at: Vec<u32>,
+    /// What each unit is called, and what stands in it alone.
+    units: Vec<(String, Vec<u32>)>,
+    /// The names the numbered places have in the units, by the function they are in.
+    renamed: Table<u32, String>,
+    copied: usize,
+}
+
+/// Whether a name was made for a type or a function of the program, not of `std` or the runtime.
+fn of_program(name: &[u8]) -> bool {
+    const STARTS: [&[u8]; 6] = [b"S_", b"E_", b"F_", b"J_", b"f_", b"a_"];
+    STARTS.iter().any(|start| name.starts_with(start)) && !name.windows(4).any(|part| part == b"3std")
+}
+
+/// The module of `std` a name was made for: `3std_4http_Request` is of `http`.
+fn module_in(name: &[u8]) -> Option<&str> {
+    let at = name.windows(5).position(|part| part == b"3std_")? + 5;
+    let digits = name[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let len: usize = std::str::from_utf8(&name[at..at + digits]).ok()?.parse().ok()?;
+    std::str::from_utf8(name.get(at + digits..at + digits + len)?).ok()
+}
+
+impl<'t> Plan<'t> {
+    fn new(text: &'t Text, before: &Before, sizes: &Sizes) -> Self {
+        let count = text.items.len();
+        let gives = {
+            let mut starts = vec![0u32; text.names.len() + 1];
+            for item in &text.items {
+                for name in text.given(item) {
+                    starts[*name as usize + 1] += 1;
+                }
+            }
+            for at in 1..starts.len() {
+                starts[at] += starts[at - 1];
+            }
+            let mut next = starts.clone();
+            let mut items = vec![0u32; *starts.last().expect("one at least") as usize];
+            for (number, item) in text.items.iter().enumerate() {
+                for name in text.given(item) {
+                    items[next[*name as usize] as usize] = number as u32;
+                    next[*name as usize] += 1;
+                }
+            }
+            (starts, items)
+        };
+        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied };
+        let reached = plan.reached();
+        // What stands once. A constant whose address nothing takes is known in each unit.
+        let once: Vec<bool> = text
+            .items
+            .iter()
+            .enumerate()
+            .map(|(number, item)| {
+                reached[number]
+                    && match item.kind {
+                        Kind::Function => !item.always || item.root,
+                        Kind::File | Kind::Alone => true,
+                        Kind::Variable if plan.is_early(number as u32) => false,
+                        Kind::Variable => {
+                            let marks = text.given(item).iter().fold(0, |marks, name| marks | text.marks[*name as usize]);
+                            let whole = marks & (ADDRESSED | NUMBERED) != 0 || (item.array && marks & WHOLE != 0);
+                            !item.constant || (marks & SIZED == 0 && (whole || (item.to - item.from) as usize > 2000))
+                        }
+                        _ => false,
+                    }
+            })
+            .collect();
+        for (number, item) in text.items.iter().enumerate() {
+            if once[number] && matches!(item.kind, Kind::Function | Kind::Variable) {
+                let name = text.given(item)[0];
+                plan.seen_at[number] = plan.givers(name).iter().copied().find(|other| matches!(text.items[*other as usize].kind, Kind::Declared) || plan.is_early(*other)).map_or(number as u32, |first| first.min(number as u32));
+            }
+        }
+        plan.rename(&once);
+        plan.part(&once, before, sizes);
+        plan
+    }
+
+    fn givers(&self, name: u32) -> &[u32] {
+        &self.gives.1[self.gives.0[name as usize] as usize..self.gives.0[name as usize + 1] as usize]
+    }
+
+    /// Whether an item is a variable without its value, which another item gives.
+    fn is_early(&self, number: u32) -> bool {
+        let item = &self.text.items[number as usize];
+        item.kind == Kind::Variable && !item.has_value && item.is_static && self.givers(self.text.given(item)[0]).iter().any(|other| *other != number && self.text.items[*other as usize].has_value)
+    }
+
+    /// What the program reaches from where it starts.
+    fn reached(&self) -> Vec<bool> {
+        let mut reached = vec![false; self.text.items.len()];
+        let mut left: Vec<u32> = (0..self.text.items.len() as u32).filter(|number| self.text.items[*number as usize].root).collect();
+        for number in &left {
+            reached[*number as usize] = true;
+        }
+        while let Some(number) = left.pop() {
+            let item = &self.text.items[number as usize];
+            for name in self.text.uses(item).iter().chain(self.text.given(item)) {
+                for other in self.givers(*name) {
+                    if !std::mem::replace(&mut reached[*other as usize], true) {
+                        left.push(*other);
+                    }
+                }
+            }
+        }
+        reached
+    }
+
+    /// Names each place by the function it is in and its turn there, so that one more place in a
+    /// function leaves the text of the others as it was.
+    fn rename(&mut self, once: &[bool]) {
+        let text = self.text;
+        for (number, item) in text.items.iter().enumerate() {
+            let owns = matches!(item.kind, Kind::Function | Kind::Variable) && (once[number] || item.kind == Kind::Function) && item.numbered.0 != item.numbered.1;
+            let Some(&owner) = text.given(item).first().filter(|name| owns && text.marks[**name as usize] & NUMBERED == 0) else { continue };
+            let mut turn = 0;
+            let mut left = vec![number as u32];
+            while let Some(number) = left.pop() {
+                let (from, to) = text.items[number as usize].numbered;
+                for (_, id) in &text.numbered[from as usize..to as usize] {
+                    if self.renamed.contains_key(id) {
+                        continue;
+                    }
+                    self.renamed.insert(*id, format!("sgp_{turn}_{}", String::from_utf8_lossy(text.name(owner))));
+                    turn += 1;
+                    left.extend(self.givers(*id));
+                }
+            }
+        }
+    }
+
+    /// Gives each item that stands once its unit.
+    fn part(&mut self, once: &[bool], before: &Before, sizes: &Sizes) {
+        let text = self.text;
+        let number_of = |at: usize| at as u32;
+        let program: Vec<bool> = (0..text.names.len() as u32).map(|id| of_program(text.name(id))).collect();
+        let first_file = text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX);
+        // Who names each function that stands once: one other alone, or more.
+        let mut caller = vec![NONE; text.items.len()];
+        const MANY: u32 = NONE - 1;
+        for (number, item) in text.items.iter().enumerate() {
+            if !(once[number] || (item.kind == Kind::Function && item.always)) {
+                continue;
+            }
+            for name in text.uses(item) {
+                for other in self.givers(*name) {
+                    let (other, by) = (*other as usize, number_of(number));
+                    if once[other] && other != number {
+                        caller[other] = if caller[other] == NONE || caller[other] == by { by } else { MANY };
+                    }
+                }
+            }
+        }
+        // The group of each: the file it comes from, the module, or what it is made for.
+        let mut groups: std::collections::BTreeMap<(bool, String), Vec<u32>> = std::collections::BTreeMap::new();
+        let mut follows: Vec<Vec<u32>> = vec![Vec::new(); text.items.len()];
+        for (number, item) in text.items.iter().enumerate().filter(|(number, _)| once[*number]) {
+            let size = (item.to - item.from) as usize;
+            let by = caller[number];
+            // A function one other calls stands beside it, where the C compiler writes it into its caller.
+            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file {
+                follows[by as usize].push(number_of(number));
+                continue;
+            }
+            groups.entry(self.group(number, before, &program, first_file)).or_default().push(number_of(number));
+        }
+        // Two that only call each other lead from no group: they stand with what is made for the program.
+        let mut placed = vec![false; text.items.len()];
+        let mut cluster = |head: u32, follows: &mut Vec<Vec<u32>>| -> Vec<u32> {
+            let mut all = Vec::new();
+            let mut left = vec![head];
+            while let Some(number) = left.pop() {
+                if !std::mem::replace(&mut placed[number as usize], true) {
+                    all.push(number);
+                    left.append(&mut follows[number as usize]);
+                }
+            }
+            all
+        };
+        let mut units: Vec<(String, Vec<u32>)> = Vec::new();
+        for ((own, name), mut members) in groups {
+            // What has no file of its own is in the order it was asked for, which an edit changes.
+            if name.ends_with("glue") {
+                members.sort_by_key(|number| text.given(&text.items[*number as usize]).first().map(|name| text.name(*name)));
+            }
+            let (least, most) = if own { sizes.own } else { sizes.std };
+            let mut unit: Vec<u32> = Vec::new();
+            let (mut size, mut count) = (0, 0);
+            for head in members {
+                let cluster = cluster(head, &mut follows);
+                let adds: usize = cluster.iter().map(|number| (text.items[*number as usize].to - text.items[*number as usize].from) as usize).sum();
+                // Where a unit ends is told by the name after it, so that a function more moves no other end.
+                let mut sum = Quick::default();
+                std::hash::Hasher::write(&mut sum, text.given(&text.items[head as usize]).first().map_or(b"", |name| text.name(*name)));
+                if !unit.is_empty() && (size + adds > most || (size >= least && std::hash::Hasher::finish(&sum) % 4 == 0)) {
+                    units.push((format!("{name}.{count}"), std::mem::take(&mut unit)));
+                    (size, count) = (0, count + 1);
+                }
+                size += adds;
+                unit.extend(cluster);
+            }
+            units.push((format!("{name}.{count}"), unit));
+        }
+        let left: Vec<u32> = (0..text.items.len()).filter(|number| once[*number] && !placed[*number]).map(number_of).collect();
+        if !left.is_empty() {
+            units.push(("rest".to_string(), left));
+        }
+        units.retain(|(_, members)| !members.is_empty());
+        for (number, (_, members)) in units.iter_mut().enumerate() {
+            members.sort_unstable();
+            for member in members {
+                self.unit[*member as usize] = number as u32;
+            }
+        }
+        self.units = units;
+    }
+
+    /// The group of an item that stands once, and whether an edit of the program may change it.
+    fn group(&self, number: usize, before: &Before, program: &[bool], first_file: usize) -> (bool, String) {
+        let text = self.text;
+        let item = &text.items[number];
+        if number >= first_file && first_file != usize::MAX {
+            return (true, "own-c".to_string());
+        }
+        let Some(&name) = text.given(item).first() else { return (true, "alone".to_string()) };
+        if text.marks[name as usize] & NUMBERED != 0 {
+            return (true, "places".to_string());
+        }
+        let mine = program[name as usize] || text.uses(item).iter().any(|name| program[*name as usize]);
+        let shown = String::from_utf8_lossy(text.name(name));
+        let file = before.of.get(&*shown).map(|file| before.files[*file as usize].as_str());
+        match file {
+            Some(file) if !file.starts_with("<built-in>") => (true, format!("own-{}", file.rsplit(['/', '\\']).next().unwrap_or(file))),
+            _ if mine => (true, format!("made-{}", if file.is_some() { module_in(text.name(name)).unwrap_or("std") } else { "glue" })),
+            Some(file) => (false, format!("std-{}", file.trim_start_matches("<built-in>").trim_start_matches(['/', '\\']).trim_start_matches("std").trim_start_matches(['/', '\\']).split(['/', '\\', '.']).next().unwrap_or("std"))),
+            None => match module_in(text.name(name)) {
+                Some(module) => (false, format!("std-{module}")),
+                None if shown.contains("3std") => (false, "std-glue".to_string()),
+                None => (false, "runtime".to_string()),
+            },
+        }
+    }
+
+    /// Whether other units have the body of a function that stands once.
+    fn lent(&self, item: &Item) -> bool {
+        item.kind == Kind::Function && item.is_static && !item.stays && !item.root && (item.to - item.head) as usize <= self.copied
+    }
+
+    /// What a unit holds, in the order it was written. `seen`: which items were looked at, by the
+    /// number of the unit after next.
+    fn needs(&self, unit: u32, seen: &mut Vec<u32>) -> Vec<(u32, Role, u32)> {
+        let text = self.text;
+        seen.resize(text.items.len(), NONE);
+        let mut needs: Vec<(u32, Role, u32)> = Vec::new();
+        let mut left: Vec<(u32, Role)> = Vec::new();
+        for number in &self.units[unit as usize].1 {
+            seen[*number as usize] = unit;
+            left.push((*number, Role::Whole));
+        }
+        while let Some((number, role)) = left.pop() {
+            let item = &text.items[number as usize];
+            let once = self.unit[number as usize] != NONE;
+            if once && matches!(item.kind, Kind::Function | Kind::Variable) {
+                // The declaration goes where the first was, the body where it stands.
+                if item.kind == Kind::Function || role == Role::Seen || self.seen_at[number as usize] != number {
+                    needs.push((self.seen_at[number as usize], Role::Seen, number));
+                }
+            }
+            if role != Role::Seen {
+                needs.push((number, role, number));
+            }
+            let own = if role == Role::Seen { text.head_uses(item) } else { text.uses(item) };
+            let first = &text.items[self.seen_at[number as usize] as usize];
+            for name in own.iter().chain(text.uses(first)) {
+                for other in self.givers(*name) {
+                    if seen[*other as usize] == unit {
+                        continue;
+                    }
+                    let next = &text.items[*other as usize];
+                    // The first declarations of what stands once are written anew.
+                    if matches!(next.kind, Kind::Declared) || self.is_early(*other) {
+                        let stands = self.givers(*name).iter().any(|other| self.unit[*other as usize] != NONE);
+                        if stands {
+                            continue;
+                        }
+                    }
+                    seen[*other as usize] = unit;
+                    left.push((*other, match self.unit[*other as usize] {
+                        NONE => Role::Whole,
+                        _ if self.lent(next) => Role::Lent,
+                        _ => Role::Seen,
+                    }));
+                }
+            }
+        }
+        for (number, item) in text.items.iter().enumerate() {
+            if item.kind == Kind::Pragma {
+                needs.push((number as u32, Role::Whole, number as u32));
+            }
+        }
+        needs.sort_unstable();
+        needs
+    }
+
+    /// The text of a unit. `shared`: which items more than one unit names.
+    fn write(&self, needs: &[(u32, Role, u32)], shared: &[AtomicBool], lines: bool) -> Vec<u8> {
+        let text = self.text;
+        let mut out: Vec<u8> = Vec::with_capacity(1 << 18);
+        // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
+        // the instructions of a processor have dozens.
+        let mut away: Vec<(usize, usize)> = Vec::new();
+        let mut written = 0usize;
+        for (_, role, number) in needs {
+            let item = &text.items[*number as usize];
+            let once = self.unit[*number as usize] != NONE;
+            let shared = once && shared[*number as usize].load(Ordering::Relaxed);
+            if item.kind == Kind::Pragma {
+                let said = &text.bytes[item.from as usize..item.to as usize];
+                let has = |word: &[u8]| said.windows(word.len()).any(|part| part == word);
+                if has(b"push") {
+                    away.push((out.len(), written));
+                }
+                out.extend_from_slice(said);
+                out.push(b'\n');
+                if has(b"pop") {
+                    if let Some((_, _)) = away.last().filter(|(_, before)| *before == written) {
+                        out.truncate(away.pop().expect("looked at").0);
+                    } else {
+                        away.pop();
+                    }
+                }
+                continue;
+            }
+            written += 1;
+            if lines && *role != Role::Seen && matches!(item.kind, Kind::Function | Kind::File) {
+                if let Some(file) = text.files.get(item.line.1 as usize) {
+                    out.extend_from_slice(format!("# {} \"{file}\"\n", item.line.0).as_bytes());
+                }
+            }
+            match (item.kind, role) {
+                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared, &mut out),
+                (Kind::Function, Role::Lent) => {
+                    out.extend_from_slice(b"extern __inline__ __attribute__((__gnu_inline__)) ");
+                    self.put(item, item.from, item.to, true, &mut out);
+                }
+                (Kind::Function, Role::Whole) if shared && item.is_static => {
+                    if item.inline {
+                        out.extend_from_slice(b"extern __inline__ ");
+                    }
+                    self.put(item, item.from, item.to, true, &mut out);
+                }
+                (Kind::Variable, Role::Whole) if shared && item.is_static => {
+                    out.extend_from_slice(HIDDEN);
+                    let mut from = item.from;
+                    for (number, (_, end)) in item.ends.iter().enumerate() {
+                        self.put(item, from, *end, true, &mut out);
+                        self.label(text.given[item.given.1 as usize - item.ends.len() + number], &mut out);
+                        from = *end;
+                    }
+                    self.put(item, from, item.to, true, &mut out);
+                }
+                _ => self.put(item, item.from, item.to, false, &mut out),
+            }
+            out.push(b'\n');
+        }
+        out
+    }
+
+    /// The declaration of a function or a variable that stands once, as it was first written, since
+    /// what comes later may not be known there: hidden and under a name for the linker that no C
+    /// has for the units that share it, `static` where one unit has it alone.
+    fn declare(&self, number: u32, shared: bool, out: &mut Vec<u8>) {
+        let text = self.text;
+        let item = &text.items[number as usize];
+        let first = &text.items[self.seen_at[number as usize] as usize];
+        let hidden = shared && item.is_static;
+        if hidden {
+            out.extend_from_slice(HIDDEN);
+        }
+        if first.kind == Kind::Function {
+            self.put(first, first.from, first.head, hidden, out);
+            if hidden {
+                self.label(text.given(first)[0], out);
+            }
+            out.push(b';');
+            return;
+        }
+        if shared && first.kind == Kind::Variable {
+            out.extend_from_slice(b"extern ");
+        }
+        for (number, (from, to)) in first.ends.iter().enumerate() {
+            if number > 0 {
+                out.push(b',');
+            }
+            self.put(first, *from, *to, shared, out);
+            if hidden {
+                self.label(text.given[first.given.1 as usize - first.ends.len() + number], out);
+            }
+        }
+        // What is said aside of a function after its parameters (`noreturn`).
+        if let (Kind::Declared, [(_, end)]) = (first.kind, &first.ends[..]) {
+            self.put(first, *end, first.to - 1, shared, out);
+        }
+        out.push(b';');
+    }
+
+    /// The name of something shared for the linker.
+    fn label(&self, name: u32, out: &mut Vec<u8>) {
+        out.extend_from_slice(b" __asm__(\"sg.");
+        match self.renamed.get(&name) {
+            Some(renamed) => out.extend_from_slice(renamed.as_bytes()),
+            None => out.extend_from_slice(self.text.name(name)),
+        }
+        out.extend_from_slice(b"\") ");
+    }
+
+    /// The text of an item from `from` to `to`, its places under their names in the units; `bare`: without
+    /// `static` and `inline`.
+    fn put(&self, item: &Item, from: u32, to: u32, bare: bool, out: &mut Vec<u8>) {
+        let bytes = &self.text.bytes;
+        let mut at = from as usize;
+        let mut names = self.text.numbered[item.numbered.0 as usize..item.numbered.1 as usize].iter().filter(|(place, _)| *place >= from && *place < to).peekable();
+        let mut words = item.left_out.iter().filter(|(place, _)| bare && *place >= from && *place < to).peekable();
+        loop {
+            let name = names.peek().map_or(NONE, |(place, _)| *place);
+            let word = words.peek().map_or(NONE, |(place, _)| *place);
+            if name == NONE && word == NONE {
+                break;
+            }
+            if word < name {
+                let (start, end) = words.next().expect("looked at");
+                out.extend_from_slice(&bytes[at..*start as usize]);
+                at = *end as usize;
+            } else {
+                let (start, id) = names.next().expect("looked at");
+                out.extend_from_slice(&bytes[at..*start as usize]);
+                match self.renamed.get(id) {
+                    Some(renamed) => out.extend_from_slice(renamed.as_bytes()),
+                    None => out.extend_from_slice(self.text.name(*id)),
+                }
+                at = (*start + self.text.names[*id as usize].1) as usize;
+            }
+        }
+        out.extend_from_slice(&bytes[at..to as usize]);
+    }
+}
+
+const HIDDEN: &[u8] = b"__attribute__((visibility(\"hidden\"))) ";
+
+/// What a build in units came to: what is linked in place of the C file, and what the C compiler
+/// said of the program's own files of C.
+pub struct Built {
+    pub objects: Vec<PathBuf>,
+    pub said: Vec<u8>,
+}
+
+/// Why a program was not built in units.
+#[derive(Debug)]
+pub enum Not {
+    /// Something of it cannot be built so, or a file of C of its own has a mistake: it is built in one text, which tells it.
+    Asked,
+    /// A unit that should have compiled did not.
+    Failed(String),
+}
+
+impl From<String> for Not {
+    fn from(why: String) -> Self {
+        Not::Failed(why)
+    }
+}
+
+/// The flags after `--` that a build in units would not keep the meaning of: they ask for the whole
+/// program in one text, or for files of the compiler's own beside the C it is given.
+fn needs_one_text(flag: &str) -> bool {
+    const STARTS: [&str; 12] = ["-fwhole-program", "-fprofile", "-fauto-profile", "-fbranch-prob", "-ftest-coverage", "--coverage", "-save-temps", "--save-temps", "-M", "-dump", "-fdump", "-fplugin"];
+    STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-combine" | "-Q" | "-H")
+}
+
+/// Compiles the C `code` of a program in units beside each other, or takes the objects the cache
+/// has of them. `cc`: the whole command that builds the program, in the folder `work`.
+/// `lent`: bodies of small functions stand in the units that call them, which only a build that
+/// optimises has any use for.
+pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built, Not> {
+    let words: Vec<String> = cc.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if words.iter().any(|word| needs_one_text(word)) {
+        return Err(Not::Asked);
+    }
+    let begun = std::time::Instant::now();
+    let mut laps: Vec<(&str, f64)> = Vec::new();
+    let lap = |name: &'static str, laps: &mut Vec<(&str, f64)>| laps.push((name, begun.elapsed().as_secs_f64()));
+    // A debugger and a sanitizer read the lines of SG; nothing else does.
+    let lines = words.iter().any(|word| (word.starts_with("-g") && word != "-g0" && !word.starts_with("-gno")) || word.starts_with("-fsanitize"));
+    let compiler = cc.get_program().to_owned();
+    let flags = crate::cc::compile_only(cc.get_args());
+    let before = before(code, lines);
+    lap("before", &mut laps);
+    let given = work.join("units.c");
+    let out = work.join("units.i");
+    std::fs::write(&given, &before.text).map_err(|error| format!("cannot write {}: {error}", given.display()))?;
+    let mut preprocess = Command::new(&compiler);
+    preprocess.args(&flags).arg("-E");
+    if !lines && !before.own {
+        preprocess.arg("-P");
+    }
+    // The program's own files of C are named by their whole path; what they take in lies beside them.
+    let ran = preprocess.arg("-o").arg(&out).arg(&given).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+    if !ran.status.success() {
+        return Err(if before.own { Not::Asked } else { Not::Failed(crate::cc::first_lines(&ran.stderr)) });
+    }
+    let source = std::fs::read(&out).map_err(|error| format!("cannot read {}: {error}", out.display()))?;
+    lap("preprocess", &mut laps);
+    let text = scan(&source)?;
+    drop(source);
+    lap("scan", &mut laps);
+    let number = |name: &str, otherwise: usize| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(otherwise);
+    let sizes = Sizes {
+        copied: if lent { number("SG_UNITS_COPIED", 1000) } else { 0 },
+        near: number("SG_UNITS_NEAR", 4000),
+        own: (number("SG_UNITS_OWN", 40_000), number("SG_UNITS_OWN_MOST", 160_000)),
+        std: (number("SG_UNITS_STD", 200_000), number("SG_UNITS_STD_MOST", 400_000)),
+    };
+    let plan = Plan::new(&text, &before, &sizes);
+    lap("plan", &mut laps);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let count = plan.units.len();
+    let shared: Vec<AtomicBool> = (0..text.items.len()).map(|_| AtomicBool::new(false)).collect();
+    let needs: Vec<Vec<(u32, Role, u32)>> = beside(threads, count, Vec::new, |seen: &mut Vec<u32>, unit| {
+        let needs = plan.needs(unit as u32, seen);
+        for (_, role, number) in &needs {
+            if *role != Role::Whole && plan.unit[*number as usize] != unit as u32 {
+                shared[*number as usize].store(true, Ordering::Relaxed);
+            }
+        }
+        needs
+    });
+    lap("needs", &mut laps);
+    // What every object is made with besides its text.
+    let extra = ["-ffunction-sections", "-fdata-sections"];
+    let mut with = crate::sha256::Sha256::default();
+    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())).chain(extra.iter().map(std::ffi::OsStr::new)) {
+        with.update(part.as_encoded_bytes());
+        with.update(&[0]);
+    }
+    with.update(crate::cc::identity(&compiler)?.as_bytes());
+    let folder = crate::cc::kept_folder("units").ok();
+    let texts: Vec<(Vec<u8>, String)> = beside(threads, count, || (), |(), unit| {
+        let written = plan.write(&needs[unit], &shared, lines);
+        let mut sum = with.clone();
+        sum.update(&[0]);
+        sum.update(&written);
+        (written, crate::sha256::hex(&sum.finish()[..16]))
+    });
+    lap("write", &mut laps);
+    // The largest first, so that none of them is left alone at the end.
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|unit| std::cmp::Reverse(texts[*unit].0.len()));
+    let made: Vec<Result<(PathBuf, Vec<u8>, f64), Not>> = beside(threads, count, || (), |(), turn| {
+        let unit = order[turn];
+        let (written, key) = &texts[unit];
+        let name = &plan.units[unit].0;
+        let own_c = name.starts_with("own-c");
+        let place = folder.as_deref().unwrap_or(work);
+        let object = place.join(format!("{key}.o"));
+        let told = place.join(format!("{key}.txt"));
+        if kept(&object) {
+            return Ok((object, if own_c { std::fs::read(&told).unwrap_or_default() } else { Vec::new() }, 0.0));
+        }
+        let begun = std::time::Instant::now();
+        let c_file = work.join(format!("{unit}-{name}.i"));
+        std::fs::write(&c_file, written).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
+        let fresh = place.join(format!(".{key}.{}-{unit}.o", std::process::id()));
+        let mut compile = Command::new(&compiler);
+        compile.args(&flags).args(extra);
+        if !own_c {
+            compile.arg("-w");
+        }
+        let ran = compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+        if !ran.status.success() {
+            let _ = std::fs::remove_file(&fresh);
+            if own_c {
+                return Err(Not::Asked);
+            }
+            if std::env::var_os("SG_UNITS_KEEP").is_some() {
+                let _ = std::fs::copy(&c_file, std::env::temp_dir().join("sg-unit-failed.i"));
+            }
+            return Err(Not::Failed(format!("the unit {name}: {}", crate::cc::first_lines(&ran.stderr))));
+        }
+        if own_c && !ran.stderr.is_empty() {
+            let _ = crate::cc::write_new(&told, &ran.stderr);
+        }
+        crate::cc::place(&fresh, &object)?;
+        Ok((object, if own_c { ran.stderr } else { Vec::new() }, begun.elapsed().as_secs_f64()))
+    });
+    lap("compile", &mut laps);
+    let mut objects = vec![PathBuf::new(); count];
+    let mut said = Vec::new();
+    let mut times = vec![0.0; count];
+    for (turn, made) in made.into_iter().enumerate() {
+        let (object, told, time) = made?;
+        objects[order[turn]] = object;
+        times[order[turn]] = time;
+        said.extend(told);
+    }
+    if let Some(path) = std::env::var_os("SG_UNITS_SAY") {
+        use std::io::Write;
+        let mut line = String::new();
+        let mut last = 0.0;
+        for (name, at) in &laps {
+            line.push_str(&format!("{name} {:.0} ms, ", (at - last) * 1000.0));
+            last = *at;
+        }
+        line.push_str(&format!("units {count}, compiled {}, C {} KB\n", times.iter().filter(|time| **time > 0.0).count(), texts.iter().map(|(text, _)| text.len()).sum::<usize>() / 1000));
+        for (unit, (name, members)) in plan.units.iter().enumerate() {
+            let own: u32 = members.iter().map(|number| text.items[*number as usize].to - text.items[*number as usize].from).sum();
+            line.push_str(&format!("  {name}: {:.2} s, {} KB of {} KB, {} functions\n", times[unit], own / 1000, texts[unit].0.len() / 1000, members.len()));
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = file.write_all(line.as_bytes());
+        }
+    }
+    Ok(Built { objects, said })
+}
+
+/// Whether the cache has an object, whose time says when it was last used: to the day, since the
+/// linker of macOS writes the time of an object into the program for a debugger.
+fn kept(object: &Path) -> bool {
+    let Ok(modified) = std::fs::metadata(object).and_then(|meta| meta.modified()) else { return false };
+    let now = std::time::SystemTime::now();
+    if now.duration_since(modified).is_ok_and(|age| age.as_secs() > 24 * 60 * 60) {
+        let _ = std::fs::File::options().write(true).open(object).and_then(|file| file.set_modified(now));
+    }
+    true
+}
+
+/// `work` of each number up to `count` on so many threads beside each other, each with something
+/// `own` made for it; the answers in the order of the numbers.
+fn beside<S, T: Send>(threads: usize, count: usize, own: impl Fn() -> S + Sync, work: impl Fn(&mut S, usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let run = || {
+        let mut state = own();
+        let mut done = Vec::new();
+        loop {
+            let number = next.fetch_add(1, Ordering::Relaxed);
+            if number >= count {
+                return done;
+            }
+            done.push((number, work(&mut state, number)));
+        }
+    };
+    let mut done: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..threads.min(count)).map(|_| scope.spawn(run)).collect();
+        let mut done = run();
+        for other in others {
+            done.extend(other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+        done
+    });
+    done.sort_by_key(|(number, _)| *number);
+    done.into_iter().map(|(_, answer)| answer).collect()
+}

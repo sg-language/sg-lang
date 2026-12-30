@@ -362,20 +362,26 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
 }
 
 /// The start of what a C compiler wrote.
-fn first_lines(said: &[u8]) -> String {
+pub(crate) fn first_lines(said: &[u8]) -> String {
     String::from_utf8_lossy(said).lines().take(12).collect::<Vec<_>>().join("\n")
+}
+
+/// The folder `name` of the cache, made if it is not there. An object others could write would be
+/// code of theirs in the program: the folder is the user's alone, as the cache of packages is
+/// (choice 2648).
+pub(crate) fn kept_folder(name: &str) -> Result<std::path::PathBuf, String> {
+    let folder = crate::fetch::made_cache()?.join(name);
+    crate::sys::make_own(&folder).map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    match crate::sys::not_own(&folder) {
+        Some(why) => Err(format!("the folder {} {why}", folder.display())),
+        None => Ok(folder),
+    }
 }
 
 /// The file `key` of the cache, which `make` makes under another name from the C file `source` is
 /// written to, unless it is there already.
 fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path) -> Result<(), String>) -> Result<std::path::PathBuf, String> {
-    // An object others could write would be code of theirs in the program: the folder is the
-    // user's alone, as the cache of packages is (choice 2648).
-    let folder = crate::fetch::made_cache()?.join("c");
-    crate::sys::make_own(&folder).map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
-    if let Some(why) = crate::sys::not_own(&folder) {
-        return Err(format!("the folder {} {why}", folder.display()));
-    }
+    let folder = kept_folder("c")?;
     let object = folder.join(format!("{key}.{extension}"));
     // The C beside the object, where a debugger finds the lines it names. Its time is when the
     // object was last used, which `prune` reads: the object itself is left as it was made, since
@@ -515,7 +521,7 @@ pub fn together(cc: std::process::Command, code: &str) -> std::process::Command 
 /// The flags of a command that builds a program that also compile a file alone: none that
 /// names the output, a file or what is only the linker's, which the C compiler would say it did
 /// not use.
-fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+pub(crate) fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
     let mut flags = Vec::new();
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
@@ -535,7 +541,7 @@ fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std:
 }
 
 /// What the C compiler says it is (`--version`), asked once in a process.
-fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
+pub(crate) fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
     static KNOWN: std::sync::Mutex<std::collections::BTreeMap<std::ffi::OsString, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
     let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(said) = known.get(compiler) {
@@ -550,7 +556,7 @@ fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
 /// Puts an object made under another name at `object`, unless another build, of another process,
 /// put one there first: that one is left as it is, since the same C made it and a build may be
 /// linking it.
-fn place(made: &Path, object: &Path) -> Result<(), String> {
+pub(crate) fn place(made: &Path, object: &Path) -> Result<(), String> {
     match std::fs::hard_link(made, object) {
         Ok(()) => {
             let _ = std::fs::remove_file(made);
