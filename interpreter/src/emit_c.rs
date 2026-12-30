@@ -16421,8 +16421,8 @@ impl<'a> Emitter<'a> {
             }
             // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
             // another thread may take it, and runs on from here when one does (choice 3465).
-            // `await System.startInTurnAsync()`: a task in its first run goes on with one of the two turns
-            // to start a program, or leaves its thread until one is free (choices 4416 and 4547).
+            // `await System.startInTurnAsync()`: a task in its first run leaves its thread, and goes on with
+            // one of the two turns to start a program once one is free (choices 4416 and 4547).
             ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::StartInTurnAsync)), .. } => {
                 self.made.insert("tasks".to_string());
                 let wait = self.temp();

@@ -371,8 +371,9 @@ public struct Command {
 
     // `run` without holding the thread, for an async function. A cancel stops the program; with a
     // token cancelled before, it does not start. A task called without `await` runs beside its
-    // caller, so the program may not have started when that call returns; of such tasks that have
-    // not waited yet, two start their programs at a time (`System.startInTurnAsync`).
+    // caller, so the program may not have started when that call returns; such a task that has not
+    // waited yet leaves its thread, so that one that calls many goes on calling, and two of them
+    // start their programs at a time (`System.startInTurnAsync`).
     public async Result<void, ProcessError> runAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("runAsync")
         try Command.unless(token)

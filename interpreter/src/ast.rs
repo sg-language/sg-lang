@@ -1812,8 +1812,9 @@ pub enum SystemCall {
     /// Go's `go` and the thread pool under Kestrel hand a connection over.
     YieldAsync,
     /// `await System.startInTurnAsync()` (choices 4416, 4547): a task called without `await` that has not
-    /// waited yet goes on with one of two turns, which it holds until it next waits, or waits for one:
-    /// such tasks start their programs two at a time. Any other task goes on.
+    /// waited yet leaves its thread, so that the one that called it goes on, and goes on with one of two
+    /// turns, which it holds until it next waits, or waits for one: such tasks start their programs two
+    /// at a time. Any other task goes on.
     StartInTurnAsync,
     /// `System.closeSocket(fd)`: `close`.
     CloseSocket,

@@ -2129,10 +2129,12 @@ static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
 #if SG_TURNS
 /* The tasks called without `await` that start a program before they first wait do so two at a time (`await
    System.startInTurnAsync()`, choices 4416 and 4547); a task that has waited before goes on and asks nothing.
-   One that finds a turn free goes on where it stands, and holds the turn until its run ends (`sg_job_run`: it
-   waits, has ended, or a panic under a group ended it); the others leave their thread and wait here, and the
-   thread on which one gets through takes the next. The turn is the task's, not the thread's: a task that is
-   run in place by the one that waits for it (`sg_take_back`) has its own. Each thread that starts
+   A task in its first run leaves its thread (`sg_turn_in_turn`): with a turn free it goes on the ring of that
+   thread, and a thread is woken for it, so that the one that calls such tasks goes on calling while others
+   start the programs; it holds the turn until its next run ends (`sg_job_run`: it waits, has ended, or a panic
+   under a group ended it). With none free it waits here, and the thread on which one gets through takes the
+   next. The turn is the task's, not the thread's: a task that is run in place by the one that waits for it
+   (`sg_take_back`) has its own. Each thread that starts
    programs holds pages of the allocator for every size it asks for, and with one more thread for each program
    started a program held half as much again; two are as quick as one for each processor, since the system starts
    the programs of one process nearly one after the other. One may be held up (a named pipe that nobody has opened
@@ -2155,17 +2157,8 @@ static sg_task* sg_turns_take(void) {
     if (job) sg_turns.first = job->next;
     return job;
 }
-/* Whether the task has a turn where it stands; if not it leaves its thread (`sg_turn_goes`). */
-static bool sg_turn_free(sg_task* job) {
-    sg_mtx_lock(&sg_turns.lock);
-    bool goes = sg_turns.going < SG_TURNS_MOST;
-    if (goes) sg_turns.going++;
-    sg_mtx_unlock(&sg_turns.lock);
-    job->turn = goes ? SG_TURN_HELD : SG_TURN_WAITS;
-    return goes;
-}
-/* The task found no turn free and has left its thread: whether one is free by now; if not it waits in the line,
-   and belongs to whoever takes it. Either way the turn is its own when it runs next. */
+/* The task has left its thread (`sg_pool_queue`): whether a turn is free; if not it waits in the line, and
+   belongs to whoever takes it. Either way the turn is its own when it runs next. */
 static bool sg_turn_goes(sg_task* job) {
     job->turn = SG_TURN_HELD;
     sg_mtx_lock(&sg_turns.lock);
@@ -2564,9 +2557,14 @@ static inline bool sg_turn_ready(sg_turn* y) {
     return false;
 }
 #if SG_TURNS
-/* `await System.startInTurnAsync()` (choices 4416 and 4547): a task in its first run goes on at once with a
-   turn of `sg_turns`, or leaves its thread and waits for one; one that has a turn, or has waited before, goes on. */
-static inline void sg_turn_in_turn(sg_turn* y) { y->gone = sg_job_now->turn != SG_TURN_FIRST || sg_turn_free(sg_job_now); }
+/* `await System.startInTurnAsync()` (choices 4416 and 4547): a task in its first run leaves its thread, as one
+   that yields does, and goes on with a turn of `sg_turns` or waits for one (`sg_pool_queue`); one that has a
+   turn, or has waited before, goes on. */
+static inline void sg_turn_in_turn(sg_turn* y) {
+    sg_task* job = sg_job_now;
+    y->gone = job->turn != SG_TURN_FIRST;
+    if (!y->gone) job->turn = SG_TURN_WAITS;
+}
 #endif
 static void sg_pool_queue(sg_task* job) {
 #if SG_TURNS
