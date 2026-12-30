@@ -372,13 +372,30 @@ fn ready(mut cc: std::process::Command, code: &str) -> std::process::Command {
 }
 
 /// `cc`, which builds a program of the C `code` in `c_file`, with that C compiled in units, as `sg
-/// build` compiles it (choice 4561).
-fn in_units(cc: &std::process::Command, c_file: &Path, code: &str, name: &str) -> Result<std::process::Command, String> {
+/// build` compiles it (choice 4561); `release`: as a release build does.
+fn in_units(cc: &std::process::Command, c_file: &Path, code: &str, name: &str, release: bool) -> Result<std::process::Command, String> {
     let work = sg::cc::Work::new().unwrap();
-    match sg::units::build(cc, code, work.path(), true) {
+    match sg::units::build(cc, code, work.path(), release) {
         Ok(built) => Ok(built.linked(cc, c_file)),
         Err(sg::units::Not::Asked) => Err(format!("--- {name}: the C compiler rejected it, or it was not built in units")),
         Err(sg::units::Not::Failed(why)) => Err(format!("--- {name}: it was not built in units: {why}")),
+    }
+}
+
+/// Holds the C in `c_file` to the `warnings` that `cc`, which builds a program of it, is given. The units
+/// of a program are compiled with none, since they are written out by the preprocessor and no longer say
+/// what is the system's. Clang finds all of them as it reads the text, GCC some only as it optimises.
+fn held_to_the_warnings(cc: &std::process::Command, c_file: &Path, name: &str) -> Result<(), String> {
+    let mut strict = std::process::Command::new(cc.get_program());
+    strict.args(sg::cc::compile_only(cc.get_args()));
+    match c_compiler_is_gcc() {
+        true => strict.args(["-S", "-o", "/dev/null"]),
+        false => strict.arg("-fsyntax-only"),
+    };
+    let said = strict.arg(c_file).output().unwrap();
+    match said.status.success() {
+        true => Ok(()),
+        false => Err(format!("--- {name}: the C compiler rejected it\n{}", String::from_utf8_lossy(&said.stderr))),
     }
 }
 
@@ -1492,7 +1509,7 @@ fn compiled() {
             }
             done.record = Some((record, key));
         }
-        let mut cc = match in_units(&cc, &c_file, &code, &name) {
+        let mut cc = match held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, true)) {
             Ok(cc) => cc,
             Err(failure) => {
                 done.failures.push(failure);
@@ -3447,8 +3464,8 @@ fn compiled_tests() {
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let (c_file, plain, checked) = (work.join(format!("{stem}.c")), program_at(&work, &stem), program_at(&work, &format!("{stem}-san")));
         std::fs::write(&c_file, &code).unwrap();
-        // The plain build is held to the warnings (see `warnings`); the one under the
-        // sanitizers is the same C.
+        // The plain build is held to the warnings (see `warnings`) and compiled in units, as `sg
+        // test --compiled` does it; the one under the sanitizers is the same C.
         let plain_flags: Vec<String> = ["-O1", "-g"].iter().map(|flag| flag.to_string()).chain(warnings(&stem)).collect();
         let mut builds = vec![(&plain, plain_flags)];
         if sanitizers {
@@ -3458,7 +3475,18 @@ fn compiled_tests() {
         for (binary, flags) in &builds {
             let mut cc = c_command();
             cc.args(["-std=c11", "-ffp-contract=off"]).args(flags).arg("-o").arg(binary).args(c_input(&c_file)).args(libraries_of(&code, binary)).args(system_libs(&work));
-            let cc = built(cc, &code);
+            let mut cc = ready(cc, &code);
+            if *binary == &plain {
+                cc = match held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, false)) {
+                    Ok(cc) => cc,
+                    Err(failure) => {
+                        failures.push(failure);
+                        rejected = true;
+                        continue;
+                    }
+                };
+            }
+            let cc = cc.output().unwrap();
             if !cc.status.success() {
                 failures.push(format!("--- {name}: the C compiler rejected it ({})\n{}", flags.join(" "), String::from_utf8_lossy(&cc.stderr)));
                 rejected = true;

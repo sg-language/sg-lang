@@ -6408,7 +6408,7 @@ fn sg_with(dir: &Path, mirror: &Path, cache: &Path, words: &[&str]) -> Output {
 }
 
 /// The folders of packages in the cache, `<address>@<version>/sha256-<hex>` (choice 1591), and
-/// anything else left in it but the folders above them.
+/// anything else left in it but the folders above them and what builds keep there (choice 4561).
 fn cached(cache: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![cache.to_path_buf()];
@@ -6417,6 +6417,7 @@ fn cached(cache: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             match entry.file_type().unwrap().is_dir() && !name.starts_with("sha256-") {
+                true if folder == cache && name == "units" => {}
                 true => folders.push(path),
                 false => found.push(path),
             }
@@ -9975,6 +9976,54 @@ fn a_program_is_compiled_in_units_the_cache_keeps() {
     assert!(whole.status.success(), "{}", text(&whole.stderr));
     assert_eq!(runs().1, "1499500 number 3\n");
     assert_eq!(units_in(&cache), all);
+    // What a build takes is not cleared away as unused: its time moves on, for all of them to the same.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 60 * 60);
+    for (unit, _) in &all {
+        std::fs::File::options().write(true).open(cache.join("units").join(unit)).unwrap().set_modified(old).unwrap();
+    }
+    assert_eq!(ran(&build(&["--release"])), quiet);
+    let after = units_in(&cache);
+    assert_eq!(after.iter().map(|(unit, _)| unit).collect::<Vec<_>>(), all.iter().map(|(unit, _)| unit).collect::<Vec<_>>());
+    let mut times: Vec<_> = after.iter().map(|(_, time)| *time).filter(|time| time.elapsed().is_ok_and(|age| age.as_secs() <= 12 * 60 * 60)).collect();
+    let used = times.len();
+    times.dedup();
+    assert!(used > 3 && used < all.len() && times.len() == 1, "{used} of {}: {times:?}", all.len());
+}
+
+/// Choice 4561: a program is the same file whoever builds it, wherever, and whatever the cache held: no name of the build itself
+/// is left in an object. One that came from the cache names no folder of the program it was compiled for.
+#[cfg(unix)]
+#[test]
+fn a_program_built_twice_is_the_same_file() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_built_twice_is_the_same_file");
+    for folder in ["first", "second"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+        write(&dir.join(folder), "main.sg", "void main() {\n    var names = List<string> { \"b\", \"a\" }\n    names.sort()\n    for name in names {\n        print(name)\n    }\n}\n");
+    }
+    let build = |folder: &str, cache: &str, words: &[&str]| {
+        let folder = dir.join(folder);
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg", "-o", "prog"]).args(words).env("SG_CACHE", dir.join(cache)).current_dir(&folder).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&built), (0, String::new(), String::new()));
+        std::fs::read(folder.join("prog")).unwrap()
+    };
+    let first = build("first", "one", &["--release"]);
+    assert!(first == build("second", "two", &["--release"]), "two folders and two caches gave two programs");
+    assert!(first == build("second", "one", &["--release"]), "the cache of another program gave another one");
+    // A debug build names the files of the program by their whole path, and on macOS the objects of the cache.
+    if cfg!(target_os = "linux") {
+        assert!(build("first", "one", &[]) == build("first", "two", &[]), "a debug build is another one with another cache");
+    }
+    build("first", "three", &[]);
+    let second = build("second", "three", &[]);
+    let names = |folder: &str| {
+        let folder = dir.join(folder).to_string_lossy().into_owned();
+        second.windows(folder.len()).any(|part| part == folder.as_bytes())
+    };
+    assert!(!names("first"), "a program names the folder of another");
+    assert!(cfg!(target_os = "macos") || names("second"), "the program names no file of its own");
 }
 
 /// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.

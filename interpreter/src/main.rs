@@ -259,7 +259,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
     }
     // In units beside each other, those that did not change from the cache (choice 4561).
-    let mut joined = None;
+    let (mut joined, mut why_whole) = (None, None);
     if apart {
         let built = sg::units::build(&cc, &code, work.path(), release).and_then(|built| {
             match whole {
@@ -274,7 +274,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         match built {
             Ok(said) => end_if_closed(std::io::stderr().write_all(&said)),
             Err(sg::units::Not::Asked) => {}
-            Err(sg::units::Not::Failed(why)) => tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be compiled beside each other: {why}"),
+            Err(sg::units::Not::Failed(why)) => why_whole = Some(why),
         }
     }
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
@@ -305,6 +305,10 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     if matches!(&status, Ok(status) if status.success()) && !fresh {
         tell!("error: the C compiler `{compiler}` ended without writing {}; {}", written.display(), what_cc());
         return ExitCode::FAILURE;
+    }
+    // Where the whole program was not compiled either, its own error says why.
+    if let (Some(why), Ok(true)) = (why_whole, status.as_ref().map(|status| status.success())) {
+        tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be compiled beside each other: {why}");
     }
     let status = match (made, status) {
         // The static library is the object alone, in an archive made new.

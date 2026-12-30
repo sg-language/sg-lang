@@ -130,6 +130,24 @@ Tests are compiled too: `sg test main.sg --compiled` builds and runs them, each 
 A debug build carries what the debugger of its system reads, on the lines of the `.sg` files: that is
 [Debugging a program](./15-debugging.md).
 
+## What the next build takes
+
+`sg build` gives the C compiler a program in units, as many at a time as the machine has cores: the functions of
+each file of the program in units of that file, those of each module of `std` it uses in others. The object of
+every unit is kept in your cache (`SG_CACHE`, which holds the packages too), and the next build takes from there
+all that did not change. The first release build of a program is the slow one. After an edit only the units that
+the edit changed are compiled, and another program built with the same flags finds the modules of `std` ready.
+
+On a machine that builds each push, keep that folder from one run to the next, `~/.cache/sg` on Linux unless
+`SG_CACHE` names another. In a container file a cache mount does it:
+
+```dockerfile
+RUN --mount=type=cache,target=/root/.cache/sg sg build . --release -o /app
+```
+
+Nothing has to be cleared away by hand: an object that no build has taken for five days is removed, and the
+longest unused go first once all of them take more than 1 GB.
+
 ## What a program carries
 
 A compiled program carries a small runtime, written in C and compiled into it: only the parts the program uses.
@@ -147,8 +165,7 @@ exchanges keys with [the types of signatures and key exchange](../../library/sig
 HACL\* its arithmetic is, under the MIT licence of HACL\*, for P-256, P-384, RSA, Ed25519 and X25519 also the machine code of s2n-bignum, under
 its MIT-0 licence, for AES-GCM on ARM64 more of it and on x86-64 the machine code of BoringSSL, both under Apache-2.0, and one that uses P-384 on a processor that is neither ARM64 nor x86-64 the C of fiat-crypto, under its MIT licence; a program
 that does not carries none of it. That C is the same in every
-program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
-holds the packages too); the C of `sg emit-c` carries it whole and builds alone.
+program, so `sg build` compiles it once for each set of flags and keeps it in your cache; the C of `sg emit-c` carries it whole and builds alone.
 
 A release build takes the memory of its values from
 [mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker

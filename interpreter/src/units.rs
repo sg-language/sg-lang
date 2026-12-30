@@ -600,6 +600,10 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                         wrapped = wrapped.or(Some(at));
                     } else if let Some(last) = text.items.last_mut().filter(|last| last.wrapped && has(b"pop")) {
                         (last.to, last.wrapped) = (stop as u32, false);
+                    } else if is_made && !has(b"diagnostic") {
+                        // What is made for the program is written in another order, and only in the units that name it: a
+                        // struct would lose the packing a line above it gives.
+                        return Err(format!("`{}` stands among what is made for the program", String::from_utf8_lossy(said)));
                     } else {
                         text.items.push(Item { root: true, ..Item::new(Kind::Pragma, at as u32, stop as u32) });
                     }
@@ -1871,6 +1875,11 @@ impl<'t> Plan<'t> {
     fn write(&self, needs: &[Need], shared: &[AtomicBool], form: Form) -> Vec<u8> {
         let text = self.text;
         let mut out: Vec<u8> = Vec::with_capacity(1 << 18);
+        // The C compiler writes the name of what it compiles into the object: the same in every build.
+        out.extend_from_slice(b"# 1 \"sg.c\"\n");
+        if form.nowhere {
+            out.extend_from_slice(b"# 1 \".//\"\n# 1 \"sg.c\"\n");
+        }
         // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
         // the instructions of a processor have dozens.
         let mut away: Vec<(usize, usize)> = Vec::new();
@@ -2041,6 +2050,9 @@ struct Form {
     /// What a unit shows the others is still `static` where it stands, under its name in the C, and the others see it by an alias. A
     /// debugger takes the name a thing has for the linker for the name of the thing: gdb would not find `f_main`, only `sg.f_main`.
     aliased: bool,
+    /// The folder it is compiled in, which a debugger is told, is left out: another program may take the object, built somewhere
+    /// else, and would name a folder it has nothing to do with. GCC takes it from the second mark of a text, Clang from a flag.
+    nowhere: bool,
 }
 
 /// A unit as it goes to the C compiler.
@@ -2166,8 +2178,9 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let before = before(code, lines);
     let (source, mut said) = preprocessed(&compiler, &flags, &before, lines, work)?;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let clang = crate::cc::is_clang(&compiler.to_string_lossy());
     // The aliases are the assembler's, which a build that writes no machine code before it links has no use for.
-    let form = Form { lines, aliased: debugged && cfg!(target_os = "linux") && !words.iter().any(|word| word.starts_with("-flto")) };
+    let form = Form { lines, aliased: debugged && cfg!(target_os = "linux") && !words.iter().any(|word| word.starts_with("-flto")), nowhere: debugged && !clang };
     let units = units(&source, &before, &Sizes::measured(lent), form, threads)?;
     drop(source);
     // The flags of each kind of unit, and the sum of all an object is made with besides its text.
@@ -2175,8 +2188,11 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         let mut flags = crate::cc::unit_flags(&compiler, &flags, !quick);
         flags.extend(SECTIONS.map(std::ffi::OsString::from));
         // See `Form::aliased`: Clang can leave out what a function is called for the linker.
-        if debugged && cfg!(target_os = "macos") && crate::cc::is_clang(&compiler.to_string_lossy()) {
+        if debugged && cfg!(target_os = "macos") && clang {
             flags.extend(["-mllvm", "-dwarf-linkage-names=Abstract"].map(std::ffi::OsString::from));
+        }
+        if debugged && clang {
+            flags.extend(["-Xclang", "-fdebug-compilation-dir", "-Xclang", "."].map(std::ffi::OsString::from));
         }
         crate::cc::made_with(&compiler, &flags).map(|sum| (flags, sum))
     };
@@ -2272,14 +2288,16 @@ impl Unit {
     }
 }
 
-/// Whether the cache has an object, whose time says when it was last used: to half a day, since the
-/// linker of macOS writes the time of an object into the program for a debugger. So what a build is
-/// about to link is never as old as what `sweep_units` takes away.
+/// Whether the cache has an object, whose time then says in which half of a day it was last used, so that what a build is
+/// about to link is never as old as what `sweep_units` takes away. The linker of macOS writes the time of each object into
+/// the program, and a debugger leaves out one whose time is another by then: builds beside each other give it the same.
 fn kept(object: &Path) -> bool {
+    const HALF_A_DAY: u64 = 12 * 60 * 60;
     let Ok(modified) = std::fs::metadata(object).and_then(|meta| meta.modified()) else { return false };
-    let now = std::time::SystemTime::now();
-    if now.duration_since(modified).is_ok_and(|age| age.as_secs() > 12 * 60 * 60) {
-        let _ = std::fs::File::options().write(true).open(object).and_then(|file| file.set_modified(now));
+    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
+    let half = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds - seconds % HALF_A_DAY);
+    if modified < half {
+        let _ = std::fs::File::options().write(true).open(object).and_then(|file| file.set_modified(half));
     }
     true
 }
@@ -2392,6 +2410,15 @@ mod tests {
         assert_eq!(items("static int a;;\nstatic char b = '\\'', c = ';';\n# 12 \"x.c\" 2\nstatic int f(void) { return 0x1e+1 + sizeof \"}\"; } int g(void);"), [(Variable, "a".to_string()), (Variable, "b c".to_string()), (Function, "f".to_string()), (Declared, "g".to_string())]);
         for broken in ["static int f(void) {", "static int f(void) { } }", "static char* a = \"b\n\";", "static int a"] {
             assert!(scan(broken.as_bytes()).is_err(), "{broken}");
+        }
+        // Among what is made for the program a type goes with the lines that pack it. Where they hold more than one item,
+        // or stand there for whatever comes, a unit would have the types without them.
+        let made = |c: &str| scan(format!("{MADE}\n{c}\n").as_bytes());
+        let packed = "#pragma pack(push, 1)\nstruct a { char b; int c; };\n#pragma pack(pop)";
+        let text = made(&format!("{packed}\nstruct d {{ int e; }};")).unwrap();
+        assert_eq!(text.items.iter().map(|item| (item.kind, &text.bytes[item.from as usize..item.to as usize])).collect::<Vec<_>>(), [(Shown, packed.as_bytes()), (Shown, b"struct d { int e; };")]);
+        for lost in ["#pragma pack(push, 4)\nstruct a { int b; };\nstruct c { int d; };\n#pragma pack(pop)", "#pragma pack(4)\nstruct a { int b; };\n#pragma pack()", "#pragma clang assume_nonnull begin\nextern int* a;"] {
+            assert!(made(lost).is_err(), "{lost}");
         }
     }
 
@@ -2534,13 +2561,14 @@ mod tests {
         let c = THREE_FILES.replace("static long f_other(long a);\n", "static long f_other(long a);\nstatic long s_count = 3, s_most;\nstatic _Thread_local long s_mine;\n").replace("b_1", "s_count++ + s_mine").replace("f_two(4)", "f_two(s_count + s_mine)");
         let before = before(&format!("{c}#line 90 \"main.c\"\nvoid start(void) {{ main(); }}\n"), true);
         let source = before.text.replace("#line ", "# ");
-        let units = super::units(source.as_bytes(), &before, &Sizes::measured(false), Form { lines: true, aliased: true }, 1).unwrap();
+        let units = super::units(source.as_bytes(), &before, &Sizes::measured(false), Form { lines: true, aliased: true, nowhere: true }, 1).unwrap();
         let (large, main) = (text_of(&units, "own-b.sg."), text_of(&units, "own-main.sg"));
         assert!(large.contains("# 4 \"/x/b.sg\"\n__attribute__((used)) static long f_large(long a) {"), "{large}");
         assert!(large.contains("}\n__asm__(\".set sg.f_large, f_large\\n.globl sg.f_large\\n.hidden sg.f_large\\n\");"), "{large}");
         assert!(main.contains("long f_large(long a) __asm__(\"sg.f_large\") ;"), "{main}");
         let all: String = units.iter().map(|unit| std::str::from_utf8(&unit.text).unwrap()).collect();
-        for part in ["__attribute__((used)) static long s_count = 3, s_most;\n__asm__(\".set sg.s_count, s_count\\n.globl sg.s_count\\n.hidden sg.s_count\\n\");\n__asm__(\".set sg.s_most, s_most", "long s_mine __asm__(\"sg.s_mine\") ;", "# 1 \"sg.c\"\nvoid start(void) {"] {
+        assert!(units.iter().all(|unit| unit.text.starts_with(b"# 1 \"sg.c\"\n# 1 \".//\"\n# 1 \"sg.c\"\n")), "{all}");
+        for part in ["__attribute__((used)) static long s_count = 3, s_most;\n__asm__(\".set sg.s_count, s_count\\n.globl sg.s_count\\n.hidden sg.s_count\\n\");\n__asm__(\".set sg.s_most, s_most", "long s_mine __asm__(\"sg.s_mine\") ;", "# 1\nvoid start(void) {"] {
             assert!(all.contains(part), "{part}: {all}");
         }
         assert!(!all.contains("main.c") && !all.contains(".set sg.s_mine"), "{all}");

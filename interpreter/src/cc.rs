@@ -534,7 +534,7 @@ pub fn together(cc: std::process::Command, code: &str) -> std::process::Command 
 /// The flags of a command that builds a program that also compile a file alone: none that
 /// names the output, a file or what is only the linker's, which the C compiler would say it did
 /// not use.
-pub(crate) fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+pub fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
     let mut flags = Vec::new();
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
