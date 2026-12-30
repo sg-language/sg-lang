@@ -9724,7 +9724,8 @@ impl<'a> Emitter<'a> {
         let ret = ret.clone();
         // A task polls its machine with its frame alone.
         assert!(!(task && polled.env.is_some()), "a lambda's machine is no task");
-        let hoisted = hoisted(&text, params, &polled.fixed).map_err(|at| match awaits.get(at) {
+        let drops: HashSet<String> = self.frame_drops.borrow().iter().map(|(cname, _)| cname.clone()).collect();
+        let hoisted = hoisted(&text, params, &polled.fixed, &drops).map_err(|at| match awaits.get(at) {
             Some(span) if at > 0 => not_yet(*span, "`await` in this part of a statement").hint("give the value a name first: `var x = await ...`"),
             Some(_) => not_yet(span, "an async function that leaves from inside an expression while a task it started is not awaited").hint("await the task first"),
             None => not_yet(span, "this async function"),
@@ -9758,13 +9759,11 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(defines, "#define {cname} (sg_f->{cname})");
             let _ = writeln!(undefines, "#undef {cname}");
         }
-        for field in &hoisted.fields {
-            let line = format!("{} {}{};", field.ty, field.name, field.array);
-            if field.kept != Kept::Frame {
+        for field in hoisted.fields.iter().filter(|field| field.kept != Kept::Local) {
+            let line = format!("{} {}{};", field.ty, field.place, field.array);
+            if field.kept == Kept::Slot {
                 let _ = writeln!(locals, "    {} {} = 0;", field.ty, field.name);
-                if field.kept == Kept::Slot {
-                    let _ = writeln!(fields, "    {line}");
-                }
+                let _ = writeln!(fields, "    {line}");
                 continue;
             }
             if field.ty.starts_with("F_") || field.ty.starts_with("sg_io_") || field.ty == "sg_delay" {
@@ -9772,10 +9771,10 @@ impl<'a> Emitter<'a> {
                     deps.push(held.to_string());
                 }
                 let _ = write!(shared, " {line}");
-                let _ = writeln!(defines, "#define {0} (sg_f->sg_u.{0})", field.name);
+                let _ = writeln!(defines, "#define {} (sg_f->sg_u.{})", field.name, field.place);
             } else {
                 let _ = writeln!(fields, "    {line}");
-                let _ = writeln!(defines, "#define {0} (sg_f->{0})", field.name);
+                let _ = writeln!(defines, "#define {} (sg_f->{})", field.name, field.place);
             }
             let _ = writeln!(undefines, "#undef {}", field.name);
         }
@@ -9796,7 +9795,8 @@ impl<'a> Emitter<'a> {
 
         // A function that awaits through an interface starts with no call that waits there, and
         // with the stack of its task not found yet (`sg_islot`).
-        let roomy = hoisted.fields.iter().any(|field| field.name == ISLOT);
+        let kept = |name: &str| hoisted.fields.iter().find(|field| field.name == name && field.kept == Kept::Frame);
+        let roomy = kept(ISLOT).is_some();
         if roomy {
             self.made.insert(format!("roomy {name}"));
         }
@@ -9841,9 +9841,9 @@ impl<'a> Emitter<'a> {
                 }
             }
             for (cname, ty) in self.frame_drops.borrow().iter() {
-                let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
-                if unset && *ty != Ty::Void && !holds_tasks(ty) {
-                    let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{cname}")));
+                let unset = kept(cname).filter(|_| !params.iter().any(|(_, param)| param == cname));
+                if let Some(field) = unset.filter(|_| *ty != Ty::Void && !holds_tasks(ty)) {
+                    let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{}", field.place)));
                 }
             }
         }
@@ -9918,7 +9918,7 @@ impl<'a> Emitter<'a> {
         // an expression is none of its own: C drops it (`owned`).
         let mut held: Vec<(usize, &(String, Ty))> = Vec::new();
         for drop in &drops {
-            match fields.iter().find(|field| field.name == drop.0) {
+            match fields.iter().find(|field| field.name == drop.0 && field.kept == Kept::Frame) {
                 _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, drop)),
                 Some(field) => held.push((field.first + 1, drop)),
                 None => {}
@@ -10134,7 +10134,7 @@ impl<'a> Emitter<'a> {
             body.leaves.set(true);
             let code = code_line(2, body.machine);
             return match value {
-                Some(value) => format!("sg_yr{} = {value}; {code}", body.id),
+                Some(value) => format!("sg_yr{} = {value}; {code}", self.bodies[body.id - 1].number),
                 None => code,
             };
         }
@@ -10584,7 +10584,7 @@ impl<'a> Emitter<'a> {
         // by its number (choice 3043).
         if let Some(body) = self.body_fns.last() {
             body.leaves.set(true);
-            return (format!("sg_yr{} = {value};", body.id), code_line(2, body.machine));
+            return (format!("sg_yr{} = {value};", self.bodies[body.id - 1].number), code_line(2, body.machine));
         }
         let gives = if loses { " sg_f->sg_gives = true;" } else { "" };
         (format!("sg_f->sg_ret = {value};{gives}"), "return true;".to_string())
@@ -21342,12 +21342,23 @@ enum Kept {
 struct Field {
     ty: String,
     name: String,
+    /// Its name in the frame.
+    place: String,
     /// `[4]` for an array, otherwise empty.
     array: String,
     kept: Kept,
     /// Where the body first has it, by token: where it is declared, or, for a borrow of a
     /// `shared checked` value, which is declared before the body, where it is lent.
     first: usize,
+    /// From where to where what it holds may still be read, by token, for each declaration of it.
+    lives: Vec<(usize, usize)>,
+}
+
+impl Field {
+    /// Whether the function that comes back to a place at this token may read it afterwards.
+    fn lives_at(&self, at: usize) -> bool {
+        self.lives.iter().any(|&(from, to)| from <= at && at < to)
+    }
 }
 
 /// The body of an async function as it runs from its frame: the text, the variables it
@@ -21549,6 +21560,72 @@ fn declared(text: &str, toks: &[(CTok, usize, usize)], at: usize) -> Option<(usi
     declares.then_some((named, j))
 }
 
+/// Whether the place that starts with the name at the token `at` is an array, which C gives as its address
+/// (`x.m_key.items`): one inside the variable, and not the items of a list or a view of the type `ty`, which lie elsewhere.
+fn gives_items(text: &str, toks: &[(CTok, usize, usize)], at: usize, ty: &str) -> bool {
+    let punct = |index: usize| toks.get(index).and_then(|tok| if let CTok::Punct(byte) = tok.0 { Some(byte) } else { None });
+    let (mut j, mut members, mut last) = (at + 1, 0, "");
+    loop {
+        match punct(j) {
+            Some(b')') if members == 0 => j += 1,
+            Some(b'.') => {
+                (members, last) = (members + 1, toks.get(j + 1).map_or("", |tok| &text[tok.1..tok.2]));
+                j += 2;
+            }
+            Some(b'[') => {
+                let mut depth = 0usize;
+                while j < toks.len() {
+                    match punct(j) {
+                        Some(b'[') => depth += 1,
+                        Some(b']') => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                last = "";
+            }
+            _ => break,
+        }
+    }
+    last == "items" && !(members == 1 && (ty.starts_with("sg_L_") || ty.starts_with("sg_V_")))
+}
+
+/// Whether the variable at the token `at` may be given another value there: `x = v`, `x += v`, `x++`, or what a macro
+/// is given.
+fn may_write(text: &str, toks: &[(CTok, usize, usize)], at: usize) -> bool {
+    let punct = |index: usize| toks.get(index).and_then(|tok| if let CTok::Punct(byte) = tok.0 { Some(byte) } else { None });
+    let (mut before, mut after) = (at, at + 1);
+    while before > 0 && punct(before - 1) == Some(b'(') {
+        before -= 1;
+    }
+    while punct(after) == Some(b')') {
+        after += 1;
+    }
+    let changed = match (punct(after), punct(after + 1)) {
+        (Some(b'='), next) => next != Some(b'='),
+        (Some(b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'), Some(b'=')) => true,
+        (Some(b'<'), Some(b'<')) | (Some(b'>'), Some(b'>')) => punct(after + 2) == Some(b'='),
+        (Some(first @ (b'+' | b'-')), Some(second)) => first == second,
+        _ => false,
+    };
+    let stepped = before >= 2 && matches!((punct(before - 2), punct(before - 1)), (Some(b'+'), Some(b'+')) | (Some(b'-'), Some(b'-')));
+    // Whether it is in what a macro is given: the parentheses around it, up to the start of its statement.
+    let (mut is_macro, mut depth) = (false, 0usize);
+    for index in (0..at).rev() {
+        match toks[index].0 {
+            CTok::Punct(b')' | b']' | b'}') => depth += 1,
+            CTok::Punct(b';' | b'{') if depth == 0 => break,
+            CTok::Punct(b'(' | b'[') if depth == 0 => is_macro |= index > 0 && toks[index - 1].0 == CTok::Ident && text[toks[index - 1].1..].starts_with("SG_"),
+            CTok::Punct(b'(' | b'[' | b'{') => depth -= 1,
+            _ => {}
+        }
+    }
+    changed || stepped || is_macro
+}
+
 /// The statements of a piece of C, each from its first token to its end: a `;`, or the `}` of a
 /// block.
 fn c_statements(text: &str) -> Vec<(usize, usize)> {
@@ -21649,18 +21726,24 @@ const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "swit
 /// goes through `C`. The place the function stopped at is written into the frame only where it
 /// waits (choice 3059), with the variables, before the `return` that waits: an `await` of a call
 /// that ends at once writes nothing.
-fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<Hoisted, usize> {
+///
+/// What a panic drops (`drops`) is in the frame, which drops it: dropped by C where it stands, as in a function that does
+/// not wait, it takes more tables than it saves code.
+fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &HashSet<String>) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         Block,
         Expr,
         Paren,
     }
-    /// A declaration on a statement of its own: the token of its name, and its block.
+    /// A declaration on a statement of its own: the token of its name, its block, whether it gives the value, and what
+    /// makes it an assignment to a variable that is declared elsewhere.
     struct Decl {
         name: String,
         at: usize,
         block: usize,
+        gives: bool,
+        edits: Vec<(usize, usize, String)>,
     }
     let toks = c_tokens(body);
     let word = |index: usize| toks.get(index).map_or("", |tok| &body[tok.1..tok.2]);
@@ -21674,6 +21757,9 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
     // The places to come back to: the token of each, its edit, its number and its block.
     let mut marks: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut resumes = 0;
+    // A mark in front of the declaration that comes next, and where each label stands.
+    let mut mark: Option<(usize, usize, String)> = None;
+    let mut labels: HashMap<&str, usize> = HashMap::new();
     let mut at_start = true;
     let mut i = 0;
     while i < toks.len() {
@@ -21718,13 +21804,14 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
             CTok::Ident if word(i) == "else" => at_start = true,
             // `SG_OWNED(string) sg_string t = ...` on a statement of its own: the frame drops it.
             CTok::Ident if statement && matches!(word(i), "SG_OWNED" | "SG_OWNED_LEFT") => {
-                edits.push((start, toks[i + 3].2, String::new()));
+                mark = Some((start, toks[i + 3].2, String::new()));
                 at_start = true;
                 i += 4;
                 continue;
             }
             // A label: a statement starts after it.
             CTok::Ident if statement && kind(i + 1) == Some(CTok::Punct(b':')) => {
+                labels.insert(word(i), i);
                 at_start = true;
                 i += 2;
                 continue;
@@ -21752,31 +21839,33 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                     match fields.iter().find(|field| field.name == name) {
                         Some(field) if field.ty != ty || field.array != array => return Err(usize::MAX),
                         Some(_) => {}
-                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), array, kept: Kept::Frame, first: 0 }),
+                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), place: name.clone(), array, kept: Kept::Frame, first: 0, lives: Vec::new() }),
                     }
                     let block = stack.last().map_or(0, |(_, block)| *block);
-                    decls.push(Decl { name, at: named, block });
+                    let mut moved: Vec<(usize, usize, String)> = mark.take().into_iter().collect();
                     if assigns {
                         // `T x = v;` becomes `x = v;`, and `T x = { ... };` becomes `x = (T){ ... };`.
-                        edits.push((start, toks[named].1, String::new()));
+                        moved.push((start, toks[named].1, String::new()));
                         if named + 1 < j {
-                            edits.push((toks[named + 1].1, toks[j - 1].2, String::new()));
+                            moved.push((toks[named + 1].1, toks[j - 1].2, String::new()));
                         }
                         if kind(j + 1) == Some(CTok::Punct(b'{')) {
-                            edits.push((toks[j + 1].1, toks[j + 1].1, format!("({ty})")));
+                            moved.push((toks[j + 1].1, toks[j + 1].1, format!("({ty})")));
                         }
                         i = j;
                     } else {
                         // `T x;` goes away.
-                        edits.push((start, toks[after].2, String::new()));
+                        moved.push((start, toks[after].2, String::new()));
                         i = after + 1;
                         at_start = true;
                     }
+                    decls.push(Decl { name, at: named, block, gives: assigns, edits: moved });
                     continue;
                 }
             }
             _ => {}
         }
+        edits.extend(mark.take());
         i += 1;
     }
 
@@ -21806,6 +21895,10 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                 let member = index > 0 && (kind(index - 1) == Some(CTok::Punct(b'.')) || (kind(index - 1) == Some(CTok::Punct(b'>')) && index > 1 && kind(index - 2) == Some(CTok::Punct(b'-'))));
                 if !member {
                     uses.entry(word(index)).or_default().push(index);
+                    let ty = fields.iter().find(|field| field.name == word(index)).map(|field| field.ty.as_str());
+                    if ty.is_some_and(|ty| gives_items(body, &toks, index, ty)) {
+                        addressed.insert(word(index));
+                    }
                 }
             }
             CTok::Punct(b'&') => {
@@ -21824,20 +21917,102 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         }
     }
 
-    // Whether a token lies where a declaration of the name holds: from its name to the end of
-    // its block.
-    let within = |name: &str, at: usize| decls.iter().any(|decl| decl.name == name && decl.at <= at && at < blocks[decl.block].1);
+    let closing = |open: usize| {
+        let mut depth = 0usize;
+        for (j, tok) in toks.iter().enumerate().skip(open) {
+            match tok.0 {
+                CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                CTok::Punct(b')' | b']' | b'}') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                }
+                CTok::Punct(b';') if depth == 0 => return Some(j),
+                _ => {}
+            }
+        }
+        None
+    };
+    // The place each `return` that waits comes back to, as its place in `marks`: the last before it, in its block or in
+    // one around it. Where one does not have such a place, each place writes itself into the
+    // frame as the function goes by it, as before choice 3059.
+    let back: Vec<Option<usize>> = waits.iter().map(|&(at, _)| marks.iter().rposition(|mark| mark.0 < at).filter(|&mark| at < blocks[marks[mark].3].1)).collect();
+    let where_waits = back.iter().all(Option::is_some);
+    // What may run again once it has: each loop with a place to come back to in it, what lies between a label and a jump
+    // back to it, and what lies between a place to come back to and a `return` that comes back to it.
+    let mut rounds: Vec<(usize, usize)> = waits.iter().zip(&back).filter_map(|(wait, back)| back.map(|mark| (marks[mark].0, wait.1))).collect();
+    // The other jumps, each from its `goto` to its label.
+    let mut jumps: Vec<(usize, usize)> = Vec::new();
+    for index in 0..toks.len() {
+        if word(index) == "goto" {
+            jumps.extend(labels.get(word(index + 1)).filter(|label| **label > index).map(|label| (index, *label)));
+        }
+        let round = match word(index) {
+            "for" | "while" if kind(index + 1) == Some(CTok::Punct(b'(')) => closing(index + 1).and_then(|close| closing(close + 1)).map(|end| (index, end)),
+            "do" if kind(index + 1) == Some(CTok::Punct(b'{')) => closing(index + 1).map(|end| (index, end)),
+            "goto" => labels.get(word(index + 1)).filter(|label| **label < index).map(|label| (*label, index)),
+            _ => None,
+        };
+        rounds.extend(round.filter(|&(from, to)| marks.iter().any(|&(at, ..)| from < at && at < to)));
+    }
     for field in &mut fields {
         let name = field.name.as_str();
         let used = uses.get(name).map_or(&[][..], Vec::as_slice);
         field.first = used.get(usize::from(field.ty == "sg_guard")).or(used.first()).copied().unwrap_or(0);
+        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.name == name).collect();
+        let alone = used.iter().all(|&at| own.iter().any(|decl| decl.at <= at && at < blocks[decl.block].1));
         let number = field.array.is_empty() && NUMBER_TYPES.contains(&field.ty.as_str());
-        let alone = !addressed.contains(name) && uses.get(name).is_none_or(|used| used.iter().all(|&at| within(name, at)));
-        field.kept = match number && alone {
-            false => Kept::Frame,
-            true if marks.iter().any(|&(at, ..)| within(name, at)) => Kept::Slot,
-            true => Kept::Local,
+        let reached = addressed.contains(name) || !field.array.is_empty();
+        // From its first use to its last, and the whole of a loop that begins after its declaration and has one of them;
+        // to the end of its block, when what has its address may reach it.
+        field.lives = own
+            .iter()
+            .map(|decl| {
+                let end = blocks[decl.block].1;
+                if !where_waits {
+                    return (decl.at, end);
+                }
+                let inside = used.partition_point(|&at| at <= decl.at)..used.partition_point(|&at| at < end);
+                let first = if decl.gives { decl.at } else { used[inside.clone()].first().map_or(end, |at| *at) };
+                let last = if reached { end } else { used[inside].last().map_or(decl.at, |at| at + 1) };
+                let mut lives = (first, last.max(first));
+                loop {
+                    let was = lives;
+                    for &(from, to) in rounds.iter().filter(|round| round.0 > decl.at) {
+                        if from < lives.1 && lives.0 < to {
+                            lives = (lives.0.min(from), lives.1.max(to));
+                        }
+                    }
+                    if lives == was {
+                        return lives;
+                    }
+                }
+            })
+            .collect();
+        // A jump over its declaration to where it may be read finds no value there.
+        let entered = |(decl, lives): (&&Decl, &(usize, usize))| {
+            let scope = decl.at..blocks[decl.block].1;
+            jumps.iter().any(|&(from, to)| decl.at < to && lives.0 <= to && to < lives.1 && !scope.contains(&from))
         };
+        field.kept = match marks.iter().any(|&(at, ..)| field.lives_at(at)) || own.iter().zip(&field.lives).any(entered) {
+            _ if !alone || drops.contains(name) => Kept::Frame,
+            false => Kept::Local,
+            true if number && !reached => Kept::Slot,
+            true => Kept::Frame,
+        };
+    }
+    for decl in decls {
+        if fields.iter().any(|field| field.name == decl.name && field.kept != Kept::Local) {
+            edits.extend(decl.edits);
+        }
+    }
+    // A name of the back end's own is another one after each edit of the function: in the frame, which the frames of its
+    // callers hold, it is named by its place there.
+    let mut turn = 0;
+    for field in fields.iter_mut().filter(|field| field.kept != Kept::Local && !field.name.starts_with("v_") && ![ISLOT, NET_OP].contains(&field.name.as_str())) {
+        turn += 1;
+        field.place = format!("sg_w{turn}");
     }
     let kept_params: Vec<String> = params.iter().filter(|(ctype, cname)| NUMBER_TYPES.contains(&ctype.as_str()) && !addressed.contains(cname.as_str())).map(|(_, cname)| cname.clone()).collect();
     // One the body does not use stays in the frame: a variable of C not used is an error with
@@ -21854,22 +22029,6 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         cond: (usize, usize),
         head: usize,
     }
-    let closing = |open: usize| {
-        let mut depth = 0usize;
-        for (j, tok) in toks.iter().enumerate().skip(open) {
-            match tok.0 {
-                CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
-                CTok::Punct(b')' | b']' | b'}') => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some(j);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    };
     let mut loops: Vec<Loop> = Vec::new();
     for index in 0..toks.len() {
         if kind(index) != Some(CTok::Ident) || !matches!(word(index), "for" | "while") || kind(index + 1) != Some(CTok::Punct(b'(')) {
@@ -21948,39 +22107,33 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         edits.push((brace, brace, format!(" sg_h{}:; {jump}{test}", lp.head)));
     }
 
-    // The place each `return` that waits comes back to: the last before it, in its block or in
-    // one around it. Where one does not have such a place, each place writes itself into the
-    // frame as the function goes by it, as before choice 3059.
-    let back: Vec<Option<usize>> = waits
-        .iter()
-        .map(|&(at, _)| marks.iter().rev().find(|mark| mark.0 < at).filter(|mark| at < blocks[mark.3].1).map(|mark| mark.2))
-        .collect();
-    let where_waits = back.iter().all(Option::is_some);
     // A place to come back to reads back the variables of C it lies across, and only when the
     // function jumps there: a call that ends at once goes on with them as they are. Once there,
     // the tops of the loops jump no more.
     let reset = if looped { " sg_go = 0;" } else { "" };
     for &(at, edit, n, _) in &marks {
-        let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && within(&field.name, at)).map(|field| format!(" {0} = sg_f->{0};", field.name)).collect();
+        let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && field.lives_at(at)).map(|field| format!(" {} = sg_f->{};", field.name, field.place)).collect();
         let state = if where_waits { String::new() } else { format!("sg_f->sg_state = {n}; ") };
         edits[edit].2 = match loads.is_empty() && reset.is_empty() {
             true => format!("{state}sg_r{n}:"),
             false => format!("{state}if (0) {{ sg_r{n}:;{reset}{loads} }}"),
         };
     }
-    // Each `return` that waits writes the place it will come back to, the variables, and the
-    // parameters kept: all of them are declared at the top, and the place reads back those it
-    // lies across.
-    let saved: String = fields.iter().filter(|field| field.kept == Kept::Slot).map(|field| field.name.as_str()).chain(kept_params.iter().map(String::as_str)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
-    for (&(at, end), back) in waits.iter().zip(&back) {
-        let state = match back {
-            Some(n) if where_waits => format!("sg_f->sg_state = {n}; "),
-            _ => String::new(),
-        };
-        if state.is_empty() && saved.is_empty() {
+    // Each `return` that waits writes the place it will come back to, the variables that place reads
+    // back, and the parameters that are given another value anywhere: each is declared at the top.
+    let written = |name: &String| uses.get(name.as_str()).is_some_and(|used| used.iter().any(|&at| may_write(body, &toks, at)));
+    let given: String = kept_params.iter().filter(|name| written(name)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
+    for (&(at, end), back) in waits.iter().zip(back) {
+        let place = back.filter(|_| where_waits).map(|mark| marks[mark]);
+        let mut saved = place.map_or(String::new(), |(.., n, _)| format!("sg_f->sg_state = {n}; "));
+        for field in fields.iter().filter(|field| field.kept == Kept::Slot && place.is_none_or(|mark| field.lives_at(mark.0))) {
+            let _ = write!(saved, "sg_f->{} = {}; ", field.place, field.name);
+        }
+        saved.push_str(&given);
+        if saved.is_empty() {
             continue;
         }
-        edits.push((toks[at].1, toks[at].1, format!("{{ {state}{saved}")));
+        edits.push((toks[at].1, toks[at].1, format!("{{ {saved}")));
         edits.push((toks[end].2, toks[end].2, " }".to_string()));
     }
     // In the order of the text; what is put in at a place before what replaces text from there.
@@ -22144,7 +22297,7 @@ fn lets_go_of_borrow(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{far_output, hoisted, laid_open, nodebug_temps, Kept, FAR_OUTPUT};
+    use super::{FAR_OUTPUT, HashSet, Kept, c_tokens, far_output, hoisted, laid_open, may_write, nodebug_temps};
 
     /// The headers of Windows define these words as macros, `near` and `far` as nothing at all, so a
     /// variable of the runtime named so breaks every program there and none elsewhere.
@@ -22221,11 +22374,11 @@ mod tests {
     return true;
 ";
         let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
-        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
         assert_eq!(
             kept,
-            [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Frame), ("v_late", Kept::Local)]
+            [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Local), ("v_late", Kept::Local)]
         );
         assert_eq!(made.params, ["v_n"]);
         // One that never changes is only read, and one not used stays in the frame.
@@ -22239,15 +22392,94 @@ mod tests {
         // Read back only when the `switch` jumps to the place to come back to.
         assert!(text.contains("    if (0) { sg_r1:; v_a = sg_f->v_a; v_b = sg_f->v_b; };"), "{text}");
         // Written, with the place (choice 3059), before each `return` that waits, and not before
-        // the one that ends.
-        assert!(text.contains("if (!poll(&v_xs)) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
-        assert!(text.contains("if (v_late) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        // the one that ends. A parameter that is only read is as the frame has it.
+        assert!(text.contains("if (!poll(&v_xs)) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; return false; }"), "{text}");
+        assert!(text.contains("if (v_late) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; return false; }"), "{text}");
         assert_eq!(text.matches("sg_state").count(), 2, "{text}");
         assert!(text.ends_with("    return true;\n"), "{text}");
-        // Every declaration on a statement of its own is an assignment, or goes.
-        assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n"), "{text}");
-        for gone in ["int32_t v_", "int64_t v_", "int32_t sg_t2", "bool v_late", "double v_e"] {
+        // The declaration of what is kept is an assignment, or goes; the others are as they were.
+        assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n    {\n    int32_t sg_t2 = 0;\n"), "{text}");
+        for gone in ["int32_t v_", "int64_t v_"] {
             assert!(!text.contains(gone), "`{gone}` is still declared:\n{text}");
+        }
+        assert!(text.contains("    bool v_late = v_a > 3;\n") && text.contains("    double v_e[2];\n"), "{text}");
+    }
+
+    /// Choice 4564: the frame keeps what is read after a place to come back to and was there before it, under names that
+    /// an edit elsewhere in the function leaves as they are.
+    #[test]
+    fn a_frame_holds_what_lives_across_a_wait() {
+        let body = "    sg_R4_int sg_t11 = f();
+    v_n += sg_t11.value;
+    S_Pair sg_t12 = g();
+    S_Key sg_t13 = h();
+    use(sg_t13.m_bytes.items);
+    sg_string sg_t14 = text();
+    SG_DROP_OUT(string, sg_t14);
+    {
+    SG_OWNED(string) sg_string sg_t15 = text();
+    SG_DROP_OUT(string, sg_t15);
+    }
+    sg_L_int sg_t18 = list();
+    sum(sg_t18.items, sg_t18.items[2]);
+    while (more()) {
+        int32_t sg_t19 = next();
+        SG_RESUME(1); if (!poll(sg_t12)) return false;
+        sg_R4_int sg_t20 = f();
+        S_Pair sg_t21 = g();
+        v_n += sg_t20.value + sg_t19;
+        SG_RESUME(2); if (!poll(sg_t21)) return false;
+        const char* sg_t22;
+        sg_t22 = name();
+        print(sg_t22);
+        void* sg_t26;
+        SG_RESUME(3); if (rung(sg_t26)) print(sg_t20); else { sg_t26 = ring(); return false; }
+    }
+    {
+        if (over()) goto sg_x1;
+        SG_OWNED(string) sg_string sg_t23 = text();
+        int32_t sg_t24 = f();
+        sg_x1:;
+        SG_DROP_OUT(string, sg_t23);
+        print(sg_t24);
+        int32_t sg_t25 = f();
+    }
+    return true;
+";
+        let params = [("int32_t", "v_n")].map(|(ty, name)| (ty.to_string(), name.to_string()));
+        let drops = ["sg_t14", "sg_t15", "sg_t23"].map(str::to_string).into_iter().collect();
+        let made = hoisted(body, &params, &[], &drops).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let kept: Vec<(&str, &str)> = made.fields.iter().filter(|field| field.kept != Kept::Local).map(|field| (field.name.as_str(), field.place.as_str())).collect();
+        // `sg_t12` is read in each round. The items of `sg_t13` are an address inside it. A panic drops `sg_t14`, `sg_t15`
+        // and `sg_t23`. A jump goes over the declaration of `sg_t24` to where it is read. `sg_t26` is given its value after
+        // the third place to come back to, and read once it is back there.
+        assert_eq!(kept, [("sg_t12", "sg_w1"), ("sg_t13", "sg_w2"), ("sg_t14", "sg_w3"), ("sg_t15", "sg_w4"), ("sg_t19", "sg_w5"), ("sg_t20", "sg_w6"), ("sg_t21", "sg_w7"), ("sg_t26", "sg_w8"), ("sg_t23", "sg_w9"), ("sg_t24", "sg_w10")]);
+        let text = made.text;
+        for line in [
+            "    sg_R4_int sg_t11 = f();\n",
+            "    sg_t15 = text();\n",
+            "    sg_L_int sg_t18 = list();\n",
+            "    const char* sg_t22;\n",
+            // Only what is read once it is back is written: `sg_t19` is not after the second place.
+            "if (0) { sg_r1:; sg_go = 0; sg_t19 = sg_f->sg_w5; }; if (!poll(sg_t12)) { sg_f->sg_state = 1; sg_f->sg_w5 = sg_t19; sg_f->v_n = v_n; return false; }\n",
+            "if (0) { sg_r2:; sg_go = 0; }; if (!poll(sg_t21)) { sg_f->sg_state = 2; sg_f->v_n = v_n; return false; }\n",
+        ] {
+            assert!(text.contains(line), "no `{line}` in\n{text}");
+        }
+    }
+
+    #[test]
+    fn what_may_be_given_another_value() {
+        let writes = |code: &str| {
+            let toks = c_tokens(code);
+            let at = toks.iter().position(|tok| &code[tok.1..tok.2] == "x").expect("it names `x`");
+            may_write(code, &toks, at)
+        };
+        for code in ["x = 1;", "x += 2;", "x <<= 1;", "x |= y;", "x++;", "--x;", "(x) = 3;", "++(x);", "SG_NEXT(x, 4);", "SG_NEXT((int)(x));"] {
+            assert!(writes(code), "{code}");
+        }
+        for code in ["y = x;", "if (x == 1) {}", "f(x, y);", "a[x] = 1;", "x < y;", "x <= y;", "x << 2;", "x - 1;", "SG_NEXT(y); f(x);", "x != y;", "return x;", "x ? y : z;"] {
+            assert!(!writes(code), "{code}");
         }
     }
 
@@ -22281,7 +22513,7 @@ mod tests {
     SG_RESUME(5); if (!poll(&e)) return false;
     return true;
 ";
-        let made = hoisted(body, &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.resumes, 5);
         assert_eq!(
             made.start,
@@ -22297,15 +22529,16 @@ mod tests {
             "    for (int64_t i = 0; i < n; i++) { quiet(i); }\n",
             // Once at the place, the tops of the loops jump no more.
             "        if (0) { sg_r1:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&a)) { sg_f->sg_state = 1; sg_f->v_i = v_i; return false; }\n",
-            "            if (0) { sg_r4:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&d)) { sg_f->sg_state = 4; sg_f->v_i = v_i; return false; }\n",
-            "    if (0) { sg_r5:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&e)) { sg_f->sg_state = 5; sg_f->v_i = v_i; return false; }\n",
+            // `v_i` is read no more after its loop.
+            "            if (0) { sg_r4:; sg_go = 0; }; if (!poll(&d)) { sg_f->sg_state = 4; return false; }\n",
+            "    if (0) { sg_r5:; sg_go = 0; }; if (!poll(&e)) { sg_f->sg_state = 5; return false; }\n",
         ] {
             assert!(text.contains(line), "no `{line}` in\n{text}");
         }
         assert_eq!(text.matches("sg_state").count(), 5, "{text}");
 
         // A `return` that waits with no place before it: each place writes itself.
-        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.text, "    if (x) return false;\n    sg_f->sg_state = 1; sg_r1:; if (!poll(&a)) return false;\n    return true;\n");
     }
 
