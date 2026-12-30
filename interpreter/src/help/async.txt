@@ -27,7 +27,7 @@ SYNOPSIS
             value ends, which only an async function does
 
      var t = f(x)
-            starts f as a task, which runs until it first waits
+            starts f as a task, which runs beside this code
 
      await f(x)
             runs f as part of this task, and gives what it returns
@@ -50,9 +50,9 @@ SYNOPSIS
 DESCRIPTION
      async in front of a function makes each call of it a light task. A call
      gives a Task<T>, where T is the type written after async. The task starts
-     at once and runs on the caller until it first waits; then the caller goes
-     on. A few threads run many such tasks, since a task that waits gives its
-     thread to another.
+     at once and runs beside the code that called it: the caller goes on, and
+     which of the two runs first is not said. A few threads run many such
+     tasks, since a task that waits gives its thread to another.
 
      An async function may await: wait for a task, a delay (Task.delay(ms)), a
      channel, a group of tasks, or the async calls of files, the network and
@@ -106,8 +106,8 @@ EXAMPLES
 
    A call starts the task at once
          async int fetch(string name, int ms) {
-             print($"{name}: asked")
              await Task.delay(ms)
+             print($"{name}: answered")
              return (int)name.length()
          }
 
@@ -118,14 +118,14 @@ EXAMPLES
              print(await first + await second)
          }
 
-         first: asked
-         second: asked
          both asked
+         second: answered
+         first: answered
          11
 
-     Each call runs until its first await, then main goes on. The two delays
-     run at the same time, so the program takes about 200 milliseconds, not
-     300.
+     Each call starts a task that runs beside main, which goes on. The two
+     delays run at the same time, so the program takes about 200 milliseconds,
+     not 300, and the second, which waits less, answers first.
 
    Waited for by code that is not async
          async int twice(int n) {

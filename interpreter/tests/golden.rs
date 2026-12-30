@@ -2296,17 +2296,21 @@ async void main(List<string> args) {
 /// Of the tasks that wait on the queue the threads of the pool share, the one woken last goes first,
 /// three in a row at most, and then the oldest (choice 4116). `main` wakes them, a thread outside the
 /// pool, of whose three threads two are held to the end. The third is let go when 0 and 1 wait, and
-/// each task from 1 on keeps it until the next one waits too: so 0, the oldest, stands behind three.
+/// each task from 1 on keeps it until the next one waits too: so 0, the oldest, stands behind three. A task
+/// called without `await` runs beside `main`, which goes on once each has begun: when the three that hold have
+/// the three threads, no other is still on its way to its wait.
 #[test]
 fn compiled_newest_from_outside_goes_first() {
-    const PROGRAM: &str = r#"async void holds(Channel<long> gate, shared atomic long held, shared atomic long letGo, long until) {
+    const PROGRAM: &str = r#"async void holds(Channel<long> gate, shared atomic long begun, shared atomic long held, shared atomic long letGo, long until) {
+    _ = begun.fetchAdd(1)
     _ = await gate.receiveAsync()
     _ = held.fetchAdd(1)
     while letGo.load() < until {
     }
 }
 
-async void runs(long number, Channel<long> gate, shared atomic long started, shared atomic long woken, Sender<long> order) {
+async void runs(long number, Channel<long> gate, shared atomic long begun, shared atomic long started, shared atomic long woken, Sender<long> order) {
+    _ = begun.fetchAdd(1)
     _ = await gate.receiveAsync()
     _ = await order.sendAsync(number)
     if number > 0 {
@@ -2318,6 +2322,7 @@ async void runs(long number, Channel<long> gate, shared atomic long started, sha
 
 void main() {
     long zero = 0
+    var begun = new shared atomic zero
     var held = new shared atomic zero
     var letGo = new shared atomic zero
     var started = new shared atomic zero
@@ -2328,12 +2333,14 @@ void main() {
     for i in 0..3 {
         var gate = Channel<long>(1)
         gates.add(gate.sender())
-        tasks.add(holds(gate, share held, share letGo, i == 0 ? 1 : 2))
+        tasks.add(holds(gate, share begun, share held, share letGo, i == 0 ? 1 : 2))
     }
     for number in 0..6 {
         var gate = Channel<long>(1)
         gates.add(gate.sender())
-        tasks.add(runs(number, gate, share started, share woken, order.sender()))
+        tasks.add(runs(number, gate, share begun, share started, share woken, order.sender()))
+    }
+    while begun.load() < 9 {
     }
     for i in 0..3 {
         _ = gates[i].send(0)

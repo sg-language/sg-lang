@@ -493,7 +493,6 @@ thread, so a few threads run many such tasks.
 
 ```sg
 async int brew(string tea, int ms) {
-    print($"{tea}: water on")
     await Task.delay(ms)
     print($"{tea}: ready")
     return ms / 100
@@ -511,13 +510,13 @@ async void main() {
 It prints:
 
 ```text
-green: water on
-black: water on
 both started
 black: ready
 green: ready
 4 cups
 ```
+
+Both teas brew at once: the black one, called second, is ready first.
 
 An async function never holds its thread, since that would stop the other tasks that share it. So `wait` is
 an error there, and so is input and output that is not async, followed through the functions it calls:

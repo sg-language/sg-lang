@@ -82,8 +82,8 @@ async void main() {
 
 ```sg
 async int fetch(string name, int ms) {
-    print($"{name}: asked")
     await Task.delay(ms)
+    print($"{name}: answered")
     return (int)name.length()
 }
 
@@ -96,14 +96,14 @@ async void main() {
 ```
 
 ```text
-first: asked
-second: asked
 both asked
+second: answered
+first: answered
 11
 ```
 
-Each call runs until its first `await`, then `main` goes on. The two delays run at the same time, so the
-program takes about 200 milliseconds, not 300.
+Each call starts a task that runs beside `main`, which goes on. The two delays run at the same time, so the
+program takes about 200 milliseconds, not 300, and the second, which waits less, answers first.
 
 ### Waited for by code that is not async
 
