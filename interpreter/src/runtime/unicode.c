@@ -59,22 +59,31 @@ static bool sg_uni_cased_after(const uint8_t* p, int64_t at, int64_t len) {
     return false;
 }
 /* `text.toUpper()`, `toLower()`, `foldCase()`: a new text. An ASCII byte maps to one byte, so the
-   room taken for the whole text at the start holds them; a character past ASCII takes up to
-   three characters of four bytes, for which room is made before it is written. */
+   room taken for the whole text at the start holds them, eight at a time where eight stand
+   together; a character past ASCII takes up to three characters of four bytes, for which room is
+   made before it is written. */
 static sg_string sg_uni_text(sg_str s, int which) {
     if (s.len == 0) return SG_LIT("", 0);
     sg_string out = { (uint8_t*)"", 0, 0 };
     sg_room(&out, s.len);
     const uint8_t* p = s.ptr;
+    /* The first of the 26 letters that change, and each byte of eight at once: added to a byte below
+       0x80, `0x80 - x` sets its highest bit where it is `x` or above, and no byte carries into the
+       next. The two cases of a letter differ in the bit 0x20. */
+    const uint8_t first = which == 0 ? 'a' : 'A';
+    const uint64_t ones = 0x0101010101010101u, high = 0x80 * ones;
     for (int64_t at = 0; at < s.len; ) {
-        uint8_t b = p[at];
-        if (b < 0x80) {
-            if (which == 0) b = (uint8_t)(b - (((unsigned)(b - 'a') < 26u) << 5));
-            else b = (uint8_t)(b + (((unsigned)(b - 'A') < 26u) << 5));
-            out.ptr[out.len++] = b;
-            at++;
-            continue;
+        for (uint64_t eight; s.len - at >= 8; at += 8, out.len += 8) {
+            memcpy(&eight, p + at, 8);
+            if (eight & high) break;
+            uint64_t letters = ((eight + (0x80 - first) * ones) ^ (eight + (0x80 - first - 26) * ones)) & high;
+            eight ^= letters >> 2;
+            memcpy(out.ptr + out.len, &eight, 8);
         }
+        /* Fewer than eight are left, or one of the eight is not ASCII: those before it. */
+        uint8_t b = 0;
+        for (; at < s.len && (b = p[at]) < 0x80; at++) out.ptr[out.len++] = (uint8_t)(b ^ (((unsigned)(b - first) < 26u) << 5));
+        if (at == s.len) break;
         int n;
         uint32_t c = sg_decode(p + at, &n), to[3];
         int count;

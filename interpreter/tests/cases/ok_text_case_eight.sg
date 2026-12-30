@@ -1,0 +1,63 @@
+// `toUpper`, `toLower` and `foldCase` change eight ASCII bytes at a time where eight stand together, and what is left one
+// by one: every ASCII character at every place of the eight, in texts of every length up to 24, and with a letter of two,
+// three and four bytes at every place among them. Each is held to the same text put together a character at a time.
+
+struct Count {
+    long made
+    long wrong
+
+    void hold(ref this, read string text, read string upper, read string lower) {
+        this.made += 1
+        if text.toUpper() != upper || text.toLower() != lower || text.foldCase() != lower {
+            this.wrong += 1
+            print($"`{text}`: `{text.toUpper()}`, `{text.toLower()}`, `{text.foldCase()}`")
+        }
+    }
+}
+
+// The character of the code `code`, at the end of a text and of its two cases.
+void put(int code, ref string text, ref string upper, ref string lower) {
+    text.write((char)code)
+    upper.write((char)(code >= 97 && code <= 122 ? code - 32 : code))
+    lower.write((char)(code >= 65 && code <= 90 ? code + 32 : code))
+}
+
+void main() {
+    var count = Count { made = 0, wrong = 0 }
+    for length in 0..25 {
+        for first in 0..128 {
+            var text = ""
+            var upper = ""
+            var lower = ""
+            for i in 0..length {
+                put((first + i * 5) % 128, ref text, ref upper, ref lower)
+            }
+            count.hold(text, upper, lower)
+        }
+    }
+    var larger = List<string> { "É", "Ω", "Ⓐ", "𐐀" }
+    var smaller = List<string> { "é", "ω", "ⓐ", "𐐨" }
+    for kind in 0..4 {
+        for length in 0..25 {
+            for place in 0..length + 1 {
+                for first in 60..68 {
+                    var text = ""
+                    var upper = ""
+                    var lower = ""
+                    for i in 0..length + 1 {
+                        if i == place {
+                            text.write(i % 2 == 0 ? larger[kind] : smaller[kind])
+                            upper.write(larger[kind])
+                            lower.write(smaller[kind])
+                        }
+                        if i < length {
+                            put((first + i * 7) % 128, ref text, ref upper, ref lower)
+                        }
+                    }
+                    count.hold(text, upper, lower)
+                }
+            }
+        }
+    }
+    print($"{count.made} texts, {count.wrong} wrong")
+}
