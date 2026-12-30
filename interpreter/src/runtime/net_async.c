@@ -605,20 +605,16 @@ static void sg_loop_round(int i, bool wait) {
    those of its thread since it last looked at the epoll. Where the tasks are long nothing goes to the rings (`sg_pool_long`). */
 typedef struct { sg_uring u; int state; uint32_t rounds; } sg_ring_of;
 static void sg_loop_open(const char* loc);
-/* Written once, as the loops open, and read by any thread, before that too: both as one step, so that a call for the
-   network on one thread and the opening of the loops on another are no race. */
 static sg_ring_of* sg_rings = NULL;
-static inline sg_ring_of* sg_rings_now(void) { return __atomic_load_n(&sg_rings, __ATOMIC_ACQUIRE); }
 #define SG_NO_RING (-8)
 /* A thread that finds answers in its ring looks at its epoll every so many rounds. */
 #define SG_RING_ROUNDS 8
 /* The ring of this thread, opened the first time it is asked for; NULL where it has none. */
 static sg_ring_of* sg_ring_mine(void) {
     sg_worker* me = sg_worker_now;
-    sg_ring_of* rings = sg_rings_now();
-    if (!me || !rings) return NULL;
+    if (!me || !sg_rings) return NULL;
     int i = (int)(me - sg_pool.workers);
-    sg_ring_of* r = &rings[i];
+    sg_ring_of* r = &sg_rings[i];
     if (__builtin_expect(r->state == 0, 0)) {
         bool open = sg_uring_open(&r->u);
         struct epoll_event e = { .events = EPOLLIN, .data.u64 = SG_LOOP_RING };
@@ -652,7 +648,7 @@ static void sg_ring_done(sg_wait* w, int res) {
    ring to itself. One that is done already is not found, and its answer is on the way. */
 static void sg_ring_cut(sg_delay* d) {
     sg_wait* w = (sg_wait*)d;
-    sg_uring* u = &sg_rings_now()[w->on.ring].u;
+    sg_uring* u = &sg_rings[w->on.ring].u;
     for (uint32_t owed; (owed = sg_uring_owed(u)) > 0; sg_yield()) {
         sg_uring_enter(u, false, owed);
         if (sg_uring_owed(u) == 0) break;
@@ -673,7 +669,7 @@ static int sg_ring_wait(sg_wait* w, sg_uring_ask ask, sg_cancel* token, const ch
     sg_uring_ask* e = sg_uring_room(&r->u);
     if (!e) return SG_NO_RING;
     sg_wait_init(w, sg_ring_cut);
-    w->on.ring = (int)(r - sg_rings_now());
+    w->on.ring = (int)(r - sg_rings);
     w->ringed = true;
     /* The token's lock until the wait is on its list and asked for: a cancel finds both, or neither. */
     if (token) {
@@ -749,8 +745,7 @@ static void sg_ring_round(sg_ring_of* r, int i, bool wait) {
     (void)sg_ring_take(u, wait);
 }
 static void sg_loop_round(int i, bool wait) {
-    sg_ring_of* rings = sg_rings_now();
-    sg_ring_of* r = rings ? &rings[i] : NULL;
+    sg_ring_of* r = sg_rings ? &sg_rings[i] : NULL;
     if (r && sg_worker_now == &sg_pool.workers[i]) (void)sg_ring_mine();
     if (r && __atomic_load_n(&r->state, __ATOMIC_ACQUIRE) > 0) sg_ring_round(r, i, wait);
     else sg_epoll_round(i, wait);
@@ -829,9 +824,8 @@ static void sg_loop_open(const char* loc) {
         }
 #if defined(__linux__)
         if (sg_rings_given()) {
-            sg_ring_of* rings = calloc((size_t)most, sizeof *rings);
-            if (!rings) abort();
-            __atomic_store_n(&sg_rings, rings, __ATOMIC_RELEASE);
+            sg_rings = calloc((size_t)most, sizeof *sg_rings);
+            if (!sg_rings) abort();
             SG_KEPT(1);
         }
         sg_loops_all = most > 1 ? epoll_create1(EPOLL_CLOEXEC) : -1;
@@ -1014,7 +1008,7 @@ static void sg_net_hang_up(int fd, sg_cancel* c) {
 #if defined(_WIN32)
         int code = (s->ready & 4) || (s->on & 4) ? 0 : sg_slot_arm(fd, s, 4);
 #elif defined(__linux__)
-        int code = s->on & 5 ? 0 : sg_slot_arm(fd, s, sg_rings_now() ? 4 : 1);
+        int code = s->on & 5 ? 0 : sg_slot_arm(fd, s, sg_rings ? 4 : 1);
 #else
         int code = s->on & 1 ? 0 : sg_slot_arm(fd, s, 1);
 #endif
@@ -1217,7 +1211,8 @@ static bool sg_slot_is_dry(int fd, int bit) {
    calls it shares; alone it is done at once, so the other side has it no later (`full`: once it found the
    connection full). The kernel sends all of it before it answers. */
 static int sg_net_ring(sg_net_op* op, bool full) {
-    if (__atomic_load_n(&sg_loop_open_now, __ATOMIC_ACQUIRE) && !sg_rings_now()) return SG_NO_RING;
+    /* `sg_rings` is looked at once the loops are open, not before: the thread that opens them writes it. */
+    if (__atomic_load_n(&sg_loop_open_now, __ATOMIC_ACQUIRE) && !sg_rings) return SG_NO_RING;
     if (op->plain || op->done >= op->len) return SG_NO_RING;
     int st = SG_NO_RING;
     if (op->kind == SG_RECEIVE) {
