@@ -37,14 +37,14 @@ const (
 	every         = 100 * time.Millisecond
 )
 
-// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
-var pattern = func() []byte {
+// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same. It is made when it is first asked for.
+var pattern = sync.OnceValue(func() []byte {
 	made := make([]byte, 102400)
 	for i := range made {
 		made[i] = byte(32 + i%64)
 	}
 	return made
-}()
+})
 
 var log *slog.Logger
 
@@ -154,7 +154,7 @@ func form(ctx *fasthttp.RequestCtx) {
 type repeated struct{ at int }
 
 func (r *repeated) Read(to []byte) (int, error) {
-	n := copy(to, pattern[r.at%64:pieceBytes])
+	n := copy(to, pattern()[r.at%64:pieceBytes])
 	r.at += n
 	return n, nil
 }
@@ -168,7 +168,7 @@ func chunks(ctx *fasthttp.RequestCtx) {
 	ctx.SetContentType("text/csv")
 	ctx.SetBodyStreamWriter(func(w *bufio.Writer) {
 		for range chunkCount {
-			if _, err := w.Write(pattern[:1024]); err != nil || w.Flush() != nil {
+			if _, err := w.Write(pattern()[:1024]); err != nil || w.Flush() != nil {
 				return
 			}
 		}
@@ -200,12 +200,12 @@ func handler(ctx *fasthttp.RequestCtx) {
 		case "/ping":
 			ping(ctx)
 		case "/page":
-			respond(ctx, 200, "text/html", pattern[:1024])
+			respond(ctx, 200, "text/html", pattern()[:1024])
 		case "/large":
-			respond(ctx, 200, "application/octet-stream", pattern)
+			respond(ctx, 200, "application/octet-stream", pattern())
 		case "/last":
 			ctx.SetConnectionClose()
-			respond(ctx, 200, "application/octet-stream", pattern)
+			respond(ctx, 200, "application/octet-stream", pattern())
 		case "/download":
 			download(ctx)
 		case "/chunks":
@@ -213,7 +213,7 @@ func handler(ctx *fasthttp.RequestCtx) {
 		case "/events":
 			events(ctx, "")
 		case "/events/long":
-			events(ctx, " "+string(pattern[:1024]))
+			events(ctx, " "+string(pattern()[:1024]))
 		default:
 			ctx.SetStatusCode(fasthttp.StatusNotFound)
 		}

@@ -2106,16 +2106,21 @@ extern int sched_getaffinity(pid_t pid, size_t size, void* mask);
    container) and no more than its share of time (the quota of a container, cgroup v2), as
    Rust's `available_parallelism` counts them, so that a pool never has more threads than that. */
 static inline int sg_cores(void) {
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    int cores = n > 0 ? (int)n : 1;
+    int cores = 0;
 #ifdef __linux__
+    /* Those it may run on are cores that are there: the C library, which reads a file to count these, is asked only
+       where there are more than the mask holds. */
     unsigned long mask[16];
     memset(mask, 0, sizeof mask);
     if (sched_getaffinity(0, sizeof mask, (void*)mask) == 0) {
-        int allowed = 0;
-        for (size_t i = 0; i < sizeof mask / sizeof mask[0]; i++) allowed += __builtin_popcountl(mask[i]);
-        if (allowed > 0 && allowed < cores) cores = allowed;
+        for (size_t i = 0; i < sizeof mask / sizeof mask[0]; i++) cores += __builtin_popcountl(mask[i]);
     }
+#endif
+    if (cores == 0) {
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+        cores = n > 0 ? (int)n : 1;
+    }
+#ifdef __linux__
     FILE* f = fopen("/sys/fs/cgroup/cpu.max", "r");
     if (f) {
         char quota[32];
@@ -2151,15 +2156,20 @@ static void sg_thread_keen(void) {
     (void)sg_syscall(SYS_sched_setattr, 0, &turns, 0);
 }
 #endif
-/* A thread starts with the guard of its stack (choice 1815): what it runs and with what. */
-typedef struct { sg_thread_body body; void* arg; bool keen; } sg_thread_begin;
+/* A thread starts with the guard of its stack (choice 1815): what it runs and with what, and where its stack lies, if
+   that was taken here (`sg_thread_start_kept`). */
+typedef struct { sg_thread_body body; void* arg; bool keen; void* stack; size_t size; } sg_thread_begin;
 static void* sg_thread_guarded(void* given) {
     sg_thread_begin begin = *(sg_thread_begin*)given;
-    (free)(given);
+    if (!begin.stack) (free)(given);
 #if defined(__linux__)
     if (begin.keen) sg_thread_keen();
 #endif
 #if !SG_FREESTANDING
+    if (begin.stack) {
+        sg_stack_low = (uintptr_t)begin.stack;
+        sg_stack_mark = sg_stack_low + begin.size / 8;
+    }
     sg_guard_thread();
     sg_stack_apart();
 #endif
@@ -2181,13 +2191,43 @@ static int sg_place_above(int step) {
     return step + (back > 0 ? back : 0);
 }
 #endif
+#if defined(__linux__)
+/* A thread that stays as long as the program, on a stack taken here (choice 4593): so it knows where that lies, and finds
+   above it, on the page it begins with, what it is to run. To ask the C library of GNU for the one or to free a block with
+   the other would each give the thread a heap of its own there: four calls of the system, some of which hold up all the
+   threads. 0, or the error the system gave. */
+static int sg_thread_start_kept(sg_thread* thread, sg_thread_body body, void* arg) {
+    size_t size = sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK;
+    void* stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED) return ENOMEM;
+    size_t below = size - 64;
+    _Static_assert(sizeof(sg_thread_begin) <= 64, "what a thread is to run has its place above the stack");
+    sg_thread_begin* begin = (sg_thread_begin*)((char*)stack + below);
+    *begin = (sg_thread_begin){ body, arg, true, stack, size };
+    pthread_attr_t attr;
+    int code = pthread_attr_init(&attr);
+    if (code == 0) {
+        code = pthread_attr_setstack(&attr, stack, below);
+        if (code == 0) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (code == 0) code = pthread_create(thread, &attr, sg_thread_guarded, begin);
+        pthread_attr_destroy(&attr);
+    }
+    if (code != 0) munmap(stack, size);
+    return code;
+}
+#endif
 /* 0, or the error the system gave. */
 static int sg_thread_start_as(sg_thread* thread, sg_thread_body body, void* arg, bool detached, bool keen) {
+#if defined(__linux__)
+    /* The keen ones here are those of the pool and of the clock. Where there is no such stack they start as the others. */
+    if (keen && detached && sg_thread_start_kept(thread, body, arg) == 0) return 0;
+#endif
     sg_thread_begin* begin = (malloc)(sizeof(sg_thread_begin));
     if (!begin) return ENOMEM;
     begin->body = body;
     begin->arg = arg;
     begin->keen = keen;
+    begin->stack = NULL;
     pthread_attr_t attr;
     int code = pthread_attr_init(&attr);
     if (code == 0) {

@@ -14,7 +14,9 @@ const long DownloadBytes = 10485760
 const int ChunkCount = 100
 const int EventMs = 100
 
-// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
+// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same. It is made when it is first asked for.
+static List<byte> Pattern = pattern(MegabyteBytes)
+
 List<byte> pattern(int bytes) {
     var made = List<byte>()
     for i in 0..bytes {
@@ -48,7 +50,6 @@ struct Receipt : IEncodable {
 }
 
 struct Web : IHttpApplication {
-    List<byte> pattern
     bool logged
 
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -77,17 +78,17 @@ struct Web : IHttpApplication {
             return await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
         }
         if path == "/page" {
-            return await ctx.response.respondAsync(200, "text/html", this.pattern[0..PageBytes])
+            return await ctx.response.respondAsync(200, "text/html", Pattern[0..PageBytes])
         }
         if path == "/large" {
-            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern[0..LargeBytes])
+            return await ctx.response.respondAsync(200, "application/octet-stream", Pattern[0..LargeBytes])
         }
         if path == "/last" {
             ctx.response.closeAfterAnswer()
-            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern[0..LargeBytes])
+            return await ctx.response.respondAsync(200, "application/octet-stream", Pattern[0..LargeBytes])
         }
         if path == "/megabyte" {
-            return await ctx.response.respondAsync(200, "application/octet-stream", this.pattern)
+            return await ctx.response.respondAsync(200, "application/octet-stream", Pattern)
         }
         if path == "/call" {
             return await call(ref ctx)
@@ -95,14 +96,14 @@ struct Web : IHttpApplication {
         if path == "/download" {
             try await ctx.response.beginAsync(200, "application/octet-stream", DownloadBytes)
             for _ in 0..DownloadBytes / PieceBytes {
-                try await ctx.response.writeAsync(this.pattern[0..PieceBytes])
+                try await ctx.response.writeAsync(Pattern[0..PieceBytes])
             }
             return await ctx.response.endAsync()
         }
         if path == "/chunks" {
             try await ctx.response.beginAsync(200, "text/csv")
             for _ in 0..ChunkCount {
-                try await ctx.response.writeAsync(this.pattern[0..PageBytes])
+                try await ctx.response.writeAsync(Pattern[0..PageBytes])
                 try await ctx.response.flushAsync()
             }
             return await ctx.response.endAsync()
@@ -111,7 +112,7 @@ struct Web : IHttpApplication {
             return await events(ref ctx, "")
         }
         if path == "/events/long" {
-            return await events(ref ctx, $" {string.fromUtf8(this.pattern[0..PageBytes]) ?? ""}".toString())
+            return await events(ref ctx, $" {string.fromUtf8(Pattern[0..PageBytes]) ?? ""}".toString())
         }
         return await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
     }
@@ -288,7 +289,7 @@ async void main(List<string> args) {
         }
     }
     Log.setFormat(LogFormat.Json)
-    var server = HttpServer(Web { pattern = pattern(MegabyteBytes), logged = logged }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    var server = HttpServer(Web { logged = logged }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
     if server.listen($":{port}".toString(), ListenOptions { tls = tls, protocols = protocols }) is Error(e) {
         printError($"web: {e}".toString())
         exit(1)
