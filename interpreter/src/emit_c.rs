@@ -1850,16 +1850,6 @@ fn not_yet(span: Span, what: &str) -> Diag {
         .note("the back end compiles integers, `bool`, text, functions, structs, enums and `match`, `Result` and `try`, the collections, arrays and slices, function values, `T*`, `T?`, `read` and `ref`, `shared` values, tasks, async functions and cancellation, the network, raw memory and calls of C, and `print`")
 }
 
-/// The type a borrow reaches, also inside: what a value of this type can get at.
-fn reached(ty: &Ty) -> Ty {
-    match ty {
-        Ty::Read(inner) | Ty::Ref(inner) | Ty::Slice(inner) => reached(inner),
-        Ty::Weak(inner, checked) => Ty::Shared(Box::new(reached(inner)), *checked),
-        Ty::Nullable(inner) => Ty::Nullable(Box::new(reached(inner))),
-        other => other.clone(),
-    }
-}
-
 /// `Stdin`, `Stdout` and `Stderr`: every function has them, as `ref` parameters the program
 /// gives, which are the streams of the runtime.
 fn streams() -> Vec<Local> {
@@ -3535,7 +3525,7 @@ struct Emitter<'a> {
     /// `clones_itself`, `holds_atomic`), under the question and the name, found once for each
     /// (`once`): found again for every field each time it was asked, the answer for a struct of
     /// two structs of two structs took two to the power of the depth.
-    asked: std::cell::RefCell<HashMap<(&'static str, String), bool>>,
+    asked: std::cell::RefCell<HashMap<&'static str, HashMap<String, bool>>>,
     /// The variables freed by C's `cleanup` attribute, whose drop is not written.
     cleaned: HashSet<String>,
     /// What the parts about to be put in order are given to may panic once it has taken some of
@@ -5598,12 +5588,17 @@ impl<'a> Emitter<'a> {
     /// What `find` gives for the struct or the enum `name`, found once for each question and
     /// kept (`asked`).
     fn once(&self, question: &'static str, name: &str, find: impl FnOnce() -> bool) -> bool {
-        if let Some(found) = self.asked.borrow().get(&(question, name.to_string())) {
-            return *found;
+        if let Some(found) = self.found(question, name) {
+            return found;
         }
         let found = find();
-        self.asked.borrow_mut().insert((question, name.to_string()), found);
+        self.asked.borrow_mut().entry(question).or_default().insert(name.to_string(), found);
         found
+    }
+
+    /// What `once` has kept for this question and this name.
+    fn found(&self, question: &'static str, name: &str) -> Option<bool> {
+        self.asked.borrow().get(question)?.get(name).copied()
     }
 
     /// Whether a value of this type owns something that is freed when it ends.
@@ -6126,14 +6121,6 @@ impl<'a> Emitter<'a> {
                     && !seen.iter().any(|name| name == KEPT)
                     && self.once("keeps a writer", KEPT, || self.items_given.iter().any(|ty| self.owns_closing(ty, &mut vec![KEPT.to_string()], true)))
             }
-            // Behind an interface: a value of any type that has it.
-            Ty::Interface(name) => {
-                if seen.contains(name) {
-                    return false;
-                }
-                seen.push(name.clone());
-                self.having(name).iter().any(|ty| self.owns_closing(ty, seen, writers))
-            }
             // A channel holds the items sent and not received, until its last owner lets it go.
             Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Array(inner, _) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) => {
                 self.owns_closing(inner, seen, writers)
@@ -6141,18 +6128,40 @@ impl<'a> Emitter<'a> {
             Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.owns_closing(key, seen, writers) || self.owns_closing(value, seen, writers),
             // A value that ends with `disposeAsync` goes on the list of its task as a writer does.
             Ty::Struct(name) if self.disposes_async(name) => true,
-            Ty::Struct(name) | Ty::Enum(name) => {
+            Ty::Struct(name) | Ty::Enum(name) | Ty::Interface(name) => {
+                let question = if writers { "owns a writer" } else { "awaits its end" };
+                if let Some(found) = self.found(question, name) {
+                    return found;
+                }
                 if seen.contains(name) {
                     return false;
                 }
+                // Inside another type the answer leaves out what was looked into before, so only that of a
+                // type asked about by itself is kept (`once`).
+                let alone = seen.is_empty();
                 seen.push(name.clone());
-                let fields: Vec<&FieldDecl> = match self.structs.get(name.as_str()) {
-                    Some(decl) => decl.fields.iter().collect(),
-                    None => self.enums[name.as_str()].variants.iter().flat_map(|variant| &variant.fields).collect(),
+                let mut owns = |ty: &TypeExpr| self.written(ty).is_ok_and(|ty| self.owns_closing(&ty, seen, writers));
+                let found = match (self.structs.get(name.as_str()), self.enums.get(name.as_str())) {
+                    // Behind an interface: a value of any type that has it.
+                    _ if matches!(ty, Ty::Interface(_)) => self.having(name).iter().any(|ty| self.owns_closing(ty, seen, writers)),
+                    (Some(decl), _) => decl.fields.iter().any(|field| owns(&field.ty)),
+                    (None, decl) => decl.expect("a struct or an enum").variants.iter().flat_map(|variant| &variant.fields).any(|field| owns(&field.ty)),
                 };
-                fields.into_iter().any(|field| self.written(&field.ty).is_ok_and(|ty| self.owns_closing(&ty, seen, writers)))
+                match alone {
+                    true => self.once(question, name, || found),
+                    false => found,
+                }
             }
             _ => false,
+        }
+    }
+
+    /// Whether `owns_closing` holds for a value of this type or for what a borrow in it reaches: what a
+    /// value of this type can get at.
+    fn reaches_closing(&self, ty: &Ty, writers: bool) -> bool {
+        match ty {
+            Ty::Read(inner) | Ty::Ref(inner) | Ty::Slice(inner) | Ty::Weak(inner, _) | Ty::Nullable(inner) => self.reaches_closing(inner, writers),
+            ty => self.owns_closing(ty, &mut Vec::new(), writers),
         }
     }
 
@@ -6355,7 +6364,7 @@ impl<'a> Emitter<'a> {
             return false;
         }
         let mut found = false;
-        crate::waits::walk_block(body, &mut |expr| found = found || self.owns_closing(&reached(&expr.ty), &mut Vec::new(), false), &mut |_| {});
+        crate::waits::walk_block(body, &mut |expr| found = found || self.reaches_closing(&expr.ty, false), &mut |_| {});
         found
     }
 
@@ -6378,7 +6387,7 @@ impl<'a> Emitter<'a> {
         let mut found = false;
         let mut each = |expr: &Expr| {
             if !found {
-                found = self.owns_writer(&reached(&expr.ty), &mut Vec::new());
+                found = self.reaches_closing(&expr.ty, true);
             }
         };
         match (&stmt.kind, whole) {
