@@ -3194,6 +3194,81 @@ fn a_sort_asks_whether_an_item_goes_before() {
     }
 }
 
+/// A loop of a release build whose body only adds to sums of integers is marked for GCC (`SG_SUM_LOOP`), which then
+/// writes it several times over with a sum for each copy, as Clang does by itself: the walk over a list and the range
+/// up to a count the program works out. None is marked whose count of rounds is written, whose body chooses, calls
+/// or adds up fractions, which GCC may not add in another order; and none in a debug build, which tests every sum.
+#[test]
+fn a_loop_that_adds_up_is_marked_for_gcc() {
+    const PROGRAM: &str = "long walked(read List<long> items, long round) {\n\
+            long sum = 0\n\
+            for item in read items {\n\
+                sum += item ^ round\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        long counted(read List<long> items) {\n\
+            long sum = 0\n\
+            for i in 0..items.length() {\n\
+                sum += items[i]\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        long written(read List<long> items) {\n\
+            long sum = 0\n\
+            for i in 0..8 {\n\
+                sum += items[i]\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        long chosen(read List<long> items) {\n\
+            long sum = 0\n\
+            for item in read items {\n\
+                if item > 2 {\n\
+                    sum += item\n\
+                }\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        long called(read List<long> items) {\n\
+            long sum = 0\n\
+            for item in read items {\n\
+                sum += item.abs()\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        double halves(read List<double> items) {\n\
+            double sum = 0.0\n\
+            for item in read items {\n\
+                sum += item\n\
+            }\n\
+            return sum\n\
+        }\n\
+        \n\
+        void main() {\n\
+            var items = List<long>()\n\
+            for i in 0..8 {\n\
+                items.add(i)\n\
+            }\n\
+            var parts = List<double> { 0.5, 1.5 }\n\
+            print(walked(items, 3) + counted(items) + written(items) + chosen(items) + called(items))\n\
+            print(halves(parts))\n\
+        }\n";
+    let marked = |code: &str| -> Vec<String> {
+        let lines: Vec<&str> = code.lines().filter(|line| !line.starts_with("#line")).collect();
+        lines.windows(2).filter(|pair| pair[0].trim() == "SG_SUM_LOOP").map(|pair| pair[1].trim().to_string()).collect()
+    };
+    let release = sg::emit_c(PROGRAM, "sums.sg", false).unwrap();
+    assert_eq!(marked(&release), ["for (; sg_t3 < sg_t2->len; sg_t3++) {", "for (; sg_t2 < sg_t3; sg_t2++) {"], "the loops of `walked` and of `counted`, and no other");
+    assert!(release.contains("#define SG_SUM_LOOP _Pragma(\"GCC unroll 4\")\n#else\n#define SG_SUM_LOOP\n#endif"), "the mark is an order to GCC alone");
+    assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
+}
+
 /// The digits of a `double` as every other processor finds them, by `sg_dragon` alone, which on these is asked only for
 /// what `sg_near_digits` leaves (choice 4380).
 #[test]

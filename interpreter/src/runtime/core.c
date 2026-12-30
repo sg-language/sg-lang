@@ -1585,6 +1585,15 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
 
 /* A panic is never the usual path: its code is kept out of the way of the code that runs. */
 #define SG_COLD __attribute__((cold, noinline))
+/* Before a loop of the program that only adds to sums. GCC writes such a loop once and keeps one
+   sum, where Clang writes it several times over with a sum for each copy: this has GCC write it
+   four times over, and `sg build` gives GCC the flag that makes the sums. Clang reads the same
+   line as an order to itself, so only GCC is given it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define SG_SUM_LOOP _Pragma("GCC unroll 4")
+#else
+#define SG_SUM_LOOP
+#endif
 /* What a slice whose width the source says is made and copied with, inlined by order: the width is
    known only where it stands, and GCC makes a call of a helper many places use (choice 4391). */
 #define SG_INLINE __attribute__((always_inline, unused)) static inline
@@ -5759,11 +5768,18 @@ static inline sg_iter sg_split_char(sg_str s, uint32_t c) {
     it.sep.len = sg_utf8((char*)it.mark, c);
     return it;
 }
+/* The next character, as `sg_decode` reads it, with the step written in the branch of each length: a
+   length that every branch sets and one step adds makes a character of one byte jump over the
+   code of the others and wait for a number that is known. Which length is the common one is not
+   told: Clang then puts the others elsewhere, and Chinese takes 1.2 times as long. */
 static inline bool sg_chars_next(sg_iter* it, uint32_t* out) {
     if (it->at >= it->s.len) return false;
-    int n;
-    *out = sg_decode(it->s.ptr + it->at, &n);
-    it->at += n;
+    const uint8_t* p = it->s.ptr + it->at;
+    uint32_t c = p[0];
+    if (c < 0x80) { *out = c; it->at += 1; }
+    else if (c < 0xE0) { *out = ((c & 0x1F) << 6) | (p[1] & 0x3F); it->at += 2; }
+    else if (c < 0xF0) { *out = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); it->at += 3; }
+    else { *out = ((c & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); it->at += 4; }
     return true;
 }
 static bool sg_split_next(sg_iter* it, sg_str* out) {

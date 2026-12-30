@@ -3275,6 +3275,16 @@ struct Local {
 }
 
 
+/// Whether an expression is a number written in the program: a literal or a `const`, also one
+/// made wider, cast or with a minus before it.
+fn written_number(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Int(..) | ExprKind::Const(_) | ExprKind::Constant { .. } => true,
+        ExprKind::Widen(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Unary(UnOp::Neg, inner) => written_number(inner),
+        _ => false,
+    }
+}
+
 /// A number of C of any integer type, with the suffix that keeps it whole.
 fn c_number(n: i128) -> String {
     match n {
@@ -11233,7 +11243,7 @@ impl<'a> Emitter<'a> {
                 self.flush_post(&pad, out);
                 self.nothing_gone();
                 let Ty::Int(counter_ty) = from.ty else { return Err(not_yet(from.span, "a range of this type")) };
-                self.counted_loop(&pad, out, (&counter, counter_ty), &format!("{counter} < {end}"), var, body, depth, |this| {
+                self.counted_loop(&pad, out, (&counter, counter_ty), &format!("{counter} < {end}"), var, body, depth, written_number(from) && written_number(to), |this| {
                     this.temps += 1;
                     let cname = format!("v_{}_{}", local_cname(var), this.temps);
                     let line = format!("{ty} {cname} = {counter};{}", unnamed(var, &cname));
@@ -11293,7 +11303,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(out, "{inner}const {table_c}* {it} = {address}; int64_t {at} = 0;");
                         let ty = if *mode == Mode::Ref { Ty::Ref(Box::new(item)) } else { Ty::Read(Box::new(item)) };
                         let place = format!("{it}->entries[{at}]{at_item}");
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}->len"), var, body, depth + 1, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}->len"), var, body, depth + 1, false, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
                         self.release(kept, &inner, out);
                         let _ = writeln!(out, "{pad}}}");
                     }
@@ -11306,7 +11316,7 @@ impl<'a> Emitter<'a> {
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: table.clone(), gone: false, drop: Some(rest.clone()) }]);
                         let item_c = self.ctype(&item, iter.span)?;
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, |this| {
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
                             let line = format!("{item_c} {cname} = {taken};{}", unnamed(var, &cname));
@@ -11335,7 +11345,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(out, "{inner}{window_c} {it} = {window}; int64_t {at} = 0;");
                         let ty = if *mode == Mode::Ref { Ty::Ref(item.clone()) } else { Ty::Read(item.clone()) };
                         let place = format!("{it}.ptr[{at}]");
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
                         self.release(kept, &inner, out);
                         let _ = writeln!(out, "{pad}}}");
                     }
@@ -11358,7 +11368,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(out, "{inner}{made} = {value}; int64_t {at} = 0;");
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: Ty::Void, gone: false, drop: rest.clone() }]);
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {length}"), var, body, depth + 1, |this| {
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {length}"), var, body, depth + 1, true, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
@@ -11463,7 +11473,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(out, "{inner}const {list_c}* {it} = {address}; int64_t {at} = 0;");
                         let ty = if *mode == Mode::Ref { Ty::Ref(item.clone()) } else { Ty::Read(item.clone()) };
                         let place = format!("{it}->ptr[{at}]");
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}->len"), var, body, depth + 1, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}->len"), var, body, depth + 1, false, |this| Ok(vec![this.loop_name(var, ty.clone(), &place, iter.span)?]))?;
                         self.release(kept, &inner, out);
                         let _ = writeln!(out, "{pad}}}");
                     }
@@ -11478,7 +11488,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(out, "{inner}{made} = {value}; int64_t {at} = 0;");
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: list.clone(), gone: false, drop: Some(rest.clone()) }]);
-                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, |this| {
+                        self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
@@ -12328,10 +12338,20 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The type of a variable in scope, when it is an integer: what `sums` asks of a name.
+    fn int_local(&self, name: &str) -> Option<IntTy> {
+        let local = self.scopes.iter().rev().find_map(|scope| scope.iter().rev().find(|local| local.name == name))?;
+        match local.ty {
+            Ty::Int(ty) => Some(ty),
+            _ => None,
+        }
+    }
+
     /// A loop that goes by a counter declared before it, `counter` (its C name and type),
     /// while `cond` holds, adding one to the counter after each round. `var` is the name the
     /// loop declares (never the counter); `names` gives what the body sees first in each round. Written inside a block at `pad`; the body is a level
-    /// deeper.
+    /// deeper. `fixed`: the count of rounds is written in the program, as that of a range between
+    /// two numbers or of an array.
     ///
     /// In a checked build, when the body adds to sums that cannot overflow for a number of
     /// rounds (see `sums.rs`), the loop is written twice: the first copy runs those rounds
@@ -12347,20 +12367,11 @@ impl<'a> Emitter<'a> {
         var: &str,
         body: &'a Block,
         depth: usize,
+        fixed: bool,
         mut names: impl FnMut(&mut Self) -> Res<Vec<(Local, String)>>,
     ) -> Res<()> {
         let (at, at_ty) = counter;
-        let found = if self.checked {
-            sums::sums(body, var, |name| {
-                let local = self.scopes.iter().rev().find_map(|scope| scope.iter().rev().find(|local| local.name == name))?;
-                match local.ty {
-                    Ty::Int(ty) => Some(ty),
-                    _ => None,
-                }
-            })
-        } else {
-            Vec::new()
-        };
+        let found = if self.checked { sums::sums(body, var, |name| self.int_local(name)) } else { Vec::new() };
         let mut label = None;
         if !found.is_empty() {
             let mut rounds = String::new();
@@ -12385,6 +12396,13 @@ impl<'a> Emitter<'a> {
             self.unchecked = unchecked;
             let _ = writeln!(out, "{pad}}}");
             label = used.then_some(end);
+        }
+        // A loop that only adds up is marked for GCC, which then writes it several times over
+        // with a sum for each copy (`SG_SUM_LOOP`): not in a checked build, whose sums are tested
+        // at each step, and not where the count of rounds is written in the program, a loop the
+        // C compiler writes out whole.
+        if !self.checked && !fixed && sums::adds_up(body, var, |name| self.int_local(name)) {
+            let _ = writeln!(out, "{pad}SG_SUM_LOOP");
         }
         let _ = writeln!(out, "{pad}for (; {cond}; {at}++) {{");
         let lent = names(self)?;
