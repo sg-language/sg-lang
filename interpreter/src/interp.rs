@@ -1786,8 +1786,6 @@ fn task_now() -> std::rc::Weak<RefCell<Task>> {
     FIBER_TASK.with(|task| task.borrow().as_ref().map_or_else(std::rc::Weak::new, |(task, _, _)| task.clone()))
 }
 
-/// Whether the task of this fiber was given to a group, or started by one that was by then: the
-/// tasks it starts are under that group from their start.
 /// How a fiber starts: beside the fiber that starts it, which goes on (an async call without
 /// `await`); now, with that fiber ready behind it (a task of `Task.run` as a turn is passed); or
 /// now, with that fiber waiting for its task.
@@ -1798,6 +1796,8 @@ enum Start {
     Waited,
 }
 
+/// Whether the task of this fiber was given to a group, or started by one that was by then: the
+/// tasks it starts are under that group from their start.
 fn bounded_now() -> bool {
     task_now().upgrade().is_some_and(|task| task.try_borrow().is_ok_and(|task| task.bounded))
 }
