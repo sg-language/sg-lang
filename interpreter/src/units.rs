@@ -67,10 +67,10 @@ struct Item {
     array: bool,
     has_value: bool,
     root: bool,
+    /// A line that puts something away stands in front of it, and the one that takes it back comes next.
+    wrapped: bool,
     /// The names it uses in a loop that waits for nothing, in `Text::looped`.
     looped: (u32, u32),
-    /// How many names its body has, and how many of them in such a loop.
-    counted: (u32, u32),
     /// The names of places in it (`sg_loc_12`), in `Text::numbered`.
     numbered: (u32, u32),
     /// The line and the file it starts at.
@@ -92,6 +92,9 @@ struct Text {
     marks: Vec<u8>,
     /// The files the marks of lines name.
     files: Vec<String>,
+    /// The items made for the program, from the first to the one after the last: what stands before them is in the same
+    /// order in every program, and they are in the order they were asked for, which any edit may change.
+    made: (usize, usize),
 }
 
 /// A name whose address is taken with `&`.
@@ -216,10 +219,11 @@ fn hexadecimal(before: &[u8]) -> bool {
     number.len() > 1 && number[0] == b'0' && matches!(number[1], b'x' | b'X') && !number.iter().any(|b| matches!(b, b'p' | b'P'))
 }
 
-/// The marks `before` writes around a file of C of the program, as they come out of the
-/// preprocessor.
+/// The marks `before` writes around a file of C of the program, and where what is made for the program
+/// begins, as they come out of the preprocessor.
 const OWN_BEGINS: &str = "#pragma sg own begins";
 const OWN_ENDS: &str = "#pragma sg own ends";
+const MADE: &str = "#pragma sg made";
 
 /// The line and the file of a mark of lines (`# 12 "x.c" 2`), where a line is one.
 fn line_mark(line: &[u8]) -> Option<(u32, Option<&[u8]>)> {
@@ -249,8 +253,8 @@ impl Item {
             array: false,
             has_value: false,
             root: false,
+            wrapped: false,
             looped: (0, 0),
-            counted: (0, 0),
             numbered: (0, 0),
             line: (0, 0),
         }
@@ -301,6 +305,7 @@ enum LoopAt {
 struct Reading {
     started: bool,
     from: usize,
+    wrapped: bool,
     line: (u32, u32),
     /// How deep in brackets.
     depth: usize,
@@ -316,7 +321,6 @@ struct Reading {
     /// The body has a `static` of its own.
     lasting: bool,
     looped: usize,
-    counted: (u32, u32),
     /// The loops it is in, and whether the parentheses of one come next.
     loops: Vec<Loop>,
     loop_begins: bool,
@@ -324,7 +328,7 @@ struct Reading {
 
 impl Reading {
     fn new() -> Self {
-        Reading { started: false, from: 0, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, looped: 0, counted: (0, 0), loops: Vec::new(), loop_begins: false }
+        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, looped: 0, loops: Vec::new(), loop_begins: false }
     }
     /// A sign of a body is read, before which it was `depth` deep.
     fn loops_at(&mut self, sign: u8, depth: usize) {
@@ -358,7 +362,7 @@ impl Reading {
         (self.started, self.body, self.value, self.in_value, self.lasting) = (false, None, None, false, false);
         (self.used, self.numbered, self.looped) = (text.used.len(), text.numbered.len(), text.looped.len());
         self.loops.clear();
-        (self.loop_begins, self.counted) = (false, (0, 0));
+        self.loop_begins = false;
     }
 }
 
@@ -378,7 +382,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     if end >= NONE as usize {
         return Err("the C is too long".to_string());
     }
-    let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), looped: Vec::new(), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new() };
+    let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), looped: Vec::new(), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new(), made: (usize::MAX, usize::MAX) };
     let mut table: Table<&[u8], u32> = Table::with_capacity_and_hasher(1 << 15, Default::default());
     for (number, &(from, len)) in names.iter().enumerate() {
         table.insert(&bytes[from as usize..(from + len) as usize], number as u32);
@@ -393,6 +397,9 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     let mut line_starts = true;
     // Where the file of C of the program that is read begins.
     let mut own: Option<usize> = None;
+    // Where a pragma that puts something away stands, which the item after it is written with: a type
+    // of the program may be packed, and moves with the lines that say so.
+    let mut wrapped: Option<usize> = None;
     let mut at = start;
     while at < end {
         let byte = bytes[at];
@@ -433,8 +440,18 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                     text.items.push(Item { used, root: true, line: reading.line, ..Item::new(Kind::File, begun as u32, at as u32) });
                     reading.next(&text);
                     at = stop;
+                } else if said.starts_with(MADE.as_bytes()) {
+                    text.made.0 = text.items.len();
+                    at = stop;
                 } else {
-                    if own.is_none() && !reading.started {
+                    let has = |word: &[u8]| said.windows(word.len()).any(|part| part == word);
+                    let is_made = text.items.len() >= text.made.0;
+                    if own.is_some() || reading.started {
+                    } else if is_made && has(b"push") {
+                        wrapped = wrapped.or(Some(at));
+                    } else if let Some(last) = text.items.last_mut().filter(|last| last.wrapped && has(b"pop")) {
+                        (last.to, last.wrapped) = (stop as u32, false);
+                    } else {
                         text.items.push(Item { root: true, ..Item::new(Kind::Pragma, at as u32, stop as u32) });
                     }
                     at = stop;
@@ -444,7 +461,8 @@ fn scan(source: &[u8]) -> Result<Text, String> {
             _ => line_starts = false,
         }
         if !reading.started && own.is_none() {
-            (reading.started, reading.from, reading.line) = (true, at, line);
+            (reading.wrapped, reading.started, reading.line) = (wrapped.is_some(), true, line);
+            reading.from = wrapped.take().unwrap_or(at);
         }
         // The words of a head are looked at when it ends; of a body, a value or a whole file only the names count.
         let in_head = reading.body.is_none() && own.is_none() && !reading.in_value;
@@ -484,13 +502,9 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 } else if let Some(last) = reading.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
                     last.at = LoopAt::Statement;
                 }
-                reading.counted.0 += 1;
-                if reading.loops.iter().any(|one| !one.waits) {
-                    reading.counted.1 += 1;
-                    if looped_in[id as usize] != current && id >= KNOWN.len() as u32 {
-                        looped_in[id as usize] = current;
-                        text.looped.push(id);
-                    }
+                if looped_in[id as usize] != current && id >= KNOWN.len() as u32 && reading.loops.iter().any(|one| !one.waits) {
+                    looped_in[id as usize] = current;
+                    text.looped.push(id);
                 }
             }
             let known = &mut marks[id as usize];
@@ -582,6 +596,12 @@ fn scan(source: &[u8]) -> Result<Text, String> {
         return Err("the C ends inside an item".to_string());
     }
     drop((table, files));
+    // The files of C of the program end what is made for it, with the lines around them that quiet no more warnings.
+    let last = match text.items.iter().any(|item| item.kind == Kind::File) {
+        true => text.items.iter().enumerate().position(|(number, item)| number >= text.made.0 && matches!(item.kind, Kind::Pragma | Kind::File)),
+        false => None,
+    };
+    text.made = (text.made.0.min(text.items.len()), last.unwrap_or(text.items.len()));
     (text.bytes, text.names, text.marks) = (bytes, names, marks);
     Ok(text)
 }
@@ -723,7 +743,7 @@ fn said_of(words: &[Word], item: &mut Item) {
 fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, String> {
     let words = &reading.words;
     let (body, used_before) = reading.body.unwrap_or_default();
-    let mut item = Item::new(Kind::Function, reading.from as u32, to as u32);
+    let mut item = Item { wrapped: reading.wrapped, ..Item::new(Kind::Function, reading.from as u32, to as u32) };
     let Some(found) = declared(words, &parts(words, 0)) else { return Err("a function of the C has no name".to_string()) };
     item.head = body as u32;
     item.given = (text.given.len() as u32, text.given.len() as u32 + 1);
@@ -731,7 +751,6 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
     item.used = (reading.used as u32, used_before as u32, text.used.len() as u32);
     item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
     item.looped = (reading.looped as u32, text.looped.len() as u32);
-    item.counted = reading.counted;
     item.line = reading.line;
     said_of(words, &mut item);
     item.stays |= reading.lasting;
@@ -782,7 +801,7 @@ fn tags(words: &[Word], given: &mut Vec<u32>) {
 /// The declaration, with or without a value, that ends at `to`.
 fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, String> {
     let words = &reading.words;
-    let mut item = Item::new(Kind::Shown, reading.from as u32, to as u32);
+    let mut item = Item { wrapped: reading.wrapped, ..Item::new(Kind::Shown, reading.from as u32, to as u32) };
     item.used = (reading.used as u32, reading.value.map_or(text.used.len(), |(_, used)| used) as u32, text.used.len() as u32);
     item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
     item.line = reading.line;
@@ -868,8 +887,6 @@ struct Sizes {
     copied: usize,
     /// The same where no loop does.
     tiny: usize,
-    /// How many calls on what a loop calls counts as in it.
-    deep: usize,
     /// Up to how many a function that one other calls stands in the unit of that one.
     near: usize,
     /// How much C of its own a unit of the program takes at least, and at most.
@@ -891,7 +908,7 @@ struct Before {
 /// apart, and without the marks of lines unless `lines`, since a line that moves would make every
 /// unit after it another; the program's own files of C stand between two marks.
 fn before(code: &str, lines: bool) -> Before {
-    use crate::emit_c::{STD_C_BEGIN, STD_C_END};
+    use crate::emit_c::{MADE_BEGIN, STD_C_BEGIN, STD_C_END};
     let mut made = Before { text: String::with_capacity(code.len() / 2), files: Vec::new(), of: HashMap::new(), own: false };
     let (front, back) = match code.split_once(STD_C_BEGIN).and_then(|(front, rest)| Some((front, rest.split_once(STD_C_END)?.1))) {
         Some((front, back)) => (front, back),
@@ -913,6 +930,11 @@ fn before(code: &str, lines: bool) -> Before {
             if lines {
                 made.text.push_str(line);
             }
+            continue;
+        }
+        if line == MADE_BEGIN {
+            made.text.push_str(MADE);
+            made.text.push('\n');
             continue;
         }
         if line.starts_with("#include \"") {
@@ -970,6 +992,20 @@ enum Role {
     Whole,
 }
 
+/// Something a unit has.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Need {
+    /// The item whose place in the text of the program it takes: of a declaration, the first that was written.
+    at: u32,
+    role: Role,
+    item: u32,
+}
+
+/// The functions of other units a unit has the bodies of.
+fn lent_in(needs: &[Need]) -> std::collections::HashSet<u32> {
+    needs.iter().filter(|need| need.role == Role::Lent).map(|need| need.item).collect()
+}
+
 /// The group of the program's own files of C, whose units start with it as no other does.
 const C_FILES: &str = "c-files";
 
@@ -992,14 +1028,55 @@ struct Plan<'t> {
     first_file: usize,
     /// Each function a loop that waits for nothing calls, or one that such a function calls.
     hot: Vec<bool>,
-    /// A lent function is a copy of the unit's own.
-    copies: bool,
 }
 
-/// Whether a name was made for a type or a function of the program, not of `std` or the runtime.
-fn of_program(name: &[u8]) -> bool {
-    const STARTS: [&[u8]; 6] = [b"S_", b"E_", b"F_", b"J_", b"f_", b"a_"];
-    STARTS.iter().any(|start| name.starts_with(start)) && !name.windows(4).any(|part| part == b"3std")
+/// Which names were made for a type or a function of the program, not of `std` or the runtime alone.
+struct OfProgram<'t> {
+    /// The types of the program, as a copy of something generic names them: `Web`, `shapes.Point`.
+    types: std::collections::HashSet<String>,
+    text: &'t Text,
+}
+
+impl<'t> OfProgram<'t> {
+    fn new(text: &'t Text) -> Self {
+        let types = (0..text.names.len() as u32).filter_map(|id| {
+            let name = text.name(id);
+            let mut rest = name.strip_prefix(b"S_").or_else(|| name.strip_prefix(b"E_"))?;
+            rest = rest.strip_prefix(b"0").unwrap_or(rest);
+            // `6shapes_Point`, of the module `shapes`, and `Stack_3cint_3e`, a copy of `Stack`.
+            let mut plain = String::new();
+            loop {
+                let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+                let Some(len) = std::str::from_utf8(&rest[..digits]).ok()?.parse::<usize>().ok() else { break };
+                plain.push_str(std::str::from_utf8(rest.get(digits..digits + len)?).ok()?);
+                plain.push('.');
+                rest = rest.get(digits + len + 1..)?;
+            }
+            let end = rest.windows(3).position(|part| part == b"_3c").unwrap_or(rest.len());
+            plain.push_str(std::str::from_utf8(&rest[..end]).ok()?);
+            (!plain.starts_with("std.")).then_some(plain)
+        });
+        OfProgram { types: types.collect(), text }
+    }
+
+    fn has(&self, id: u32) -> bool {
+        const STARTS: [&[u8]; 6] = [b"S_", b"E_", b"F_", b"J_", b"f_", b"a_"];
+        let name = self.text.name(id);
+        if !name.windows(4).any(|part| part == b"3std") {
+            return STARTS.iter().any(|start| name.starts_with(start));
+        }
+        // A copy of something generic of `std`: the types it is made for stand between `_3c` and `_3e`, each sign
+        // of theirs as its code in hexadecimal (`emit_c::cname`).
+        let Some(mut at) = name.windows(3).position(|part| part == b"_3c") else { return false };
+        let mut plain = String::new();
+        while at < name.len() {
+            let code = name.get(at + 1..at + 3).and_then(|code| u8::from_str_radix(std::str::from_utf8(code).ok()?, 16).ok());
+            let (sign, len) = code.filter(|_| name[at] == b'_').map_or((name[at], 1), |sign| (sign, 3));
+            plain.push(sign as char);
+            at += len;
+        }
+        plain.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_')).any(|word| self.types.contains(word))
+    }
 }
 
 /// The module of `std` a name was made for: `3std_4http_Request` is of `http`.
@@ -1033,9 +1110,9 @@ impl<'t> Plan<'t> {
             }
             (starts, items)
         };
-        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, tiny: sizes.tiny, first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX), hot: Vec::new(), copies: std::env::var_os("SG_UNITS_COPIES").is_none_or(|said| said != "off") };
+        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, tiny: sizes.tiny, first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX), hot: Vec::new() };
         let reached = plan.reached();
-        plan.hot = plan.hot(&reached, sizes.deep);
+        plan.hot = plan.hot(&reached);
         // What stands once. A constant whose address nothing takes is known in each unit.
         let once: Vec<bool> = text
             .items
@@ -1097,42 +1174,16 @@ impl<'t> Plan<'t> {
         reached
     }
 
-    /// The functions that a loop reaches in each of its rounds.
-    fn hot(&self, reached: &[bool], deep: usize) -> Vec<bool> {
+    /// The functions a loop that waits for nothing calls.
+    fn hot(&self, reached: &[bool]) -> Vec<bool> {
         let text = self.text;
         let mut hot = vec![false; text.items.len()];
-        let mut left: Vec<u32> = Vec::new();
-        let mut take = |name: u32, left: &mut Vec<u32>| {
-            for other in self.givers(name) {
-                if text.items[*other as usize].kind == Kind::Function && !std::mem::replace(&mut hot[*other as usize], true) {
-                    left.push(*other);
-                }
-            }
-        };
         for (_, item) in text.items.iter().enumerate().filter(|(number, _)| reached[*number]) {
-            for name in text.uses_in_loops(item) {
-                take(*name, &mut left);
-            }
-        }
-        for _ in 0..deep {
-            for number in std::mem::take(&mut left) {
-                for name in text.uses(&text.items[number as usize]) {
-                    take(*name, &mut left);
-                }
+            for other in text.uses_in_loops(item).iter().flat_map(|name| self.givers(*name)) {
+                hot[*other as usize] |= text.items[*other as usize].kind == Kind::Function;
             }
         }
         hot
-    }
-
-    /// How much of what a unit does is done in loops, in hundredths.
-    fn looped(&self, unit: usize) -> u32 {
-        let (mut all, mut looped) = (0, 0);
-        for number in &self.units[unit].1 {
-            let counted = self.text.items[*number as usize].counted;
-            all += counted.0;
-            looped += if self.hot[*number as usize] { counted.0 } else { counted.1 };
-        }
-        (looped * 100).checked_div(all).unwrap_or(0)
     }
 
     /// Names each place by the function it is in and its turn there, so that one more place in a
@@ -1164,7 +1215,10 @@ impl<'t> Plan<'t> {
     fn part(&mut self, once: &[bool], before: &Before, sizes: &Sizes) {
         let text = self.text;
         let number_of = |at: usize| at as u32;
-        let program: Vec<bool> = (0..text.names.len() as u32).map(|id| of_program(text.name(id))).collect();
+        let of_program = OfProgram::new(text);
+        let program: Vec<bool> = (0..text.names.len() as u32).map(|id| of_program.has(id)).collect();
+        // What an edit of the program may change does not stand among what none does.
+        let mine: Vec<bool> = text.items.iter().map(|item| text.given(item).iter().chain(text.uses(item)).any(|name| program[*name as usize])).collect();
         let first_file = self.first_file;
         // Who names each function that stands once: one other alone, or more.
         let mut caller = vec![NONE; text.items.len()];
@@ -1189,11 +1243,11 @@ impl<'t> Plan<'t> {
             let size = (item.to - item.from) as usize;
             let by = caller[number];
             // A function one other calls stands beside it, where the C compiler writes it into its caller.
-            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file {
+            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) {
                 follows[by as usize].push(number_of(number));
                 continue;
             }
-            groups.entry(self.group(number, before, &program, first_file)).or_default().push(number_of(number));
+            groups.entry(self.group(number, before, mine[number], first_file)).or_default().push(number_of(number));
         }
         // Two that only call each other lead from no group: they stand with what is made for the program.
         let mut placed = vec![false; text.items.len()];
@@ -1219,11 +1273,16 @@ impl<'t> Plan<'t> {
             all
         };
         let mut units: Vec<(String, Vec<u32>)> = Vec::new();
+        // What is made for the program stands in the order it was asked for, which an edit changes: by name instead.
+        let renamed = &self.renamed;
+        let name_of = |number: u32| -> &[u8] { text.given(&text.items[number as usize]).first().map_or(b"", |name| renamed.get(name).map_or(text.name(*name), |renamed| renamed.as_bytes())) };
+        let turn = |number: &u32| match (text.made.0..text.made.1).contains(&(*number as usize)) {
+            true => (text.made.0 as u32, name_of(*number)),
+            false => (*number, &b""[..]),
+        };
+        follows.iter_mut().for_each(|beside| beside.sort_by_key(&turn));
         for ((own, name), mut members) in groups {
-            // What has no file of its own is in the order it was asked for, which an edit changes.
-            if name.ends_with("glue") {
-                members.sort_by_key(|number| text.given(&text.items[*number as usize]).first().map(|name| text.name(*name)));
-            }
+            members.sort_by_key(&turn);
             let (least, most) = if own { sizes.own } else { sizes.std };
             let mut unit: Vec<u32> = Vec::new();
             let (mut size, mut count) = (0, 0);
@@ -1238,7 +1297,7 @@ impl<'t> Plan<'t> {
                 let adds: usize = cluster.iter().map(|number| (text.items[*number as usize].to - text.items[*number as usize].from) as usize).sum();
                 // Where a unit ends is told by the name after it, so that a function more moves no other end.
                 let mut sum = Quick::default();
-                std::hash::Hasher::write(&mut sum, text.given(&text.items[head as usize]).first().map_or(b"", |name| text.name(*name)));
+                std::hash::Hasher::write(&mut sum, name_of(head));
                 if !unit.is_empty() && (size + adds > most || (size >= least && std::hash::Hasher::finish(&sum) % 4 == 0)) {
                     units.push((format!("{name}.{count}"), std::mem::take(&mut unit)));
                     (size, count) = (0, count + 1);
@@ -1263,7 +1322,7 @@ impl<'t> Plan<'t> {
     }
 
     /// The group of an item that stands once, and whether an edit of the program may change it.
-    fn group(&self, number: usize, before: &Before, program: &[bool], first_file: usize) -> (bool, String) {
+    fn group(&self, number: usize, before: &Before, mine: bool, first_file: usize) -> (bool, String) {
         let text = self.text;
         let item = &text.items[number];
         if number >= first_file && first_file != usize::MAX {
@@ -1273,7 +1332,6 @@ impl<'t> Plan<'t> {
         if text.marks[name as usize] & NUMBERED != 0 {
             return (true, "places".to_string());
         }
-        let mine = program[name as usize] || text.uses(item).iter().any(|name| program[*name as usize]);
         let shown = String::from_utf8_lossy(text.name(name));
         let file = before.of.get(&*shown).map(|file| before.files[*file as usize].as_str());
         match file {
@@ -1283,6 +1341,8 @@ impl<'t> Plan<'t> {
             None => match module_in(text.name(name)) {
                 Some(module) => (false, format!("std-{module}")),
                 None if shown.contains("3std") => (false, "std-glue".to_string()),
+                // What the types of the language need (`List<int>`), which the next edit may ask for one more of.
+                None if number >= text.made.0 => (true, "made-glue".to_string()),
                 None => (false, "runtime".to_string()),
             },
         }
@@ -1323,12 +1383,12 @@ impl<'t> Plan<'t> {
         wanted
     }
 
-    /// What a unit holds, in the order it was written. `seen`: which items were looked at, by the
+    /// What a unit holds, in the order it is written in. `seen`: which items were looked at, by the
     /// number of the unit after next.
-    fn needs(&self, unit: u32, seen: &mut Vec<u32>) -> Vec<(u32, Role, u32)> {
+    fn needs(&self, unit: u32, seen: &mut Vec<u32>) -> Vec<Need> {
         let text = self.text;
         seen.resize(text.items.len(), NONE);
-        let mut needs: Vec<(u32, Role, u32)> = Vec::new();
+        let mut needs: Vec<Need> = Vec::new();
         let mut left: Vec<(u32, Role)> = Vec::new();
         let wanted = self.wanted(unit);
         for number in &self.units[unit as usize].1 {
@@ -1341,11 +1401,11 @@ impl<'t> Plan<'t> {
             if once && matches!(item.kind, Kind::Function | Kind::Variable) {
                 // The declaration goes where the first was, the body where it stands.
                 if item.kind == Kind::Function || role == Role::Seen || self.seen_at[number as usize] != number {
-                    needs.push((self.seen_at[number as usize], Role::Seen, number));
+                    needs.push(Need { at: self.seen_at[number as usize], role: Role::Seen, item: number });
                 }
             }
             if role != Role::Seen {
-                needs.push((number, role, number));
+                needs.push(Need { at: number, role, item: number });
             }
             let own = if role == Role::Seen { text.head_uses(item) } else { text.uses(item) };
             let first = &text.items[self.seen_at[number as usize] as usize];
@@ -1371,25 +1431,96 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        for (number, item) in text.items.iter().enumerate() {
-            if item.kind == Kind::Pragma {
-                needs.push((number as u32, Role::Whole, number as u32));
-            }
+        let (from, to) = text.made;
+        for (number, _) in text.items.iter().enumerate().filter(|(number, item)| item.kind == Kind::Pragma && !(from..to).contains(number)) {
+            needs.push(Need { at: number as u32, role: Role::Whole, item: number as u32 });
         }
         needs.sort_unstable();
+        let made = needs.partition_point(|need| (need.at as usize) < from)..needs.partition_point(|need| (need.at as usize) < to);
+        let ordered = self.ordered(&needs[made.clone()]);
+        needs.splice(made, ordered);
         needs
     }
 
+    /// What a unit has of what is made for the program, in an order that comes from these items alone: the types, and then the
+    /// functions and the variables, by their names, each after what it needs. In the text of the program they stand in the order they
+    /// were asked for, and one line of it could move those of every file.
+    fn ordered(&self, needs: &[Need]) -> Vec<Need> {
+        let text = self.text;
+        let is_body = |need: &Need| need.role != Role::Seen && text.items[need.item as usize].kind == Kind::Function;
+        let mut gives: Table<u32, Vec<u32>> = Table::default();
+        for (number, need) in needs.iter().enumerate() {
+            for name in text.given(&text.items[need.item as usize]) {
+                gives.entry(*name).or_default().push(number as u32);
+            }
+        }
+        // What stands before `needs[number]` in the text and gives what it uses.
+        let before = |number: u32, found: &mut Vec<u32>| {
+            let need = &needs[number as usize];
+            let at = &text.items[need.at as usize];
+            let uses = if need.role == Role::Seen && at.kind == Kind::Function { text.head_uses(at) } else { text.uses(at) };
+            for name in uses {
+                let Some(givers) = gives.get(name) else { continue };
+                // A body comes in its own turn where its declaration is there.
+                let declared = givers.iter().any(|giver| *giver < number && !is_body(&needs[*giver as usize]));
+                found.extend(givers.iter().filter(|giver| **giver < number && !(declared && is_body(&needs[**giver as usize]))));
+            }
+        };
+        let name_of = |need: &Need| -> &[u8] {
+            let Some(name) = text.given(&text.items[need.item as usize]).first() else { return b"" };
+            self.renamed.get(name).map_or(text.name(*name), |renamed| renamed.as_bytes())
+        };
+        let mut turns: Vec<u32> = (0..needs.len() as u32).collect();
+        turns.sort_by_key(|number| {
+            let need = &needs[*number as usize];
+            // The types first: a function may reach into one it names nowhere, behind a pointer another type has.
+            let part = match text.items[need.item as usize].kind {
+                Kind::Shown => 0,
+                Kind::Function | Kind::Variable if need.role != Role::Seen => 1,
+                _ => 2,
+            };
+            (part, name_of(need), need.role, *number)
+        });
+        let mut ordered = Vec::with_capacity(needs.len());
+        let mut met = vec![false; needs.len()];
+        let mut found: Vec<u32> = Vec::new();
+        // What is being placed, and up to where what it needs has been looked at in `found`.
+        let mut open: Vec<(u32, usize)> = Vec::new();
+        for turn in turns {
+            if std::mem::replace(&mut met[turn as usize], true) {
+                continue;
+            }
+            open.push((turn, found.len()));
+            before(turn, &mut found);
+            while let Some((number, from)) = open.last().copied() {
+                match found.len() > from {
+                    true => {
+                        let next = found.pop().expect("one is left");
+                        if !std::mem::replace(&mut met[next as usize], true) {
+                            open.push((next, found.len()));
+                            before(next, &mut found);
+                        }
+                    }
+                    false => {
+                        ordered.push(needs[number as usize]);
+                        open.pop();
+                    }
+                }
+            }
+        }
+        ordered
+    }
+
     /// The text of a unit. `shared`: which items more than one unit names.
-    fn write(&self, needs: &[(u32, Role, u32)], shared: &[AtomicBool], lines: bool) -> Vec<u8> {
+    fn write(&self, needs: &[Need], shared: &[AtomicBool], lines: bool) -> Vec<u8> {
         let text = self.text;
         let mut out: Vec<u8> = Vec::with_capacity(1 << 18);
         // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
         // the instructions of a processor have dozens.
         let mut away: Vec<(usize, usize)> = Vec::new();
         let mut written = 0usize;
-        let lent: std::collections::HashSet<u32> = needs.iter().filter(|(_, role, _)| *role == Role::Lent).map(|(_, _, number)| *number).collect();
-        for (_, role, number) in needs {
+        let lent = lent_in(needs);
+        for Need { role, item: number, .. } in needs {
             let item = &text.items[*number as usize];
             let once = self.unit[*number as usize] != NONE;
             let shared = once && shared[*number as usize].load(Ordering::Relaxed);
@@ -1417,14 +1548,9 @@ impl<'t> Plan<'t> {
                 }
             }
             match (item.kind, role) {
-                (Kind::Function, Role::Seen) if self.copies && lent.contains(number) => self.declare(*number, false, false, &mut out),
-                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared, lent.contains(number), &mut out),
-                (Kind::Function, Role::Lent) if self.copies => self.put(item, item.from, item.to, false, &mut out),
-                (Kind::Function, Role::Lent) => {
-                    out.extend_from_slice(b"__inline__ ");
-                    self.put(item, item.from, item.to, true, &mut out);
-                }
+                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared && !lent.contains(number), &mut out),
                 (Kind::Function, Role::Whole) if shared && item.is_static => {
+                    // Its code stands here for all units, whatever `inline` asks for.
                     if item.inline {
                         out.extend_from_slice(b"extern __inline__ ");
                     }
@@ -1450,18 +1576,13 @@ impl<'t> Plan<'t> {
     /// The declaration of a function or a variable that stands once, as it was first written, since
     /// what comes later may not be known there: hidden and under a name for the linker that no C
     /// has for the units that share it, `static` where one unit has it alone.
-    fn declare(&self, number: u32, shared: bool, lent: bool, out: &mut Vec<u8>) {
+    fn declare(&self, number: u32, shared: bool, out: &mut Vec<u8>) {
         let text = self.text;
         let item = &text.items[number as usize];
         let first = &text.items[self.seen_at[number as usize] as usize];
         let hidden = shared && item.is_static;
         if hidden {
             out.extend_from_slice(HIDDEN);
-        }
-        // A definition is `inline` without code of its own in C11 only where each declaration says `inline`, and
-        // none `extern`. What `gnu_inline` marks GCC writes into its caller however large it is.
-        if lent {
-            out.extend_from_slice(b"__inline__ ");
         }
         if first.kind == Kind::Function {
             self.put(first, first.from, first.head, hidden, out);
@@ -1616,7 +1737,6 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let sizes = Sizes {
         copied: if lent { number("SG_UNITS_COPIED", 500) } else { 0 },
         tiny: if lent { number("SG_UNITS_TINY", 120) } else { 0 },
-        deep: number("SG_UNITS_DEEP", 0),
         near: number("SG_UNITS_NEAR", 20_000),
         own: (number("SG_UNITS_OWN", 40_000), number("SG_UNITS_OWN_MOST", 160_000)),
         std: (number("SG_UNITS_STD", 200_000), number("SG_UNITS_STD_MOST", 400_000)),
@@ -1626,12 +1746,11 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let count = plan.units.len();
     let shared: Vec<AtomicBool> = (0..text.items.len()).map(|_| AtomicBool::new(false)).collect();
-    let needs: Vec<Vec<(u32, Role, u32)>> = beside(threads, count, Vec::new, |seen: &mut Vec<u32>, unit| {
+    let needs: Vec<Vec<Need>> = beside(threads, count, Vec::new, |seen: &mut Vec<u32>, unit| {
         let needs = plan.needs(unit as u32, seen);
-        for (_, role, number) in &needs {
-            if *role != Role::Whole && plan.unit[*number as usize] != unit as u32 && !(plan.copies && needs.iter().any(|(_, role, other)| other == number && *role == Role::Lent)) {
-                shared[*number as usize].store(true, Ordering::Relaxed);
-            }
+        let lent = lent_in(&needs);
+        for need in needs.iter().filter(|need| need.role == Role::Seen && plan.unit[need.item as usize] != unit as u32 && !lent.contains(&need.item)) {
+            shared[need.item as usize].store(true, Ordering::Relaxed);
         }
         needs
     });
@@ -1639,13 +1758,6 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     // What every object is made with besides its text.
     let tried = std::env::var("SG_UNITS_FLAGS").unwrap_or_default();
     let extra: Vec<&str> = ["-ffunction-sections", "-fdata-sections"].into_iter().chain(tried.split_whitespace()).collect();
-    // How much larger GCC may make a unit as it writes functions into their callers.
-    let (least, most) = (number("SG_UNITS_GROWTH", 10) as u32, number("SG_UNITS_GROWTH_MOST", 200) as u32);
-    let budgets = std::env::var_os("SG_UNITS_GROWTH").is_some();
-    let room: Vec<Vec<String>> = (0..count).map(|unit| match budgets {
-        true => vec!["--param".to_string(), format!("inline-unit-growth={}", least + (most - least) * plan.looped(unit) / 100), "--param".to_string(), "large-unit-insns=1000".to_string()],
-        false => Vec::new(),
-    }).collect();
     let mut with = crate::sha256::Sha256::default();
     for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())).chain(extra.iter().map(|flag| std::ffi::OsStr::new(*flag))) {
         with.update(part.as_encoded_bytes());
@@ -1656,7 +1768,6 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let texts: Vec<(Vec<u8>, String)> = beside(threads, count, || (), |(), unit| {
         let written = plan.write(&needs[unit], &shared, lines);
         let mut sum = with.clone();
-        room[unit].iter().for_each(|flag| sum.update(flag.as_bytes()));
         sum.update(&[0]);
         sum.update(&written);
         (written, crate::sha256::hex(&sum.finish()[..16]))
@@ -1688,7 +1799,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let fresh = place.join(format!(".{key}.{}-{}.o", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
         let mut compile = Command::new(&compiler);
-        compile.args(&flags).args(&extra).args(&room[unit]);
+        compile.args(&flags).args(&extra);
         if !own_c {
             compile.arg("-w");
         }
@@ -1727,11 +1838,11 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
             line.push_str(&format!("{name} {:.0} ms, ", (at - last) * 1000.0));
             last = *at;
         }
-        line.push_str(&format!("hot {} of {}, lent {}, ", plan.hot.iter().filter(|hot| **hot).count(), text.items.iter().filter(|item| item.kind == Kind::Function).count(), needs.iter().flatten().filter(|(_, role, _)| *role == Role::Lent).count()));
+        line.push_str(&format!("hot {} of {}, lent {}, ", plan.hot.iter().filter(|hot| **hot).count(), text.items.iter().filter(|item| item.kind == Kind::Function).count(), needs.iter().flatten().filter(|need| need.role == Role::Lent).count()));
         line.push_str(&format!("units {count}, compiled {}, C {} KB\n", times.iter().filter(|time| **time > 0.0).count(), texts.iter().map(|(text, _)| text.len()).sum::<usize>() / 1000));
         for (unit, (name, members)) in plan.units.iter().enumerate() {
             let own: u32 = members.iter().map(|number| text.items[*number as usize].to - text.items[*number as usize].from).sum();
-            line.push_str(&format!("  {name}: {:.2} s, {} KB of {} KB, {} functions, looped {}\n", times[unit], own / 1000, texts[unit].0.len() / 1000, members.len(), plan.looped(unit)));
+            line.push_str(&format!("  {name}: {:.2} s, {} KB of {} KB, {} functions\n", times[unit], own / 1000, texts[unit].0.len() / 1000, members.len()));
         }
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = file.write_all(line.as_bytes());

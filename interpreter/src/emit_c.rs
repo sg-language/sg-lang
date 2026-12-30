@@ -863,7 +863,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         async_methods: HashSet::new(),
         awaits: None,
         iter_funcs: HashMap::new(),
-        iter_sites: 0,
+        bodies: Vec::new(),
+        bodies_in: 0,
+        locals_in: HashMap::new(),
+        given_in: HashSet::new(),
         body_fns: Vec::new(),
         copy: None,
         copy_passes: false,
@@ -871,7 +874,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         copies_asked: HashSet::new(),
         iter_site: None,
         all_funcs: HashMap::new(),
-        lambdas: 0,
+        lambdas_in: 0,
         lent_copies: Vec::new(),
         lent_asked: HashMap::new(),
         lent_copy: None,
@@ -1133,9 +1136,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             let (func, owner) = emitter.iter_funcs[&name];
             emitter.copy = Some(id);
             // A copy for a loop whose call gives the function lambdas holds them too.
-            emitter.lent_copy = (!lent.is_empty()).then(|| (format!("{name}_y{id}"), lent));
+            let copy = emitter.copy_for(&name, id);
+            emitter.lent_copy = (!lent.is_empty()).then(|| (copy.clone(), lent));
             // One that waits, or gives to a body that does, is an async machine (choice 3043).
-            let written = match emitter.machine_copies.contains(&format!("{name}_y{id}")) {
+            let written = match emitter.machine_copies.contains(&copy) {
                 true => emitter.async_func(func, owner, &mut protos, &mut bodies),
                 false => emitter.func(func, owner, &mut protos, &mut bodies),
             };
@@ -1471,6 +1475,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     if checked {
         out.push_str(DEBUG_NAMES);
     }
+    out.push_str(MADE_BEGIN);
     out.push_str(&emitter.types);
     out.push_str(&emitter.late_types);
     // What the lambdas reach, before the frames, which may hold it while they wait.
@@ -1586,6 +1591,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     Ok(place_lines(&out, &std_c, sources))
 }
+
+/// The line after which the C of a program is its own: what stands above it is the same text in the same
+/// order in every program that has it, and what stands below it comes in the order it was asked for (`units`).
+pub const MADE_BEGIN: &str = "/* What is made for this program: its types, what they need, its functions. */\n";
 
 /// The lines the C files of `std` stand between in the C of a program (`cc::apart`).
 pub const STD_C_BEGIN: &str = "/* sg-std-c: begin */\n";
@@ -2362,6 +2371,11 @@ fn static_cname(full: &str) -> String {
 /// The C name of the function that gives the value of a static (`StaticDecl::init`).
 fn cname_of_init(init: &str) -> String {
     cname(init)
+}
+
+/// A number made of a text: what a name is given in place of a number of the whole program.
+pub(crate) fn sum_of(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |sum, byte| (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193))
 }
 
 /// A local as C can name it: the name `a?.b` binds has a `?`, which C does not take.
@@ -3324,6 +3338,17 @@ struct BodyFn {
     machine: bool,
 }
 
+/// How the C names the body of a loop over an iterator function and what is made for it. No name has the
+/// number of the body in the program, which one loop more moves in front of it: the C of the
+/// functions it is in and of those it goes over stays the same then, and is not compiled again (choice 4561).
+struct LoopBody {
+    /// That of the function it is written in, `_b` and its number there.
+    name: String,
+    number: usize,
+    /// The number of the copies made to give to it (`f_multiples_y2166136261`).
+    sum: u32,
+}
+
 /// A lambda given to a `read Func` parameter, as the copy of the function it is given to sees it
 /// (choice 3019): the function of C its body is written as, which takes what the lambda reaches
 /// first, and the type of that, a pointer to a struct of the addresses of what it reaches. Given
@@ -3699,8 +3724,16 @@ struct Emitter<'a> {
     /// The iterator functions, by their names in C: each is written once for every `for` that
     /// goes over it, never as it stands (choice 2880).
     iter_funcs: HashMap<String, (&'a Func, Option<&'a str>)>,
-    /// How many loops over an iterator function have been written: the number of the next.
-    iter_sites: usize,
+    /// The bodies of loops over an iterator function written so far: the number of each is its place
+    /// here, from 1 on.
+    bodies: Vec<LoopBody>,
+    /// How many of them, and how many lambdas, stand in the function being written.
+    bodies_in: usize,
+    lambdas_in: usize,
+    /// The names of the variables written in it so far, and how many have each.
+    locals_in: HashMap<String, usize>,
+    /// The names in C of what it is given.
+    given_in: HashSet<String>,
     /// The bodies of such loops being written, the innermost last.
     body_fns: Vec<BodyFn>,
     /// The copy of an iterator function being written gives its items to the body of this
@@ -3728,8 +3761,6 @@ struct Emitter<'a> {
     /// Every function and method of the program, by its name in C: a call given a lambda runs a
     /// copy of the one it calls, made for that call (choice 3019).
     all_funcs: HashMap<String, (&'a Func, Option<&'a str>)>,
-    /// How many lambdas have been written: the number of the next.
-    lambdas: usize,
     /// The copies of functions given lambdas asked for and not written yet, and every one asked
     /// for so far, by the function and its lambdas: the name of the copy.
     lent_copies: Vec<LentCopy>,
@@ -3957,6 +3988,20 @@ impl<'a> Emitter<'a> {
     fn temp(&mut self) -> String {
         self.temps += 1;
         format!("sg_t{}", self.temps)
+    }
+
+    /// The name in C of a variable of SG: its own, and which it is of those of that name in the function.
+    fn new_local(&mut self, name: &str) -> String {
+        let name = local_cname(name);
+        let turn = self.locals_in.entry(name.clone()).or_default();
+        loop {
+            *turn += 1;
+            let cname = format!("v_{name}_{turn}");
+            // What the function is given has no number: a parameter `a_1` is `v_a_1` too.
+            if !self.given_in.contains(&cname) {
+                return cname;
+            }
+        }
     }
 
     fn text(&self, span: Span) -> &'a str {
@@ -6850,8 +6895,7 @@ impl<'a> Emitter<'a> {
     /// The types of the items of a tuple, which is a struct of C here (see `tuples`).
     fn tuple_items(&self, ty: &Ty) -> Vec<Ty> {
         let Ty::Struct(owner) = ty else { unreachable!("the checker allows a tuple pattern only for a tuple") };
-        let number: usize = owner.strip_prefix(crate::tuples::PREFIX).and_then(|number| number.parse().ok()).expect("a struct made of a tuple");
-        self.tuple_structs[number].0.clone()
+        crate::tuples::items(owner, self.tuple_structs).expect("a struct made of a tuple").to_vec()
     }
 
     /// Whether a struct or an enum wrote this method itself.
@@ -9309,14 +9353,13 @@ impl<'a> Emitter<'a> {
     /// in it meets is written and ends the test (see `ExprKind::Try`).
     fn test(&mut self, test: &'a TestDecl, number: usize, protos: &mut String, bodies: &mut String) -> Res<()> {
         let head = format!("static void t_{number}(void)");
-        self.written_in = format!("t_{number}");
         let _ = writeln!(protos, "{head};");
         self.line_mark(test.name_span, bodies);
         let _ = writeln!(bodies, "{head} {{");
         self.ret = Ty::Void;
-        self.temps = 0;
         self.cleaned.clear();
         self.scopes = vec![streams()];
+        self.starts_in(format!("t_{number}"));
         self.in_test = true;
         self.test_at = test.name_span;
         let mut body = String::new();
@@ -9374,7 +9417,7 @@ impl<'a> Emitter<'a> {
             None => format!("f_{}", cname(&func.name)),
         };
         let name = match (self.copy, &self.lent_copy) {
-            (Some(id), _) => format!("{plain}_y{id}"),
+            (Some(id), _) => self.copy_for(&plain, id),
             (None, Some((copy, _))) => copy.clone(),
             (None, None) => plain.clone(),
         };
@@ -9415,7 +9458,7 @@ impl<'a> Emitter<'a> {
             params.push("const char* sg_caller".to_string());
         }
         if let Some(id) = self.copy {
-            params.push(format!("struct sg_E{id}* sg_y"));
+            params.push(format!("{}* sg_y", self.body_env(id)));
         }
         // The C names of the parameters, to tell which the body never uses.
         let params_c: Vec<String> = params.iter().filter_map(|param| param.rsplit(' ').next().map(str::to_string)).collect();
@@ -9453,11 +9496,10 @@ impl<'a> Emitter<'a> {
         self.clean = self.quiet.is_quiet(&full);
         let mut text = String::new();
         self.ret = ret;
-        self.temps = 0;
         self.cleaned.clear();
         self.scopes = vec![scope];
         self.in_func = name.clone();
-        self.written_in = name.clone();
+        self.starts_in(name.clone());
         let mut body = String::new();
         for (ctype, param, ty) in owned {
             let attr = self.cleanup(&format!("v_{param}"), &ty);
@@ -9568,7 +9610,7 @@ impl<'a> Emitter<'a> {
                 Some(owner) => method_cname(owner, &func.name),
                 None => format!("f_{}", cname(&func.name)),
             };
-            (format!("{plain}_y{id}"), plain, id)
+            (self.copy_for(&plain, id), plain, id)
         });
         // A copy made for a call given lambdas (choice 3028) has a frame of its own.
         let (name, lent) = match &self.lent_copy {
@@ -9615,11 +9657,10 @@ impl<'a> Emitter<'a> {
         }
         // The copy reaches the body it gives to, after what it is given.
         if let Some((_, _, id)) = &copied {
-            params.push((format!("struct sg_E{id}*"), "sg_y".to_string()));
+            params.push((format!("{}*", self.body_env(*id)), "sg_y".to_string()));
             self.in_func = name.clone();
         }
         self.ret = ret.clone();
-        self.temps = 0;
         self.cleaned.clear();
         *self.closing.get_mut() = None;
         if scope.iter().any(|local| self.owns_writer(&local.ty, &mut Vec::new())) || self.mentions_writer(&func.body) {
@@ -9629,7 +9670,7 @@ impl<'a> Emitter<'a> {
         self.scopes = vec![scope];
         self.awaits = Some(vec![func.name_span]);
         // A lambda written in it is named after its machine.
-        self.written_in = format!("a_poll_{name}");
+        self.starts_in(format!("a_poll_{name}"));
         self.ways.clear();
         self.drop_places.borrow_mut().clear();
         self.frame_drops.borrow_mut().clear();
@@ -10706,8 +10747,7 @@ impl<'a> Emitter<'a> {
 
     fn declare(&mut self, name: &str, ty: Ty) -> String {
         self.on_stack(&ty);
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         if self.unwinds && self.awaits.is_some() && self.droppable(&ty) {
             self.frame_dropped(&cname, &ty);
         }
@@ -11011,8 +11051,7 @@ impl<'a> Emitter<'a> {
                 // A `match` (or `?:`) writes its value into the variable; the variable is in
                 // scope only after it, so an arm that leaves does not drop it.
                 if branches(init) {
-                    self.temps += 1;
-                    let cname = format!("v_{}_{}", local_cname(name), self.temps);
+                    let cname = self.new_local(name);
                     let attr = self.cleanup(&cname, &ty);
                     // A panic in an arm unwinds the variable before it has a value: it starts as a
                     // variable whose value was moved out, since bytes that are all zero are a
@@ -11243,8 +11282,7 @@ impl<'a> Emitter<'a> {
                 self.nothing_gone();
                 let _ = writeln!(out, "{pad}while ({high} > {low}) {{");
                 let _ = writeln!(out, "{pad}    {high}--;");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{ty} {cname} = {high};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: from.ty.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11269,8 +11307,7 @@ impl<'a> Emitter<'a> {
                 self.nothing_gone();
                 let Ty::Int(counter_ty) = from.ty else { return Err(not_yet(from.span, "a range of this type")) };
                 self.counted_loop(&pad, out, (&counter, counter_ty), &format!("{counter} < {end}"), var, body, depth, written_number(from) && written_number(to), |this| {
-                    this.temps += 1;
-                    let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                    let cname = this.new_local(var);
                     let line = format!("{ty} {cname} = {counter};{}", unnamed(var, &cname));
                     Ok(vec![(Local { name: var.clone(), cname, ty: from.ty.clone(), gone: false, drop: None }, line)])
                 })?;
@@ -11296,8 +11333,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(out, "{inner}static const {} {flags}[{}] = {{ {} }};", int_ctype(numbers), bits.len().max(1), if bits.is_empty() { "0".to_string() } else { bits.join(", ") });
                 let _ = writeln!(out, "{inner}for (int64_t {at} = 0; {at} < {}; {at}++) {{", bits.len());
                 let _ = writeln!(out, "{inner}    if (!({it}.tag & {flags}[{at}])) continue;");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{set_c} {cname} = {{ .tag = {flags}[{at}] }};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: iter.ty.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11342,8 +11378,7 @@ impl<'a> Emitter<'a> {
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: table.clone(), gone: false, drop: Some(rest.clone()) }]);
                         let item_c = self.ctype(&item, iter.span)?;
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{item_c} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: item.clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11394,8 +11429,7 @@ impl<'a> Emitter<'a> {
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: Ty::Void, gone: false, drop: rest.clone() }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {length}"), var, body, depth + 1, true, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11430,8 +11464,7 @@ impl<'a> Emitter<'a> {
                 }
                 let loc = self.loc(iter.span);
                 let _ = writeln!(out, "{inner}while (sg_chan_receive({it}, &{at}, NULL, {loc}) == 1) {{");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{held} {cname} = {at};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: item.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11464,8 +11497,7 @@ impl<'a> Emitter<'a> {
                 // The parts lie in the text: what it was lent of stays until the loop ends.
                 let kept = self.hold();
                 let _ = writeln!(out, "{inner}while ({}(&{it}, &{at})) {{", next_of(kind));
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{held} {cname} = {at};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: item, gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11514,8 +11546,7 @@ impl<'a> Emitter<'a> {
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: list.clone(), gone: false, drop: Some(rest.clone()) }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11571,7 +11602,7 @@ impl<'a> Emitter<'a> {
             Some((id, base)) => {
                 let machine = self.body_fns.last().expect("found above").machine;
                 self.body_fns.last().expect("found above").leaves.set(true);
-                let mut lines = vec![format!("sg_yl{id} = {code};")];
+                let mut lines = vec![format!("sg_yl{} = {code};", self.bodies[id - 1].number)];
                 lines.extend(self.dropped(base));
                 self.way_out(lines, code_line(3, machine), false)
             }
@@ -11633,7 +11664,39 @@ impl<'a> Emitter<'a> {
     fn copy_of(&self) -> String {
         let id = self.copy.expect("a copy is being written");
         let name = &self.in_func;
-        name.strip_suffix(&format!("_y{id}")).unwrap_or(name).to_string()
+        name.strip_suffix(&format!("_y{}", self.bodies[id - 1].sum)).unwrap_or(name).to_string()
+    }
+
+    /// The name in C of the copy of the iterator function `name` that gives to the body `id`.
+    fn copy_for(&self, name: &str, id: usize) -> String {
+        format!("{name}_y{}", self.bodies[id - 1].sum)
+    }
+
+    /// Starts the body of the function named `name` in C, once `scopes` holds what it is given: what is
+    /// written in it is numbered from its start, so that nothing written elsewhere changes its text.
+    fn starts_in(&mut self, name: String) {
+        self.written_in = name;
+        (self.temps, self.bodies_in, self.lambdas_in) = (0, 0, 0);
+        self.locals_in.clear();
+        self.given_in = self.scopes.iter().flatten().map(|local| local.cname.clone()).collect();
+    }
+
+    /// Notes the body of a loop over an iterator function: its number in the program, by which
+    /// what is known of it is found, and its name in C, which has its number in its function.
+    fn body_of(&mut self) -> usize {
+        self.bodies_in += 1;
+        let name = format!("{}_b{}", self.written_in, self.bodies_in);
+        let mut sum = sum_of(&name);
+        while self.bodies.iter().any(|body| body.sum == sum) {
+            sum = sum.wrapping_add(1);
+        }
+        self.bodies.push(LoopBody { name, number: self.bodies_in, sum });
+        self.bodies.len()
+    }
+
+    /// The name in C of the struct of what the body `id` reaches.
+    fn body_env(&self, id: usize) -> String {
+        format!("struct sg_E_{}", self.bodies[id - 1].name)
     }
 
     /// `for x in items(xs) { ... }` over an iterator function (choices 2865-2888). The
@@ -11678,8 +11741,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{pad}if ({code}) {{ {} }}", lines.join(" "));
             return Ok(());
         }
-        self.iter_sites += 1;
-        let id = self.iter_sites;
+        let id = self.body_of();
         // The checker refuses an iterator function that would need a copy for every level it
         // is deep (choice 2879); this is the net under it.
         if id > 100_000 {
@@ -11695,7 +11757,8 @@ impl<'a> Emitter<'a> {
         }
         // What the function is given is computed before the first round.
         self.nothing_gone();
-        self.iter_site = Some((id, format!("&sg_e{id}")));
+        let number = self.bodies[id - 1].number;
+        self.iter_site = Some((id, format!("&sg_e{number}")));
         self.iter_machine = over.waits || body_machine;
         let call = self.first(iter, true);
         self.iter_machine = false;
@@ -11706,8 +11769,7 @@ impl<'a> Emitter<'a> {
         // The body, as a function. Its guards are its own, and a `break` in it is of this loop.
         let item = over.item.clone();
         let item_c = self.ctype(&item, iter.span)?;
-        self.temps += 1;
-        let item_name = format!("v_{}_{}", local_cname(var), self.temps);
+        let item_name = self.new_local(var);
         let owned = self.unwinds && self.droppable(&item);
         let (param, line) = match owned && !body_machine {
             true => {
@@ -11722,7 +11784,8 @@ impl<'a> Emitter<'a> {
         let unchecked = std::mem::take(&mut self.unchecked);
         // A body that waits is written as an async function is: what waits in it comes back to
         // places of its own, and what it drops as a panic unwinds it is in its frame.
-        let machine_name = format!("{}_b{id}", self.written_in.strip_prefix("a_poll_").unwrap_or(&self.written_in));
+        let body_name = self.bodies[id - 1].name.clone();
+        let machine_name = body_name.strip_prefix("a_poll_").unwrap_or(&body_name).to_string();
         let kept = match body_machine {
             true => {
                 let kept = (
@@ -11791,7 +11854,7 @@ impl<'a> Emitter<'a> {
         // function of the language's module was called from, and what the body of the loop
         // over this function reaches, when this is a copy of an iterator function.
         let mut reached = self.reached_by(&text, &[], iter.span)?;
-        let (ret_slot, left_slot) = (format!("sg_yr{id}"), format!("sg_yl{id}"));
+        let (ret_slot, left_slot) = (format!("sg_yr{number}"), format!("sg_yl{number}"));
         let returns = mentions(&text, &ret_slot);
         let left = mentions(&text, &left_slot);
         if returns {
@@ -11805,21 +11868,22 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("{}*", self.body_env(to))));
         }
         let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug && machine.is_none() {
             text = nodebug_temps(&text);
         }
         // Before the frames of the async functions, which hold it when the loop is in one.
-        let _ = writeln!(self.env_types, "struct sg_E{id} {{{fields} char sg_none; }};");
+        let env = self.body_env(id);
+        let _ = writeln!(self.env_types, "{env} {{{fields} char sg_none; }};");
         match machine {
             // The machine, written beside the other bodies, with what it drops as a panic
             // unwinds it and the writers it closes.
             Some((guards, waited, own_drops, own_closing)) => {
                 self.body_names.insert(id, machine_name.clone());
                 let _ = writeln!(self.types, "typedef struct F_{machine_name} F_{machine_name};");
-                let params = vec![(format!("struct sg_E{id}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
+                let params = vec![(format!("{env}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
                 let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
                 let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
                 let closing_was = std::mem::replace(self.closing.get_mut(), own_closing);
@@ -11835,9 +11899,8 @@ impl<'a> Emitter<'a> {
             // write to anything, which costs a loop its vector form (measured: twice the time of
             // the loop written by hand, and the same time once the two are one).
             None => {
-                let body_name = format!("{}_b{id}", self.written_in);
                 self.body_names.insert(id, body_name.clone());
-                let head = format!("__attribute__((always_inline)) static inline int {body_name}(struct sg_E{id}* sg_e, {item_c} {param})");
+                let head = format!("__attribute__((always_inline)) static inline int {body_name}({env}* sg_e, {item_c} {param})");
                 let _ = writeln!(self.side_protos, "{head};");
                 let mut side = std::mem::take(&mut self.side_bodies);
                 self.line_mark(iter.span, &mut side);
@@ -11869,7 +11932,7 @@ impl<'a> Emitter<'a> {
         if left {
             let _ = writeln!(out, "{inner}int {left_slot} = 0;");
         }
-        let _ = writeln!(out, "{inner}struct sg_E{id} sg_e{id} = {{ {addresses}0 }};");
+        let _ = writeln!(out, "{inner}{env} sg_e{number} = {{ {addresses}0 }};");
         // A copy that is an async machine runs in its frame, awaited here (choice 3043).
         let call = match frame {
             Some((frame, copy)) => {
@@ -11951,16 +12014,15 @@ impl<'a> Emitter<'a> {
         if *waits && (lambda_waits(lambda) || self.mentions_awaited_end(&lambda.body)) {
             return self.lambda_machine(lambda, params, ret, span);
         }
-        self.lambdas += 1;
-        let body_name = format!("{}_lb{}", self.written_in, self.lambdas);
+        self.lambdas_in += 1;
+        let body_name = format!("{}_lb{}", self.written_in, self.lambdas_in);
         let ret_c = self.ctype(ret, span)?;
         let mut takes = Vec::new();
         let mut names = Vec::new();
         let mut plain = Vec::new();
         for ((name, _), ty) in lambda.params.iter().zip(params) {
             let ctype = self.ctype(ty, span)?;
-            self.temps += 1;
-            let cname = format!("v_{}_{}", local_cname(name), self.temps);
+            let cname = self.new_local(name);
             // A parameter the lambda owns is dropped by C's `cleanup` where a panic unwinds, as
             // one of a function is.
             let line = match self.unwinds && self.droppable(ty) {
@@ -12022,7 +12084,7 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("{}*", self.body_env(to))));
         }
         let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug {
@@ -12056,8 +12118,8 @@ impl<'a> Emitter<'a> {
     /// frame, as it would an async function; the struct lies in the frame of the function the
     /// lambda is written in, which waits for the call.
     fn lambda_machine(&mut self, lambda: &'a Lambda, params: &[Ty], ret: &Ty, span: Span) -> Res<(Lent, String)> {
-        self.lambdas += 1;
-        let written = format!("{}_lb{}", self.written_in, self.lambdas);
+        self.lambdas_in += 1;
+        let written = format!("{}_lb{}", self.written_in, self.lambdas_in);
         let name = written.strip_prefix("a_poll_").unwrap_or(&written).to_string();
         let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
         let mut fields: Vec<(String, String)> = Vec::new();
@@ -12065,8 +12127,7 @@ impl<'a> Emitter<'a> {
         let mut owned = Vec::new();
         for ((param, _), ty) in lambda.params.iter().zip(params) {
             let ctype = self.ctype(ty, span)?;
-            self.temps += 1;
-            let cname = format!("v_{}_{}", local_cname(param), self.temps);
+            let cname = self.new_local(param);
             if self.unwinds && self.droppable(ty) {
                 owned.push((cname.clone(), ty.clone()));
             }
@@ -12228,7 +12289,12 @@ impl<'a> Emitter<'a> {
         if depth > 64 {
             return Err(Diag::error(span, "the copies made for the lambdas of this call ask for one another more than 64 deep"));
         }
-        let copy = format!("{name}_lc{}", self.lent_asked.len() + 1);
+        // Its number is of what it is given, whose names are those of the functions the lambdas stand in.
+        let mut sum = sum_of(&key.1.iter().map(|(at, lent)| format!("{at} {} {}", lent.body, lent.env)).collect::<Vec<_>>().join(", "));
+        while self.lent_asked.values().any(|copy| copy.strip_prefix(name) == Some(&format!("_lc{sum}"))) {
+            sum = sum.wrapping_add(1);
+        }
+        let copy = format!("{name}_lc{sum}");
         self.lent_asked.insert(key.clone(), copy.clone());
         self.lent_copies.push(LentCopy { func: key.0, lent: key.1, name: copy.clone(), depth });
         Ok(copy)
@@ -12851,8 +12917,7 @@ impl<'a> Emitter<'a> {
             _ => (ty, format!("(&{at})")),
         };
         let ctype = self.ctype(&ty, span)?;
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         let line = format!("{ctype} {cname} = {init};");
         Ok((Local { name: name.to_string(), cname, ty, gone: false, drop: None }, line))
     }
@@ -12963,8 +13028,7 @@ impl<'a> Emitter<'a> {
     /// of an arm (`looks`), the address of the place, but for a number or a borrow.
     fn taken_name(&mut self, name: &str, place: &str, ty: &Ty, span: Span) -> Res<(Local, String)> {
         let ctype = self.ctype(ty, span)?;
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         let line = match self.looks && !looked_as_copy(ty) {
             true => format!("{ctype}* {cname} = &{place};"),
             false => format!("{ctype} {cname} = {place};"),
@@ -14034,7 +14098,7 @@ impl<'a> Emitter<'a> {
                 }
                 values.push(reaches);
                 // A copy that is an async machine is started in a frame (choice 3043).
-                let copy = format!("{name}_y{id}");
+                let copy = self.copy_for(&name, id);
                 match std::mem::take(&mut self.iter_machine) {
                     true => {
                         let frame = self.temp();
@@ -14691,8 +14755,7 @@ impl<'a> Emitter<'a> {
         };
         self.flush_pre(pad, out);
         self.flush_post(pad, out);
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         self.kept_lines.insert(cname.clone(), line);
         self.scopes.last_mut().expect("an open scope").push(Local { name: name.to_string(), cname, ty: Ty::Fmt, gone: false, drop: None });
         Ok(())

@@ -1,0 +1,35 @@
+// The C of a function has a number after the name of each variable of it (`v_a_1`) and none after a parameter's:
+// a parameter may itself be named so (`a_1`, beside a variable `a`), and each is still read as the one it is.
+int sumOf(int a_1, int a_2, int a_3, int a_4, int a_5, int a_6, int a_7, int a_8) {
+    var total = 0
+    if a_1 > 0 {
+        var a = 1000
+        total += a
+        total += a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8
+    }
+    for a in 0..2 {
+        total += a * 10000 + a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8
+    }
+    return total
+}
+
+async int sumAsync(int a_1, int a_2, int a_3, int a_4, int a_5, int a_6) {
+    var total = 0
+    for a in 0..2 {
+        await Task.delay(0)
+        total += a * 1000 + a_1 + a_2 + a_3 + a_4 + a_5 + a_6
+    }
+    var a = 100
+    await Task.delay(0)
+    return total + a + a_1 + a_2 + a_3 + a_4 + a_5 + a_6
+}
+
+List<int> added(List<int> items, int item_1, int item_2, int item_3, int item_4) {
+    return items.map(item => item * 100 + item_1 + item_2 + item_3 + item_4)
+}
+
+async void main() {
+    print(sumOf(1, 2, 3, 4, 5, 6, 7, 8))
+    print(await sumAsync(1, 2, 3, 4, 5, 6))
+    print(added(List<int> { 1, 2 }, 3, 4, 5, 6))
+}
