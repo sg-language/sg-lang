@@ -4415,7 +4415,7 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
         let _ = writeln!(
             self.glue,
-            "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); v->ptr[v->len++] = item; sg_group_add(&v->group, &item->head); }}"
+            "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} v->ptr[v->len++] = item; sg_group_add(&v->group, &item->head); }}"
         );
         self.sigs.insert(format!("sg_add_{name}"), vec![item.clone()]);
         // What the tasks gave, as a list in the order of theirs.
@@ -4428,7 +4428,7 @@ impl<'a> Emitter<'a> {
                 (
                     values_c.clone(),
                     format!("sg_add_{values_name}(&out, sg_wait_{task}(v->ptr[i], NULL));"),
-                    format!("{values_c} out = {{ 0 }}; if (v->len) out.ptr = sg_reserve(NULL, &out.cap, v->len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); "),
+                    format!("{values_c} out = {{ 0 }}; if (v->len) {{ int64_t cap = 0; out.ptr = sg_reserve(NULL, &cap, v->len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); out.cap = cap; }} "),
                 )
             }
         };
@@ -5161,7 +5161,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
                 let _ = writeln!(
                     self.glue,
-                    "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); v->ptr[v->len++] = item; }}"
+                    "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} v->ptr[v->len++] = item; }}"
                 );
                 // An item, as the place it is in. The index is checked in every build.
                 let _ = writeln!(
@@ -8172,7 +8172,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(
                     self.glue,
                     "static inline void {helper}(const char* loc, {list_c}* v, int64_t at, {held} item) {{ if ((uint64_t)at > (uint64_t)v->len) {{ {lost}{held} lost = item; (void)lost; sg_index_fail(at, v->len, loc); }} \
-                     if (v->len == v->cap) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); \
+                     if (v->len == v->cap) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                      memmove(v->ptr + at + 1, v->ptr + at, (size_t)(v->len - at) * sizeof({held})); v->ptr[at] = item; v->len++; }}"
                 );
                 self.sigs.insert(helper.clone(), vec![nint, (**item).clone()]);
@@ -8227,7 +8227,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(
                     self.glue,
                     "static inline void {helper}({list_c}* v, {window} items) {{ if (items.len <= 0) return; \
-                     if (items.len > v->cap - v->len) v->ptr = sg_reserve(v->ptr, &v->cap, v->len + items.len, sizeof({held}), _Alignof({held})); \
+                     if (items.len > v->cap - v->len) {{ int64_t cap = v->cap; v->ptr = sg_reserve(v->ptr, &cap, v->len + items.len, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                      memcpy(v->ptr + v->len, items.ptr, (size_t)items.len * sizeof({held})); v->len += items.len; }}"
                 );
                 self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice))]);
@@ -8251,7 +8251,7 @@ impl<'a> Emitter<'a> {
         }
         let moved = |ptr: &str, len: &str| {
             format!(
-                "if ({len} > v->cap - v->len) v->ptr = sg_reserve(v->ptr, &v->cap, v->len + {len}, sizeof({held}), _Alignof({held})); \
+                "if ({len} > v->cap - v->len) {{ int64_t cap = v->cap; v->ptr = sg_reserve(v->ptr, &cap, v->len + {len}, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                  memcpy(v->ptr + v->len, {ptr}, (size_t){len} * sizeof({held})); v->len += {len};"
             )
         };
@@ -8813,7 +8813,7 @@ impl<'a> Emitter<'a> {
                 };
                 format!(
                     "static {list_c} {helper}({window} v{extra}) {{ {list_c} out{cleanup} = {{ 0 }}; \
-                     if (v.len > 0) out.ptr = sg_reserve(NULL, &out.cap, v.len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); \
+                     if (v.len > 0) {{ int64_t cap = 0; out.ptr = sg_reserve(NULL, &cap, v.len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); out.cap = cap; }} \
                      for (int64_t i = 0; i < v.len; i++) sg_add_{list_name}(&out, {made}); {given} }}"
                 )
             }

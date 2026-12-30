@@ -507,13 +507,10 @@ const WITH_VALUE: &[&str] = &[
     "-arch", "-target", "-Xclang", "-Xpreprocessor", "-Xassembler", "-mllvm",
 ];
 
-/// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
-/// not compiled apart: at the level those keep, if it carries any.
 /// The flags of a release build as a unit of the program (`units.rs`) is compiled with them, in the place of its level (choice 4561);
-/// what the user gave after `--` comes later and counts. GCC takes a tenth of its time for the order of the instructions, which the
-/// processors of today choose themselves, and for making copies of functions for the constants they are given, and the code is no
-/// quicker for it. A unit is `calm` where nothing in it goes round a loop or is called by one: there the lowest level, with what
-/// makes code smaller besides, takes half the time and gives code as quick. Another compiler gets its flags as they are.
+/// what the user gave after `--` comes later and counts. A unit is `calm` where nothing in it goes round a loop or is called by
+/// one: there the lowest level, with what makes code smaller besides, takes half the time and gives code as quick. Another
+/// compiler than GCC and Clang gets its flags as they are.
 pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], calm: bool) -> Vec<std::ffi::OsString> {
     let Some(own) = flags.iter().position(|flag| *flag == RELEASE) else { return flags.to_vec() };
     let said = identity(compiler).unwrap_or_default();
@@ -526,11 +523,16 @@ pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString
     flags[..own].iter().cloned().chain(level.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
 }
 
+/// GCC lets the functions it writes into their callers make a program larger by two fifths at most, but a text of less than 10,000
+/// instructions as large as it likes: units are smaller than that, and the program they make is not.
+const GCC_GROWTH: &str = "--param=large-unit-insns=1000";
 /// See `unit_flags`.
-const GCC_QUICK: &[&str] = &[RELEASE, "-fno-ipa-cp"];
-const GCC_CALM: &[&str] = &["-O1", "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls", "-fstore-merging", "-fcode-hoisting"];
+const GCC_QUICK: &[&str] = &[RELEASE, GCC_GROWTH];
+const GCC_CALM: &[&str] = &["-O1", GCC_GROWTH, "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls", "-fstore-merging", "-fcode-hoisting"];
 const CLANG_CALM: &[&str] = &["-O1", "-finline-functions"];
 
+/// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
+/// not compiled apart: at the level those keep, if it carries any.
 pub fn together(cc: std::process::Command, code: &str) -> std::process::Command {
     if !code.contains(crate::emit_c::STD_C_BEGIN) {
         return cc;
@@ -549,6 +551,7 @@ pub(crate) fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) 
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         match &*text {
+            "-shared" => {}
             "-o" | "-Xlinker" | "-l" | "-L" | "-z" | "-u" | "-T" | "-framework" => _ = args.next(),
             _ if !text.starts_with('-') => {}
             _ if ["-l", "-L", "-Wl,", "-fuse-ld="].iter().any(|start| text.starts_with(start)) => {}

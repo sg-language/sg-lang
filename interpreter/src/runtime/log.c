@@ -185,15 +185,17 @@ static sg_log_ring* sg_log_rings = NULL;
 /* Held while lines are taken, formatted and written, and while the file of the log changes. */
 static sg_mtx sg_log_lock = SG_MTX_INIT;
 /* Under `sg_log_lock`: the writer is started; it could not be, and each line is written by the
-   thread that made it; the batch; the shape of the last line, which the runtime's own lines take;
-   a run of batches the file did not take (3010). */
+   thread that made it; a run of batches the file did not take (3010). */
 static bool sg_log_started = false;
 static bool sg_log_alone = false;
+static bool sg_log_failing = false;
+/* Under `sg_log_lock` too, what changes with every line that is written: the batch, and the shape of the last
+   line, which the runtime's own lines take. They have lines of the cache of their own, since a thread that puts a
+   line in reads the variables around them each time (`sg_log_asleep`), and waited for the writer's processor with
+   every line where they shared one: a third of the time of a line. */
+static struct { _Alignas(128) sg_string batch; int shape; } sg_log_writing;
 /* A panic ends the program: what was made before it is written, and nothing after it. */
 static bool sg_log_ended = false;
-static sg_string sg_log_batch = { NULL, 0, 0 };
-static int sg_log_shape_last = 0;
-static bool sg_log_failing = false;
 /* The thread holds `sg_log_lock`: what it writes to the output and the standard error does not wait
    for the lines of the log, which it is writing. */
 static _Thread_local bool sg_log_inside = false;
@@ -1117,7 +1119,7 @@ static void sg_log_left_make(sg_log_block* b, int64_t count, int shape) {
 }
 static void sg_log_left_out(sg_string* out, int64_t count, bool colour) {
     sg_log_block b = { NULL, 0, 0, { 0 }, 0, 0, NULL };
-    sg_log_left_make(&b, count, sg_log_shape_last & SG_LOG_JSON);
+    sg_log_left_make(&b, count, sg_log_writing.shape & SG_LOG_JSON);
     if (sg_log_console <= 3) sg_log_own_line(out, &b, colour);
     else sg_log_own_made(&b);
 #if SG_LOG_FEEDS
@@ -1154,9 +1156,9 @@ static void sg_log_to_standard_error(const uint8_t* bytes, int64_t len) {
     if (__builtin_expect(code != 0, 0)) sg_out_failed(code, __atomic_load_n(&sg_log_exiting, __ATOMIC_ACQUIRE));
 }
 static void sg_log_write_batch(void) {
-    if (sg_log_batch.len == 0) return;
+    if (sg_log_writing.batch.len == 0) return;
     if (sg_log_to_file) {
-        int code = sg_write_pipe(sg_log_fd, sg_log_batch.ptr, sg_log_batch.len);
+        int code = sg_write_pipe(sg_log_fd, sg_log_writing.batch.ptr, sg_log_writing.batch.len);
         if (code == 0) sg_log_failing = false;
         else {
             if (!sg_log_failing) {
@@ -1166,7 +1168,7 @@ static void sg_log_write_batch(void) {
                 sg_put(&cause, ": ", 2);
                 sg_log_cause(&cause, code);
                 sg_log_block b = { NULL, 0, 0, { 0 }, 0, 0, NULL };
-                sg_log_begin_in(&b, 3, -1, sg_log_shape_last & SG_LOG_JSON, &sg_log_told);
+                sg_log_begin_in(&b, 3, -1, sg_log_writing.shape & SG_LOG_JSON, &sg_log_told);
                 sg_log_piece_in(&b, SG_STR("the log cannot write to its file (", 34));
                 sg_log_text_in(&b, (sg_str){ cause.ptr, cause.len }, &sg_log_told_place, NULL);
                 sg_log_piece_in(&b, SG_STR("); its lines go to the standard error until it can", 50));
@@ -1179,10 +1181,10 @@ static void sg_log_write_batch(void) {
                 if (told.cap > 0) free(told.ptr);
                 if (cause.cap > 0) free(cause.ptr);
             }
-            sg_log_to_standard_error(sg_log_batch.ptr, sg_log_batch.len);
+            sg_log_to_standard_error(sg_log_writing.batch.ptr, sg_log_writing.batch.len);
         }
-    } else sg_log_to_standard_error(sg_log_batch.ptr, sg_log_batch.len);
-    sg_log_batch.len = 0;
+    } else sg_log_to_standard_error(sg_log_writing.batch.ptr, sg_log_writing.batch.len);
+    sg_log_writing.batch.len = 0;
 }
 /* The lines taken so far are written, and the rings say so. */
 static void sg_log_put_out(void) {
@@ -1223,21 +1225,21 @@ static bool sg_log_round(bool colour, sg_string* scratch) {
         const uint8_t* line = first->bytes + (first->tail & (SG_LOG_RING - 1));
         sg_log_head h;
         memcpy(&h, line, sizeof h);
-        sg_log_shape_last = h.shape;
-        if (h.level >= sg_log_console || (h.shape & SG_LOG_ALWAYS)) sg_log_format(&sg_log_batch, line, (h.shape & SG_LOG_JSON) != 0, colour && (h.shape & SG_LOG_COLOUR) != 0, scratch);
+        sg_log_writing.shape = h.shape;
+        if (h.level >= sg_log_console || (h.shape & SG_LOG_ALWAYS)) sg_log_format(&sg_log_writing.batch, line, (h.shape & SG_LOG_JSON) != 0, colour && (h.shape & SG_LOG_COLOUR) != 0, scratch);
 #if SG_LOG_FEEDS
         if (!(h.shape & SG_LOG_QUIET)) sg_log_feed_line(line);
 #endif
         __atomic_store_n(&first->tail, first->tail + h.size, __ATOMIC_RELEASE);
         any = true;
-        if (sg_log_batch.len >= SG_LOG_BATCH) sg_log_put_out();
+        if (sg_log_writing.batch.len >= SG_LOG_BATCH) sg_log_put_out();
     }
 }
 /* Every line the rings hold written out, under `sg_log_lock`. */
 static void sg_log_flush_held(void) {
     if (!sg_log_rings) return;
-    if (!sg_log_batch.ptr) {
-        sg_room(&sg_log_batch, SG_LOG_BATCH);
+    if (!sg_log_writing.batch.ptr) {
+        sg_room(&sg_log_writing.batch, SG_LOG_BATCH);
         SG_KEPT(1);
     }
     bool colour = !sg_log_to_file;
@@ -1247,14 +1249,14 @@ static void sg_log_flush_held(void) {
         while (sg_log_round(colour, &scratch)) {}
         left = 0;
         for (sg_log_ring* r = sg_log_rings; r; r = r->next) left += __atomic_exchange_n(&r->dropped, 0, __ATOMIC_RELAXED);
-        if (left) sg_log_left_out(&sg_log_batch, left, colour && (sg_log_shape_last & SG_LOG_COLOUR) != 0);
+        if (left) sg_log_left_out(&sg_log_writing.batch, left, colour && (sg_log_writing.shape & SG_LOG_COLOUR) != 0);
     } while (left);
     sg_log_put_out();
     if (scratch.cap > 0) free(scratch.ptr);
-    if (sg_log_batch.cap > SG_LOG_BATCH * 4) {
+    if (sg_log_writing.batch.cap > SG_LOG_BATCH * 4) {
         SG_KEPT(-1);
-        free(sg_log_batch.ptr);
-        sg_log_batch = (sg_string){ NULL, 0, 0 };
+        free(sg_log_writing.batch.ptr);
+        sg_log_writing.batch = (sg_string){ NULL, 0, 0 };
     }
 }
 static void sg_log_flush(void) {

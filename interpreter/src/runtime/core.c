@@ -4412,7 +4412,8 @@ static inline uint32_t sg_ctrl_room(int64_t mask) {
     int64_t room = (mask + 1) / 8 * 7;
     return room > UINT32_MAX ? UINT32_MAX : (uint32_t)room;
 }
-/* A list that is full gets room for twice as many items. */
+/* A list that is full gets room for twice as many items. `cap` is a copy of the list's own: one whose address goes
+   to a function that is not written in has to stand in memory, and is read from there in every round of a loop. */
 /* Items aligned beyond what `malloc` gives are moved to a new block; the others grow in place
    when they can. */
 static void* sg_realloc(void* items, int64_t cap, int64_t room, size_t size, size_t align) {
