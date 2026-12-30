@@ -13,8 +13,18 @@
 //! It writes `c_system_names.bin` from `src/c_system_names.txt`, the names of the system no
 //! `export` function may take (choice 2794), each with the bytes it shares with the one before
 //! it given as a count (choice 2800): 1.1 MB of names in half of it.
+//!
+//! It writes the C files of `std` out whole, with what `src/hacl.rs`, `src/s2n.rs` and `src/boring.rs`
+//! do, which are part of this program and not of `sg` (choice 4590).
 
-use std::path::Path;
+#[path = "src/boring.rs"]
+mod boring;
+#[path = "src/hacl.rs"]
+mod hacl;
+#[path = "src/s2n.rs"]
+mod s2n;
+
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=src/sg.manifest");
@@ -48,9 +58,7 @@ fn main() {
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("help.rs"), code).unwrap();
     std_names(&root);
     system_names(&root);
-    hacl_files(&root);
-    s2n_files(&root);
-    boring_files(&root);
+    std_c_files();
     mimalloc_files(&root);
 }
 
@@ -81,98 +89,22 @@ fn mimalloc_files(root: &str) {
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("mimalloc_files.rs"), code).unwrap();
 }
 
-/// The files of HACL\* in `src/runtime/hacl/` (choice 3311), each by its path from there and its
-/// text, for `src/hacl.rs`: a file taken in needs no line of Rust. `README.md`, `SHA256SUMS` and
-/// `LICENSE.txt` at the top are not C. Then those of fiat-crypto in `src/runtime/fiat/`.
-fn hacl_files(root: &str) {
-    println!("cargo:rerun-if-changed=src/runtime/hacl");
-    let top = Path::new(root).join("src").join("runtime").join("hacl");
-    let mut files: Vec<(String, String)> = Vec::new();
-    let mut folders = vec![(top.clone(), String::new())];
-    while let Some((folder, prefix)) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).unwrap() {
-            let path = entry.unwrap().path();
-            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
-            if path.is_dir() {
-                folders.push((path, format!("{name}/")));
-            } else if !prefix.is_empty() {
-                files.push((name, path.to_str().unwrap().to_string()));
-            }
-        }
+/// The C files of `std` (choice 3314), each written out whole by `src/hacl.rs` and kept beside the table
+/// `src/std_c.rs` takes them from: 9 MB of C that is the same for every program, so `sg` writes none of
+/// it when it builds one (choice 4590).
+fn std_c_files() {
+    for folder in ["hacl", "fiat", "s2n", "boring"] {
+        println!("cargo:rerun-if-changed=src/runtime/{folder}");
     }
-    files.sort();
-    let mut code = String::from("/// The files of HACL* `std` carries, by their paths in `src/runtime/hacl/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
-    for (name, path) in &files {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let mut code = String::from("/// The C files of `std`, each by its path from `src/std/`, written out whole.\nstatic FILES: &[(&str, &str)] = &[\n");
+    for (name, unit) in hacl::UNITS {
+        let path = out.join(format!("std_c_{}", name.replace('/', "_")));
+        std::fs::write(&path, hacl::whole(unit)).unwrap();
         code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
     }
     code.push_str("];\n");
-    // The C files of fiat-crypto in `src/runtime/fiat/` (choice 3345), by `fiat/` and their
-    // names: the folder is flat, and its other files are not C.
-    println!("cargo:rerun-if-changed=src/runtime/fiat");
-    let fiat = Path::new(root).join("src").join("runtime").join("fiat");
-    let mut taken: Vec<(String, String)> = Vec::new();
-    for entry in std::fs::read_dir(&fiat).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.file_name().unwrap().to_str().unwrap().to_string();
-        if name.ends_with(".c") {
-            taken.push((format!("fiat/{name}"), path.to_str().unwrap().to_string()));
-        }
-    }
-    taken.sort();
-    code.push_str("/// The files of fiat-crypto `std` carries, by `fiat/` and their names in `src/runtime/fiat/`.\npub(crate) static FIAT: &[(&str, &str)] = &[\n");
-    for (name, path) in &taken {
-        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
-    }
-    code.push_str("];\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("hacl_files.rs"), code).unwrap();
-}
-
-/// The files of s2n-bignum in `src/runtime/s2n/` (choice 4420), each by `s2n/` and its path from
-/// there, and its text, for `src/s2n.rs`. `README.md`, `SHA256SUMS` and `LICENSE` at the top are
-/// not assembly.
-fn s2n_files(root: &str) {
-    println!("cargo:rerun-if-changed=src/runtime/s2n");
-    let top = Path::new(root).join("src").join("runtime").join("s2n");
-    let mut files: Vec<(String, String)> = Vec::new();
-    let mut folders = vec![(top, String::from("s2n/"))];
-    while let Some((folder, prefix)) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).unwrap() {
-            let path = entry.unwrap().path();
-            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
-            if path.is_dir() {
-                folders.push((path, format!("{name}/")));
-            } else if prefix != "s2n/" {
-                files.push((name, path.to_str().unwrap().to_string()));
-            }
-        }
-    }
-    files.sort();
-    let mut code = String::from("/// The files of s2n-bignum `std` carries, by `s2n/` and their paths in `src/runtime/s2n/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
-    for (name, path) in &files {
-        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
-    }
-    code.push_str("];\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("s2n_files.rs"), code).unwrap();
-}
-
-/// The files of BoringSSL in `src/runtime/boring/` (choice 4423), each by `boring/` and its name, and
-/// its text, for `src/boring.rs`. `README.md`, `SHA256SUMS` and `LICENSE` are not assembly.
-fn boring_files(root: &str) {
-    println!("cargo:rerun-if-changed=src/runtime/boring");
-    let folder = Path::new(root).join("src").join("runtime").join("boring");
-    let mut files: Vec<(String, String)> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "S"))
-        .map(|path| (format!("boring/{}", path.file_name().unwrap().to_str().unwrap()), path.to_str().unwrap().to_string()))
-        .collect();
-    files.sort();
-    let mut code = String::from("/// The files of BoringSSL `std` carries, by `boring/` and their names in `src/runtime/boring/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
-    for (name, path) in &files {
-        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
-    }
-    code.push_str("];\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("boring_files.rs"), code).unwrap();
+    std::fs::write(out.join("std_c_files.rs"), code).unwrap();
 }
 
 /// `src/c_system_names.txt`, a name a line in the order of their bytes, written as a byte for

@@ -1534,10 +1534,12 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         out.push_str(TEST_RUNNER);
     }
     out.push_str(&start);
-    // The C files last, so that what they define touches none of the program.
+    // The C files last, so that what they define touches none of the program. Those of `std` are 9 MB,
+    // so `place_lines` puts them in, in one go each.
+    let mut std_c: Vec<&'static str> = Vec::new();
     if !c_files.is_empty() {
         out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT || defined(SG_MIMALLOC)\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
-        let (own, std): (Vec<&String>, Vec<&String>) = c_files.iter().partition(|file| !file.starts_with(crate::hacl::BUILT_IN));
+        let (own, std): (Vec<&String>, Vec<&String>) = c_files.iter().partition(|file| !file.starts_with(crate::std_c::BUILT_IN));
         for file in own {
             out.push_str(&crate::ffi::include_line(file));
         }
@@ -1550,9 +1552,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             out.push_str("#ifndef SG_STD_C_APART
 ");
             out.push_str(STD_C_BEGIN);
-            for file in std {
-                out.push_str(&crate::ffi::include_line(file));
-            }
+            std_c.extend(std.iter().map(|file| crate::std_c::text(file).expect("a C file of `std`")));
             out.push_str(STD_C_END);
             out.push_str("#else
 ");
@@ -1584,7 +1584,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         flags.extend(frameworks.iter().map(|word| word.to_string()));
         out.insert_str(0, &format!("/* sg-link: {} */\n", flags.join(" ")));
     }
-    Ok(place_lines(&out, sources))
+    Ok(place_lines(&out, &std_c, sources))
 }
 
 /// The lines the C files of `std` stand between in the C of a program (`cc::apart`).
@@ -1594,7 +1594,7 @@ pub const STD_C_END: &str = "/* sg-std-c: end */\n";
 /// Whether a function or a variable of C is declared in a block of `std` that names a C file of
 /// `std` (`extern "./hacl/p256.c"`).
 fn in_std_file(foreign: Option<&Foreign>) -> bool {
-    foreign.and_then(|foreign| foreign.path.as_deref()).is_some_and(|path| path.starts_with(crate::hacl::BUILT_IN))
+    foreign.and_then(|foreign| foreign.path.as_deref()).is_some_and(|path| path.starts_with(crate::std_c::BUILT_IN))
 }
 
 /// A path as `#line` takes it: a string in which C reads no number of a byte (`\\303`), so the
@@ -1621,7 +1621,7 @@ fn line_file(path: &str) -> String {
 /// when the debugger reads the program (choice 1944); a file of the language's own module keeps
 /// the name messages give it (1947). The end of the lines of SG gives the C after it its own
 /// lines again, in the file of the C that `sg build` writes (1945).
-fn place_lines(code: &str, sources: &Sources) -> String {
+fn place_lines(code: &str, std_c: &[&str], sources: &Sources) -> String {
     let paths: Vec<String> = sources
         .files
         .iter()
@@ -1635,7 +1635,7 @@ fn place_lines(code: &str, sources: &Sources) -> String {
         })
         .collect();
     let c_file = line_file(&format!("{}.c", sources.name));
-    let mut out = String::with_capacity(code.len() + code.len() / 4);
+    let mut out = String::with_capacity(code.len() + code.len() / 4 + std_c.iter().map(|text| text.len()).sum::<usize>());
     // The line of SG the C lines stand for now, and whether the line after the `#line` that
     // gave it is still to come: `#line N` numbers the lines after it N, N + 1 and on, and every
     // line of C a statement takes is its one line, so each line after the first is given it
@@ -1653,6 +1653,14 @@ fn place_lines(code: &str, sources: &Sources) -> String {
             }
             fresh = false;
             out.push_str(line);
+            // No line of SG is written as the C of `std`, and it has no `#line` of its own.
+            if line == STD_C_BEGIN {
+                debug_assert!(current.is_none());
+                for text in std_c {
+                    out.push_str(text);
+                    physical += text.bytes().filter(|byte| *byte == b'\n').count();
+                }
+            }
             continue;
         };
         let mark = mark.trim_end_matches('\n');

@@ -13,10 +13,12 @@
 //! since both files name theirs alike; and what only ELF knows stands under a condition, since
 //! Windows takes the same instructions in a file of another kind.
 
-include!(concat!(env!("OUT_DIR"), "/boring_files.rs"));
+use crate::hacl::{files, Files};
+use std::sync::LazyLock;
 
-/// Its licence, Apache-2.0; it goes with the compiler as HACL\*'s does.
-pub const LICENSE: &str = include_str!("runtime/boring/LICENSE");
+/// The files of BoringSSL `std` carries, by `boring/` and their names in `src/runtime/boring/`.
+/// `README.md`, `SHA256SUMS` and `LICENSE` are not assembly.
+pub(crate) static FILES: LazyLock<Files> = LazyLock::new(|| files("boring", "boring/").into_iter().filter(|(path, _)| path.ends_with(".S")).collect());
 
 /// The text at `path` (`boring/aes-gcm-avx2-x86_64-linux.S`), if it is one of these files.
 pub fn find(path: &str) -> Option<&'static (&'static str, &'static str)> {
@@ -119,7 +121,7 @@ mod tests {
         let sums = include_str!("runtime/boring/SHA256SUMS");
         let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
         let mut files: Vec<(&str, &str)> = FILES.iter().map(|(path, text)| (path.strip_prefix("boring/").unwrap(), *text)).collect();
-        files.push(("LICENSE", LICENSE));
+        files.push(("LICENSE", crate::std_c::BORING_LICENSE));
         files.sort();
         assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/boring/`, in order");
         for ((sum, path), (_, text)) in listed.iter().zip(&files) {
@@ -134,7 +136,7 @@ mod tests {
     #[test]
     fn every_file_is_used() {
         let all: String = crate::hacl::UNITS.iter().map(|(_, text)| *text).collect();
-        for (path, _) in FILES {
+        for (path, _) in FILES.iter() {
             assert!(all.contains(&format!("#include \"{path}\"")), "{path} is in no C file of `std`: nothing uses it");
         }
     }
@@ -144,7 +146,7 @@ mod tests {
     /// and the numbers are those of the file, read here in a way of their own.
     #[test]
     fn the_instructions_are_those_of_the_files() {
-        for (path, text) in FILES {
+        for (path, text) in FILES.iter() {
             let own = path.split('-').nth(2).unwrap();
             let mut ours = String::new();
             written(path, text, &mut ours);

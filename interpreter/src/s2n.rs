@@ -17,12 +17,11 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-include!(concat!(env!("OUT_DIR"), "/s2n_files.rs"));
+use crate::hacl::{files, Files};
 
-/// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, but for the files of
-/// AES-GCM, which come from OpenSSL's and are under the first alone; it goes with the compiler as
-/// HACL\*'s does.
-pub const LICENSE: &str = include_str!("runtime/s2n/LICENSE");
+/// The files of s2n-bignum `std` carries, by `s2n/` and their paths in `src/runtime/s2n/`. `README.md`,
+/// `SHA256SUMS` and `LICENSE` at the top are not assembly.
+pub(crate) static FILES: LazyLock<Files> = LazyLock::new(|| files("s2n", "s2n/").into_iter().filter(|(path, _)| path.matches('/').count() > 1).collect());
 
 /// What stands before the assembly: how a name of C is written in it. Each name is given
 /// `sg_s2n_` before its own, so that a program linked with s2n-bignum itself, or with a library
@@ -404,7 +403,7 @@ pub(crate) mod tests {
         let sums = include_str!("runtime/s2n/SHA256SUMS");
         let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
         let mut files: Vec<(&str, &str)> = FILES.iter().map(|(path, text)| (path.strip_prefix("s2n/").unwrap(), *text)).collect();
-        files.push(("LICENSE", LICENSE));
+        files.push(("LICENSE", crate::std_c::S2N_LICENSE));
         files.sort();
         assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/s2n/`, in order");
         for ((sum, path), (_, text)) in listed.iter().zip(&files) {
@@ -477,7 +476,7 @@ pub(crate) mod tests {
         let Some((dir, cc)) = place("code") else { return };
         let folder = if arm { "s2n/arm/" } else { "s2n/x86_att/" };
         let mut files: Vec<(&str, String)> = Vec::new();
-        for (path, text) in FILES {
+        for (path, text) in FILES.iter() {
             let at = dir.join(path);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             // The header for x86-64 has the kind and the size of a function written on Windows too, whose
@@ -531,7 +530,7 @@ pub(crate) mod tests {
     /// rounds as it is told, more than `rounds` where the variable of the environment `longer` says so.
     fn forms_agree(name: &str, unit: &str, program: &str, lines: usize, rounds: u32, longer: &str) {
         let Some((dir, cc)) = place(name) else { return };
-        let unit = crate::hacl::text(&crate::hacl::path("crypto", unit).unwrap()).unwrap();
+        let unit = crate::std_c::text(&crate::std_c::path("crypto", unit).unwrap()).unwrap();
         let source = dir.join(format!("{name}.c"));
         std::fs::write(&source, format!("{unit}\n{program}")).unwrap();
         let rounds = std::env::var(longer).unwrap_or_else(|_| rounds.to_string());
@@ -589,7 +588,7 @@ pub(crate) mod tests {
     #[test]
     fn a_file_two_c_files_name_is_written_once() {
         let Some((dir, cc)) = place("twice") else { return };
-        let units: Vec<String> = ["./s2n/p256.c", "./s2n/rsa.c"].iter().map(|unit| crate::hacl::text(&crate::hacl::path("crypto", unit).unwrap()).unwrap()).collect();
+        let units: Vec<&str> = ["./s2n/p256.c", "./s2n/rsa.c"].iter().map(|unit| crate::std_c::text(&crate::std_c::path("crypto", unit).unwrap()).unwrap()).collect();
         assert!(units.iter().all(|unit| unit.contains("bignum_modadd:")), "the two share no file, so this test holds nothing");
         let source = dir.join("twice.c");
         std::fs::write(&source, format!("{}\n#include <stdio.h>\nint main(void) {{ puts(\"once\"); return 0; }}\n", units.join("\n"))).unwrap();

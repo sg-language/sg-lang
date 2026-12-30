@@ -13,6 +13,7 @@
 //! write would run that user's code. Nothing is kept between runs. On Windows a DLL that is
 //! loaded cannot be deleted: its folder is removed by the next interpreter that starts.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
@@ -259,12 +260,12 @@ pub fn links<'p>(prog: &'p Program, used: &[String]) -> (Vec<&'p crate::ast::For
 }
 
 /// The text a C file is taken into a unit with: as a string of C. A C file of `std` is on no
-/// disk, and is written out whole (`hacl::text`, choice 3314).
-pub fn include_line(path: &str) -> String {
-    if let Some(text) = crate::hacl::text(path) {
-        return text;
+/// disk, and is written out whole (`std_c::text`, choice 3314).
+pub fn include_line(path: &str) -> Cow<'static, str> {
+    if let Some(text) = crate::std_c::text(path) {
+        return Cow::Borrowed(text);
     }
-    format!("#include \"{}\"\n", path.replace('\\', "\\\\").replace('"', "\\\""))
+    Cow::Owned(format!("#include \"{}\"\n", path.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
 impl Library {
