@@ -3582,24 +3582,27 @@ static inline bool sg_same_run(const void* a, const void* b, int64_t count) {
 static inline bool sg_eq(sg_str a, sg_str b) { return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0); }
 /* The order of two texts is found in their first bytes more often than not, so those are looked at
    here, eight at a time and with no call: read as one number whose first byte weighs most, eight
-   bytes are in the order `memcmp` gives them. Which is less is worked out before it is asked whether
-   they differ, so that the answer, which nobody can guess, is not made a branch. */
+   bytes are in the order `memcmp` gives them. Two numbers that differ, and the lengths of two
+   texts of up to 24 bytes that do not, go to one place, `told`, which makes the answer of them:
+   made at each place where two numbers differ, the answer became branches of the caller in GCC,
+   "does the first go before" among them, which nobody can guess. */
 static inline int sg_cmp(sg_str a, sg_str b) {
 #define SG_CMP_EIGHT(at) do { \
-        uint64_t x = sg_eight_turned(sg_eight_at(a.ptr + (at))), y = sg_eight_turned(sg_eight_at(b.ptr + (at))); \
-        int order = x < y ? -1 : 1; \
-        if (x != y) return order; \
+        x = sg_eight_turned(sg_eight_at(a.ptr + (at))), y = sg_eight_turned(sg_eight_at(b.ptr + (at))); \
+        if (x != y) goto told; \
     } while (0)
     int64_t n = a.len < b.len ? a.len : b.len;
-    if (n >= 8) {
-        SG_CMP_EIGHT(0);
-        if (n >= 16) SG_CMP_EIGHT(8);
-        if (n <= 24) {
-            SG_CMP_EIGHT(n - 8);
-            return (a.len > b.len) - (a.len < b.len);
-        }
-    }
+    uint64_t x, y;
+    if (n < 8) goto whole;
+    SG_CMP_EIGHT(0);
+    if (n >= 16) SG_CMP_EIGHT(8);
+    if (n > 24) goto whole;
+    SG_CMP_EIGHT(n - 8);
+    x = (uint64_t)a.len, y = (uint64_t)b.len;
+told:
+    return (x > y) - (x < y);
 #undef SG_CMP_EIGHT
+whole:;
     int c = n ? memcmp(a.ptr, b.ptr, (size_t)n) : 0;
     return c ? c : (a.len > b.len) - (a.len < b.len);
 }
