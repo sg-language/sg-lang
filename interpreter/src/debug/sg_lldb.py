@@ -799,6 +799,13 @@ def _sg_field(name):
     return re.sub(r"_\d+$", "", name[2:]) or name[2:]
 
 
+def _function(frame):
+    """The name of a frame's function in the C. In a build that optimises, one written into a function of another file has the
+    `sg.` in front that it has for the linker (choice 4561)."""
+    name = frame.GetFunctionName() or ""
+    return name[3:] if name.startswith("sg.") else name
+
+
 def _polled(valobj):
     """The frames of `async` functions that are running on the thread: where the `sg_f` of
     each frame of the stack points."""
@@ -808,7 +815,7 @@ def _polled(valobj):
         thread = valobj.GetProcess().GetSelectedThread()
     for at in range(min(thread.GetNumFrames(), 256)):
         frame = thread.GetFrameAtIndex(at)
-        if (frame.GetFunctionName() or "").startswith("a_poll_"):
+        if _function(frame).startswith("a_poll_"):
             # Read without the formatter of the frame it points to, which would look at the
             # stack again from inside this.
             pointer = frame.FindVariable("sg_f").GetNonSyntheticValue()
@@ -918,7 +925,7 @@ def locals_command(debugger, command, result, internal_dict):
     own = set(value.GetName() or "" for value in frame.GetVariables(False, True, False, True))
     for value in frame.GetVariables(True, True, False, True):
         name = value.GetName() or ""
-        if name == "sg_f" and (frame.GetFunctionName() or "").startswith("a_poll_"):
+        if name == "sg_f" and _function(frame).startswith("a_poll_"):
             # An `async` function: its variables are the fields of its frame, and the variables
             # of C it keeps its numbers in.
             held = value.GetNonSyntheticValue()
@@ -1091,7 +1098,7 @@ def sg_function(name, frame):
     if name.startswith("f_"):
         rest = name[2:]
         # A function whose frame is large is called through a small one of its name.
-        if rest.endswith("_body") and frame.GetParent().IsValid() and frame.GetParent().GetFunctionName() == name[:-5]:
+        if rest.endswith("_body") and frame.GetParent().IsValid() and _function(frame.GetParent()) == name[:-5]:
             rest = rest[:-5]
     elif name.startswith("a_poll_"):
         rest = name[7:]
@@ -1130,17 +1137,18 @@ def frame_function(frame, internal_dict):
     """What a line of the stack says of a frame's function: lldb's own words, with the name
     SG gives the function in place of C's."""
     try:
-        name = frame.GetFunctionName() or ""
+        name = _function(frame)
         stream = lldb.SBStream()
         error = lldb.SBError()
         frame.GetDescriptionWithFormat(lldb.SBFormat(_NAME_WITH_ARGS, error), stream)
         said = stream.GetData() or name
+        said = said[3:] if said.startswith("sg.") else said
         shown = sg_function(name, frame)
         if shown is None:
             return said
         return shown + said[len(name) :] if said.startswith(name) else shown
     except Exception:  # noqa: BLE001
-        return frame.GetFunctionName() or ""
+        return _function(frame)
 
 
 def _frame_names(debugger, on):

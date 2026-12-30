@@ -74,6 +74,8 @@ struct Item {
     array: bool,
     has_value: bool,
     root: bool,
+    /// Each thread has one of its own.
+    of_thread: bool,
     /// A line that puts something away stands in front of it, and the one that takes it back comes next.
     wrapped: bool,
     /// The names it calls in a loop that waits for nothing, in `Text::looped`, and all it calls, in `Text::called`, but for
@@ -141,6 +143,7 @@ const ENUM: u32 = 9;
 const CONST: std::ops::RangeInclusive<u32> = 10..=11;
 /// The words of a declaration that say nothing of what is declared: how it is kept and reached.
 const KEPT: std::ops::RangeInclusive<u32> = 10..=21;
+const OF_THREAD: std::ops::RangeInclusive<u32> = 14..=15;
 const EXTENSION: u32 = 21;
 /// The words that, with the parentheses after them, are said aside.
 const ASIDE: std::ops::RangeInclusive<u32> = 22..=28;
@@ -176,12 +179,12 @@ impl Quick {
 
 impl std::hash::Hasher for Quick {
     fn write(&mut self, bytes: &[u8]) {
-        let mut parts = bytes.chunks_exact(8);
-        for part in &mut parts {
-            self.add(u64::from_le_bytes(part.try_into().expect("eight bytes")));
+        let (parts, rest) = bytes.as_chunks::<8>();
+        for part in parts {
+            self.add(u64::from_le_bytes(*part));
         }
         let mut last = [0u8; 8];
-        last[..parts.remainder().len()].copy_from_slice(parts.remainder());
+        last[..rest.len()].copy_from_slice(rest);
         self.add(u64::from_le_bytes(last));
     }
     fn write_u32(&mut self, n: u32) {
@@ -244,6 +247,26 @@ const OWN_BEGINS: &str = "#pragma sg own begins";
 const OWN_ENDS: &str = "#pragma sg own ends";
 const MADE: &str = "#pragma sg made";
 
+/// The text of a unit with a file named only where another one begins. GCC takes the file of every mark that names one for
+/// another file, whatever its name, so a debugger would find a line at two places when its C has two such marks.
+fn files_named_once(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut last = None;
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        if let Some((number, Some(file))) = line_mark(line) {
+            // A mark that says more (`2`: back from another file) is left as it is.
+            let plain = line.ends_with(b"\"\n");
+            if plain && last == Some(file) {
+                out.extend_from_slice(format!("# {number}\n").as_bytes());
+                continue;
+            }
+            last = plain.then_some(file);
+        }
+        out.extend_from_slice(line);
+    }
+    out
+}
+
 /// The line and the file of a mark of lines (`# 12 "x.c" 2`), where a line is one.
 fn line_mark(line: &[u8]) -> Option<(u32, Option<&[u8]>)> {
     let rest = line.strip_prefix(b"#line ").or_else(|| line.strip_prefix(b"# "))?;
@@ -273,6 +296,7 @@ impl Item {
             array: false,
             has_value: false,
             root: false,
+            of_thread: false,
             wrapped: false,
             looped: (0, 0),
             called: (0, 0),
@@ -882,6 +906,7 @@ fn said_of(words: &[Word], item: &mut Item) {
         item.stays |= STAYING.contains(&word.name);
         item.cold |= COLD.contains(&word.name);
         item.root |= ROOTS.contains(&word.name);
+        item.of_thread |= OF_THREAD.contains(&word.name);
     }
 }
 
@@ -1081,6 +1106,9 @@ impl Before {
     }
 }
 
+/// What the C that `sg` writes itself is numbered as.
+const C_LINES: &str = "#line 1 \"sg.c\"\n";
+
 /// The C `code` made ready for the preprocessor: without the C files of `std`, which are compiled
 /// apart, and without the marks of lines unless `lines`, since a line that moves would make every
 /// unit after it another; the program's own files of C stand between two marks.
@@ -1092,8 +1120,7 @@ fn before(code: &str, lines: bool) -> Before {
         None => (code, ""),
     };
     if lines {
-        // The folder the C is written into is another in every build.
-        made.text.push_str("#line 1 \"sg.c\"\n");
+        made.text.push_str(C_LINES);
     }
     let mut known: HashMap<&str, u32> = HashMap::new();
     let mut file: Option<u32> = None;
@@ -1108,8 +1135,9 @@ fn before(code: &str, lines: bool) -> Before {
                     })
                 });
             }
+            // The C has lines of its own again, which no file has once it is built, and which any edit moves.
             if lines {
-                made.text.push_str(line);
+                made.text.push_str(if file.is_some() { line } else { C_LINES });
             }
             continue;
         }
@@ -1840,7 +1868,7 @@ impl<'t> Plan<'t> {
     }
 
     /// The text of a unit. `shared`: which items more than one unit names.
-    fn write(&self, needs: &[Need], shared: &[AtomicBool], lines: bool) -> Vec<u8> {
+    fn write(&self, needs: &[Need], shared: &[AtomicBool], form: Form) -> Vec<u8> {
         let text = self.text;
         let mut out: Vec<u8> = Vec::with_capacity(1 << 18);
         // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
@@ -1848,6 +1876,16 @@ impl<'t> Plan<'t> {
         let mut away: Vec<(usize, usize)> = Vec::new();
         let mut written = 0usize;
         let copies = self.copies_in(needs);
+        // What stands here and is `static` all the same, seen by the others under another name.
+        let aliased: std::collections::HashSet<u32> = needs
+            .iter()
+            .filter(|need| {
+                let item = &text.items[need.item as usize];
+                let named = text.given(item).first().is_some_and(|name| text.marks[*name as usize] & (NUMBERED | MOVING) == 0);
+                form.aliased && need.role == Role::Whole && self.unit[need.item as usize] != NONE && item.is_static && !item.of_thread && named && shared[need.item as usize].load(Ordering::Relaxed)
+            })
+            .map(|need| need.item)
+            .collect();
         for Need { role, item: number, .. } in needs {
             let item = &text.items[*number as usize];
             let once = self.unit[*number as usize] != NONE;
@@ -1870,13 +1908,21 @@ impl<'t> Plan<'t> {
                 continue;
             }
             written += 1;
-            if lines && *role != Role::Seen && matches!(item.kind, Kind::Function | Kind::File) {
+            if form.lines && *role != Role::Seen && matches!(item.kind, Kind::Function | Kind::File) {
                 if let Some(file) = text.files.get(item.line.1 as usize) {
                     out.extend_from_slice(format!("# {} \"{file}\"\n", item.line.0).as_bytes());
                 }
             }
             match (item.kind, role) {
-                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared && !copies.contains(number), &mut out),
+                (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared && !copies.contains(number) && !aliased.contains(number), &mut out),
+                (Kind::Function | Kind::Variable, _) if aliased.contains(number) => {
+                    out.extend_from_slice(b"__attribute__((used)) ");
+                    self.put(item, item.from, item.to, false, &mut out);
+                    for name in &text.given(item)[text.given(item).len() - item.ends.len().max(1)..] {
+                        let name = String::from_utf8_lossy(text.name(*name));
+                        out.extend_from_slice(format!("\n__asm__(\".set sg.{name}, {name}\\n.globl sg.{name}\\n.hidden sg.{name}\\n\");").as_bytes());
+                    }
+                }
                 // To be written into its callers, and no code of its own (what C99 calls `inline` GCC calls this).
                 (Kind::Function, Role::Lent) if self.has_address(*number) => {
                     out.extend_from_slice(b"extern __inline__ __attribute__((gnu_inline)) ");
@@ -1903,7 +1949,7 @@ impl<'t> Plan<'t> {
             }
             out.push(b'\n');
         }
-        out
+        if form.lines { files_named_once(&out) } else { out }
     }
 
     /// The declaration of a function or a variable that stands once, as it was first written, since
@@ -1987,6 +2033,16 @@ impl<'t> Plan<'t> {
 
 const HIDDEN: &[u8] = b"__attribute__((visibility(\"hidden\"))) ";
 
+/// How the text of a unit is written.
+#[derive(Clone, Copy, Default)]
+struct Form {
+    /// With the lines of SG, which a debugger and a sanitizer read.
+    lines: bool,
+    /// What a unit shows the others is still `static` where it stands, under its name in the C, and the others see it by an alias. A
+    /// debugger takes the name a thing has for the linker for the name of the thing: gdb would not find `f_main`, only `sg.f_main`.
+    aliased: bool,
+}
+
 /// A unit as it goes to the C compiler.
 struct Unit {
     name: String,
@@ -1996,7 +2052,7 @@ struct Unit {
 }
 
 /// The units of a C file that went through the preprocessor.
-fn units(source: &[u8], before: &Before, sizes: &Sizes, lines: bool, threads: usize) -> Result<Vec<Unit>, String> {
+fn units(source: &[u8], before: &Before, sizes: &Sizes, form: Form, threads: usize) -> Result<Vec<Unit>, String> {
     let text = scan(source)?;
     let plan = Plan::new(&text, before, sizes);
     let count = plan.units.len();
@@ -2011,7 +2067,7 @@ fn units(source: &[u8], before: &Before, sizes: &Sizes, lines: bool, threads: us
         }
         needs
     });
-    let texts = beside(threads, count, || (), |(), unit| plan.write(&needs[unit], &shared, lines));
+    let texts = beside(threads, count, || (), |(), unit| plan.write(&needs[unit], &shared, form));
     Ok(plan.units.iter().zip(texts).map(|(held, text)| Unit { name: held.name.clone(), text, quick: held.quick }).collect())
 }
 
@@ -2110,12 +2166,18 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let before = before(code, lines);
     let (source, mut said) = preprocessed(&compiler, &flags, &before, lines, work)?;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let units = units(&source, &before, &Sizes::measured(lent), lines, threads)?;
+    // The aliases are the assembler's, which a build that writes no machine code before it links has no use for.
+    let form = Form { lines, aliased: debugged && cfg!(target_os = "linux") && !words.iter().any(|word| word.starts_with("-flto")) };
+    let units = units(&source, &before, &Sizes::measured(lent), form, threads)?;
     drop(source);
     // The flags of each kind of unit, and the sum of all an object is made with besides its text.
     let of_kind = |quick: bool| {
         let mut flags = crate::cc::unit_flags(&compiler, &flags, !quick);
         flags.extend(SECTIONS.map(std::ffi::OsString::from));
+        // See `Form::aliased`: Clang can leave out what a function is called for the linker.
+        if debugged && cfg!(target_os = "macos") && crate::cc::is_clang(&compiler.to_string_lossy()) {
+            flags.extend(["-mllvm", "-dwarf-linkage-names=Abstract"].map(std::ffi::OsString::from));
+        }
         crate::cc::made_with(&compiler, &flags).map(|sum| (flags, sum))
     };
     let kinds = [of_kind(false)?, of_kind(true)?];
@@ -2273,7 +2335,7 @@ mod tests {
     /// The units of a program: `c` is what `sg` writes, with the marks that say which file of SG a function comes from.
     fn parted(c: &str) -> Vec<Unit> {
         let before = before(c, false);
-        units(before.text.as_bytes(), &before, &Sizes::measured(true), false, 2).unwrap()
+        units(before.text.as_bytes(), &before, &Sizes::measured(true), Form::default(), 2).unwrap()
     }
 
     fn text_of<'u>(units: &'u [Unit], name: &str) -> &'u str {
@@ -2423,7 +2485,7 @@ mod tests {
         assert!(main.contains("static long f_other(long a) {"), "{main}");
         // A build that does not optimise has no body twice.
         let before = before(THREE_FILES, false);
-        for unit in super::units(before.text.as_bytes(), &before, &Sizes::measured(false), false, 1).unwrap() {
+        for unit in super::units(before.text.as_bytes(), &before, &Sizes::measured(false), Form::default(), 1).unwrap() {
             let text = String::from_utf8(unit.text).unwrap();
             assert_eq!(text.contains("return a * 2 + 1;"), unit.name.starts_with("own-b.sg-quick"), "{}", unit.name);
         }
@@ -2465,6 +2527,27 @@ mod tests {
         assert_eq!(changed(&more), ["own-a.sg-quick.0", "own-main.sg.0"]);
     }
 
+    /// For a debugger what a unit shows the others keeps its name in the C, and its lines are those of the file of SG; what `sg`
+    /// writes itself has the same lines in every program.
+    #[test]
+    fn a_debugger_finds_the_names_of_the_c() {
+        let c = THREE_FILES.replace("static long f_other(long a);\n", "static long f_other(long a);\nstatic long s_count = 3, s_most;\nstatic _Thread_local long s_mine;\n").replace("b_1", "s_count++ + s_mine").replace("f_two(4)", "f_two(s_count + s_mine)");
+        let before = before(&format!("{c}#line 90 \"main.c\"\nvoid start(void) {{ main(); }}\n"), true);
+        let source = before.text.replace("#line ", "# ");
+        let units = super::units(source.as_bytes(), &before, &Sizes::measured(false), Form { lines: true, aliased: true }, 1).unwrap();
+        let (large, main) = (text_of(&units, "own-b.sg."), text_of(&units, "own-main.sg"));
+        assert!(large.contains("# 4 \"/x/b.sg\"\n__attribute__((used)) static long f_large(long a) {"), "{large}");
+        assert!(large.contains("}\n__asm__(\".set sg.f_large, f_large\\n.globl sg.f_large\\n.hidden sg.f_large\\n\");"), "{large}");
+        assert!(main.contains("long f_large(long a) __asm__(\"sg.f_large\") ;"), "{main}");
+        let all: String = units.iter().map(|unit| std::str::from_utf8(&unit.text).unwrap()).collect();
+        for part in ["__attribute__((used)) static long s_count = 3, s_most;\n__asm__(\".set sg.s_count, s_count\\n.globl sg.s_count\\n.hidden sg.s_count\\n\");\n__asm__(\".set sg.s_most, s_most", "long s_mine __asm__(\"sg.s_mine\") ;", "# 1 \"sg.c\"\nvoid start(void) {"] {
+            assert!(all.contains(part), "{part}: {all}");
+        }
+        assert!(!all.contains("main.c") && !all.contains(".set sg.s_mine"), "{all}");
+        let marked = "# 4 \"/x/b.sg\"\nint a;\n# 4 \"/x/b.sg\"\n}\n# 9 \"/x/c.h\" 3\nint b;\n# 5 \"/x/c.h\"\nint c;\n# 5 \"/x/c.h\"\n";
+        assert_eq!(String::from_utf8(files_named_once(marked.as_bytes())).unwrap(), "# 4 \"/x/b.sg\"\nint a;\n# 4\n}\n# 9 \"/x/c.h\" 3\nint b;\n# 5 \"/x/c.h\"\nint c;\n# 5\n");
+    }
+
     /// The names `sg` numbers in the order it writes them are told by the function they are in, so that one more in one function
     /// leaves the others as they were.
     #[test]
@@ -2492,7 +2575,7 @@ mod tests {
         let before = before(c, false);
         assert!(before.own);
         let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\n# 9 \"units.c\" 2\n");
-        let units = super::units(source.as_bytes(), &before, &Sizes::measured(true), false, 1).unwrap();
+        let units = super::units(source.as_bytes(), &before, &Sizes::measured(true), Form::default(), 1).unwrap();
         let own = text_of(&units, C_FILES);
         for part in ["static int twice(int a) { return 2 * a; }\nint seen_outside;", "long own_glue(long a) { return f_one(a) + twice(a); }", "int main(void)"] {
             assert!(own.contains(part), "{part}: {own}");

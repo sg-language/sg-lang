@@ -976,7 +976,7 @@ async void main() {
     var first = await worker("fast", 10)
     var items = List<int> { first }
     var second = await worker("slow", 20)
-    print(items.length() + second)
+    print(items.length() + first + second)
 }
 "#;
 
