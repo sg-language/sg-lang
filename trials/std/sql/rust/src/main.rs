@@ -105,12 +105,12 @@ impl Seen {
 
 // ---- the file
 
-/// A connection that holds its foreign keys, waits five seconds for a lock and does not wait for the disk.
+/// A connection that holds its foreign keys, waits a minute for a lock and does not wait for the disk.
 fn open(path: &str) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
     db.pragma_update(None, "foreign_keys", 1)?;
     db.pragma_update(None, "synchronous", "off")?;
-    db.busy_timeout(Duration::from_secs(5))?;
+    db.busy_timeout(Duration::from_secs(60))?;
     Ok(db)
 }
 

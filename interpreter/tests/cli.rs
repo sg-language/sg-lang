@@ -9819,6 +9819,12 @@ fn the_c_of_std_is_compiled_once_for_its_flags() {
     assert_eq!(runs("three"), (0, AGREED.to_string(), String::new()));
     // On Windows the allocator of a release build is an object there too (choice 4067).
     assert_eq!(objects_in(&cache).len(), if cfg!(windows) { 3 } else { 2 });
+    // A flag whose value is a word of its own is given to them with it (choice 4557): without it the
+    // flag took the next one, and they, or the allocator, were not compiled apart.
+    let valued = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "--release", "-o", "four", "agree.sg", "--", "-B", "."]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert_eq!(ran(&valued), (0, String::new(), String::new()));
+    assert_eq!(runs("four"), (0, AGREED.to_string(), String::new()));
+    assert_eq!(objects_in(&cache).len(), if cfg!(windows) { 5 } else { 3 });
     // The C of `emit-c`, given to the C compiler as it is.
     let emitted = sg(&dir, &["emit-c", "agree.sg"]);
     assert!(emitted.status.success(), "{}", text(&emitted.stderr));
