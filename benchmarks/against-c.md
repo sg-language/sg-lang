@@ -10,7 +10,7 @@ faster. How the numbers are taken, and the rules that keep them fair, are in
 Of the 61 programs, 37 take the time of C within 5% (the middle of all is 1.00),
 14 are faster and 10 are slower.
 
-- **Slower:** `tree` 1.53, `queue` 1.39, `gunzip` 1.31, `signals` 1.27, `tasklist` 1.26, `netlines` 1.23, `asynclines` 1.19, `sha256` 1.17, `echo` 1.08, `async` 1.06. Each is in [Slower than C](slower-than-c.md), with what would fix it.
+- **Slower:** `tree` 1.53, `queue` 1.39, `gunzip` 1.31, `signals` 1.27, `tasklist` 1.26, `netlines` 1.22, `asynclines` 1.19, `sha256` 1.17, `echo` 1.08, `async` 1.06. Each is in [Slower than C](slower-than-c.md), with what would fix it.
 - **Faster:** `floats` 0.23, `dates` 0.29, `counts` 0.35 (a hash table that finds eight slots at once, choices 1882 and 1893), `show` 0.47, `table` 0.52, `copy` 0.54, `asynccopy` 0.59, `checksum` 0.69, `bits` 0.79, `lines` 0.79, `rewrite` 0.86, `classes` 0.87, `bitfields` 0.91, `bytes` 0.94. Several of these are C's library (`printf`, `gmtime_r`) against SG's
   own code, not something C cannot do; the notes below say so program by program.
 
@@ -58,7 +58,7 @@ arm64: the best of five runs, `-O2` for all three, the C written by hand with no
 | `echo`: an echo server and eight clients in one async program over the loopback, each client sending 64 bytes and waiting for them to come back 20,000 times (the C blocks, with a thread for each connection and each client) | 1.287 s | 1.329 s | 1.196 s | 1.08 |
 | `echosync`: `echo` without async, the server's connections and the clients on threads of `Task.run` (the C is that of `echo`) | 1.108 s | 1.118 s | 1.115 s | 0.99 |
 | `echowork`: `echo` with work in it, the server going through 300,000 steps of arithmetic for each message before it sends it back, and each client sending 300 (the C is that of `echo`, with the same work) | 0.376 s | 0.372 s | 0.369 s | 1.02 |
-| `netlines`: the two million lines of `lines` sent over the loopback by one task and read line by line by another with `await reader.readLineAsync(ref line)` (the C blocks, with `getline` from a `FILE` over the socket, which checks nothing) | 0.100 s | 0.118 s | 0.081 s | 1.23 |
+| `netlines`: the two million lines of `lines` sent over the loopback by one task and read line by line by another with `await reader.readLineAsync(ref line)` (the C blocks, with `getline` from a `FILE` over the socket, which checks nothing) | 0.096 s | 0.098 s | 0.078 s | 1.22 |
 | `ring`: a ring buffer of its own over raw memory (`raw long`, `unsafe`), four hundred million numbers in at one end and out at the other through 4096 items (the C is the same over `calloc`) | 0.328 s | 0.326 s | 0.328 s | 1.00 |
 | `crc`: sixteen gigabytes through zlib's `crc32`, 64 KB of an array at a time, handed over with `block.pointer()` (the C calls zlib through its header) | 0.418 s | 0.417 s | 0.421 s | 0.99 |
 | `deflate`: a gigabyte at level 1 through zlib's stream, 64 KB at a time, behind the safe `Deflater` of `examples/zlib` (the C calls zlib through its header) | 1.001 s | 1.001 s | 0.962 s | 1.04 |
