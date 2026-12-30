@@ -2106,16 +2106,21 @@ extern int sched_getaffinity(pid_t pid, size_t size, void* mask);
    container) and no more than its share of time (the quota of a container, cgroup v2), as
    Rust's `available_parallelism` counts them, so that a pool never has more threads than that. */
 static inline int sg_cores(void) {
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    int cores = n > 0 ? (int)n : 1;
+    int cores = 0;
 #ifdef __linux__
+    /* Those it may run on are cores that are there: the C library, which reads a file to count these, is asked only
+       where there are more than the mask holds. */
     unsigned long mask[16];
     memset(mask, 0, sizeof mask);
     if (sched_getaffinity(0, sizeof mask, (void*)mask) == 0) {
-        int allowed = 0;
-        for (size_t i = 0; i < sizeof mask / sizeof mask[0]; i++) allowed += __builtin_popcountl(mask[i]);
-        if (allowed > 0 && allowed < cores) cores = allowed;
+        for (size_t i = 0; i < sizeof mask / sizeof mask[0]; i++) cores += __builtin_popcountl(mask[i]);
     }
+#endif
+    if (cores == 0) {
+        long n = sysconf(_SC_NPROCESSORS_ONLN);
+        cores = n > 0 ? (int)n : 1;
+    }
+#ifdef __linux__
     FILE* f = fopen("/sys/fs/cgroup/cpu.max", "r");
     if (f) {
         char quota[32];
@@ -2151,8 +2156,9 @@ static void sg_thread_keen(void) {
     (void)sg_syscall(SYS_sched_setattr, 0, &turns, 0);
 }
 #endif
-/* A thread starts with the guard of its stack (choice 1815): what it runs and with what. */
-typedef struct { sg_thread_body body; void* arg; bool keen; } sg_thread_begin;
+/* A thread starts with the guard of its stack (choice 1815): what it runs and with what, and where its stack lies, if
+   that is known. */
+typedef struct { sg_thread_body body; void* arg; bool keen; void* stack; size_t size; } sg_thread_begin;
 static void* sg_thread_guarded(void* given) {
     sg_thread_begin begin = *(sg_thread_begin*)given;
     (free)(given);
@@ -2160,6 +2166,10 @@ static void* sg_thread_guarded(void* given) {
     if (begin.keen) sg_thread_keen();
 #endif
 #if !SG_FREESTANDING
+    if (begin.stack) {
+        sg_stack_low = (uintptr_t)begin.stack;
+        sg_stack_mark = sg_stack_low + begin.size / 8;
+    }
     sg_guard_thread();
     sg_stack_apart();
 #endif
@@ -2188,10 +2198,38 @@ static int sg_thread_start_as(sg_thread* thread, sg_thread_body body, void* arg,
     begin->body = body;
     begin->arg = arg;
     begin->keen = keen;
+    begin->stack = NULL;
+    begin->size = 0;
     pthread_attr_t attr;
     int code = pthread_attr_init(&attr);
     if (code == 0) {
-        code = pthread_attr_setstacksize(&attr, sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK);
+        size_t size = sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK;
+#if defined(__linux__)
+        /* One that is keen here stays as long as the program (those of the pool and of the clock), and so may its stack, which
+           is taken here (choice 4593): then the thread knows where it lies. Of the C library of GNU it would have to ask that, and
+           each thread that does is given a heap of its own for the answer (see `sg_guard_thread`). */
+        if (keen && detached) {
+            void* stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+            if (stack != MAP_FAILED) {
+                begin->stack = stack;
+                begin->size = size;
+                code = pthread_attr_setstack(&attr, stack, size);
+                if (code == 0) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                if (code == 0) code = pthread_create(thread, &attr, sg_thread_guarded, begin);
+                pthread_attr_destroy(&attr);
+                if (code == 0) return 0;
+                /* Then as any other thread: with a stack of the C library, or a smaller one. */
+                munmap(stack, size);
+                begin->stack = NULL;
+                code = pthread_attr_init(&attr);
+                if (code != 0) {
+                    (free)(begin);
+                    return code;
+                }
+            }
+        }
+#endif
+        code = pthread_attr_setstacksize(&attr, size);
         if (code == 0 && detached) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 #if defined(__APPLE__)
         struct sched_param place;

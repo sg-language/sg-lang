@@ -40,6 +40,7 @@
 #define SG_PAGE_OF_MEDIUM ((size_t)512 << 10)
 /* The places at the start that stay in pages of the usual size, whatever begins them. */
 #define SG_PLACES_KEPT 2
+#define SG_KEPT_BYTES (SG_PLACES_KEPT * SG_PLACE)
 /* A place is full where the program touched every one of its 512 pages. One that many threads fill, each in pages of its own for
    several sizes, has some 290 to 500 of them touched when it is looked at, and is not: as huge pages such places made a server of many
    connections hold 6% to 9% more and take 2% to 5% less time, and the memory was chosen. Where the system's own pages are larger
@@ -57,6 +58,8 @@ static struct {
     uint32_t low;
     uint32_t top;
     uint32_t full;
+    /* Whether the places that are kept have been asked of the system. */
+    uint32_t kept;
 } sg_pages;
 #define SG_LOAD(place) __atomic_load_n(&(place), __ATOMIC_RELAXED)
 #define SG_STORE(place, value) __atomic_store_n(&(place), value, __ATOMIC_RELAXED)
@@ -131,6 +134,14 @@ static inline int sg_mimalloc_protect(void* start, size_t size, int how) {
             }
         }
         (void)__atomic_fetch_or(&sg_pages.pieces[place], taken, __ATOMIC_RELAXED);
+    }
+    /* The first places stay in pages of the usual size whatever is taken of them, so they are asked of the system at once (choice 4595):
+       a server took some twenty pieces of them before its first answer. */
+    if (ends <= SG_KEPT_BYTES) {
+        if (SG_LOAD(sg_pages.kept)) return 0;
+        int result = (mprotect)((void*)first, SG_KEPT_BYTES, PROT_READ | PROT_WRITE);
+        if (result == 0) __atomic_store_n(&sg_pages.kept, 1, __ATOMIC_RELEASE);
+        return result;
     }
     return (mprotect)(start, size, how);
 }

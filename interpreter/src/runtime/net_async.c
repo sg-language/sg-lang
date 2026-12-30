@@ -609,21 +609,23 @@ static sg_ring_of* sg_rings = NULL;
 #define SG_NO_RING (-8)
 /* A thread that finds answers in its ring looks at its epoll every so many rounds. */
 #define SG_RING_ROUNDS 8
+/* The ring of thread `i`, this one, is there, or there is none for it (`open`): its loop tells of it from now on. */
+static void sg_ring_begin(int i, bool open) {
+    sg_ring_of* r = &sg_rings[i];
+    struct epoll_event e = { .events = EPOLLIN, .data.u64 = SG_LOOP_RING };
+    if (open && epoll_ctl(sg_loops[i].fd, EPOLL_CTL_ADD, r->u.fd, &e) != 0) {
+        sg_uring_close(&r->u);
+        open = false;
+    }
+    __atomic_store_n(&r->state, open ? 1 : -1, __ATOMIC_RELEASE);
+}
 /* The ring of this thread, opened the first time it is asked for; NULL where it has none. */
 static sg_ring_of* sg_ring_mine(void) {
     sg_worker* me = sg_worker_now;
     if (!me || !sg_rings) return NULL;
     int i = (int)(me - sg_pool.workers);
     sg_ring_of* r = &sg_rings[i];
-    if (__builtin_expect(r->state == 0, 0)) {
-        bool open = sg_uring_open(&r->u);
-        struct epoll_event e = { .events = EPOLLIN, .data.u64 = SG_LOOP_RING };
-        if (open && epoll_ctl(sg_loops[i].fd, EPOLL_CTL_ADD, r->u.fd, &e) != 0) {
-            sg_uring_close(&r->u);
-            open = false;
-        }
-        __atomic_store_n(&r->state, open ? 1 : -1, __ATOMIC_RELEASE);
-    }
+    if (__builtin_expect(r->state == 0, 0)) sg_ring_begin(i, sg_uring_open(&r->u));
     return r->state > 0 ? r : NULL;
 }
 /* The kernel has answered: it is through with the memory of the call, and the task goes on. A cancel
@@ -773,15 +775,12 @@ static int sg_loops_sleep(void) {
 }
 /* Loop `i`, which `sg_loops_sleep` told of, is told of again if anything is left on it. */
 static void sg_loops_again(int i) { (void)sg_loops_put(i, EPOLL_CTL_MOD); }
-/* Whether the loops have rings: the system gives one, and nobody said `SG_IO_URING=off`. */
-static bool sg_rings_given(void) {
+/* Whether the loops have rings: the system gives one, and nobody said `SG_IO_URING=off`. The one it gave is `u`. */
+static bool sg_rings_given(sg_uring* u) {
     const char* how = getenv("SG_IO_URING");
     if (how && strcmp(how, "off") == 0) return false;
     if (how && *how) fprintf(stderr, "SG_IO_URING is set to something other than `off`; it is passed over\n");
-    sg_uring u;
-    if (!sg_uring_open(&u)) return false;
-    sg_uring_close(&u);
-    return true;
+    return sg_uring_open(u);
 }
 #endif
 /* The thread waiting on loop `i` is woken: it is to search (see `sg_pool_notify`), or a wait for a
@@ -823,10 +822,19 @@ static void sg_loop_open(const char* loc) {
 #endif
         }
 #if defined(__linux__)
-        if (sg_rings_given()) {
+        sg_uring first;
+        if (sg_rings_given(&first)) {
             sg_rings = calloc((size_t)most, sizeof *sg_rings);
             if (!sg_rings) abort();
             SG_KEPT(1);
+            /* A thread of the pool keeps the ring it asked for: a ring is as dear as a thread. */
+            if (sg_worker_now) {
+                int mine = (int)(sg_worker_now - sg_pool.workers);
+                sg_rings[mine].u = first;
+                sg_ring_begin(mine, true);
+            } else {
+                sg_uring_close(&first);
+            }
         }
         sg_loops_all = most > 1 ? epoll_create1(EPOLL_CLOEXEC) : -1;
         if (sg_loops_all >= 0) {
