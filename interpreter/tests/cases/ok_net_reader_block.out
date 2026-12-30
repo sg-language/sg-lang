@@ -1,0 +1,7 @@
+all given out: 100000 bytes, 0 out of place
+1000 kept: 100000 bytes, 0 out of place
+all kept until it is too long: 100000 bytes, 0 out of place
+a limit of 4096: 100000 bytes, 0 out of place
+a limit of 5000: 100000 bytes, 0 out of place
+some at a time: 100000 bytes, 0 out of place
+blocking: 100000 bytes, 0 out of place

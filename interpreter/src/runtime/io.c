@@ -852,15 +852,20 @@ static int64_t sg_sock_ready(const sg_reader* r, int need, int64_t want) {
         return held > 0 || r->ended || want == 0 ? (held < want ? held : want) : -1;
     }
 }
-/* Room at the end of the block for what comes next: what was given out goes, and a full block
-   grows to twice its size. */
+/* How large the block of a connection grows only because much comes at once (choice 4553). */
+#define SG_SOCK_BLOCK 16384
+/* Room at the end of the block for what comes next: what was given out goes, and a block full of
+   what was not grows to twice its size. So does one below SG_SOCK_BLOCK that the last receive
+   filled (`len` moves only as bytes come): more had come than it had room for, and each call of
+   the system then brings twice as much. */
 static void sg_sock_room(sg_reader* r) {
+    bool filled = r->len == r->cap;
     if (r->at > 0) {
         memmove(r->block, r->block + r->at, (size_t)(r->len - r->at));
         r->len -= r->at;
         r->at = 0;
     }
-    if (r->len == r->cap) {
+    if (r->len == r->cap || (filled && r->cap < SG_SOCK_BLOCK && r->cap < r->limit)) {
         r->cap *= 2;
         r->block = realloc(r->block, (size_t)r->cap);
         if (!r->block) abort();

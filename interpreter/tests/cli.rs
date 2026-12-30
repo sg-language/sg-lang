@@ -5516,6 +5516,34 @@ Result<void, IoError> main() {
     }
 }
 
+/// The block of the reader of a connection starts at 4 KB and doubles after a receive that filled it, up to 16 KB; past
+/// that, and up to the reader's limit, it grows only while nothing of it is given out (choice 4553). The program is the
+/// case `ok_net_reader_block`, which told `sizes` works out how large the block must be and holds what each receive
+/// brought to it: with `fillAsync`, `readSomeAsync` and the `fill` that blocks, on Linux with the ring and without.
+#[test]
+fn the_block_of_a_connection_grows_where_much_comes_at_once() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_block_of_a_connection_grows_where_much_comes_at_once");
+    write(&dir, "block.sg", include_str!("cases/ok_net_reader_block.sg"));
+    assert_eq!(ran(&sg(&dir, &["build", "block.sg", "--release"])), (0, String::new(), String::new()));
+    let filled = [
+        ("all given out", "4096, 8192, 16384"),
+        ("1000 kept", "4096, 8192, 16384"),
+        ("all kept until it is too long", "4096, 8192, 16384, 32768, 65536"),
+        ("a limit of 4096", "4096"),
+        ("a limit of 5000", "4096, 8192"),
+        ("some at a time", "4096, 8192, 16384"),
+        ("blocking", "4096, 8192, 16384"),
+    ];
+    let said: String = filled.iter().map(|(how, sizes)| format!("{how}: 4000000 bytes, 0 out of place\n  filled at [{sizes}], over it 0 times\n")).collect();
+    for rings in [true, false] {
+        let out = Command::new(program(&dir, "block")).arg("sizes").envs((!rings).then_some(("SG_IO_URING", "off"))).finished();
+        assert_eq!(ran(&out), (0, said.clone(), String::new()), "with rings: {rings}");
+    }
+}
+
 /// A connection a listener takes goes to the queue of its thread, where a thread with nothing to
 /// do takes it, and the listener takes the next at once, as Go's `go` and the thread pool under
 /// Kestrel hand one over (choice 3465): two requests wait in the queue of the listener before the
