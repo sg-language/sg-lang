@@ -1940,12 +1940,18 @@ fn moved_names(code: &str) -> Vec<&str> {
 
 /// Whether the C code names `name` as a whole word.
 fn mentions(code: &str, name: &str) -> bool {
+    first_mention(code, name).is_some()
+}
+
+/// Where the C code first names `name`.
+fn first_mention(code: &str, name: &str) -> Option<usize> {
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    code.match_indices(name).any(|(at, _)| {
-        let before = code.as_bytes()[..at].last().is_none_or(|&byte| !word(byte));
+    let whole = |at: &usize| {
+        let before = code.as_bytes()[..*at].last().is_none_or(|&byte| !word(byte));
         let after = code.as_bytes().get(at + name.len()).is_none_or(|&byte| !word(byte));
         before && after
-    })
+    };
+    code.match_indices(name).map(|(at, _)| at).find(whole)
 }
 
 /// Behind the name of a variable that nothing in the C looks at (see `held_to_no_end`).
@@ -9408,7 +9414,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(body, "    {line}");
             }
         } else {
-            self.held_to_no_end(&mut body);
+            self.held_to_no_end(&mut body, 0);
         }
         self.scopes.clear();
         self.declare_guards(bodies);
@@ -9578,7 +9584,7 @@ impl<'a> Emitter<'a> {
                 body.push_str("    return 0;\n");
             }
         } else {
-            self.held_to_no_end(&mut body);
+            self.held_to_no_end(&mut body, 0);
         }
         self.scopes.clear();
         // A parameter SG lets the function leave unused is used in C too, so C does not warn.
@@ -10805,6 +10811,7 @@ impl<'a> Emitter<'a> {
     /// with the C line that declares it.
     fn block_with(&mut self, block: &'a Block, depth: usize, out: &mut String, names: Vec<(Local, String)>) -> Res<()> {
         let before = self.gone();
+        let from = out.len();
         self.scopes.push(Vec::new());
         for (local, line) in names {
             let line = self.owned_name(&local, line);
@@ -10818,7 +10825,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(out, "{pad}{line}");
             }
         } else {
-            self.held_to_no_end(out);
+            self.held_to_no_end(out, from);
         }
         self.scopes.pop();
         self.gone_only_if(&before);
@@ -10826,9 +10833,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// Where a block never comes to its end (a panic), nothing drops what its variables hold, and one the program only
-    /// declares, for its `dispose`, is not used in C at all: C is told that it is meant so. `hoisted` sees to those of an
-    /// async function, some of which are of its frame.
-    fn held_to_no_end(&self, out: &mut String) {
+    /// declares, for its `dispose`, is not used in C at all: C is told that it is meant so. The text of the block begins
+    /// at `from`. `hoisted` sees to those of an async function, some of which are of its frame.
+    fn held_to_no_end(&self, out: &mut String, from: usize) {
         if self.awaits.is_some() {
             return;
         }
@@ -10836,9 +10843,10 @@ impl<'a> Emitter<'a> {
             if local.drop.is_some() || local.gone || self.cleaned.contains(&local.cname) || !self.droppable(&local.ty) {
                 continue;
             }
-            let declared = format!(" {} = ", local.cname);
-            if let Some(at) = out.rfind(&declared).filter(|at| !mentions(&out[at + declared.len()..], &local.cname)) {
-                out.insert_str(at + 1 + local.cname.len(), HELD);
+            // What names it first declares it.
+            let Some(end) = first_mention(&out[from..], &local.cname).map(|at| from + at + local.cname.len()) else { continue };
+            if out[end..].starts_with(" = ") && !mentions(&out[end..], &local.cname) {
+                out.insert_str(end, HELD);
             }
         }
     }
