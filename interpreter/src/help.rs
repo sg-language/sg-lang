@@ -339,6 +339,18 @@ mod tests {
         assert!(line.contains("File - a type of the library, in Files and folders") && line.contains("https://sg-lang.org/library/files#"), "{line}");
     }
 
+    /// The table of `sg help sg-fmt` has three columns, and a manual page shows two: the default stands after the text.
+    #[test]
+    fn every_setting_of_sg_format_is_told_with_its_default() {
+        let paragraphs: Vec<String> = page("sg-fmt").unwrap().split("\n\n").map(|p| p.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+        for (name, default, _) in crate::fmt::SETTINGS {
+            let told = paragraphs.iter().find(|p| p.starts_with(&format!("{name} ")) && p.contains("(default: "));
+            assert!(told.is_some_and(|p| p.ends_with(&format!("(default: {default})"))), "{name}, default {default}: {told:?}");
+        }
+        let rows = paragraphs.iter().filter(|p| p.contains("(default: ")).count();
+        assert_eq!(rows, crate::fmt::SETTINGS.len(), "a row of the page is no setting");
+    }
+
     #[test]
     fn rows_keep_to_78_columns() {
         for text in [overview(), index()] {
