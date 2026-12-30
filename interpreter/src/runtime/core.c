@@ -4446,24 +4446,28 @@ static sg_string sg_join(sg_str separator, const sg_string* items, int64_t count
 }
 /* Text that is put together piece by piece: what a `Formatter` writes into. Room for `count`
    more bytes: the block doubles (at least 32 bytes), and a text with no block of its own (a
-   constant in the program) is copied out first. */
-static void sg_room(sg_string* out, int64_t count) {
-    if (out->len + count <= out->cap) return;
-    int64_t room = out->cap ? out->cap * 2 : 32;
-    while (room < out->len + count) room *= 2;
-    uint8_t* grown = out->cap ? realloc(out->ptr, (size_t)room) : malloc((size_t)room);
+   constant in the program) is copied out first. Growing stands apart and takes and gives values,
+   not the place of the text: what asks for room is then a comparison, which the compiler puts
+   where it is called, and a loop that writes keeps the text in registers (choice 4552). */
+typedef struct { uint8_t* ptr; int64_t cap; } sg_text_block;
+__attribute__((noinline, unused)) static sg_text_block sg_roomier(uint8_t* ptr, int64_t len, int64_t cap, int64_t count) {
+    int64_t room = cap ? cap * 2 : 32;
+    while (room < len + count) room *= 2;
+    uint8_t* grown = cap ? realloc(ptr, (size_t)room) : malloc((size_t)room);
     if (!grown) abort();
-    if (!out->cap && out->len) memcpy(grown, out->ptr, (size_t)out->len);
-    out->ptr = grown;
-    out->cap = room;
+    if (!cap && len) memcpy(grown, ptr, (size_t)len);
+    return (sg_text_block){ grown, room };
+}
+static inline void sg_room(sg_string* out, int64_t count) {
+    if (__builtin_expect(out->len + count <= out->cap, 1)) return;
+    sg_text_block made = sg_roomier(out->ptr, out->len, out->cap, count);
+    out->ptr = made.ptr;
+    out->cap = made.cap;
 }
 /* At most 64 bytes moved with no call: both ends are read before either is written, so the two
    places may lie over each other, as `memmove` allows. The copy of macOS's library takes twice the
    time for fewer than 64 bytes (16 bytes: 3.9 ns against 1.9 ns, M3 Max), and glibc's the same time.
-   A build that is not optimised calls the library, where each line here would be a call. `sg_put`
-   keeps the library's: with this in it the compiler no longer places it where it is called, and a
-   program that writes many short texts lost more there than a copy gains (10,000,000 numbers
-   written out: 0.134 s to 0.155 s). */
+   A build that is not optimised calls the library, where each line here would be a call. */
 SG_INLINE void sg_move_known(void* to_, const void* from_, size_t n) {
 #if defined(__OPTIMIZE__)
     uint8_t* to = to_;
@@ -4495,10 +4499,13 @@ static inline void sg_move(void* to, const void* from, size_t n) {
     if (n <= 64) sg_move_small(to, from, n);
     else memmove(to, from, n);
 }
+/* A piece written at the end of a text, a short one with no call: around a call the compiler
+   puts by what it holds in registers that a call may change, at every piece (choice 4552). */
 static void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
     sg_room(out, count);
-    memcpy(out->ptr + out->len, bytes, (size_t)count);
+    if (count < 16) sg_move_known(out->ptr + out->len, bytes, (size_t)count);
+    else memcpy(out->ptr + out->len, bytes, (size_t)count);
     out->len += count;
 }
 /* `string.withCapacity(n)`: an empty text with room for `n` bytes; none is taken for 0. */
@@ -4634,7 +4641,8 @@ static sg_string sg_concat(int n, const sg_str* parts) {
     sg_string text = { malloc((size_t)total), 0, total };
     if (!text.ptr) abort();
     for (int i = 0; i < n; i++) {
-        if (parts[i].len > 0) memcpy(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
+        if (parts[i].len > 32) memcpy(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
+        else if (parts[i].len > 0) sg_move_known(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
         text.len += parts[i].len;
     }
     return text;
