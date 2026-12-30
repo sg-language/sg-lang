@@ -1,0 +1,59 @@
+// A text gone over by its characters steps on by one, two, three or four bytes: the first and the last characters of each
+// length and those beside them, in every order of three, alone in a text and at the end of a longer one.
+
+struct Count {
+    long texts
+    long wrong
+}
+
+void hold(ref Count count, read string text, read List<int> codes) {
+    count.texts += 1
+    var at = 0
+    for c in text.chars() {
+        if at >= codes.length() || (int)c != codes[at] {
+            count.wrong += 1
+            print($"character {at} of a text of {codes.length()}: {(int)c}")
+            return
+        }
+        at += 1
+    }
+    if at != codes.length() {
+        count.wrong += 1
+        print($"{at} characters of {codes.length()}")
+    }
+}
+
+void main() {
+    var edges = List<int> {
+        0, 1, 65, 126, 127,
+        128, 129, 2046, 2047,
+        2048, 2049, 55294, 55295, 57344, 57345, 65534, 65535,
+        65536, 65537, 262143, 262144, 1048575, 1048576, 1114110, 1114111
+    }
+    var count = Count { texts = 0, wrong = 0 }
+    for first in read edges {
+        for second in read edges {
+            for third in read edges {
+                var codes = List<int> { first, second, third }
+                var text = ""
+                for code in read codes {
+                    text.write((char)code)
+                }
+                hold(ref count, text, codes)
+            }
+        }
+    }
+    // Every character of one and two bytes, and every 97th of the rest, in one text.
+    var codes = List<int>()
+    var text = ""
+    var code = 0
+    while code <= 1114111 {
+        if code < 55296 || code > 57343 {
+            codes.add(code)
+            text.write((char)code)
+        }
+        code += code < 2048 ? 1 : 97
+    }
+    hold(ref count, text, codes)
+    print($"{count.texts} texts, {codes.length()} characters in the last, {count.wrong} wrong")
+}

@@ -5768,11 +5768,18 @@ static inline sg_iter sg_split_char(sg_str s, uint32_t c) {
     it.sep.len = sg_utf8((char*)it.mark, c);
     return it;
 }
+/* The next character, as `sg_decode` reads it, with the step written in the branch of each length: a
+   length that every branch sets and one step adds makes a character of one byte jump over the
+   code of the others and wait for a number that is known. Which length is the common one is not
+   told: Clang then puts the others elsewhere, and Chinese takes 1.2 times as long. */
 static inline bool sg_chars_next(sg_iter* it, uint32_t* out) {
     if (it->at >= it->s.len) return false;
-    int n;
-    *out = sg_decode(it->s.ptr + it->at, &n);
-    it->at += n;
+    const uint8_t* p = it->s.ptr + it->at;
+    uint32_t c = p[0];
+    if (c < 0x80) { *out = c; it->at += 1; }
+    else if (c < 0xE0) { *out = ((c & 0x1F) << 6) | (p[1] & 0x3F); it->at += 2; }
+    else if (c < 0xF0) { *out = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); it->at += 3; }
+    else { *out = ((c & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); it->at += 4; }
     return true;
 }
 static bool sg_split_next(sg_iter* it, sg_str* out) {
