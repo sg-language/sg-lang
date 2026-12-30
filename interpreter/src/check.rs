@@ -27761,7 +27761,6 @@ impl<'a> Checker<'a> {
             "taskKeep" => (SystemCall::TaskKeep, vec![Ty::Task(Box::new(Ty::Void))], Ty::Int(IntTy::Long)),
             "taskKept" => (SystemCall::TaskKept, vec![Ty::Int(IntTy::Long)], Ty::Task(Box::new(Ty::Void))),
             "taskLeave" => (SystemCall::TaskLeave, vec![Ty::Int(IntTy::Long)], Ty::Void),
-            "taskAlone" => (SystemCall::TaskAlone, Vec::new(), Ty::Void),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             // Answered when the function is compiled, as the whole condition of an `if`, which
             // `type_asked` takes away before the condition is read.
@@ -27887,8 +27886,7 @@ impl<'a> Checker<'a> {
             ),
             "watchStop" => (SystemCall::WatchStop, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "yieldAsync" => (SystemCall::YieldAsync, vec![], Ty::Task(Box::new(Ty::Void))),
-            "leaveCallerAsync" => (SystemCall::LeaveCallerAsync, vec![], Ty::Task(Box::new(Ty::Void))),
-            "leaveCallerInTurnAsync" => (SystemCall::LeaveCallerInTurnAsync, vec![], Ty::Task(Box::new(Ty::Void))),
+            "startInTurnAsync" => (SystemCall::StartInTurnAsync, vec![], Ty::Task(Box::new(Ty::Void))),
             "rootClose" => (SystemCall::RootClose, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "reader" => (SystemCall::PipeReader, vec![Ty::Int(IntTy::Long)], Ty::Reader(false)),
             "writer" => (SystemCall::PipeWriter, vec![Ty::Int(IntTy::Long)], Ty::Writer),
@@ -27939,9 +27937,13 @@ impl<'a> Checker<'a> {
             },
         };
         self.args(name, args, &params, span)?;
+        // The task is alone from the call that starts it (choice 4547): the call is written here.
+        if call == SystemCall::TaskKeep && !matches!(args[0].kind, ExprKind::Call { .. } | ExprKind::Method { .. }) {
+            return Err(Diag::error(args[0].span, "`System.taskKeep` takes the call that starts the task"));
+        }
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync | SystemCall::LogFeedNextAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::StartInTurnAsync | SystemCall::LogFeedNextAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));

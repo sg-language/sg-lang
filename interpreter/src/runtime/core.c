@@ -2273,11 +2273,10 @@ typedef struct sg_task {
     /* An exit with an error let the task go (choice 1691): every wait in it that can say so
        ends with `Cancelled`, now and from then on. Set once, never cleared. */
     int cut;
-#if SG_LEAVES
-    /* An async task: it still runs on the thread of the code that called it without `await`, and has not
-       waited yet (`sg_turn_leave`); and it is leaving that thread in its turn (`sg_turn_leave_in_turn`). */
-    bool on_caller;
-    bool leaves;
+#if SG_TURNS
+    /* An async task: whether it is in its first run, where it starts a program in turn, and whether it
+       waits for one of the turns or holds one (`sg_turns` in the runtime of the tasks). */
+    uint8_t turn;
 #endif
     /* An async task: where it waits now, written by itself as it begins to wait (`sg_job_at`). A task of
        `Task.run` that waits for a core: the thread that started it, or NULL if that has gone on. */

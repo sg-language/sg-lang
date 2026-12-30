@@ -1550,8 +1550,9 @@ pub enum SystemCall {
     LogTemplate,
     /// `System.taskKeep(task)`: the task is kept outside every function, as a number, until
     /// `taskKept` gives it back; a `LogFeed` holds the one of its output so (choice 3987). A task
-    /// kept so may outlive the one that started it, and lets go of it before its first wait
-    /// (`System.logOutputTask` and `System.taskAlone`, choice 4086).
+    /// kept so may outlive the one that started it, and keeps no look at it from the call that starts
+    /// it, written where it is kept (`System.taskKeep(f(x))`): it is under a group if that one is
+    /// then (choices 4086, 4514, 4547).
     TaskKeep,
     /// `System.taskKept(number)`: the task `taskKeep` kept, given back once.
     TaskKept,
@@ -1559,9 +1560,6 @@ pub enum SystemCall {
     /// runs when the program ends has a second to end, and goes with it then: who leaves a task tells
     /// it to end before that.
     TaskLeave,
-    /// `System.taskAlone()`: this task may outlive the one that started it, and is under a group from
-    /// now on if that one is now (choices 4086, 4514).
-    TaskAlone,
     /// `System.stackLow()`: no more than an eighth of this thread's stack is left (choice 1833),
     /// where `std.json` goes on with a list of its own what it walked by calling itself (1832, 2970).
     StackLow,
@@ -1813,12 +1811,10 @@ pub enum SystemCall {
     /// thread, where a thread with nothing to do takes it, and whoever started it goes on, as
     /// Go's `go` and the thread pool under Kestrel hand a connection over.
     YieldAsync,
-    /// `await System.leaveCallerAsync()` (choice 4437): `yieldAsync` for a task that still runs on the
-    /// thread of the code that called it without `await`, before its first wait; any other task goes on.
-    LeaveCallerAsync,
-    /// `await System.leaveCallerInTurnAsync()` (choice 4416): the same, and the tasks that leave so go on
-    /// two at a time, as programs are started.
-    LeaveCallerInTurnAsync,
+    /// `await System.startInTurnAsync()` (choices 4416, 4547): a task called without `await` that has not
+    /// waited yet goes on with one of two turns, which it holds until it next waits, or waits for one:
+    /// such tasks start their programs two at a time. Any other task goes on.
+    StartInTurnAsync,
     /// `System.closeSocket(fd)`: `close`.
     CloseSocket,
     /// `System.udpAdopt(handle)`: a datagram socket of the system that a program made itself, taken
@@ -1935,7 +1931,6 @@ impl SystemCall {
                 | SystemCall::TaskKeep
                 | SystemCall::TaskKept
                 | SystemCall::TaskLeave
-                | SystemCall::TaskAlone
         )
     }
 

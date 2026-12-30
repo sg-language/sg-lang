@@ -393,7 +393,7 @@ public struct Command {
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaited(read this, read CancellationToken token) {
-        await System.leaveCallerInTurnAsync()
+        await System.startInTurnAsync()
         try Command.unless(token)
         var ways = this.waysOf(true)
         var process = try this.begin(ways)
@@ -421,7 +421,7 @@ public struct Command {
     // a token cancelled before, it does not start. It starts as that of `runAsync` does.
     public async Result<ExitStatus, IoError> statusAsync(read this, read CancellationToken token = CancellationToken.None) {
         this.unwaited("statusAsync")
-        await System.leaveCallerInTurnAsync()
+        await System.startInTurnAsync()
         try token.check()
         var ways = this.waysOf(false)
         var process = try this.begin(ways)
@@ -1225,7 +1225,7 @@ public struct Pipeline {
 
     // `outputAsync`, but for the terminal given back.
     async Result<string, ProcessError> outputWaitedAsync(read this, read CancellationToken token) {
-        await System.leaveCallerInTurnAsync()
+        await System.startInTurnAsync()
         try Command.unless(token)
         var processes = List<Process>()
         match this.begin(true, true) {
@@ -1267,7 +1267,7 @@ public struct Pipeline {
     // `status` without holding the thread, for an async function. A cancel stops every program. They
     // start as that of `Command.runAsync` does.
     public async Result<List<ExitStatus>, IoError> statusAsync(read this, read CancellationToken token = CancellationToken.None) {
-        await System.leaveCallerInTurnAsync()
+        await System.startInTurnAsync()
         try token.check()
         var processes = try this.begin(true, false)
         var statuses = List<ExitStatus>()
