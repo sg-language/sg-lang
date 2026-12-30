@@ -1152,7 +1152,8 @@ fn before(code: &str, lines: bool) -> Before {
         }
         if line.starts_with("#include \"") {
             made.own = true;
-            for text in [OWN_BEGINS, "\n", line, OWN_ENDS, "\n"] {
+            // Where it comes back to has the same name and the same line in every build, too.
+            for text in [OWN_BEGINS, "\n", C_LINES, line, OWN_ENDS, "\n"] {
                 made.text.push_str(text);
             }
             continue;
@@ -1880,6 +1881,10 @@ impl<'t> Plan<'t> {
         if form.nowhere {
             out.extend_from_slice(b"# 1 \".//\"\n# 1 \"sg.c\"\n");
         }
+        // Beside a file of C of the program, whose warnings are told, all else is marked as a header of the system is, which has
+        // none: what headers say of themselves was left out with the marks they came with.
+        let quieted = needs.iter().any(|need| text.items[need.item as usize].kind == Kind::File);
+        let mut quiet = false;
         // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
         // the instructions of a processor have dozens.
         let mut away: Vec<(usize, usize)> = Vec::new();
@@ -1899,6 +1904,11 @@ impl<'t> Plan<'t> {
             let item = &text.items[*number as usize];
             let once = self.unit[*number as usize] != NONE;
             let shared = once && shared[*number as usize].load(Ordering::Relaxed);
+            let marked = form.lines && *role != Role::Seen && matches!(item.kind, Kind::Function | Kind::File);
+            if quieted && !quiet && !marked && item.kind != Kind::File {
+                out.extend_from_slice(b"# 1 \"sg.c\" 3\n");
+            }
+            quiet = !marked && item.kind != Kind::File;
             if item.kind == Kind::Pragma {
                 let said = &text.bytes[item.from as usize..item.to as usize];
                 let has = |word: &[u8]| said.windows(word.len()).any(|part| part == word);
@@ -1917,7 +1927,7 @@ impl<'t> Plan<'t> {
                 continue;
             }
             written += 1;
-            if form.lines && *role != Role::Seen && matches!(item.kind, Kind::Function | Kind::File) {
+            if marked {
                 if let Some(file) = text.files.get(item.line.1 as usize) {
                     out.extend_from_slice(format!("# {} \"{file}\"\n", item.line.0).as_bytes());
                 }
@@ -2243,7 +2253,24 @@ fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before
         return Err(if before.own { Not::Asked } else { Not::Failed(crate::cc::first_lines(&ran.stderr)) });
     }
     let source = std::fs::read(&out).map_err(|error| format!("cannot read {}: {error}", out.display()))?;
-    Ok((source, if before.own { ran.stderr } else { Vec::new() }))
+    Ok(match before.own {
+        true => (if lines { source } else { marks_of_own(&source) }, ran.stderr),
+        false => (source, Vec::new()),
+    })
+}
+
+/// What comes out of the preprocessor with no mark of lines but those of the program's own files of C, for which it was asked
+/// for them: the others name the folder of this build and the lines of its C, which the next edit moves.
+fn marks_of_own(source: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len());
+    let mut own = false;
+    for line in source.split_inclusive(|b| *b == b'\n') {
+        own = (own || line.starts_with(OWN_BEGINS.as_bytes())) && !line.starts_with(OWN_ENDS.as_bytes());
+        if own || line_mark(line).is_none() {
+            out.extend_from_slice(line);
+        }
+    }
+    out
 }
 
 /// The object of a unit.
@@ -2602,12 +2629,17 @@ mod tests {
         let c = "static long f_one(long a);\n#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    return a;\n}\n#include \"/x/own.c\"\nstatic long own_glue(long a) { return f_one(a) + twice(a); }\nint main(void) { return (int)own_glue(1); }\n";
         let before = before(c, false);
         assert!(before.own);
-        let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\n# 9 \"units.c\" 2\n");
+        let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\n# 2 \"sg.c\" 2\n");
+        let source = String::from_utf8(marks_of_own(source.replace("return f_one(a)", "return\n# 5363 \"/tmp/sg-1/units.c\"\nf_one(a)").as_bytes())).unwrap().replace("return\nf_one(a)", "return f_one(a)");
         let units = super::units(source.as_bytes(), &before, &Sizes::measured(true), Form::default(), 1).unwrap();
         let own = text_of(&units, C_FILES);
         for part in ["static int twice(int a) { return 2 * a; }\nint seen_outside;", "long own_glue(long a) { return f_one(a) + twice(a); }", "int main(void)"] {
             assert!(own.contains(part), "{part}: {own}");
         }
+        // The C compiler goes into the file from the one it comes back to.
+        assert!(own.contains("#line 1 \"sg.c\"\n# 1 \"/x/own.c\" 1\n"), "{own}");
+        // Its warnings are told, and none of what stands around it.
+        assert!(own.starts_with("# 1 \"sg.c\"\n# 1 \"sg.c\" 3\n") && own.contains("# 2 \"sg.c\" 2\n\n# 1 \"sg.c\" 3\n"), "{own}");
         assert!(units.iter().all(|unit| unit.name.starts_with(C_FILES) == unit.quick || unit.name.starts_with("own-")));
     }
 

@@ -57,7 +57,7 @@ class Build:
         """The number is another one than ever before, so that nothing kept fits."""
         self.edits += 1
         if self.number is None:
-            self.file.write_text(f"{self.text[:self.spot]} {self.edits}{self.text[self.spot:]}")
+            self.file.write_text(f"{self.text[:self.spot]}{self.edits}{self.text[self.spot:]}")
             return
         found = re.search(self.number, self.text)
         start, end = found.span(1)
@@ -65,16 +65,16 @@ class Build:
 
     def find_text(self):
         """Where an edit writes in a program no number was chosen for: at the end of the first text in it, from `main` on, that can be another one and
-        makes the program another one."""
+        makes the program another one; in one that has no such text, of a number."""
         main = re.search({"sg": r"(?m)^\w.*\bmain\(", "go": r"\bfunc main\(", "rust": r"\bfn main\("}[self.language], self.text).start()
-        ends = [text.end() - 1 for text in re.finditer(r'"(?:[^"\\\n]|\\.)+"', self.text)]
+        ends = [[found.end() - quote for found in re.finditer(kind, self.text)] for kind, quote in ((r'"(?:[^"\\\n]|\\.)+"', 1), (r"(?<![\w.])[1-9][0-9]{1,4}(?![\w.])", 0))]
         before = self.take().read_bytes()
-        for self.spot in ([end for end in ends if end > main] + [end for end in ends if end < main])[:24]:
+        for self.spot in [spot for kind in ends for spot in ([end for end in kind if end > main] + [end for end in kind if end < main])[:24]]:
             self.edit()
             if subprocess.run(self.release(), cwd=self.source, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, check=False).returncode == 0:
                 if self.take().read_bytes() != before:
                     return
-        sys.exit(f"{self.program}, {self.name}: no text of {self.file.name} can be changed")
+        sys.exit(f"{self.program}, {self.name}: no text and no number of {self.file.name} can be changed")
 
     def forget(self):
         for path in (self.kept, self.kept_dev, self.made):
@@ -165,9 +165,10 @@ BEFORE = ["public/nsieve", "std/command_line", "public/http-server"]
 
 
 def every():
-    """The programs of the trials that are written in SG, Go and Rust: the folder of each, as `measure.py` names it."""
+    """The programs of the trials that are written in SG, Go and Rust: the folder of each, as `measure.py` names it. `depot` is a server and a client
+    in one folder, and is left out."""
     folders = sorted(folder.parent for folder in HERE.rglob("sg") if folder.is_dir() and "target" not in folder.parts)
-    return [str(folder.relative_to(HERE)) for folder in folders if (folder / "go").is_dir() and (folder / "rust").is_dir()]
+    return [str(folder.relative_to(HERE)) for folder in folders if (folder / "go").is_dir() and (folder / "rust" / "src" / "main.rs").is_file()]
 
 
 def builds_of(trial, more=()):

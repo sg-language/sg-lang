@@ -1,0 +1,29 @@
+// A variable declared for its `dispose` alone, in functions that never come to where it is dropped: a panic ends the
+// program first, with no group of tasks to unwind it. The C names it once, and is told that it is meant so.
+struct Noisy : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"dropped {this.name}")
+    }
+}
+
+async int child(int ms) {
+    var mine = Noisy { name = "child".clone() }
+    await Task.delay(ms)
+    panic("the child gives up")
+}
+
+int early(int at) {
+    var mine = Noisy { name = "early".clone() }
+    if at > 1 {
+        var inner = Noisy { name = "inner".clone() }
+        return at
+    }
+    panic($"nothing at {at}")
+}
+
+async void main() {
+    print(early(2))
+    print(await child(1))
+}

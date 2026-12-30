@@ -1412,7 +1412,7 @@ static int sg_write_all(int fd, const uint8_t* bytes, int64_t len) {
    program: macOS leaves the signal out for the pipe (`F_SETNOSIGPIPE`, set where the writer is
    made); Linux has the thread hold it back while it writes, and takes away the one it raised.
    Windows has no such signal. */
-static int sg_write_pipe(int fd, const uint8_t* bytes, int64_t len) {
+SG_CALLED static int sg_write_pipe(int fd, const uint8_t* bytes, int64_t len) {
 #if defined(F_SETNOSIGPIPE) || defined(_WIN32)
     return sg_write_all(fd, bytes, len);
 #else
@@ -1462,7 +1462,7 @@ static int sg_std_ended(int std, int code) {
 }
 /* A call's bytes to a standard stream: the output's go into its block (`sg_out_bytes`, choice
    1545); the standard error's are written after what the output holds. 0, or the error. */
-static int sg_std_write(int std, const void* bytes, int64_t len) {
+SG_CALLED static int sg_std_write(int std, const void* bytes, int64_t len) {
     if (len <= 0) return 0;
     if (std == 1) return sg_std_ended(1, sg_out_bytes(bytes, len));
     sg_out_flush();
@@ -1525,7 +1525,7 @@ static int sg_std_put(sg_writer* w, sg_string* block) {
     sg_drop_string(block);
     return code;
 }
-static int sg_writer_flush(sg_writer* w) {
+SG_CALLED static int sg_writer_flush(sg_writer* w) {
     if (sg_failed(w)) return sg_failed(w);
     if (w->std == 1) { int code = sg_std_ended(1, sg_out_flushed()); return code ? sg_fail(w, code) : 0; }
     if (w->std) return fflush(stderr) == 0 ? 0 : sg_fail(w, sg_std_ended(2, sg_os_error()));

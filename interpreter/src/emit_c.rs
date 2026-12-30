@@ -1948,6 +1948,9 @@ fn mentions(code: &str, name: &str) -> bool {
     })
 }
 
+/// Behind the name of a variable that nothing in the C looks at (see `held_to_no_end`).
+const HELD: &str = " __attribute__((unused))";
+
 /// Whether the C code takes the address of the variable `name` anywhere (`&(v_k)`, a `read`
 /// it is lent as): a `&` in front of the name, with brackets between them, that does not
 /// follow a value, as the `&` of `x & v_k` does, nor another `&`, as in `a && v_k`.
@@ -9404,6 +9407,8 @@ impl<'a> Emitter<'a> {
             for line in self.drops(0) {
                 let _ = writeln!(body, "    {line}");
             }
+        } else {
+            self.held_to_no_end(&mut body);
         }
         self.scopes.clear();
         self.declare_guards(bodies);
@@ -9572,6 +9577,8 @@ impl<'a> Emitter<'a> {
             if self.copy.is_some() {
                 body.push_str("    return 0;\n");
             }
+        } else {
+            self.held_to_no_end(&mut body);
         }
         self.scopes.clear();
         // A parameter SG lets the function leave unused is used in C too, so C does not warn.
@@ -10810,10 +10817,30 @@ impl<'a> Emitter<'a> {
             for line in self.block_ends() {
                 let _ = writeln!(out, "{pad}{line}");
             }
+        } else {
+            self.held_to_no_end(out);
         }
         self.scopes.pop();
         self.gone_only_if(&before);
         Ok(())
+    }
+
+    /// Where a block never comes to its end (a panic), nothing drops what its variables hold, and one the program only
+    /// declares, for its `dispose`, is not used in C at all: C is told that it is meant so. `hoisted` sees to those of an
+    /// async function, some of which are of its frame.
+    fn held_to_no_end(&self, out: &mut String) {
+        if self.awaits.is_some() {
+            return;
+        }
+        for local in self.scopes.last().expect("an open scope") {
+            if local.drop.is_some() || local.gone || self.cleaned.contains(&local.cname) || !self.droppable(&local.ty) {
+                continue;
+            }
+            let declared = format!(" {} = ", local.cname);
+            if let Some(at) = out.rfind(&declared).filter(|at| !mentions(&out[at + declared.len()..], &local.cname)) {
+                out.insert_str(at + 1 + local.cname.len(), HELD);
+            }
+        }
     }
 
     /// The line that declares a name a block owns (the item of a round, a value an arm takes
@@ -22040,6 +22067,9 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     for decl in decls {
         if fields.iter().any(|field| field.name == decl.name && field.kept != Kept::Local) {
             edits.extend(decl.edits);
+        } else if decl.gives && uses.get(decl.name.as_str()).is_none_or(|used| used.len() < 2) {
+            // Dropped where the block ends, which it never does (see `held_to_no_end`).
+            edits.push((toks[decl.at].2, toks[decl.at].2, HELD.to_string()));
         }
     }
     // A name of the back end's own is another one after each edit of the function: in the frame, which the frames of its

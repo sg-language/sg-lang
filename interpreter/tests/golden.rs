@@ -3298,7 +3298,7 @@ fn a_loop_that_adds_up_is_marked_for_gcc() {
         lines.windows(2).filter(|pair| pair[0].trim() == "SG_SUM_LOOP").map(|pair| pair[1].trim().to_string()).collect()
     };
     let release = sg::emit_c(PROGRAM, "sums.sg", false).unwrap();
-    assert_eq!(marked(&release), ["for (; sg_t3 < sg_t2->len; sg_t3++) {", "for (; sg_t2 < sg_t3; sg_t2++) {"], "the loops of `walked` and of `counted`, and no other");
+    assert_eq!(marked(&release), ["for (; sg_t2 < sg_t1->len; sg_t2++) {", "for (; sg_t1 < sg_t2; sg_t1++) {"], "the loops of `walked` and of `counted`, and no other");
     assert!(release.contains("#define SG_SUM_LOOP _Pragma(\"GCC unroll 4\")\n#else\n#define SG_SUM_LOOP\n#endif"), "the mark is an order to GCC alone");
     assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
 }

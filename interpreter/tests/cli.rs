@@ -10056,18 +10056,20 @@ fn a_file_of_c_is_warned_about_at_every_build() {
     write(&dir, "own.c", "#warning \"this file is old\"\nint three(void) { return 3; }\nint never(void) { return 1 / 0; }\n");
     write(&dir, "main.sg", "extern \"./own.c\" {\n    int three()\n}\n\nvoid main() {\n    print(unsafe three())\n}\n");
     let cache = dir.join("cache");
-    let build = || ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg"]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished());
+    let build = |words: &[&str]| ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg"]).args(words).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished());
     // What the preprocessor says, and what the compiler does.
     let warned = |err: &str| ["this file is old", "division by zero"].iter().all(|said| err.contains(said));
-    let (code, out, first) = build();
-    assert!(code == 0 && out.is_empty() && warned(&first), "{code} {first}");
-    let kept = units_in(&cache);
-    let (code, _, again) = build();
-    assert!(code == 0 && warned(&again), "{code} {again}");
-    assert_eq!(units_in(&cache), kept);
-    assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "3\n".to_string(), String::new()));
+    for words in [&[][..], &["--release"]] {
+        let (code, out, first) = build(words);
+        assert!(code == 0 && out.is_empty() && warned(&first), "{code} {first}");
+        let kept = units_in(&cache);
+        let (code, _, again) = build(words);
+        assert!(code == 0 && warned(&again), "{code} {again}");
+        assert_eq!(units_in(&cache), kept, "{words:?}");
+        assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "3\n".to_string(), String::new()));
+    }
     write(&dir, "own.c", "int three(void) { return three_of; }\n");
-    let (code, _, err) = build();
+    let (code, _, err) = build(&[]);
     assert!(code == 1 && err.contains("three_of") && err.contains("the mistake is in that file"), "{err}");
 }
 

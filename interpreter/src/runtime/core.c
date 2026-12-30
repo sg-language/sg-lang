@@ -55,6 +55,11 @@
 #endif
 #endif
 
+/* A function that takes far longer than the call of it and that many call: it stands once, and is
+   called. Written into its callers it would stand in each unit the program is compiled in
+   (choice 4561) once more. */
+#define SG_CALLED __attribute__((noinline))
+
 /* A program that logs (`std.log`) writes its lines through rings that a thread of the runtime
    empties (`log.c`, choices 3978 and 3979): the output and the standard error write out the lines
    made before them first (3986), a panic and a fault have them written before they speak, and a
@@ -955,7 +960,7 @@ static int sg_out_try_flush(void) {
     sg_out_unlock();
     return 0;
 }
-static void sg_out_flush(void) {
+SG_CALLED static void sg_out_flush(void) {
     SG_LOG_BEFORE();
     int code = sg_out_try_flush();
     if (__builtin_expect(code != 0, 0)) sg_out_failed(code, false);
@@ -4698,7 +4703,7 @@ static sg_string sg_format(const char* format, ...) {
 }
 /* `$"{a}/{b}".toString()` of texts alone: their bytes copied one after another into a text of
    their length, with no format to read. */
-static sg_string sg_concat(int n, const sg_str* parts) {
+SG_CALLED static sg_string sg_concat(int n, const sg_str* parts) {
     int64_t total = 0;
     for (int i = 0; i < n; i++) total += parts[i].len;
     if (total == 0) return SG_LIT("", 0);
@@ -4929,7 +4934,7 @@ static void sg_err_end(sg_file_sink* s) {
     sg_sink_end(s);
 #endif
 }
-static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
+SG_CALLED static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
     sg_file_sink s;
     sg_plain_sink shown = { sg_sink_file, &s, true, format, format + strlen(format), false };
     sg_sink_start(&s, f);
