@@ -14,6 +14,9 @@
 //! is given by a macro, with the underscore macOS puts before it. A test holds the machine code
 //! that comes of it to the machine code the C compiler makes of the file itself.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 include!(concat!(env!("OUT_DIR"), "/s2n_files.rs"));
 
 /// Its licence, of whose three (Apache-2.0, ISC and MIT-0) each may be taken, but for the files of
@@ -31,12 +34,61 @@ pub const NAMES: &str = "#ifndef SG_S2N\n#if defined(__APPLE__)\n#define SG_S2N 
 const WITH_A_TABLE: &str = "#if defined(__ELF__) || defined(_WIN32)\n";
 
 /// What stands for `SG_S2N` in a line until it is written as strings.
-const NAME: char = '\u{1}';
+const NAME: char = NAME_BYTE as char;
+const NAME_BYTE: u8 = 1;
 
-/// A macro: its parameters, if it is written with parentheses, and what it stands for.
+/// A macro: its parameters, if it is written with parentheses, what it stands for, and whether that
+/// joins two words (`##`).
 struct Macro {
     parameters: Option<Vec<String>>,
     body: String,
+    joins: bool,
+}
+
+impl Macro {
+    fn new(parameters: Option<Vec<String>>, body: String) -> Macro {
+        let joins = body.contains("##");
+        Macro { parameters, body, joins }
+    }
+}
+
+/// The macros a line is read with: those every file of its processor shares, and those of the file
+/// itself, in which a name it has taken back (`#undef`) stands for none.
+struct Macros {
+    shared: &'static HashMap<String, Macro>,
+    own: HashMap<String, Option<Macro>>,
+    /// For each first letter how long the names of the macros are, a bit for each length: most words
+    /// are instructions and registers, and this is all that is asked of them.
+    lengths: [u32; 128],
+}
+
+impl Macros {
+    fn new(shared: &'static HashMap<String, Macro>) -> Macros {
+        let mut macros = Macros { shared, own: HashMap::new(), lengths: [0; 128] };
+        shared.keys().for_each(|name| macros.known(name));
+        macros
+    }
+
+    /// Takes the name of a macro into `lengths`; the last bit is for every name that long or longer.
+    fn known(&mut self, name: &str) {
+        self.lengths[usize::from(name.as_bytes()[0])] |= 1 << name.len().min(31);
+    }
+
+    fn set(&mut self, name: String, given: Option<Macro>) {
+        self.known(&name);
+        self.own.insert(name, given);
+    }
+
+    /// The macro of a word of ASCII letters, and its name.
+    fn find(&self, word: &str) -> Option<(&str, &Macro)> {
+        if self.lengths[usize::from(word.as_bytes()[0])] & (1 << word.len().min(31)) == 0 {
+            return None;
+        }
+        match self.own.get_key_value(word) {
+            Some((name, given)) => given.as_ref().map(|given| (name.as_str(), given)),
+            None => self.shared.get_key_value(word).map(|(name, given)| (name.as_str(), given)),
+        }
+    }
 }
 
 /// The text at `path` (`s2n/arm/p256/p256_montjadd.S`), if it is one of these files.
@@ -48,29 +100,33 @@ pub fn find(path: &str) -> Option<&'static (&'static str, &'static str)> {
 /// outside its conditions. The others name the system, and are done in `written` or here: a line
 /// that ends (`__LF`), and the instruction an indirect jump may land on, which is written always,
 /// as the header does by itself.
-fn shared(path: &str) -> Vec<(String, Macro)> {
-    let header = if path.starts_with("s2n/arm/") { "s2n/include/_internal_s2n_bignum_arm.h" } else { "s2n/include/_internal_s2n_bignum_x86_att.h" };
-    let (_, text) = find(header).expect("the header of the files of s2n-bignum");
-    let mut macros = Vec::new();
-    let mut depth = 0;
-    for line in lines(text) {
-        match directive(&line) {
-            Some(("if" | "ifdef" | "ifndef", _)) => depth += 1,
-            Some(("endif", _)) => depth -= 1,
-            Some(("define", rest)) if depth == 0 => macros.push(define(rest)),
-            _ => {}
+fn shared(path: &str) -> &'static HashMap<String, Macro> {
+    fn of(header: &str) -> HashMap<String, Macro> {
+        let (_, text) = find(header).expect("the header of the files of s2n-bignum");
+        let mut macros = HashMap::new();
+        let mut depth = 0;
+        for line in lines(&bare(text)) {
+            match directive(line) {
+                Some(("if" | "ifdef" | "ifndef", _)) => depth += 1,
+                Some(("endif", _)) => depth -= 1,
+                Some(("define", rest)) if depth == 0 => macros.extend([define(rest)]),
+                _ => {}
+            }
         }
+        let own = [("__LF", "\n"), ("AARCH64_VALID_CALL_TARGET", "hint #34"), ("_CET_ENDBR", ".byte 0xf3,0x0f,0x1e,0xfa")];
+        macros.extend(own.map(|(name, body)| (name.to_string(), Macro::new(None, body.to_string()))));
+        macros.insert("S2N_BN_SYMBOL".to_string(), Macro::new(Some(vec!["name".to_string()]), format!("{NAME}name")));
+        macros
     }
-    let own = [("__LF", "\n"), ("AARCH64_VALID_CALL_TARGET", "hint #34"), ("_CET_ENDBR", ".byte 0xf3,0x0f,0x1e,0xfa")];
-    macros.extend(own.map(|(name, body)| (name.to_string(), Macro { parameters: None, body: body.to_string() })));
-    macros.push(("S2N_BN_SYMBOL".to_string(), Macro { parameters: Some(vec!["name".to_string()]), body: format!("{NAME}name") }));
-    macros
+    static ARM: LazyLock<HashMap<String, Macro>> = LazyLock::new(|| of("s2n/include/_internal_s2n_bignum_arm.h"));
+    static X86: LazyLock<HashMap<String, Macro>> = LazyLock::new(|| of("s2n/include/_internal_s2n_bignum_x86_att.h"));
+    if path.starts_with("s2n/arm/") { &ARM } else { &X86 }
 }
 
-/// The lines of `text` with those a backslash joins made one, and without comments.
-fn lines(text: &str) -> Vec<String> {
+/// `text` with the lines a backslash joins made one, and without the comments between `/*` and `*/`.
+fn bare(text: &str) -> String {
     let joined = text.replace("\\\n", " ");
-    let mut bare = String::new();
+    let mut bare = String::with_capacity(joined.len());
     let mut rest = joined.as_str();
     while let Some(at) = rest.find("/*") {
         bare.push_str(&rest[..at]);
@@ -78,7 +134,15 @@ fn lines(text: &str) -> Vec<String> {
         rest = rest[at..].find("*/").map_or("", |end| &rest[at + end + 2..]);
     }
     bare.push_str(rest);
-    bare.lines().map(|line| line.split("//").next().unwrap_or("").trim_end().to_string()).filter(|line| !line.trim().is_empty()).collect()
+    bare
+}
+
+/// The lines of a text `bare` gave that hold something beside a comment.
+fn lines(bare: &str) -> impl Iterator<Item = &str> {
+    bare.lines().filter_map(|line| {
+        let end = line.as_bytes().windows(2).position(|two| two == b"//").unwrap_or(line.len());
+        Some(line[..end].trim_end()).filter(|line| !line.is_empty())
+    })
 }
 
 /// The word of a line of the preprocessor, and what follows it.
@@ -99,31 +163,37 @@ fn define(rest: &str) -> (String, Macro) {
         }
         None => (None, after),
     };
-    (name.to_string(), Macro { parameters, body: body.trim().to_string() })
+    (name.to_string(), Macro::new(parameters, body.trim().to_string()))
 }
 
-/// `text` with every macro written out, and what those stand for gone over again, but for a macro
-/// inside what it stands for itself (`open`), as C has it.
-fn expand(text: &str, macros: &[(String, Macro)], open: &mut Vec<String>) -> String {
-    let mut out = String::new();
+/// How many bytes at the start of `text` are of words (`word`), or of what stands between words.
+fn run(text: &str, word: bool) -> usize {
+    text.bytes().position(|c| (c.is_ascii_alphanumeric() || c == b'_') != word).unwrap_or(text.len())
+}
+
+/// Writes `text` with every macro written out, and what those stand for gone over again, but for a
+/// macro inside what it stands for itself (`open`), as C has it.
+fn expand<'a>(text: &str, macros: &'a Macros, open: &mut Vec<&'a str>, out: &mut String) {
     let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        let word = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
-        if word == 0 {
-            out.push(first);
-            rest = &rest[first.len_utf8()..];
-            continue;
-        }
-        let (name, after) = rest.split_at(word);
+    loop {
+        let between = run(rest, false);
+        out.push_str(&rest[..between]);
+        rest = &rest[between..];
+        let Some(first) = rest.bytes().next() else { return };
+        let (name, after) = rest.split_at(run(rest, true));
         rest = after;
         // A number with letters (`0x1f`, `16b`) is one word, and none of a macro's.
-        let found = macros.iter().rev().find(|(known, _)| known == name && !open.contains(known));
-        let Some((_, found)) = found.filter(|_| !first.is_ascii_digit()) else {
+        let found = if first.is_ascii_digit() { None } else { macros.find(name) };
+        let Some((name, found)) = found.filter(|(name, _)| !open.contains(name)) else {
             out.push_str(name);
             continue;
         };
-        let body = match &found.parameters {
-            None => found.body.clone(),
+        let start = out.len();
+        match &found.parameters {
+            None => {
+                open.push(name);
+                expand(&found.body, macros, open, out);
+            }
             Some(parameters) => {
                 let Some(inner) = after.trim_start().strip_prefix('(') else {
                     out.push_str(name);
@@ -132,61 +202,80 @@ fn expand(text: &str, macros: &[(String, Macro)], open: &mut Vec<String>) -> Str
                 let (given, end) = arguments(inner);
                 assert_eq!(given.len(), parameters.len(), "`{name}` is given {given:?}");
                 rest = &inner[end..];
-                let written: Vec<String> = given.iter().map(|one| expand(one, macros, open)).collect();
-                put(&found.body, parameters, &given, &written)
+                let written: Vec<String> = given
+                    .iter()
+                    .map(|one| {
+                        let mut written = String::new();
+                        expand(one, macros, open, &mut written);
+                        written
+                    })
+                    .collect();
+                let body = put(found, parameters, &given, &written);
+                open.push(name);
+                expand(&body, macros, open, out);
             }
-        };
-        open.push(name.to_string());
-        let body = expand(&body, macros, open);
+        }
         open.pop();
         // Two signs that come together stay two, as the preprocessor keeps them.
-        if out.ends_with('-') && body.starts_with('-') {
-            out.push(' ');
+        if out[..start].ends_with('-') && out[start..].starts_with('-') {
+            out.insert(start, ' ');
         }
-        out.push_str(&body);
     }
-    out
 }
 
 /// What a macro is given, from after its `(`, and where what follows its `)` starts.
-fn arguments(inner: &str) -> (Vec<String>, usize) {
-    let mut given = vec![String::new()];
-    let mut depth = 0;
-    for (at, c) in inner.char_indices() {
+fn arguments(inner: &str) -> (Vec<&str>, usize) {
+    let mut given = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    for (at, c) in inner.bytes().enumerate() {
         match c {
-            ')' if depth == 0 => return (given.iter().map(|one| one.trim().to_string()).collect(), at + 1),
-            ',' if depth == 0 => {
-                given.push(String::new());
-                continue;
+            b')' if depth == 0 => {
+                given.push(inner[start..at].trim());
+                return (given, at + 1);
             }
-            '(' => depth += 1,
-            ')' => depth -= 1,
+            b',' if depth == 0 => {
+                given.push(inner[start..at].trim());
+                start = at + 1;
+            }
+            b'(' => depth += 1,
+            b')' => depth -= 1,
             _ => {}
         }
-        given.last_mut().unwrap().push(c);
     }
     panic!("what a macro is given has no end: {inner}");
 }
 
-/// `body` with each of `parameters` replaced by what is given for it, its macros `written` out, but
-/// beside a `##`, which joins the two words on its sides as they were `given`.
-fn put(body: &str, parameters: &[String], given: &[String], written: &[String]) -> String {
-    let mut out = String::new();
-    let mut rest = body;
+/// What `found` stands for with each of its `parameters` replaced by what is given for it, its macros
+/// `written` out, but beside a `##`, which joins the two words on its sides as they were `given`.
+fn put(found: &Macro, parameters: &[String], given: &[&str], written: &[String]) -> String {
+    let mut out = String::with_capacity(found.body.len());
+    let mut rest = found.body.as_str();
     let mut joins = false;
-    while let Some(first) = rest.chars().next() {
-        if let Some(after) = rest.trim_start().strip_prefix("##") {
-            out.truncate(out.trim_end().len());
-            rest = after.trim_start();
-            joins = true;
+    while !rest.is_empty() {
+        if found.joins {
+            if let Some(after) = rest.trim_start().strip_prefix("##") {
+                out.truncate(out.trim_end().len());
+                rest = after.trim_start();
+                joins = true;
+                continue;
+            }
+        }
+        let word = run(rest, true);
+        if word == 0 {
+            // Up to the next word, or one letter where a `##` may come first.
+            let between = if found.joins { rest.chars().next().map_or(0, char::len_utf8) } else { run(rest, false) };
+            out.push_str(&rest[..between]);
+            rest = &rest[between..];
+            joins = false;
             continue;
         }
-        let word = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len()).max(first.len_utf8());
         let (name, after) = rest.split_at(word);
-        let one = parameters.iter().position(|one| one == name);
-        let own = if joins || after.trim_start().starts_with("##") { given } else { written };
-        out.push_str(one.map_or(name, |at| own[at].as_str()));
         rest = after;
+        match parameters.iter().position(|one| one == name) {
+            None => out.push_str(name),
+            Some(at) if joins || found.joins && after.trim_start().starts_with("##") => out.push_str(given[at]),
+            Some(at) => out.push_str(&written[at]),
+        }
         joins = false;
     }
     out
@@ -198,32 +287,45 @@ fn put(body: &str, parameters: &[String], given: &[String], written: &[String]) 
 /// file ends, since the next file, which would be assembled by itself, may define another of that
 /// name.
 pub fn written(path: &str, text: &str, out: &mut String) {
-    /// The strings of a line, a name among them given by `SG_S2N`.
+    /// The strings of a line, a name among them given by `SG_S2N`, with one blank between two words.
     fn line_of(line: &str, out: &mut String) {
         for line in line.split('\n') {
-            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-            assert!(!["S2N_", "CFI_", "__LF", "##"].iter().any(|macro_| line.contains(macro_)), "a macro of s2n-bignum is left: {line}");
-            let parts: Vec<String> = line.split(NAME).map(|part| format!("\"{}\"", part.replace('\\', "\\\\").replace('"', "\\\""))).collect();
-            let strings = parts.join(" SG_S2N ");
-            out.push_str(&strings[..strings.len() - 1]);
+            out.push('"');
+            for (at, word) in line.split_ascii_whitespace().enumerate() {
+                if at > 0 {
+                    out.push(' ');
+                }
+                let mut rest = word;
+                while let Some(at) = rest.bytes().position(|c| matches!(c, b'\\' | b'"' | NAME_BYTE)) {
+                    out.push_str(&rest[..at]);
+                    out.push_str(match rest.as_bytes()[at] {
+                        b'\\' => "\\\\",
+                        b'"' => "\\\"",
+                        _ => "\" SG_S2N \"",
+                    });
+                    rest = &rest[at + 1..];
+                }
+                out.push_str(rest);
+            }
             out.push_str("\\n\"\n");
         }
     }
-    let mut macros = shared(path);
+    let mut macros = Macros::new(shared(path));
     let mut assembler = Vec::new();
+    let mut whole = String::new();
     out.push_str("__asm__(\n");
-    let all = lines(text);
-    for (at, line) in all.iter().enumerate() {
+    let bare_text = bare(text);
+    let mut all = lines(&bare_text).peekable();
+    while let Some(line) = all.next() {
         match directive(line) {
             Some(("include", _)) => continue,
             Some(("define", rest)) => {
                 let (name, given) = define(rest);
-                macros.retain(|(known, _)| *known != name);
-                macros.push((name, given));
+                macros.set(name, Some(given));
                 continue;
             }
             Some(("undef", name)) => {
-                macros.retain(|(known, _)| known != name);
+                macros.set(name.to_string(), None);
                 continue;
             }
             // The calling convention of 64-bit Windows, which the files ask for by a name of their own.
@@ -233,7 +335,7 @@ pub fn written(path: &str, text: &str, out: &mut String) {
             }
             // A file for ARM64 reaches a table of its own as ELF writes that or as Mach-O does, and the
             // assembler of Windows reads the first of the two (choice 4428).
-            Some(("if", "defined(__ELF__)")) if all.get(at + 1).is_some_and(|next| next.trim_start().starts_with("adrp ")) => {
+            Some(("if", "defined(__ELF__)")) if all.peek().is_some_and(|next| next.trim_start().starts_with("adrp ")) => {
                 out.push_str(WITH_A_TABLE);
                 continue;
             }
@@ -278,7 +380,9 @@ pub fn written(path: &str, text: &str, out: &mut String) {
         if let Some(rest) = bare.strip_prefix(".macro ") {
             assembler.push(rest.split([' ', '\t', ',']).find(|word| !word.is_empty()).expect("the name of a macro").to_string());
         }
-        line_of(&expand(bare, &macros, &mut Vec::new()), out);
+        whole.clear();
+        expand(bare, &macros, &mut Vec::new(), &mut whole);
+        line_of(&whole, out);
     }
     for name in assembler {
         line_of(&format!(".purgem {name}"), out);
@@ -317,6 +421,20 @@ pub(crate) mod tests {
         let all: String = crate::hacl::UNITS.iter().map(|(_, text)| *text).collect();
         for (path, _) in FILES.iter().filter(|(path, _)| path.ends_with(".S")) {
             assert!(all.contains(&format!("#include \"{path}\"")), "{path} is in no C file of `std`: nothing uses it");
+        }
+    }
+
+    /// What is written of a file has none of its macros left, nor two words still to be joined: the
+    /// assembler would read either as a name of its own.
+    #[test]
+    fn every_macro_is_written_out() {
+        for (path, text) in FILES.iter().filter(|(path, _)| path.ends_with(".S")) {
+            let mut out = String::new();
+            written(path, text, &mut out);
+            for left in ["S2N_", "CFI_", "__LF", "##"] {
+                let line = out.lines().find(|line| line.contains(left));
+                assert!(line.is_none(), "a macro of s2n-bignum is left in {path}: {line:?}");
+            }
         }
     }
 
