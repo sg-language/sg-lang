@@ -509,16 +509,14 @@ const WITH_VALUE: &[&str] = &[
 
 /// The flags of a release build as a unit of the program (`units.rs`) is compiled with them, in the place of its level (choice 4561);
 /// what the user gave after `--` comes later and counts. A unit is `calm` where nothing in it goes round a loop or is called by
-/// one: there the lowest level, with what makes code smaller besides, takes half the time and gives code as quick. Another
-/// compiler than GCC and Clang gets its flags as they are.
+/// one: there GCC's lowest level, with what makes code smaller besides, takes half the time and gives code as quick. Clang takes
+/// as long at any level, and gets its flags as they are.
 pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], calm: bool) -> Vec<std::ffi::OsString> {
     let Some(own) = flags.iter().position(|flag| *flag == RELEASE) else { return flags.to_vec() };
-    let said = identity(compiler).unwrap_or_default();
-    let level: &[&str] = match (said.contains("Free Software Foundation"), said.contains("clang")) {
-        (true, _) if calm => GCC_CALM,
-        (true, _) => GCC_QUICK,
-        (_, true) if calm => CLANG_CALM,
-        _ => &[RELEASE],
+    let level: &[&str] = match identity(compiler).is_ok_and(|said| said.contains("Free Software Foundation")) {
+        true if calm => GCC_CALM,
+        true => GCC_QUICK,
+        false => &[RELEASE],
     };
     flags[..own].iter().cloned().chain(level.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
 }
@@ -529,7 +527,6 @@ const GCC_GROWTH: &str = "--param=large-unit-insns=1000";
 /// See `unit_flags`.
 const GCC_QUICK: &[&str] = &[RELEASE, GCC_GROWTH];
 const GCC_CALM: &[&str] = &["-O1", GCC_GROWTH, "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls", "-fstore-merging", "-fcode-hoisting"];
-const CLANG_CALM: &[&str] = &["-O1", "-finline-functions"];
 
 /// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
 /// not compiled apart: at the level those keep, if it carries any.

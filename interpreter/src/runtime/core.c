@@ -5786,7 +5786,11 @@ static inline bool sg_chars_next(sg_iter* it, uint32_t* out) {
 static bool sg_split_next(sg_iter* it, sg_str* out) {
     if (it->done) return false;
     sg_str rest = { SG_PAST(it->s.ptr, it->at), it->s.len - it->at };
-    sg_str sep = it->sep.ptr ? it->sep : (sg_str){ it->mark, it->sep.len };
+    /* A copy of the sign it splits at: with its own address given to a search that is not written in, all of `it` would stay
+       in memory. */
+    uint8_t mark[sizeof it->mark];
+    memcpy(mark, it->mark, sizeof mark);
+    sg_str sep = it->sep.ptr ? it->sep : (sg_str){ mark, it->sep.len };
     int64_t end;
     /* Most parts are short: a separator of one byte is looked for in the next eight with no call. The
        first of the bytes `sg_ctrl_tag` names is always one, whichever byte is sought. */

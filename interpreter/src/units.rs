@@ -2026,7 +2026,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     lap("units", &mut laps);
     // What every object is made with besides its text.
     let tried = std::env::var("SG_UNITS_FLAGS").unwrap_or_default();
-    let extra: Vec<&str> = ["-ffunction-sections", "-fdata-sections"].into_iter().chain(tried.split_whitespace()).collect();
+    let extra: Vec<&str> = ["-ffunction-sections", "-fdata-sections", "-fno-common"].into_iter().chain(tried.split_whitespace()).collect();
     let calm = std::env::var("SG_UNITS_COLD").unwrap_or_default();
     let identity = crate::cc::identity(&compiler)?;
     // The flags of each kind of unit, and the sum of all an object is made with besides its text.
