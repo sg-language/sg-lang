@@ -1,0 +1,176 @@
+// Much comes at once to the reader of a connection (choice 4553). Its block starts at 4 KB and doubles after a receive
+// that filled it, up to 16 KB; past that it grows only while nothing of it is given out. However it grows, every byte
+// stays in its place, which is what this holds. Told `sizes`, it also holds the block to that rule, by how much one
+// `fill` brings: `cli.rs` runs it so where it is compiled, since the interpreter keeps what has come in another way.
+
+// The byte that stands `at` bytes into what is sent: a block moved by a power of two holds others.
+byte placed(nint at) {
+    return (byte)((at ^ (at >> 8) ^ (at >> 16)) & 255)
+}
+
+async Result<void, IoError> send(string address, nint total) {
+    var bytes = List<byte>.withCapacity(total)
+    for at in 0..total {
+        bytes.add(placed(at))
+    }
+    var conn = try await TcpStream.connectAsync(address)
+    try await conn.writeBytesAsync(bytes[..])
+    return Ok()
+}
+
+// What a reader has given, and how large its block must be by now.
+struct Taken {
+    nint limit
+    nint given
+    nint misplaced
+    nint room
+    nint held
+    // How often it held more than its block has room for.
+    nint over
+    List<nint> filled
+
+    // The reader is about to receive, and `kept` bytes of its block were not given out.
+    void before(ref this, nint kept) {
+        if this.held == this.room && (kept == this.held || this.room < 16384 && this.room < this.limit) {
+            this.room *= 2
+        }
+    }
+
+    // It has received, and its block held `ahead` bytes, already given out, and `view`.
+    void after(ref this, nint ahead, read byte[] view) {
+        this.held = ahead + view.length()
+        if this.held > this.room {
+            this.over += 1
+        }
+        if this.held == this.room && !this.filled.contains(this.room) {
+            this.filled.add(this.room)
+        }
+        for i in 0..view.length() {
+            if view[i] != placed(this.given + i) {
+                this.misplaced += 1
+            }
+        }
+    }
+
+    void tell(read this, read string how, bool sizes) {
+        print($"{how}: {this.given} bytes, {this.misplaced} out of place")
+        if sizes {
+            print($"  filled at {this.filled}, over it {this.over} times")
+        }
+    }
+}
+
+Taken nothingTaken(nint limit) {
+    return Taken { limit = limit, given = 0, misplaced = 0, room = 4096, held = 0, over = 0, filled = List<nint>() }
+}
+
+// Gives out all but `keep` bytes after each `fillAsync`, and all of a block that takes no more.
+async Result<Taken, IoError> take(read TcpListener listener, nint limit, nint keep) {
+    var conn = try await listener.acceptAsync()
+    var reader = conn.reader(limit)
+    var taken = nothingTaken(limit)
+    while true {
+        taken.before(reader.buffered().length())
+        match await reader.fillAsync() {
+            Ok(more) => {
+                if !more {
+                    break
+                }
+                taken.after(0, reader.buffered())
+                var out = (reader.buffered().length() - keep).max(0)
+                reader.consume(out)
+                taken.given += out
+            }
+            Error(TooLong) => {
+                var out = reader.buffered().length()
+                reader.consume(out)
+                taken.given += out
+            }
+            Error(cause) => return Error(cause)
+        }
+    }
+    taken.given += reader.buffered().length()
+    return Ok(taken)
+}
+
+// Each receive is that of `readSomeAsync`, which gives one byte; the rest of the block is given out after it.
+async Result<Taken, IoError> takeSome(read TcpListener listener) {
+    var conn = try await listener.acceptAsync()
+    var reader = conn.reader()
+    var taken = nothingTaken(65536)
+    var one = byte[1](0)
+    while true {
+        taken.before(0)
+        if try await reader.readSomeAsync(ref one) == 0 {
+            return Ok(taken)
+        }
+        if one[0] != placed(taken.given) {
+            taken.misplaced += 1
+        }
+        taken.given += 1
+        var out = reader.buffered().length()
+        taken.after(1, reader.buffered())
+        reader.consume(out)
+        taken.given += out
+    }
+}
+
+// The reads that wait on their thread.
+Result<Taken, IoError> takeBlocking(TcpListener listener) {
+    var conn = try listener.accept()
+    var reader = conn.reader()
+    var taken = nothingTaken(65536)
+    while true {
+        taken.before(0)
+        if !try reader.fill() {
+            return Ok(taken)
+        }
+        taken.after(0, reader.buffered())
+        var out = reader.buffered().length()
+        reader.consume(out)
+        taken.given += out
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var sizes = args.length() > 0 && args[0] == "sizes"
+    nint total = sizes ? 4000000 : 100000
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+
+    var sender = send(address.clone(), total)
+    var taken = try await take(listener, 65536, 0)
+    try await sender
+    taken.tell("all given out", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await take(listener, 65536, 1000)
+    try await sender
+    taken.tell("1000 kept", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await take(listener, 65536, total)
+    try await sender
+    taken.tell("all kept until it is too long", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await take(listener, 4096, 0)
+    try await sender
+    taken.tell("a limit of 4096", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await take(listener, 5000, 0)
+    try await sender
+    taken.tell("a limit of 5000", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await takeSome(listener)
+    try await sender
+    taken.tell("some at a time", sizes)
+
+    sender = send(address.clone(), total)
+    taken = try await Task.run(takeBlocking, listener)
+    try await sender
+    taken.tell("blocking", sizes)
+    return Ok()
+}

@@ -421,7 +421,7 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   between a slice and raw memory, which compiles to `memcpy`, and a buffer lent to a value for as long as
   the value lives (a `raw` view that carries a borrow).
 
-- **Checking that a line is UTF-8** (`netlines`, 1.23 times `getline`, which checks nothing; 1.09 times, and 0.89 without
+- **Checking that a line is UTF-8** (`netlines`, 1.22 times `getline`, which checks nothing; 1.09 times, and 0.89 without
   the check, when the check was measured, choice 493; 1.14 before 1550; `lines` takes 0.79 times with it): the reader checks its block at
   once (491), with sixteen bytes at a time while they are ASCII (492), and goes straight to the first byte
   past ASCII among them (1550), about 10 GB/s on a log with a character past ASCII every forty bytes; the
@@ -431,9 +431,12 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   one with vector instructions, as `simdutf` does: NEON on ARM64, SSSE3 or, since choice 4413, AVX2 on x86-64, which the
   program asks for once with `cpuid`; a loop of `string.fromUtf8` checks such a log at 12.4 GB/s on macOS where it took
   6.8, and Chinese at 12.4 where it took 1.0 (Zig's `std.unicode.utf8ValidateSlice` 3.1 on both;
-  [the table](library.md#utf-8)). `capture` was not measured again. `netlines` was, on 30 December 2026: 0.100 s in its best run and 0.113 to 0.115 s in most, against 0.080 s
-  (1.41 times in the middle run of fifteen, for 1.51 times the processor and 2.8 MB against 2.0). What has slowed it since was not looked into;
-  the task that runs beside its caller (choice 4547) is not it, the build before that choice takes the same. **Why**: a check safety
+  [the table](library.md#utf-8)). `capture` was not measured again. `netlines` was, on 30 December 2026: 0.102 s against 0.081 s
+  (1.25 times in the middle run of thirty, for 1.39 times the processor and 2.5 MB against 2.0); on eight servers with Linux 1.72 to 1.97 times.
+  It had come to 1.45 times, and 1.94 to 2.46 on the servers, since the block of a connection's reader starts at 4 KB and not at 64 (choice 1736):
+  what had come was fetched 4 KB a call. The block now grows to 16 KB where much comes at once
+  ([choice 4553](../design/decisions/2026-12-30.md#the-block-of-a-connection-grows-where-much-comes-at-once)); to 64 KB it would take 1.14 times,
+  and hold three times the memory where many connections send much at once. **Why**: a check safety
   needs, which Zig built ReleaseFast does not run on a line.
 
 - **The size of a program without an operating system** (`kernel`, 2.31 times the same kernel in C, 5168

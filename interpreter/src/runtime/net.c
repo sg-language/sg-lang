@@ -777,7 +777,7 @@ static inline int sg_udp_recv_now(int fd, uint8_t* to, int64_t len, sg_sockaddr*
 }
 #endif
 /* `conn.reader(limit)`: a reader of the connection, which it borrows (see `sg_reader`). Its block
-   starts at 4 KB and doubles as it fills (1736). */
+   starts at 4 KB and doubles as it fills (1736, 4553; `sg_sock_room`). */
 static sg_reader sg_net_reader(sg_socket* s, int64_t limit, const char* loc) {
     if (limit < 1) {
         SG_PANIC_START();
