@@ -404,6 +404,7 @@ pub(crate) mod tests {
         let listed: Vec<(&str, &str)> = sums.lines().map(|line| line.split_once("  ").expect("a hash, two spaces, a path")).collect();
         let mut files: Vec<(&str, &str)> = FILES.iter().map(|(path, text)| (path.strip_prefix("s2n/").unwrap(), *text)).collect();
         files.push(("LICENSE", crate::std_c::S2N_LICENSE));
+        files.push(("NOTICE", crate::std_c::S2N_NOTICE));
         files.sort();
         assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/s2n/`, in order");
         for ((sum, path), (_, text)) in listed.iter().zip(&files) {

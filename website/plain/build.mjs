@@ -676,6 +676,14 @@ ${after ? `<a class="next" href="${link(page.url, after.url)}"><span>Next</span>
 // ---------------------------------------------------------------------------------------------------------
 // Manual pages: roff for `man`, and the text `man` shows, from the same Markdown
 
+// A row of a table as a name and what is said of it: a manual page has room for these two, so a cell of a further
+// column goes after the text, under the name of its column: `(default: 4)`.
+function rowOf(header, cells) {
+  const [name, text, ...more] = cells.map((c) => c.text);
+  const added = more.map((cell, i) => cell && ` (${header[i + 2].text.toLowerCase()}: ${cell})`);
+  return [name, text + added.join('')];
+}
+
 /** The blocks of a word's page, simplified: { type: 'h2'|'h3'|'p'|'code'|'rows', ... } */
 function blocksOf(body) {
   const blocks = [];
@@ -689,7 +697,7 @@ function blocksOf(body) {
         if (title) blocks.push({ type: 'p', inline: `The file ${title[1]}:` });
         blocks.push({ type: 'code', lang: (t.lang || '').split(/\s+/)[0], kind: (t.lang || '').split(/\s+/)[1] || '', text: t.text });
       }
-      else if (t.type === 'table') blocks.push({ type: 'rows', rows: t.rows.map((r) => r.map((c) => c.text)) });
+      else if (t.type === 'table') blocks.push({ type: 'rows', rows: t.rows.map((r) => rowOf(t.header, r)) });
       else if (t.type === 'list') blocks.push(...t.items.map((i) => ({ type: 'p', inline: `- ${i.text}` })));
     }
   };
@@ -900,7 +908,7 @@ const REFERENCE_GROUPS = [
   ['Testing', ['assert', 'test']],
   ['Tasks', ['async', 'atomic', 'await', 'lock', 'locked', 'select']],
   ['C and the machine', ['align', 'cfunc', 'embed', 'export', 'extern', 'packed', 'pointer', 'raw', 'unsafe', 'vector']],
-  ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-lsp', 'sg-test']],
+  ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-help-licenses', 'sg-lsp', 'sg-test']],
 ];
 {
   const bySlug = new Map(wordPages.map((page) => [page.url.replace(/^reference\/|\.html$/g, ''), page]));

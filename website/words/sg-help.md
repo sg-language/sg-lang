@@ -2,7 +2,7 @@
 name: sg help
 kind: command
 summary: Prints the page of a word, a sign or a command of SG in the terminal, from sg itself, with no network.
-see: sg, sg build, sg test, test, x ?? y
+see: sg, sg help licenses, sg build, sg test, test, x ?? y
 learn: ../docs/learn/book/14-building.md#help
 ---
 
@@ -13,6 +13,7 @@ learn: ../docs/learn/book/14-building.md#help
 | `sg help name` | the page of a word (`sg help read`), or the line of any other name of the index |
 | `sg help` | the commands and the words that have a page, each with its line |
 | `sg help index` | every name of SG, by kind, with what it is in one line |
+| `sg help licenses` | the licences of the code in a program, as a file to give with it: [its own page](sg-help-licenses.md) |
 | `sg help build`, `sg help sg-build`, `sg help "sg build"` | the page of a command |
 | `sg help '??'` | a sign, by its marks alone |
 | `sg build --help`, `sg -h` | the page of a command, asked of the command itself |
@@ -67,10 +68,11 @@ whole.
 ### What there is to read
 
 ```text
-$ sg help | head -4
+$ sg help | head -5
 SG HELP
      sg help <name>     the page of a word, or the line of any other name
      sg help index      every name of SG, with what it is in one line
+     sg help licenses   the licences of the code in a program, to give with it
      sg build --help    the page of a command; so does sg help sg-build
 $ sg help index | grep '^[A-Z]'
 KEYWORDS

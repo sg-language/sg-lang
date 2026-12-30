@@ -175,6 +175,21 @@ runtime's data (the buffer of the output, 64 KB, takes room in memory once writt
 Linux on arm64, where C's program is about 68 KB too. The allocator is 117 to 134 KB of each program on macOS, and two or
 three of those pages on Linux, but not of the first two, which take no memory for a value.
 
+## Giving a program to others
+
+A program you write in SG is yours, under whatever licence you choose. The code it carries from SG and from other
+projects ([What a program carries](#what-a-program-carries)) may go into a program you sell or whose source you
+keep to yourself; most of its licences ask that their text goes with the program. One command prints them all:
+
+```text
+sg help licenses > LICENSES.txt
+```
+
+Put that file beside a program you give to others: in the archive, in the image of a container others pull, in the
+installer. It is the same for every program, whichever parts it uses. A service that runs on your own servers is
+given to nobody and needs no file. `sg help licenses` also says which code is in which programs; the licences of
+the packages a program uses are in the packages.
+
 ## Libraries of C: `-L`
 
 A library an `extern` block names (`extern "sqlite3" { }`) is looked for where the C compiler looks. When it
@@ -335,3 +350,4 @@ to the hardest, and what the compiler refuses. It is carried in `sg` itself, so 
 the same text as the page on the site and the manual page. `sg help index` lists every name of SG with what it
 is in one line, and `sg help` the commands and the words that have a page. A sign is found by its marks alone:
 `sg help ??`. Each command prints its own page with `--help`: `sg build --help` is `sg help sg-build`.
+`sg help licenses` prints the licences that go with [a program given to others](#giving-a-program-to-others).

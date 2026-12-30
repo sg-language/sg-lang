@@ -79,6 +79,7 @@ pub mod fmt;
 pub mod folding;
 pub mod inlay;
 pub mod lens;
+pub(crate) mod licenses;
 pub mod semantic;
 pub mod sha256;
 pub mod sha512;

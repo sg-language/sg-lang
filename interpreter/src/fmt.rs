@@ -91,8 +91,8 @@ pub struct Warning {
     pub message: String,
 }
 
-/// Each setting: its name, the values it takes as the template writes them, and what it does.
-const SETTINGS: &[(&str, &str, &str)] = &[
+/// Each setting: its name, its default, and what it does, as the template writes them.
+pub(crate) const SETTINGS: &[(&str, &str, &str)] = &[
     ("indent", "4", "spaces at each step in, 1 to 8, or `tabs`"),
     ("continuationIndent", "1", "steps further in for a line that goes on with a statement, 0 to 4"),
     ("blankLines", "1", "the most empty lines in a row, 0 to 5"),

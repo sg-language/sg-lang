@@ -1544,6 +1544,9 @@ static struct {
     _Alignas(128) sg_worker* workers;
     int threads;
     int most;
+    /* What opened the loops of the network, for whom all the threads are started (`sg_pool_more`), and whether one of them does that. */
+    const char* driven;
+    bool filled;
 } sg_pool = { .lock = SG_MTX_INIT };
 #define SG_SEARCHING ((uint64_t)1 << 32)
 /* A thread of the pool asleep in a round of its loop of the network (`sg_pool_park`) is counted
@@ -1684,7 +1687,7 @@ static void sg_pool_size(void) {
     /* For the tests alone: a pool of one or two threads is soon busy everywhere. */
     int most = SG_POOL_MOST;
 #else
-    int most = sg_cores();
+    int most = sg_cores_there();
 #endif
     sg_worker* all = sg_alloc((size_t)most * sizeof(sg_worker), 64);
     if (!all) abort();
@@ -1845,12 +1848,13 @@ void _mi_theap_collect_retired(void* heap, bool force);
 /* On Windows mimalloc is compiled as C++, whose names for its inner functions are others. */
 #define SG_POOL_ROOM() ((void)0)
 #endif
+/* Thread `i`, whose place was taken under the lock (`sg_pool.threads`), is made without it: that takes as long as twenty
+   tasks, and the threads that have just begun would wait for the lock meanwhile. */
 static void sg_pool_start(int i, const char* at) {
     /* What the program has done until now ran on one thread, and the places of the sizes it no longer
        uses are given back for those of the pool's threads: mimalloc would keep each for a while, and a list
        that grew has left half a megabyte for every size it had. */
     if (i == 0) SG_POOL_ROOM();
-    __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
     sg_thread thread;
 #if defined(__APPLE__)
     bool keen = sg_tasks_crowd();
@@ -1860,6 +1864,21 @@ static void sg_pool_start(int i, const char* at) {
     int code = sg_thread_start_keen(&thread, sg_worker_main, &sg_pool.workers[i]);
 #endif
     if (code != 0) sg_refused(code, "the pool of async tasks", at ? at : "");
+}
+/* Once the network has loops: one more of the threads that are still missing is started, or none is missing. */
+static bool sg_pool_more(void) {
+    sg_mtx_lock(&sg_pool.lock);
+    int i = sg_pool.threads;
+    bool missing = i < sg_pool.most;
+    const char* at = sg_pool.driven;
+    if (missing) {
+        __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
+        sg_live_up();
+    }
+    sg_mtx_unlock(&sg_pool.lock);
+    if (missing) sg_pool_start(i, at);
+    return missing;
 }
 /* Work is there: one more thread searches, unless one does or none is asleep. The thread asleep
    last is woken (in its loop of the network, or on its condition), or a new one started.
@@ -1902,8 +1921,9 @@ static void sg_pool_notify(const char* at) {
         sg_live_down(NULL);
         return;
     }
-    sg_pool_start(i, at);
+    __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
     sg_mtx_unlock(&sg_pool.lock);
+    sg_pool_start(i, at);
 }
 /* Whether any task waits for a thread: the last thread to stop searching looks once more before
    it sleeps, since a task put meanwhile woke nobody. */
@@ -2266,6 +2286,12 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
     sg_used_begin(&of);
     __atomic_store_n(&w->of, of, __ATOMIC_RELEASE);
 #endif
+    /* The thread that opened the loops starts one, and that one all the others, before anything else (choice 4594): so a
+       server accepts and answers while they are still to come. A socket may go on the loop of a thread that is not there
+       yet, whose first round finds what came for it. */
+    if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE) && !__atomic_exchange_n(&sg_pool.filled, true, __ATOMIC_ACQ_REL)) {
+        while (sg_pool_more()) {}
+    }
     bool searching = true;
     int skip = 0;
     for (uint32_t tick = 1;; tick++) {
@@ -2359,7 +2385,7 @@ static int sg_pool_count(void) {
     sg_mtx_unlock(&sg_pool.lock);
     return most;
 }
-/* The loops of the network are open (`poll` and `kick`): every thread of the pool starts, since a
+/* The loops of the network are open (`poll` and `kick`): every thread of the pool starts (`sg_pool_more`), since a
    socket may go on the loop of any, and those asleep on their condition go to wait on their loop. */
 static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), const char* at) {
     sg_mtx_lock(&sg_pool.lock);
@@ -2367,12 +2393,9 @@ static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), c
     __atomic_store_n(&sg_pool_kick, kick, __ATOMIC_RELEASE);
     __atomic_store_n(&sg_pool_poll, poll, __ATOMIC_SEQ_CST);
     for (sg_worker* w = sg_pool.asleep; w; w = w->next_asleep) sg_cnd_signal(&w->wake);
-    while (sg_pool.threads < sg_pool.most) {
-        __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
-        sg_live_up();
-        sg_pool_start(sg_pool.threads, at);
-    }
+    sg_pool.driven = at;
     sg_mtx_unlock(&sg_pool.lock);
+    (void)sg_pool_more();
 }
 /* The socket that goes on a loop now goes on that of the thread with the fewest, this thread's
    when it has no more than the others (1710); the count is its owner's until it is closed. */

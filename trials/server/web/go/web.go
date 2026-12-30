@@ -21,6 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,14 +35,14 @@ const (
 	every         = 100 * time.Millisecond
 )
 
-// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same.
-var pattern = func() []byte {
+// Byte O of every body made here is 32 + O % 64, so that each piece of 64 KB is the same. It is made when it is first asked for.
+var pattern = sync.OnceValue(func() []byte {
 	made := make([]byte, megabyteBytes)
 	for i := range made {
 		made[i] = byte(32 + i%64)
 	}
 	return made
-}()
+})
 
 var log *slog.Logger
 
@@ -84,14 +85,16 @@ func ping(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, "text/plain", []byte("pong"))
 }
 
-func page(w http.ResponseWriter, r *http.Request) { respond(w, 200, "text/html", pattern[:pageBytes]) }
+func page(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, "text/html", pattern()[:pageBytes])
+}
 
 func large(w http.ResponseWriter, r *http.Request) {
-	respond(w, 200, "application/octet-stream", pattern[:largeBytes])
+	respond(w, 200, "application/octet-stream", pattern()[:largeBytes])
 }
 
 func megabyte(w http.ResponseWriter, r *http.Request) {
-	respond(w, 200, "application/octet-stream", pattern)
+	respond(w, 200, "application/octet-stream", pattern())
 }
 
 func last(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +187,7 @@ func download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.Itoa(downloadBytes))
 	for range downloadBytes / pieceBytes {
-		if _, err := w.Write(pattern[:pieceBytes]); err != nil {
+		if _, err := w.Write(pattern()[:pieceBytes]); err != nil {
 			return
 		}
 	}
@@ -194,7 +197,7 @@ func chunks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv")
 	flusher := http.NewResponseController(w)
 	for range chunkCount {
-		if _, err := w.Write(pattern[:pageBytes]); err != nil {
+		if _, err := w.Write(pattern()[:pageBytes]); err != nil {
 			return
 		}
 		flusher.Flush()
@@ -282,7 +285,8 @@ func main() {
 	mux.HandleFunc("GET /download", download)
 	mux.HandleFunc("GET /chunks", chunks)
 	mux.HandleFunc("GET /events", events(""))
-	mux.HandleFunc("GET /events/long", events(" "+string(pattern[:pageBytes])))
+	long := sync.OnceValue(func() http.HandlerFunc { return events(" " + string(pattern()[:pageBytes])) })
+	mux.HandleFunc("GET /events/long", func(w http.ResponseWriter, r *http.Request) { long()(w, r) })
 	mux.HandleFunc("POST /json", takeOrder)
 	mux.HandleFunc("POST /upload", upload)
 	mux.HandleFunc("POST /form", form)

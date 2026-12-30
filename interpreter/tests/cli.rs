@@ -5667,7 +5667,7 @@ fn the_servers_of_the_server_lane() {
         let program = program(&dir, name).to_string_lossy().into_owned();
         assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &program])), (0, String::new(), String::new()));
         // A port the system has just given and taken back.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = free_port();
         let mut child = Command::new(&program).arg(port.to_string()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         let started = std::time::Instant::now();
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
@@ -5711,13 +5711,20 @@ fn the_servers_of_the_server_lane() {
     }
 }
 
+/// A port that is free on every address, for a server that listens on all of them: one that is free on 127.0.0.1 alone may
+/// be that of a connection another program has over the network.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
+}
+
 /// The server of HTTP/1.1 that `trials/web.py` measures beside Go's and Rust's (choice 4409), built for release, and the load in C
 /// that asks it: every path answers byte for byte, bodies of known and of unknown length, forms of both kinds, an order that is none;
-/// silent and slow clients are kept, events come each 100 ms, and there is a line of the log for each answer. Over HTTP/2 (choice
-/// 4500) `curl` asks it, where there is one that can.
+/// silent and slow clients are kept, events come each 100 ms, and there is a line of the log for each answer. Asked as it starts, it
+/// answers all who are let in. Over HTTP/2 (choice 4500) `curl` asks it, where there is one that can.
 /// `trials/web.py --check` holds the five servers to more of the same.
 #[test]
 fn the_web_server_of_the_server_lane() {
+    use std::io::{Read, Write};
     if !has_compiler() || cfg!(windows) {
         return;
     }
@@ -5770,19 +5777,45 @@ fn the_web_server_of_the_server_lane() {
     let events = ask("events", "GET /events", "", b"", 200, b"\n\n");
     let log = dir.join("web.log").to_string_lossy().into_owned();
     let start = |with: &[&str]| {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = free_port();
         let mut child = Command::new(&program).arg(port.to_string()).args(with).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         let started = std::time::Instant::now();
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
             if started.elapsed().as_secs() >= 10 {
                 child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("web {with:?} does not listen on {port}");
+                let told = child.wait_with_output().unwrap();
+                panic!("web {with:?} does not listen on {port}: {}", text(&told.stderr));
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         (child, port, started)
     };
+    // Asked from its first moment (choice 4594), while the threads of its pool are still being made: whoever is let in is answered, and
+    // on that connection, for none asks twice.
+    for round in 0..20 {
+        let port = free_port();
+        let mut child = Command::new(&program).arg(port.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let asks_early = move || -> Result<(), String> {
+            let mut let_in = loop {
+                match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(stream) => break stream,
+                    Err(e) if std::time::Instant::now() > limit => return Err(format!("not let in: {e}")),
+                    Err(_) => std::thread::sleep(std::time::Duration::from_micros(200)),
+                }
+            };
+            let mut answer = Vec::new();
+            let_in.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+            let_in.write_all(b"GET /page HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").map_err(|e| format!("asking: {e}"))?;
+            let_in.read_to_end(&mut answer).map_err(|e| format!("the answer: {e}"))?;
+            (answer.starts_with(b"HTTP/1.1 200 ") && answer.len() > 1024).then_some(()).ok_or_else(|| format!("answered {:?}", text(&answer)))
+        };
+        let clients: Vec<_> = (0..16).map(|_| std::thread::spawn(asks_early)).collect();
+        let answers: Vec<_> = clients.into_iter().map(|client| client.join().unwrap()).collect();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(answers.iter().all(|answer| answer.is_ok()), "start {round}: {answers:?}");
+    }
     // For each server, what it is started with and what it is asked.
     let asked: [(&[&str], Vec<Vec<&str>>); 2] = [
         (&[], vec![
@@ -5880,7 +5913,7 @@ fn the_file_server_of_the_server_lane() {
     std::fs::write(root.join("a.txt"), "hello world\n").unwrap();
     std::fs::write(root.join("sub").join("index.html"), "<p>").unwrap();
     assert!(Command::new("mkfifo").arg(root.join("fifo")).status().unwrap().success());
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = free_port();
     let mut child = Command::new(&program).arg(port.to_string()).arg(&root).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
     let started = std::time::Instant::now();
     while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
@@ -8150,13 +8183,29 @@ fn help_from_sg_itself() {
     assert!(err.contains("`sg help index` lists every name"), "{err}");
     let (code, _, err) = ran(&sg(&dir, &["help", "read", "ref"]));
     assert_eq!(code, 2);
-    assert!(err.starts_with("usage: sg ") && err.contains("sg help [name | index]"), "{err}");
+    assert!(err.starts_with("usage: sg ") && err.contains("sg help [name | index | licenses]"), "{err}");
     // An empty name is told as one, not between empty backticks (choice 2238).
     for empty in ["", " "] {
         assert_eq!(
             ran(&sg(&dir, &["help", empty])),
             (2, String::new(), "error: `sg help` takes a name, and this one is empty; `sg help` alone lists the commands and the words with a page\n".into())
         );
+    }
+}
+
+/// `sg help licenses` prints its page and then every licence whole (choice 4592), under any name the page has.
+#[test]
+fn help_prints_the_licences() {
+    let dir = work("help_prints_the_licences");
+    let (code, out, err) = ran(&sg(&dir, &["help", "licenses"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let (page, texts) = out.split_once("\n== ").unwrap();
+    assert!(page.starts_with("NAME\n     sg help licenses - ") && page.contains("\nSEE ALSO\n"), "{page}");
+    for words in ["Copyright (c) 2026 Selçuk GÜRAL", "Daan Leijen", "UNICODE LICENSE V3", "Jean-loup Gailly", "HACL* Contributors", "All Rights Reserved.", "END OF TERMS AND CONDITIONS", "Thomas Pornin", "Andres Erbsen"] {
+        assert!(texts.contains(words), "{words}");
+    }
+    for name in ["Licenses", "sg help licenses", "sg-help-licenses"] {
+        assert_eq!(ran(&sg(&dir, &["help", name])).1, out, "{name}");
     }
 }
 

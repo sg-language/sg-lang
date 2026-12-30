@@ -386,7 +386,8 @@ multiples at once. HACL\* has no P-384, so on any other processor its field and 
 computes, as Go and RustCrypto take it, under points written in C by the complete formulas of Renes, Costello and
 Batina, which add any two points with no branch. The hash of ECDSA, the number of each signature, the DER and every check of a length are SG's own. As
 with [encryption](crypto.md), a program that uses a key of this page carries that code, under the MIT licence of
-HACL\* and of fiat-crypto and the MIT-0 licence of s2n-bignum; one that does not carries none of it, and a program built with `--freestanding`
+HACL\* and of fiat-crypto and the MIT-0 licence of s2n-bignum
+([`sg help licenses`](../learn/book/14-building.md#giving-a-program-to-others) prints them); one that does not carries none of it, and a program built with `--freestanding`
 cannot sign or check with these keys, nor exchange with them but over P-384, whose code asks nothing of a system. A key of RSA works out a few numbers of its modulus and its primes
 once, as it is read, and keeps them.
 
