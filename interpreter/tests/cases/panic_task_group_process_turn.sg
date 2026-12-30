@@ -1,0 +1,39 @@
+// A task that could not start its program and panics in the same run, with the turn it had for the
+// start, gives the turn up (choices 4416 and 4547): ten of them under a group, and then forty
+// programs called at once all start. One turn that was kept shows in nothing a program writes, which
+// goes on with the other: a test builds this one with `SG_TURNS_HELD`, and the runtime then tells
+// of a turn still held at the end. The program started is `sg-test-tool` (tests/tool), whose
+// words are its steps.
+async Result<string, ProcessError> output(string step) {
+    var command = Command("sg-test-tool")
+    command.arg(step)
+    var text = try await command.outputAsync()
+    return Ok(text.trim().clone())
+}
+
+async void falls() {
+    var missing = Command("no-such-program-anywhere")
+    if await missing.statusAsync() is Error(_) {
+        panic("with the turn it had")
+    }
+}
+
+async void main() {
+    var group = TaskGroup()
+    for _ in 0..10 {
+        group.add(falls())
+    }
+    await group.whenAll()
+    var many = List<Task<Result<string, ProcessError>>>()
+    for i in 0..40 {
+        many.add(output($"out={i}".toString()))
+    }
+    var sum = 0
+    for one in await Task.whenAll(many) {
+        match one {
+            Ok(number) => sum += int.parse(number) ?? 1000
+            Error(cause) => print($"{cause}")
+        }
+    }
+    print($"the group went on, then {sum}")
+}

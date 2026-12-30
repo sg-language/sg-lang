@@ -2219,6 +2219,33 @@ static bool sg_turns_watch(void) {
     if (next) sg_pool_put(next);
     return waits;
 }
+#ifdef SG_TURNS_HELD
+/* Whether a turn to start a program is still held, or a task still waits for one, when the program ends: no
+   way out of a task leaves one (`sg_turn_ran`), and one turn that was kept shows in nothing a program writes,
+   which goes on with the other. A test builds with `SG_TURNS_HELD` to be told (`compiled_with`); no
+   other build has this. Looked at for a tenth of a second: a thread may still stand between the end of a
+   task and the turn it gives up. */
+static bool sg_turns_left(void) {
+    int going = 0;
+    bool waits = false;
+    for (int looks = 0; looks < 500; looks++) {
+        sg_mtx_lock(&sg_turns.lock);
+        going = sg_turns.going;
+        waits = sg_turns.first != NULL;
+        sg_mtx_unlock(&sg_turns.lock);
+        if (!going && !waits) return false;
+#if defined(_WIN32)
+        Sleep(1);
+#else
+        struct timespec t = { 0, 200000 };
+        nanosleep(&t, NULL);
+#endif
+    }
+    sg_out_flush();
+    fprintf(stderr, "turns: the program ended with %d of the turns to start a program still held%s\n", going, waits ? ", and a task that waits for one" : "");
+    return true;
+}
+#endif
 #endif
 /* Runs a task, and after it the tasks it woke into the slot, three in a row at most. */
 static void sg_pool_run(sg_worker* w, sg_task* job) {

@@ -486,8 +486,9 @@ machine has cores and the others wait for their turn, so a thousand may be start
 for does not stand behind the others: it starts at once, so a short task stays quick while long ones are at
 work.
 
-An `async` function is lighter: a call gives a `Task<R>` that has started and runs until it first waits, then
-the caller goes on. `await t` waits for it without holding the thread, so a few threads run many such tasks.
+An `async` function is lighter: a call gives a `Task<R>` that has started and runs beside the code that
+called it, which goes on; which of the two runs first is not said. `await t` waits for it without holding the
+thread, so a few threads run many such tasks.
 `Task.delay(ms)` is a task that ends after so many milliseconds, and `main` may be async too.
 
 ```sg

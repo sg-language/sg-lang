@@ -94,7 +94,7 @@ and the input are read and written the async way, with a token that may come las
 
 Async functions, delays and cancellation are compiled too: an async function is a machine whose variables
 live in a frame, `await f()` runs `f` in a frame inside the caller's, and a task is one allocation that runs
-on the caller's thread until it first waits, then on a pool of threads, one for each core. Every such
+beside the code that called it, on a pool of threads, one for each core. Every such
 program gives the interpreter's output and runs clean under the thread sanitizer, and what async adds to a
 call that does not wait is 1.08 times the same calls in C. Input and output the async way is compiled as
 well: the work is done on threads of input and output, started as they are needed, while the task waits,

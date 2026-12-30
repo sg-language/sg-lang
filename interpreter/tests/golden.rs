@@ -3175,6 +3175,17 @@ fn compiled_with_digits_by_dragon() {
     compiled_with("SG_FLOATS_BY_DRAGON", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_double_digits.sg")], "digits-by-dragon");
 }
 
+/// The turns in which tasks start programs, two at a time (choices 4416 and 4547), are all given up when a
+/// program ends, however its tasks went on: one that could not start its program, one that panicked with the
+/// turn under a group, one whose token was cancelled as it waited in the line. One turn that was kept shows in
+/// nothing a program writes, which goes on with the other; built with `-DSG_TURNS_HELD` the runtime looks at
+/// the end and tells of one.
+#[test]
+fn compiled_with_the_turns_looked_at() {
+    let cases: Vec<PathBuf> = ["ok_process_turns", "panic_task_group_process_turn", "ok_process_leaves_caller"].iter().map(|stem| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases").join(format!("{stem}.sg"))).collect();
+    compiled_with("SG_TURNS_HELD", &cases, "turns-held");
+}
+
 /// Builds each of `cases` with `-D` and `define`, words the runtime they carry looks for (none where it is empty), and
 /// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {

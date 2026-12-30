@@ -346,6 +346,10 @@ async Result<void, DbError> waits(read CancellationToken token) {
     var busy = new shared one
     var group = TaskGroup()
     group.add(holding(share busy, 100))
+    // A task called without `await` runs beside its caller, which goes on once that task has the connection.
+    while busy.stats().given < 1 {
+        await Task.delay(1)
+    }
     group.add(waiting(share busy))
     await group.whenAll()
     print($"  {busy.stats()}")

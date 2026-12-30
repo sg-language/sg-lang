@@ -18,7 +18,7 @@ library: ../docs/library/tasks.md#taskr
 | `async T name(this, ...)` | an async method that takes `this`: a call may start it as a task |
 | `interface IName { async T name(ref this) }` | an async method of an interface: awaited where it is called through the interface |
 | `async void disposeAsync(ref this)` | the end of an `IDisposable` struct that waits: awaited where the value ends, which only an async function does |
-| `var t = f(x)` | starts `f` as a task, which runs until it first waits |
+| `var t = f(x)` | starts `f` as a task, which runs beside this code |
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
 | `async int retry(read Func<int, async int?> attempt)` | takes a function lent to the call that may wait: a lambda that awaits, or an async function by its name |
@@ -28,8 +28,9 @@ library: ../docs/library/tasks.md#taskr
 ## What it means
 
 `async` in front of a function makes each call of it a light task. A call gives a `Task<T>`, where `T` is the
-type written after `async`. The task starts at once and runs on the caller until it first waits; then the
-caller goes on. A few threads run many such tasks, since a task that waits gives its thread to another.
+type written after `async`. The task starts at once and runs beside the code that called it: the caller goes
+on, and which of the two runs first is not said. A few threads run many such tasks, since a task that waits
+gives its thread to another.
 
 An async function may `await`: wait for a task, a delay (`Task.delay(ms)`), a channel, a group of tasks, or the
 async calls of files, the network and other programs. In exchange it never holds its thread. `wait`, the calls

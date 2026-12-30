@@ -1,6 +1,7 @@
 // `SystemSocket.waitAsync` (choice 3939), on a socket a type of `std` owns and on sockets a function
-// of C made and keeps. The first is not touched: two waits see a datagram that its own receive takes,
-// and its next receive takes the next. Of C, a listening socket is never ready to be written: a wait
+// of C made and keeps. The first is not touched: two waits see a datagram that its own receives take.
+// Its task takes the first and goes on to the second once both waits have ended, so a wait that begins
+// late still finds one there, and the socket open. Of C, a listening socket is never ready to be written: a wait
 // for either way is cancelled while nobody connects, and ends, ready to be read, when a connection
 // comes. A connection C makes to a listener of `std` is filled until it takes no more; a wait to write
 // ends once the other side has read everything, and then both ways are ready.
@@ -35,11 +36,12 @@ async Result<void, IoError> main() {
     return Ok()
 }
 
-// The socket's own receives, two, in a task that owns it.
-async Result<string, IoError> receiveTwo(UdpSocket socket) {
+// The socket's own receives, two, in a task that owns it: the second once `next` says so.
+async Result<string, IoError> receiveTwo(UdpSocket socket, Channel<int> next) {
     var buffer = byte[16]
     var count = try await socket.receiveAsync(ref buffer)
     var first = (string.fromUtf8(buffer[0..count]) ?? "?").clone()
+    _ = await next.receiveAsync()
     count = try await socket.receiveAsync(ref buffer)
     return Ok($"{first}, then {string.fromUtf8(buffer[0..count]) ?? "?"}".toString())
 }
@@ -62,13 +64,18 @@ async Result<void, IoError> ownSocket() {
     }
     var sender = try UdpSocket.bind("127.0.0.1:0")
     var to = try SocketAddress.parse($"127.0.0.1:{socket.port()}".toString())
-    var own = receiveTwo(socket)
+    var next = Channel<int>(1)
+    var goOn = next.sender()
+    var own = receiveTwo(socket, next)
     var first = waitFor(handle, SocketReady.Read)
     var second = waitFor(handle, SocketReady.Read)
+    // A task called without `await` runs beside its caller: a wait may begin after the first datagram
+    // was taken, and the second is there for it.
     try await sender.sendToAsync("hi".asBytes(), to)
+    try await sender.sendToAsync("again".asBytes(), to)
     print($"first wait: {try await first}")
     print($"second wait: {try await second}")
-    try await sender.sendToAsync("again".asBytes(), to)
+    _ = await goOn.sendAsync(1)
     print($"its own receives: {try await own}")
     return Ok()
 }

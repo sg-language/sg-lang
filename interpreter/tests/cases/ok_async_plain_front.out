@@ -1,0 +1,4 @@
+asked when the first call returns: [1]
+asked when the second call returns: [1, 2]
+answer 2
+answer 1

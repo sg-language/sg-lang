@@ -4,9 +4,12 @@
 // one that comes back before the one opened for it; and a source that ends gives up what it was opening, which a program that ends waits
 // for.
 
-// How far the openings may go: the one numbered `through` and those before it end.
+// How far the openings may go: the one numbered `through` and those before it end. `begun` is how
+// many have written that they began: an opening is a task of the source's own, which runs beside
+// the task that asked, so a program that writes a line after it waits for it first.
 struct Gate {
     nint through
+    nint begun
 }
 
 struct SlowDriver : IDriver {
@@ -22,6 +25,9 @@ struct SlowDriver : IDriver {
     public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
         nint number = this.asked.fetchAdd(1) + 1
         print($"  #{number} is being opened")
+        lock this.gate as g {
+            g.begun += 1
+        }
         await lock (token) this.gate as g when g.through >= number {} cancelled {
             await Task.delay(20)
             print($"  #{number} given up")
@@ -107,7 +113,7 @@ struct Slow : IConnection {
 }
 
 shared locked Gate newGate() {
-    return new shared locked Gate { through = 1 }
+    return new shared locked Gate { through = 1, begun = 0 }
 }
 
 async Result<DbSource, DbError> open(read string name, int max, read shared locked Gate gate) {
@@ -143,6 +149,11 @@ async void untilWaited(read DbSource db, long count) {
     }
 }
 
+// Until `count` openings have written that they began.
+async void untilBegun(read shared locked Gate gate, nint count) {
+    await lock gate as g when g.begun >= count {}
+}
+
 async void untilIdle(read DbSource db, nint count) {
     while db.stats().idle != count {
         await Task.delay(1)
@@ -150,9 +161,10 @@ async void untilIdle(read DbSource db, nint count) {
 }
 
 // One asks, a second connection is being opened for it, and it gives up.
-async void givingUp(shared DbSource db) {
+async void givingUp(shared DbSource db, read shared locked Gate gate) {
     var source = CancellationSource()
     var first = asking(share db, 1, source.token())
+    await untilBegun(gate, 2)
     source.cancel()
     print(await first)
 }
@@ -161,7 +173,7 @@ async Result<void, DbError> givenUp(read string name) {
     var gate = newGate()
     var db = new shared try await open(name, 2, gate)
     var conn = try await db.connectAsync(CancellationToken.None)
-    await givingUp(share db)
+    await givingUp(share db, gate)
     print($"  {db.stats()}")
     var second = asking(share db, 2, CancellationToken.None)
     await untilWaited(db, 1)
@@ -177,9 +189,11 @@ async Result<void, DbError> toldToTheFirst() {
     var db = new shared try await open("refusing", 2, gate)
     var conn = try await db.connectAsync(CancellationToken.None)
     var first = asking(share db, 1, CancellationToken.None)
+    await untilBegun(gate, 2)
     var second = asking(share db, 2, CancellationToken.None)
     await untilWaited(db, 1)
     pass(gate, 2)
+    await untilBegun(gate, 3)
     print(await first)
     pass(gate, 3)
     print($"{await second}  {db.stats()}")
@@ -193,7 +207,9 @@ async Result<void, DbError> noMoreThanWait() {
     var db = new shared try await open("refusing", 4, gate)
     var conn = try await db.connectAsync(CancellationToken.None)
     var first = asking(share db, 1, CancellationToken.None)
+    await untilBegun(gate, 2)
     var second = asking(share db, 2, CancellationToken.None)
+    await untilBegun(gate, 3)
     pass(gate, 2)
     print($"{await first}  {db.stats()}")
     pass(gate, 3)
@@ -208,6 +224,7 @@ async Result<void, DbError> comesBackFirst() {
     var db = new shared try await open("back", 2, gate)
     var conn = try await db.connectAsync(CancellationToken.None)
     var first = asking(share db, 1, CancellationToken.None)
+    await untilBegun(gate, 2)
     try await conn.closeAsync()
     print($"{await first}  {db.stats()}")
     pass(gate, 2)
@@ -218,9 +235,10 @@ async Result<void, DbError> comesBackFirst() {
 
 async Result<void, DbError> sourceEnds() {
     print("a source that ends gives up what it was opening, and the program ends after that")
-    var db = new shared try await open("ending", 2, newGate())
+    var gate = newGate()
+    var db = new shared try await open("ending", 2, gate)
     var conn = try await db.connectAsync(CancellationToken.None)
-    await givingUp(share db)
+    await givingUp(share db, gate)
     var gone = CancellationSource()
     gone.cancel()
     print("  one that comes with a cancelled token opens nothing")

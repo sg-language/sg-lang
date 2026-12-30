@@ -139,9 +139,10 @@ Result<nint, string> blocks() {
     return Ok(outer.size())
 }
 
-async nint work(string name) {
+async nint work(string name, Sender<nint> written) {
     await Task.delay(0)
     print($"  {name} worked")
+    _ = await written.sendAsync(1)
     return 1
 }
 
@@ -149,12 +150,16 @@ nint waited(Slot slot, Task<nint> task, nint n) {
     return slot.size() + task.wait() + n
 }
 
-// A task that is left behind is waited for where it ends.
+// A task that is left behind is waited for where it ends. A task called without `await` runs beside
+// its caller, and two of them would write their lines in either order: the second is called once the
+// first has told that its line is written.
 Result<nint, string> tasks() {
+    var written = Channel<nint>(2)
     var older = open("older")
-    var task = work("task")
+    var task = work("task", written.sender())
+    _ = written.receive()
     var newer = open("newer")
-    print(waited(open("first"), work("argument"), try refuse(older.size() + newer.size())))
+    print(waited(open("first"), work("argument", written.sender()), try refuse(older.size() + newer.size())))
     return Ok(task.wait())
 }
 

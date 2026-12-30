@@ -3178,7 +3178,7 @@ const MOVED_TAG: usize = 255;
 /// alive holds itself up, and is reported (only a debug build keeps the list, see `sg_leaks`),
 /// unless a task that was left still runs (`sg_left_runs`, which gives it a moment to end);
 /// and a program in which a task of a `TaskGroup` panicked ends with 1 (choice 2634).
-const LEAKS: &str = "    bool sg_left = sg_left_runs();\n    (void)sg_left;\n#if defined(SG_LEAKS) || SG_COUNT\n    if (!sg_left) {\n#ifdef SG_STATICS\n        sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n        if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n    }\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
+const LEAKS: &str = "    bool sg_left = sg_left_runs();\n    (void)sg_left;\n#if defined(SG_LEAKS) || SG_COUNT\n    if (!sg_left) {\n#ifdef SG_STATICS\n        sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n        if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n    }\n#endif\n#if SG_TURNS && defined(SG_TURNS_HELD)\n    if (!sg_left && sg_turns_left()) return 1;\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
 
 /// What computing an expression can do besides giving its value. It decides whether the
 /// order in which two expressions are computed can be seen.

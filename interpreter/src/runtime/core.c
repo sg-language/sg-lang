@@ -2326,8 +2326,8 @@ typedef struct sg_bound {
 } sg_bound;
 static _Thread_local sg_bound* sg_bound_now = NULL;
 static _Thread_local int sg_hold_now = 0;
-/* 0, 1 while a panic that unwinds is told, 2 while it unwinds; 0 again in a task that is started
-   meanwhile, until it first waits (`sg_job_start`). */
+/* 0, 1 while a panic that unwinds is told, 2 while it unwinds; 0 again in a task that is run in
+   place meanwhile, until it first waits (`sg_job_run_here`). */
 static _Thread_local int sg_panic_now = 0;
 static bool sg_some_panicked = false;
 /* Whether the task is under a group: it, or one of those that started it, one after the other, was

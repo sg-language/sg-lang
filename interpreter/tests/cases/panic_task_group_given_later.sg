@@ -86,8 +86,8 @@ async void inner(Channel<bool> gate, Sender<bool> open) {
     await one("a group in a task", early, open)
 }
 
-// It runs, and does not wait, while it is given. The gate opens only after the call that starts it:
-// a task runs on its caller until it first waits, and the caller is who ends the loop.
+// It runs, and does not wait, while it is given. The gate opens only after the call that starts it,
+// when its caller, who ends the loop, has gone on.
 async void runs(shared atomic int step, Channel<bool> gate) {
     _ = await gate.receiveAsync()
     step.store(1)

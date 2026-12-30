@@ -1,9 +1,9 @@
-slow starts
-fast starts
-both started
-fast ends after 10 ms
-slow ends after 500 ms
+both called
+fast ends after 100 ms
+slow ends after 600 ms
 slow awaited
+told before it is awaited
+before the third
 third starts
-third ends after 5 ms
+third ends
 done

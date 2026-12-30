@@ -1,5 +1,5 @@
-// A program started by an async function that was called without `await`, before that function
-// first waits, starts beside the code that called it (choice 4416): what `statusAsync`,
+// A program started by an async function that was called without `await` starts beside the code
+// that called it, as the function itself runs beside it (choices 4416 and 4547): what `statusAsync`,
 // `outputAsync` and `runAsync` give is the same, an error in starting included, and a cancel
 // between the call and the wait ends it. The program started is `sg-test-tool` (tests/tool), whose
 // words are its steps.
