@@ -509,6 +509,28 @@ const WITH_VALUE: &[&str] = &[
 
 /// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
 /// not compiled apart: at the level those keep, if it carries any.
+/// The flags of a release build as a unit of the program (`units.rs`) is compiled with them, in the place of its level (choice 4561);
+/// what the user gave after `--` comes later and counts. GCC takes a tenth of its time for the order of the instructions, which the
+/// processors of today choose themselves, and for making copies of functions for the constants they are given, and the code is no
+/// quicker for it. A unit is `calm` where nothing in it goes round a loop or is called by one: there the lowest level, with what
+/// makes code smaller besides, takes half the time and gives code as quick. Another compiler gets its flags as they are.
+pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], calm: bool) -> Vec<std::ffi::OsString> {
+    let Some(own) = flags.iter().position(|flag| *flag == RELEASE) else { return flags.to_vec() };
+    let said = identity(compiler).unwrap_or_default();
+    let level: &[&str] = match (said.contains("Free Software Foundation"), said.contains("clang")) {
+        (true, _) if calm => GCC_CALM,
+        (true, _) => GCC_QUICK,
+        (_, true) if calm => CLANG_CALM,
+        _ => &[RELEASE],
+    };
+    flags[..own].iter().cloned().chain(level.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
+}
+
+/// See `unit_flags`.
+const GCC_QUICK: &[&str] = &[RELEASE, "-fno-ipa-cp"];
+const GCC_CALM: &[&str] = &["-O1", "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls", "-fstore-merging", "-fcode-hoisting"];
+const CLANG_CALM: &[&str] = &["-O1", "-finline-functions"];
+
 pub fn together(cc: std::process::Command, code: &str) -> std::process::Command {
     if !code.contains(crate::emit_c::STD_C_BEGIN) {
         return cc;
@@ -582,6 +604,39 @@ fn prune(folder: &Path) {
         if old && path.extension().is_some_and(|extension| extension == "o" || extension == "a") {
             let _ = std::fs::remove_file(path.with_extension("c"));
             let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// How long an object of a unit (`units.rs`) is kept after it was last used, and how much the units take at most.
+const UNITS_KEPT: std::time::Duration = std::time::Duration::from_secs(5 * DAY);
+const UNITS_MOST: u64 = 1 << 30;
+const DAY: u64 = 24 * 60 * 60;
+
+/// Goes over the folder of the units, once a day at most: every edit leaves an object there that no build asks for
+/// again. Takes away what was not used for `kept`, and of the rest the longest unused until they take less than `most`;
+/// never one of the last day, which a build may be about to link. When it last did, the time of the file `swept` says.
+pub(crate) fn sweep_units(folder: &Path) {
+    sweep(folder, std::time::SystemTime::now(), UNITS_KEPT, UNITS_MOST);
+}
+
+fn sweep(folder: &Path, now: std::time::SystemTime, kept: std::time::Duration, most: u64) {
+    let day = std::time::Duration::from_secs(DAY);
+    let unused = |path: &Path| std::fs::metadata(path).and_then(|meta| Ok((now.duration_since(meta.modified()?).unwrap_or_default(), meta.len()))).ok();
+    let stamp = folder.join("swept");
+    if unused(&stamp).is_some_and(|(age, _)| age < day) || std::fs::write(&stamp, "").is_err() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let mut files: Vec<(std::time::Duration, u64, std::path::PathBuf)> = entries.flatten().map(|entry| entry.path()).filter(|path| *path != stamp).filter_map(|path| unused(&path).map(|(age, size)| (age, size, path))).collect();
+    files.sort();
+    let mut size = 0;
+    for (age, bytes, path) in files {
+        size += bytes;
+        // Asked again: a build may have used it since.
+        if age >= day && (age > kept || size > most) && unused(&path).is_some_and(|(now, _)| now >= age) {
+            let _ = std::fs::remove_file(&path);
+            size -= bytes;
         }
     }
 }
@@ -752,6 +807,41 @@ mod tests {
         assert_eq!(shell_word("lib$(x) y.a"), "'lib$(x) y.a'");
         let quote = if cfg!(windows) { "'it''s'" } else { r"'it'\''s'" };
         assert_eq!(shell_word("it's"), quote);
+    }
+
+    /// What no build used for days goes, the longest unused goes where all of it is too much, and what was used today stays.
+    #[test]
+    fn old_units_are_taken_away() {
+        let folder = super::Work::new().unwrap();
+        let now = std::time::SystemTime::now();
+        let days = |n: u64| std::time::Duration::from_secs(n * super::DAY);
+        // The time of `swept` is that of the disk, a little after `now`.
+        let later = |n: u64| now + days(n) + std::time::Duration::from_secs(60);
+        let file = |name: &str, used: std::time::SystemTime, bytes: usize| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, vec![0u8; bytes]).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(used).unwrap();
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(folder.path()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name != "swept").collect();
+            names.sort();
+            names
+        };
+        for (name, unused) in [("a.o", 0), ("b.o", 2), ("c.o", 4), ("d.o", 6), ("d.txt", 6), (".e.12-0.o", 6)] {
+            file(name, now - days(unused), 100);
+        }
+        super::sweep(folder.path(), now, days(5), 1000);
+        assert_eq!(left(), ["a.o", "b.o", "c.o"]);
+        // Once a day.
+        file("f.o", now - days(9), 100);
+        super::sweep(folder.path(), now, days(5), 1000);
+        assert_eq!(left(), ["a.o", "b.o", "c.o", "f.o"]);
+        super::sweep(folder.path(), later(1), days(5), 250);
+        assert_eq!(left(), ["a.o", "b.o"]);
+        // What was used today stays, however much it is.
+        file("g.o", now + days(2), 5000);
+        super::sweep(folder.path(), later(2), days(5), 250);
+        assert_eq!(left(), ["g.o"]);
     }
 
     /// Choice 2605: a link at the name is replaced by the file, and what it points at is left as it was.

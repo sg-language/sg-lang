@@ -4411,7 +4411,7 @@ impl<'a> Emitter<'a> {
             self.glue,
             "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, (void* const*)v->ptr, v->len, NULL); {ended} }}"
         );
-        let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
+        let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ {list} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
         let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
         let _ = writeln!(
             self.glue,
@@ -5157,7 +5157,7 @@ impl<'a> Emitter<'a> {
                     };
                     let _ = writeln!(self.glue, "static void sg_drop_from_{name}({list}* v, int64_t from) {{ {ended} }}");
                 }
-                let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
+                let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ {list} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
                 let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
                 let _ = writeln!(
                     self.glue,
@@ -5252,7 +5252,7 @@ impl<'a> Emitter<'a> {
                         };
                         let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ {ended} }}");
                     }
-                    let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ sg_drop_from_{name}(v, 0); }}");
+                    let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ {array} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
                     let _ = writeln!(self.glue, "static inline {array} sg_move_{name}({array}* v) {{ {array} out = *v; for (int64_t i = 0; i < {length}; i++) (void){forget}; return out; }}");
                 }
             }
@@ -6640,7 +6640,12 @@ impl<'a> Emitter<'a> {
     fn replaced(&mut self, ty: &Ty, ctype: &str, new: &str, place: &str) -> String {
         let temp = self.temp();
         if !self.unwinds {
-            return format!("{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(ty, place));
+            if is_c_name(place) {
+                return format!("{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(ty, place));
+            }
+            // The place is found once: an index of a list is a check each time.
+            let at = self.temp();
+            return format!("{{ {ctype} {temp} = {new}; __typeof__({place})* {at} = &{place}; {} *{at} = {temp}; }}", self.drop_of(ty, &format!("(*{at})")));
         }
         if self.awaits.is_some() {
             self.frame_dropped(place, ty);

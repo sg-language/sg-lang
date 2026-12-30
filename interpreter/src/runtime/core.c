@@ -5803,10 +5803,13 @@ static inline bool sg_may_be_space(uint8_t b) { return b <= ' ' || b == 0xC2 || 
 static bool sg_words_next(sg_iter* it, sg_str* out) {
     const uint8_t* p = it->s.ptr;
     int64_t at = it->at, len = it->s.len;
-    int n;
-    for (; at < len; at += n) {
-        n = 1;
-        if (p[at] != ' ' && (!sg_may_be_space(p[at]) || !sg_is_space(sg_decode(p + at, &n)))) break;
+    /* How long a character is stands in a variable of the rare way alone, where its address is given away. */
+    for (;;) {
+        while (at < len && p[at] == ' ') at++;
+        if (at >= len || !sg_may_be_space(p[at])) break;
+        int n;
+        if (!sg_is_space(sg_decode(p + at, &n))) break;
+        at += n;
     }
     int64_t start = at;
     /* Eight bytes at a time while none of them is a space, comes before it or is not ASCII. The least
@@ -5819,9 +5822,12 @@ static bool sg_words_next(sg_iter* it, sg_str* out) {
         }
         at += 8;
     }
-    for (; at < len; at += n) {
+    for (;;) {
         while (at < len && !sg_may_be_space(p[at])) at++;
-        if (at >= len || p[at] == ' ' || sg_is_space(sg_decode(p + at, &n))) break;
+        if (at >= len || p[at] == ' ') break;
+        int n;
+        if (sg_is_space(sg_decode(p + at, &n))) break;
+        at += n;
     }
     it->at = at;
     if (start == at) return false;
