@@ -22,7 +22,7 @@ async Result<void, IoError> send(string address, nint total) {
 struct Taken {
     nint limit
     nint given
-    nint wrong
+    nint misplaced
     nint room
     nint held
     // How often it held more than its block has room for.
@@ -47,13 +47,13 @@ struct Taken {
         }
         for i in 0..view.length() {
             if view[i] != placed(this.given + i) {
-                this.wrong += 1
+                this.misplaced += 1
             }
         }
     }
 
     void tell(read this, read string how, bool sizes) {
-        print($"{how}: {this.given} bytes, {this.wrong} out of place")
+        print($"{how}: {this.given} bytes, {this.misplaced} out of place")
         if sizes {
             print($"  filled at {this.filled}, over it {this.over} times")
         }
@@ -61,7 +61,7 @@ struct Taken {
 }
 
 Taken nothingTaken(nint limit) {
-    return Taken { limit = limit, given = 0, wrong = 0, room = 4096, held = 0, over = 0, filled = List<nint>() }
+    return Taken { limit = limit, given = 0, misplaced = 0, room = 4096, held = 0, over = 0, filled = List<nint>() }
 }
 
 // Gives out all but `keep` bytes after each `fillAsync`, and all of a block that takes no more.
@@ -105,7 +105,7 @@ async Result<Taken, IoError> takeSome(read TcpListener listener) {
             return Ok(taken)
         }
         if one[0] != placed(taken.given) {
-            taken.wrong += 1
+            taken.misplaced += 1
         }
         taken.given += 1
         var out = reader.buffered().length()
