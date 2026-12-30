@@ -3360,6 +3360,51 @@ fn the_trial_of_process() {
     }
 }
 
+/// Forty tasks begun one after another, each of which starts a program (the test of
+/// `programs_start_beside_tasks_begun_at_once`).
+#[cfg(target_os = "linux")]
+const AT_ONCE: &str = r#"async Result<string, ProcessError> output(string word) {
+    var command = Command("echo")
+    command.arg(word)
+    var text = try await command.outputAsync()
+    return Ok(text.trim().clone())
+}
+
+async void main() {
+    var many = List<Task<Result<string, ProcessError>>>()
+    for i in 0..40 {
+        many.add(output($"{i}".toString()))
+    }
+    var sum = 0
+    for one in await Task.whenAll(many) {
+        match one {
+            Ok(number) => sum += int.parse(number) ?? 1000
+            Error(cause) => print($"{cause}")
+        }
+    }
+    print($"sum {sum}")
+}
+"#;
+
+/// On Linux the interpreter starts a program beside tasks that were begun just before, on one core too: there the first
+/// task had the turn before the thread of any other had run and closed the lowest page of its stack, the forty stacks were
+/// one piece of memory of 40 GB, and a machine with less memory and swap refused the first programs (`ENOMEM`, "system
+/// error 12"). The start of a program waits for those pages (choice 4551). `taskset` keeps the interpreter on the first
+/// core this process may use.
+#[cfg(target_os = "linux")]
+#[test]
+fn programs_start_beside_tasks_begun_at_once() {
+    let dir = work("programs_start_beside_tasks_begun_at_once");
+    std::fs::write(dir.join("main.sg"), AT_ONCE).unwrap();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let allowed = status.lines().find_map(|line| line.strip_prefix("Cpus_allowed_list:")).unwrap().trim();
+    let core = allowed.split([',', '-']).next().unwrap();
+    for _ in 0..5 {
+        let out = Command::new("taskset").args(["-c", core, env!("CARGO_BIN_EXE_sg"), "main.sg"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, "sum 780\n".to_string(), String::new()), "on core {core}");
+    }
+}
+
 /// The trial of `std`'s files and folders (choice 4321), run small on a folder of 120 files, some of them empty and one
 /// in a folder past ASCII: the SG program, interpreted and compiled, reads as many bytes as were written there whole, awaited and
 /// inside a root, sees the names, the folders and the files that are not there, and leaves behind the files, the lines and the copies

@@ -847,12 +847,7 @@ pub(crate) fn run_on_stack(src: &str, out: &mut (dyn Write + Send), bytes: usize
 /// Runs `work` on a thread of its own whose stack is `bytes` long, marked as beginning there.
 fn on_stack<T: Send>(bytes: usize, work: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(bytes)
-            .spawn_scoped(scope, || {
-                crate::interp::mark_stack(bytes);
-                work()
-            })
+        crate::interp::spawn_marked(scope, bytes, work)
             .expect("could not start the interpreter thread")
             .join()
             .expect("the interpreter stopped unexpectedly")

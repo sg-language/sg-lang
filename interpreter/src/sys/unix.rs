@@ -857,6 +857,58 @@ pub(crate) fn stack_apart() {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn stack_apart() {}
 
+/// How many threads were started whose stack still lies open to those beside it: the page that parts it
+/// (`stack_apart`) is closed by the thread itself, as it begins, and a thread may be started long before it
+/// first runs. Forty tasks begun one after another had forty stacks of 1 GB in one piece of memory when the
+/// first of them started a program, and Linux refused the fork (`ENOMEM`; choice 4551).
+#[cfg(target_os = "linux")]
+static OPEN_STACKS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// Told each time a stack is closed, to a thread that waits to start a program.
+#[cfg(target_os = "linux")]
+static STACK_CLOSED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Counts one more open stack: called before a thread is started that closes the lowest page of its stack.
+#[cfg(target_os = "linux")]
+pub(crate) fn stack_opens() {
+    *OPEN_STACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+}
+
+/// Counts one open stack less: called by the thread that has closed its page, and for one that was not started.
+#[cfg(target_os = "linux")]
+pub(crate) fn stack_closed() {
+    let mut open = OPEN_STACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *open = open.saturating_sub(1);
+    drop(open);
+    STACK_CLOSED.notify_all();
+}
+
+/// Runs `fork`, which starts a program, once no stack is open, and lets no thread with a new one be started
+/// until it is done: each thread that was started closes its page without waiting for anything, so the wait
+/// is as long as the system takes to run them once.
+#[cfg(target_os = "linux")]
+pub(crate) fn beside_closed_stacks<T>(fork: impl FnOnce() -> T) -> T {
+    let mut open = OPEN_STACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while *open > 0 {
+        open = STACK_CLOSED.wait(open).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    fork()
+}
+
+/// Only Linux counts the stacks of the other threads when a process forks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn stack_opens() {}
+
+/// Only Linux counts the stacks of the other threads when a process forks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn stack_closed() {}
+
+/// Only Linux counts the stacks of the other threads when a process forks.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn beside_closed_stacks<T>(fork: impl FnOnce() -> T) -> T {
+    fork()
+}
+
 /// Marks every descriptor from 3 up close-on-exec, in the child between `fork` and `exec`: one
 /// call of `close_range` on Linux 5.11 and later; on macOS the child asks the system which are
 /// open, into `room`, and marks those (the limit of open files may be a million, and a call for

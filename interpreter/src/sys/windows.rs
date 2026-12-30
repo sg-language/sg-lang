@@ -249,6 +249,17 @@ pub(crate) fn executable(path: &str) -> i128 {
 /// Windows starts a program without a copy of this one, whose stacks it does not count.
 pub(crate) fn stack_apart() {}
 
+/// Windows starts a program without a copy of this one, whose stacks it does not count.
+pub(crate) fn stack_opens() {}
+
+/// Windows starts a program without a copy of this one, whose stacks it does not count.
+pub(crate) fn stack_closed() {}
+
+/// Windows starts a program without a copy of this one, whose stacks it does not count.
+pub(crate) fn beside_closed_stacks<T>(fork: impl FnOnce() -> T) -> T {
+    fork()
+}
+
 /// The command of `System.run` and `System.start`: the program at the path, the words after its
 /// name (std writes the path as the name, quoted), the folder and the environment, whose names
 /// have no case; where its streams go is set by the caller. A cleared

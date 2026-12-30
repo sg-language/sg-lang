@@ -20,7 +20,7 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::check::float_fits;
 use crate::raw::{self, RawPtr};
-use crate::sys::{clock, command_of, processor_count, stack_apart, local_offset, copy_new, ended_as, entropy, executable, make_temp, remove_all, remove_file, rename_new, wait_unreaped};
+use crate::sys::{beside_closed_stacks, clock, command_of, processor_count, stack_apart, stack_closed, stack_opens, local_offset, copy_new, ended_as, entropy, executable, make_temp, remove_all, remove_file, rename_new, wait_unreaped};
 use crate::types::{FloatTy, IntTy, TextIter, Ty};
 
 type Cell = Rc<RefCell<Value>>;
@@ -4931,12 +4931,29 @@ thread_local! {
 #[cfg(test)]
 pub(crate) static STACK_LOW_SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Starts a thread of `scope` with a stack `bytes` long, which marks it (`mark_stack`) and runs `work`.
+/// The stack is counted as open from before the thread is started until the thread has closed its
+/// lowest page, or was refused: a program is started only while none is open (`beside_closed_stacks`,
+/// choice 4551).
+pub(crate) fn spawn_marked<'scope, T: Send + 'scope>(scope: &'scope std::thread::Scope<'scope, '_>, bytes: usize, work: impl FnOnce() -> T + Send + 'scope) -> std::io::Result<std::thread::ScopedJoinHandle<'scope, T>> {
+    stack_opens();
+    let spawned = std::thread::Builder::new().stack_size(bytes).spawn_scoped(scope, move || {
+        mark_stack(bytes);
+        work()
+    });
+    if spawned.is_err() {
+        stack_closed();
+    }
+    spawned
+}
+
 /// Marks the stack of this thread, `bytes` long, as beginning here: the first thing a thread of
-/// the interpreter does. A sixteenth of it is kept free at its end, which more than one step of
-/// the recursion below takes between two looks: 64 MB of the stack of 1 GB. Its last page
+/// the interpreter does (`spawn_marked`). A sixteenth of it is kept free at its end, which more than
+/// one step of the recursion below takes between two looks: 64 MB of the stack of 1 GB. Its last page
 /// is closed, so that programs can be started beside many tasks (`stack_apart`, choice 4332).
-pub(crate) fn mark_stack(bytes: usize) {
+fn mark_stack(bytes: usize) {
     stack_apart();
+    stack_closed();
     let here = 0u8;
     let base = std::hint::black_box(&here) as *const u8 as usize;
     STACK_MARKS.set((base.saturating_sub(bytes - bytes / 16), base.saturating_sub(bytes - bytes / 8)));
@@ -6770,8 +6787,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
             }
         });
-        let spawned = std::thread::Builder::new().stack_size(crate::STACK_BYTES).spawn_scoped(self.scope, move || {
-            mark_stack(crate::STACK_BYTES);
+        let spawned = spawn_marked(self.scope, crate::STACK_BYTES, move || {
             let work = work;
             (work.0)()
         });
@@ -12541,7 +12557,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         self.flush_out()?;
         let _ = self.io.world.borrow_mut().err.flush();
-        let spawned = command.spawn();
+        let spawned = beside_closed_stacks(|| command.spawn());
         // The ends the program writes into are let go of here, so that a reader of them sees the
         // end once the program has ended; on macOS a copy of the end of its terminal is kept while
         // it runs (2675, `sys::terminal_reader`).
@@ -13346,7 +13362,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let capture = matches!(values[10], Value::Bool(true));
         self.flush_out()?;
         let _ = self.io.world.borrow_mut().err.flush();
-        let spawned = command.spawn();
+        let spawned = beside_closed_stacks(|| command.spawn());
         // The ends the program writes into are let go of here, so that their reader sees the end
         // once the program has ended.
         drop(command);
