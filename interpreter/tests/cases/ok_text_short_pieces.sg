@@ -1,0 +1,87 @@
+// A short piece is copied into a text with no call of the library, by the words at its two ends, which may lie over
+// each other: pieces of every length up to 70, from five places of a text, written into texts with no block of their
+// own, with just enough room, with too little, and one after another; and three texts put together into a new one.
+// What was made is held to the pieces themselves, which lie in a constant of the program.
+
+const string Letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,;:!?/()[]"
+
+struct Count {
+    long made
+    long wrong
+
+    void hold(ref this, bool right, read string got, read string what) {
+        this.made += 1
+        if !right {
+            this.wrong += 1
+            print($"{what}: `{got}`")
+        }
+    }
+}
+
+void written(ref Count count) {
+    for length in 0..71 {
+        for from in 0..5 {
+            var piece = Letters[from..from + length]
+            // A text that is a constant of the program with nothing in it, and one whose bytes are kept.
+            var empty = ""
+            empty.write(piece)
+            count.hold(empty == piece, empty, "into an empty text")
+            var begun = "begun:"
+            begun.write(piece)
+            var kept = begun.length() == 6 + length && begun[0..6] == "begun:" && begun[6..] == piece
+            count.hold(kept, begun, "into a constant")
+            // Room for the piece and no more, and for a byte less.
+            for less in 0..2 {
+                var roomy = string.withCapacity((length - less).max(0))
+                roomy.write(piece)
+                count.hold(roomy == piece, roomy, "into room of its own")
+            }
+        }
+    }
+}
+
+// The pieces one after another, so that the block is filled to every place before it grows.
+void gathered(ref Count count) {
+    for step in 1..24 {
+        var text = ""
+        for i in 0..60 {
+            text.write(Letters[step % 5..step % 5 + i * step % 71])
+        }
+        nint at = 0
+        var right = true
+        for i in 0..60 {
+            nint length = i * step % 71
+            if at + length > text.length() || text[at..at + length] != Letters[step % 5..step % 5 + length] {
+                right = false
+                break
+            }
+            at += length
+        }
+        count.hold(right && at == text.length(), text, "one after another")
+    }
+}
+
+void joined(ref Count count) {
+    var lasts = List<nint> { 0, 1, 15, 16, 17, 31, 32, 33 }
+    for first in 0..10 {
+        for middle in 0..71 {
+            for last in read lasts {
+                var a = Letters[0..first]
+                var b = Letters[3..3 + middle]
+                var c = Letters[40..40 + last]
+                var made = $"{a}{b}{c}".toString()
+                nint end = first + middle
+                var right = made.length() == end + last && made[0..first] == a && made[first..end] == b && made[end..] == c
+                count.hold(right, made, "three put together")
+            }
+        }
+    }
+}
+
+void main() {
+    var count = Count { made = 0, wrong = 0 }
+    written(ref count)
+    gathered(ref count)
+    joined(ref count)
+    print($"{count.made} texts, {count.wrong} wrong")
+}

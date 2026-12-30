@@ -3175,6 +3175,25 @@ fn compiled_with_no_quicksort() {
     compiled_with("SG_SORT_SLOWLY", &[Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/ok_sort_alike.sg")], "no-quicksort");
 }
 
+/// A sort asks one thing of two items, whether the first goes before the second, and its function tells that alone
+/// (choice 4548): of two integers `x < y`, which GCC makes one comparison of where an order asked whether it is below
+/// zero stayed three; of two texts, and of two items a function of the program puts in order, whether that order is
+/// below zero.
+#[test]
+fn a_sort_asks_whether_an_item_goes_before() {
+    const PROGRAM: &str = "int byLength(read string a, read string b) {\n    return a.length().compare(b.length())\n}\n\n\
+        void main() {\n    var numbers = List<long> { 3, 1, 2 }\n    numbers.sort()\n    var names = List<string> { \"pear\", \"fig\", \"apple\" }\n    \
+        names.sort()\n    names.sortBy(byLength)\n    print(numbers[0])\n    print(names[0])\n}\n";
+    let c = sg::emit_c(PROGRAM, "sort-asks.sg", false).unwrap();
+    for helper in [
+        "static bool sg_before_long(const void* a, const void* b, const void* by) { (void)by; return *(const int64_t*)a < *(const int64_t*)b; }",
+        "static bool sg_before_string(const void* a, const void* b, const void* by) { (void)by; return sg_cmp(sg_view((const sg_string*)a), sg_view((const sg_string*)b)) < 0; }",
+        "static bool sg_by_byLength_string(const void* a, const void* b, const void* by) { (void)by; return f_byLength(sg_view((const sg_string*)(a)), sg_view((const sg_string*)(b))) < 0; }",
+    ] {
+        assert!(c.contains(helper), "the C of the program does not hold: {helper}");
+    }
+}
+
 /// The digits of a `double` as every other processor finds them, by `sg_dragon` alone, which on these is asked only for
 /// what `sg_near_digits` leaves (choice 4380).
 #[test]

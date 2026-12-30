@@ -3582,24 +3582,27 @@ static inline bool sg_same_run(const void* a, const void* b, int64_t count) {
 static inline bool sg_eq(sg_str a, sg_str b) { return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0); }
 /* The order of two texts is found in their first bytes more often than not, so those are looked at
    here, eight at a time and with no call: read as one number whose first byte weighs most, eight
-   bytes are in the order `memcmp` gives them. Which is less is worked out before it is asked whether
-   they differ, so that the answer, which nobody can guess, is not made a branch. */
+   bytes are in the order `memcmp` gives them. Two numbers that differ, and the lengths of two
+   texts of up to 24 bytes that do not, go to one place, `told`, which makes the answer of them:
+   made at each place where two numbers differ, the answer became branches of the caller in GCC,
+   "does the first go before" among them, which nobody can guess. */
 static inline int sg_cmp(sg_str a, sg_str b) {
 #define SG_CMP_EIGHT(at) do { \
-        uint64_t x = sg_eight_turned(sg_eight_at(a.ptr + (at))), y = sg_eight_turned(sg_eight_at(b.ptr + (at))); \
-        int order = x < y ? -1 : 1; \
-        if (x != y) return order; \
+        x = sg_eight_turned(sg_eight_at(a.ptr + (at))), y = sg_eight_turned(sg_eight_at(b.ptr + (at))); \
+        if (x != y) goto told; \
     } while (0)
     int64_t n = a.len < b.len ? a.len : b.len;
-    if (n >= 8) {
-        SG_CMP_EIGHT(0);
-        if (n >= 16) SG_CMP_EIGHT(8);
-        if (n <= 24) {
-            SG_CMP_EIGHT(n - 8);
-            return (a.len > b.len) - (a.len < b.len);
-        }
-    }
+    uint64_t x, y;
+    if (n < 8) goto whole;
+    SG_CMP_EIGHT(0);
+    if (n >= 16) SG_CMP_EIGHT(8);
+    if (n > 24) goto whole;
+    SG_CMP_EIGHT(n - 8);
+    x = (uint64_t)a.len, y = (uint64_t)b.len;
+told:
+    return (x > y) - (x < y);
 #undef SG_CMP_EIGHT
+whole:;
     int c = n ? memcmp(a.ptr, b.ptr, (size_t)n) : 0;
     return c ? c : (a.len > b.len) - (a.len < b.len);
 }
@@ -4443,24 +4446,28 @@ static sg_string sg_join(sg_str separator, const sg_string* items, int64_t count
 }
 /* Text that is put together piece by piece: what a `Formatter` writes into. Room for `count`
    more bytes: the block doubles (at least 32 bytes), and a text with no block of its own (a
-   constant in the program) is copied out first. */
-static void sg_room(sg_string* out, int64_t count) {
-    if (out->len + count <= out->cap) return;
-    int64_t room = out->cap ? out->cap * 2 : 32;
-    while (room < out->len + count) room *= 2;
-    uint8_t* grown = out->cap ? realloc(out->ptr, (size_t)room) : malloc((size_t)room);
+   constant in the program) is copied out first. Growing stands apart and takes and gives values,
+   not the place of the text: what asks for room is then a comparison, which the compiler puts
+   where it is called, and a loop that writes keeps the text in registers (choice 4552). */
+typedef struct { uint8_t* ptr; int64_t cap; } sg_text_block;
+__attribute__((noinline, unused)) static sg_text_block sg_roomier(uint8_t* ptr, int64_t len, int64_t cap, int64_t count) {
+    int64_t room = cap ? cap * 2 : 32;
+    while (room < len + count) room *= 2;
+    uint8_t* grown = cap ? realloc(ptr, (size_t)room) : malloc((size_t)room);
     if (!grown) abort();
-    if (!out->cap && out->len) memcpy(grown, out->ptr, (size_t)out->len);
-    out->ptr = grown;
-    out->cap = room;
+    if (!cap && len) memcpy(grown, ptr, (size_t)len);
+    return (sg_text_block){ grown, room };
+}
+static inline void sg_room(sg_string* out, int64_t count) {
+    if (__builtin_expect(out->len + count <= out->cap, 1)) return;
+    sg_text_block made = sg_roomier(out->ptr, out->len, out->cap, count);
+    out->ptr = made.ptr;
+    out->cap = made.cap;
 }
 /* At most 64 bytes moved with no call: both ends are read before either is written, so the two
    places may lie over each other, as `memmove` allows. The copy of macOS's library takes twice the
    time for fewer than 64 bytes (16 bytes: 3.9 ns against 1.9 ns, M3 Max), and glibc's the same time.
-   A build that is not optimised calls the library, where each line here would be a call. `sg_put`
-   keeps the library's: with this in it the compiler no longer places it where it is called, and a
-   program that writes many short texts lost more there than a copy gains (10,000,000 numbers
-   written out: 0.134 s to 0.155 s). */
+   A build that is not optimised calls the library, where each line here would be a call. */
 SG_INLINE void sg_move_known(void* to_, const void* from_, size_t n) {
 #if defined(__OPTIMIZE__)
     uint8_t* to = to_;
@@ -4479,8 +4486,8 @@ SG_INLINE void sg_move_known(void* to_, const void* from_, size_t n) {
     }
     if (n >= 8) { uint64_t a, b; memcpy(&a, from, 8); memcpy(&b, from + n - 8, 8); memcpy(to, &a, 8); memcpy(to + n - 8, &b, 8); return; }
     if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }
-    if (n >= 2) { uint16_t a, b; memcpy(&a, from, 2); memcpy(&b, from + n - 2, 2); memcpy(to, &a, 2); memcpy(to + n - 2, &b, 2); return; }
-    if (n) *to = *from;
+    /* Of one to three bytes the first, the middle and the last are all there are. */
+    if (n) { uint8_t a = from[0], b = from[n >> 1], c = from[n - 1]; to[0] = a; to[n >> 1] = b; to[n - 1] = c; }
 #else
     memmove(to_, from_, n);
 #endif
@@ -4492,10 +4499,27 @@ static inline void sg_move(void* to, const void* from, size_t n) {
     if (n <= 64) sg_move_small(to, from, n);
     else memmove(to, from, n);
 }
-static void sg_put(sg_string* out, const void* bytes, int64_t count) {
+/* A piece of 16 bytes or more, or one there is no room for, written at the end of a text. It stands
+   apart and takes and gives values, as growing does (`sg_roomier`): where the piece is a short
+   constant of the program GCC looks at the long copy too, and warns that it reads past its end. */
+__attribute__((noinline, unused)) static sg_text_block sg_put_long(uint8_t* ptr, int64_t len, int64_t cap, const void* bytes, int64_t count) {
+    sg_text_block at = { ptr, cap };
+    if (len + count > cap) at = sg_roomier(ptr, len, cap, count);
+    memcpy(at.ptr + len, bytes, (size_t)count);
+    return at;
+}
+/* A piece written at the end of a text, a short one with no call: around a call the compiler
+   puts by what it holds in registers that a call may change, at every piece (choice 4552).
+   `inline`, since GCC finds the few bytes in a row of comparisons too much to put into a loop
+   unasked, and a call of this function costs what the call of `memcpy` did. */
+static inline void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
-    sg_room(out, count);
-    memcpy(out->ptr + out->len, bytes, (size_t)count);
+    if (__builtin_expect(count < 16 && out->len + count <= out->cap, 1)) sg_move_known(out->ptr + out->len, bytes, (size_t)count);
+    else {
+        sg_text_block at = sg_put_long(out->ptr, out->len, out->cap, bytes, count);
+        out->ptr = at.ptr;
+        out->cap = at.cap;
+    }
     out->len += count;
 }
 /* `string.withCapacity(n)`: an empty text with room for `n` bytes; none is taken for 0. */
@@ -4631,7 +4655,8 @@ static sg_string sg_concat(int n, const sg_str* parts) {
     sg_string text = { malloc((size_t)total), 0, total };
     if (!text.ptr) abort();
     for (int i = 0; i < n; i++) {
-        if (parts[i].len > 0) memcpy(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
+        if (parts[i].len > 32) memcpy(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
+        else if (parts[i].len > 0) sg_move_known(text.ptr + text.len, parts[i].ptr, (size_t)parts[i].len);
         text.len += parts[i].len;
     }
     return text;

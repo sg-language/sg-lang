@@ -7522,8 +7522,8 @@ impl<'a> Emitter<'a> {
             // The items in order where they are, in the list or the array that the window
             // looks at; the same sort as a list's.
             "sort" => {
-                let compare = self.item_compare(item, slice, span)?;
-                let sort = self.sort_call(&held, "v.", Some(item), &compare, "NULL");
+                let before = self.item_before(item, slice, span)?;
+                let sort = self.sort_call(&held, "v.", Some(item), &before, "NULL");
                 let _ = writeln!(self.glue, "static void {helper}({window} v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
@@ -8099,8 +8099,8 @@ impl<'a> Emitter<'a> {
                 self.sigs.insert(helper.clone(), vec![key]);
             }
             "sort" => {
-                let compare = self.item_compare(item, list, span)?;
-                let sort = self.sort_call(&held, "v->", Some(item), &compare, "NULL");
+                let before = self.item_before(item, list, span)?;
+                let sort = self.sort_call(&held, "v->", Some(item), &before, "NULL");
                 let _ = writeln!(self.glue, "static void {helper}({list_c}* v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
@@ -8173,11 +8173,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The body of a function that sorts the items of `v` (a window for `v.`, a list for `v->`),
-    /// each `held` in C, by the function `compare`, which is given `by`. The room for a few items
-    /// and for the pivot of the quicksort is on the stack, where the C compiler knows their type.
-    /// Items in their own order (`plain`, their type where `compare` is theirs) may be put in order
-    /// with no comparison, integers and characters, or with no room, those that are `alike`.
-    fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, compare: &str, by: &str) -> String {
+    /// each `held` in C, by the function `before`, which is given `by` and tells whether an item
+    /// goes before another. The room for a few items and for the pivot of the quicksort is on the
+    /// stack, where the C compiler knows their type. Items in their own order (`plain`, their
+    /// type where `before` is theirs) may be put in order with no comparison, integers and
+    /// characters, or with no room, those that are `alike`.
+    fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, before: &str, by: &str) -> String {
         let (number, alike) = match plain {
             Some(Ty::Int(int)) if int.signed() => (-1, 0),
             Some(Ty::Int(_) | Ty::Char) => (1, 0),
@@ -8187,7 +8188,7 @@ impl<'a> Emitter<'a> {
         self.made.insert("sort".to_string());
         format!(
             "{held} sg_few[SG_SORT_KEPT(sizeof({held}), {alike})]; {held} sg_pivot; \
-             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {compare}, {by});"
+             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {before}, {by});"
         )
     }
 
@@ -8291,25 +8292,41 @@ impl<'a> Emitter<'a> {
         false
     }
 
-    /// The function `sg_sort` compares two items of this type with, written once.
+    /// The function that gives the order of two items of this type, a number below zero, zero or
+    /// above it, written once: what a search, `min` and `max` ask.
     fn item_compare(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
+        self.item_order(item, holder, false, span)
+    }
+
+    /// The function `sg_sort` asks whether an item of this type goes before another, written
+    /// once. A sort asks nothing else of two items, so the function tells that alone: of two
+    /// integers or characters it is `x < y`, which GCC makes one comparison of, as it does not
+    /// of `(x > y) - (x < y)` asked whether it is below zero.
+    fn item_before(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
+        self.item_order(item, holder, true, span)
+    }
+
+    /// `sg_order_…` of a type, or its `sg_before_…`.
+    fn item_order(&mut self, item: &Ty, holder: &Ty, before: bool, span: Span) -> Res<String> {
         let name = mangle(item).ok_or_else(|| not_yet(span, &format!("putting the items of a `{holder}` in order")))?;
-        let helper = format!("sg_order_{name}");
+        let helper = format!("sg_{}_{name}", if before { "before" } else { "order" });
         if !self.made.insert(helper.clone()) {
             return Ok(helper);
         }
         let held = self.ctype(item, span)?;
+        let (gives, below) = if before { ("bool", " < 0") } else { ("int", "") };
         let compare = match item {
+            Ty::Int(_) | Ty::Char if before => format!("return *(const {held}*)a < *(const {held}*)b;"),
             Ty::Int(_) | Ty::Char => format!("{held} x = *(const {held}*)a, y = *(const {held}*)b; return (x > y) - (x < y);"),
-            Ty::Float(_) => format!("return sg_fcmp(*(const {held}*)a, *(const {held}*)b);"),
-            Ty::Str => "return sg_cmp(sg_view((const sg_string*)a), sg_view((const sg_string*)b));".to_string(),
-            Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "compare") => format!("return f_{}_compare(({held}*)a, ({held}*)b);", cname(owner)),
+            Ty::Float(_) => format!("return sg_fcmp(*(const {held}*)a, *(const {held}*)b){below};"),
+            Ty::Str => format!("return sg_cmp(sg_view((const sg_string*)a), sg_view((const sg_string*)b)){below};"),
+            Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "compare") => format!("return f_{}_compare(({held}*)a, ({held}*)b){below};", cname(owner)),
             // A list of borrows (1732) is put in the order of what its items point at.
-            _ if is_text_view(item) => "return sg_cmp(*(const sg_str*)a, *(const sg_str*)b);".to_string(),
-            Ty::Read(inner) => format!("return {}(*(const void* const*)a, *(const void* const*)b, NULL);", self.item_compare(inner, holder, span)?),
+            _ if is_text_view(item) => format!("return sg_cmp(*(const sg_str*)a, *(const sg_str*)b){below};"),
+            Ty::Read(inner) => format!("return {}(*(const void* const*)a, *(const void* const*)b, NULL);", self.item_order(inner, holder, before, span)?),
             _ => return Err(not_yet(span, &format!("putting the items of a `{holder}` in order"))),
         };
-        let _ = writeln!(self.glue, "static int {helper}(const void* a, const void* b, const void* by) {{ (void)by; {compare} }}");
+        let _ = writeln!(self.glue, "static {gives} {helper}(const void* a, const void* b, const void* by) {{ (void)by; {compare} }}");
         Ok(helper)
     }
 
@@ -8331,9 +8348,10 @@ impl<'a> Emitter<'a> {
         Ok(format!("(({held}*)({at}))"))
     }
 
-    /// The function `sg_sort` compares two items with for `sortBy` (2438): the function of the
-    /// program itself when it is named there, so that the C compiler can put it in place as it
-    /// puts a `compare`; a function value is reached through `by`, a pointer to it.
+    /// The function `sg_sort` asks whether an item goes before another for `sortBy` (2438), which
+    /// it does where the function of the program gives a number below zero: that function itself
+    /// when it is named there, so that the C compiler can put it in place as it puts a `compare`;
+    /// a function value is reached through `by`, a pointer to it.
     fn by_compare(&mut self, item: &Ty, holder: &Ty, func: &Ty, named: Option<&str>, span: Span) -> Res<String> {
         let missing = || not_yet(span, &format!("putting the items of a `{holder}` in order"));
         let Ty::Func(params, _, _) = func else { unreachable!("the checker gives `sortBy` a function") };
@@ -8349,7 +8367,7 @@ impl<'a> Emitter<'a> {
             return Ok(helper);
         }
         let (a, b) = (self.item_given(item, &params[0], "a", span)?, self.item_given(item, &params[1], "b", span)?);
-        let _ = writeln!(self.glue, "static int {helper}(const void* a, const void* b, const void* by) {{ (void)by; return {callee}({a}, {b}); }}");
+        let _ = writeln!(self.glue, "static bool {helper}(const void* a, const void* b, const void* by) {{ (void)by; return {callee}({a}, {b}) < 0; }}");
         Ok(helper)
     }
 
@@ -8718,7 +8736,7 @@ impl<'a> Emitter<'a> {
                     (None, Some(given)) => (format!("(*(const {}*)by)({a})", given.ctype), format!("(*(const {}*)by)({b})", given.ctype), "&f"),
                 };
                 let key_c = self.ctype(ret, span)?;
-                let order = self.item_compare(ret, &slice, span)?;
+                let before = self.item_before(ret, &slice, span)?;
                 let owns = self.droppable(ret);
                 let (cleanup, dropped) = match (owns, self.unwinds) {
                     (false, _) => (String::new(), String::new()),
@@ -8728,8 +8746,8 @@ impl<'a> Emitter<'a> {
                 let compare = format!("sg_lent_key_{window_name}_{}", called.key);
                 let sort = self.sort_call(&held, "v.", None, &compare, by);
                 format!(
-                    "static int {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
-                     int c = {order}(&ka, &kb, NULL); {dropped}return c; }}\n\
+                    "static bool {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
+                     bool c = {before}(&ka, &kb, NULL); {dropped}return c; }}\n\
                      static void {helper}({window} v{extra}) {{ {sort} }}"
                 )
             }
@@ -8745,7 +8763,7 @@ impl<'a> Emitter<'a> {
                 let compare = format!("sg_lent_by_{window_name}_{}", called.key);
                 let sort = self.sort_call(&held, "v.", None, &compare, by);
                 format!(
-                    "static int {compare}(const void* a, const void* b, const void* by) {{ return {compared}; }}\n\
+                    "static bool {compare}(const void* a, const void* b, const void* by) {{ return {compared} < 0; }}\n\
                      static void {helper}({window} v{extra}) {{ {sort} }}"
                 )
             }
