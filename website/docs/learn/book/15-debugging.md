@@ -57,20 +57,20 @@ In gdb, stopped on the line of `total += x`:
 ```text
 $ sg build main.sg && gdb -q ./main
 (gdb) break main.sg:4
-Breakpoint 1 at 0xf8c4: file /home/me/sums/main.sg, line 4.
+Breakpoint 1 at 0x3044: file /home/me/sums/main.sg, line 4.
 (gdb) run
-Breakpoint 1, f_sum (v_xs=0xfffff7d4ff68) at /home/me/sums/main.sg:4
+Breakpoint 1, f_sum (v_xs=0xfffff7deff58) at /home/me/sums/main.sg:4
 4	        total += x
 (gdb) bt
-#0  f_sum (v_xs=0xfffff7d4ff68) at /home/me/sums/main.sg:4
-#1  0x0000aaaaaaaaf96c in f_main () at /home/me/sums/main.sg:13
-#2  0x0000aaaaaaaaf9cc in sg_main (argc=1, argv=0xfffffffffc88) at /home/me/sums/main.c:5937
-#3  0x0000aaaaaaaa1dec in sg_main_thread (given=0xfffffffffac0) at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:595
-#4  0x0000aaaaaaaa1e14 in sg_main_switched () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:616
+#0  f_sum (v_xs=0xfffff7deff58) at /home/me/sums/main.sg:4
+#1  0x0000aaaaaaaa2fcc in f_main () at /home/me/sums/main.sg:13
+#2  0x0000aaaaaaaa2448 in sg_main (argc=1, argv=0xfffffffffca8) at ./sg.c:7
+#3  0x0000aaaaaaaa18a8 in sg_main_thread (given=0xfffffffffae0) at ./sg.c:608
+#4  0x0000aaaaaaaa18d0 in sg_main_switched () at ./sg.c:629
 (gdb) info locals
-v_x_4 = 0xaaaaaaae22a0
-sg_t2 = 0xfffff7d4ff68
-sg_t3 = 0
+v_x_1 = 0xaaaaaaad22a0
+sg_t1 = 0xfffff7deff58
+sg_t2 = 0
 v_total_1 = 0
 ```
 
@@ -94,17 +94,16 @@ The debugger shows the names of the C, which keep the names of SG inside them:
 | a variable `total` | `v_total_1` | a number after it, since two blocks may each have a `total` |
 | a field `x` | `m_x` | `print v_p.m_x` |
 | a variant `Shape.Label` | `T_Shape_Label` | what the `tag` of an enum holds, in a debug build |
-| what a statement computes on the way | `sg_t2`, `sg_t3` | the place in a list a `for` is at, for one; a build compiled by clang (on macOS, or with `CC=clang`) does not show them |
+| what a statement computes on the way | `sg_t1`, `sg_t2` | the place in a list a `for` is at, for one; a build compiled by clang (on macOS, or with `CC=clang`) does not show them |
 
 They are not given the names of SG themselves, since those would meet the names of C and of its headers (a
 variable `errno`, `stdout` or `int`). A `List<int>` is a struct of C with `ptr`, `len` and `cap`: `print
 *v_xs->ptr@v_xs->len` in gdb shows its items, and `parray 2 v_xs->ptr` in lldb; the formatters of the next
 section show them without that.
 
-Frames that are the C's own, such as `sg_main` and `sg_main_thread`, which start the program, name the C
-file: `main.c`, beside the program, or in the temporary folder it was compiled in. It was written into that
-folder and is gone when the build ends, so the debugger cannot show it;
-`sg emit-c main.sg > main.c` writes it where the debugger finds it. A function of the language's own module
+Frames that are the C's own, such as `sg_main` and `sg_main_thread`, which start the program, name the file
+`sg.c`, which is nowhere: it is the C that `sg` writes around the program, given to the C compiler in units, and the
+debugger cannot show it. A function of the language's own module
 is named by the name its messages give, `<built-in>/std/files/path.sg`: the debugger shows its lines but not its
 text, which is inside `sg`.
 
@@ -174,16 +173,16 @@ Stopped on the line of `print(word)`, gdb by itself says of the variables:
 
 ```text
 (gdb) info locals
-v_word_1 = {ptr = 0xaaaaaaaaea40 "dünya", len = 6, cap = 0}
-v_xs_3 = {ptr = 0xffffb0000c70, len = 2, cap = 4}
-v_ages_5 = {entries = 0xffffb0000c90, ctrl = 0xffffb0000d20 "\377\377\377\034\377\377\377\377\377\377\377\034\377\377\377\377", index = 0xffffb0000c40, len = 1, cap = 4, mask = 7, room = 6}
-v_missing_6 = {has = false, value = 0}
-v_spot_7 = {has = true, value = {m_x = 1, m_y = 2}}
-v_shape_8 = {tag = T_Shape_Label, u = {v1 = {m_radius = -1431639504}, v2 = {m_text = {ptr = 0xaaaaaaaaea30 "hi", len = 2, cap = 0}, m_at = {m_x = 3, m_y = 4}}}}
-v_odd_9 = {tag = sg_Error, u = {v0 = {m_value = -1431639512}, v1 = {m_cause = {ptr = 0xaaaaaaaaea28 "odd", len = 3, cap = 0}}}}
-sg_t10 = {ptr = 0x0, len = 0}
-sg_t16 = 0
-sg_t15 = {m_x = 0, m_y = 0}
+v_word_1 = {ptr = 0xaaaaaaaa7648 "dünya", len = 6, cap = 0}
+v_xs_1 = {ptr = 0xaaaaaaad22a0, len = 2, cap = 4}
+v_ages_1 = {entries = 0xaaaaaaad22c0, ctrl = 0xaaaaaaad2350 "\377\377\377B\377\377\377\377\377\377\377B\377\377\377\377", index = 0xaaaaaaad2370, len = 1, cap = 4, mask = 7, room = 6, sip = 0}
+v_missing_1 = {has = false, value = 0}
+v_spot_1 = {has = true, value = {m_x = 1, m_y = 2}}
+v_shape_1 = {tag = T_Shape_Label, u = {v1 = {m_radius = -1431669200}, v2 = {m_text = {ptr = 0xaaaaaaaa7630 "hi", len = 2, cap = 0}, m_at = {m_x = 3, m_y = 4}}}}
+v_odd_1 = {tag = sg_Error, u = {v0 = {m_value = -1431669208}, v1 = {m_cause = {ptr = 0xaaaaaaaa7628 "odd", len = 3, cap = 0}}}}
+sg_t3 = {ptr = 0x0, len = 0}
+sg_t9 = 0
+sg_t8 = {m_x = 0, m_y = 0}
 ```
 
 The variant an enum is, `T_Shape_Label`, and what a `Result` is, `sg_Error`, are named there by the debug
@@ -192,48 +191,48 @@ build itself. And with the file:
 ```text
 $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) break main.sg:28
-Breakpoint 1 at 0xd34c: file /home/me/shapes/main.sg, line 28.
+Breakpoint 1 at 0x6968: file /home/me/shapes/main.sg, line 28.
 (gdb) run
 Breakpoint 1, f_main () at /home/me/shapes/main.sg:28
 28	    print(word)
 (gdb) info locals
 v_word_1 = "dünya"
-v_xs_3 = len=2 cap=4 = {3, 4}
-v_ages_5 = len=1 = {["ada"] = 36}
-v_missing_6 = null
-v_spot_7 = {x = 1, y = 2}
-v_shape_8 = Label = {text = "hi", at = {x = 3, y = 4}}
-v_odd_9 = Error("odd")
-sg_t10 = ""
-sg_t16 = 0
-sg_t15 = {x = 0, y = 0}
+v_xs_1 = len=2 cap=4 = {3, 4}
+v_ages_1 = len=1 = {["ada"] = 36}
+v_missing_1 = null
+v_spot_1 = {x = 1, y = 2}
+v_shape_1 = Label = {text = "hi", at = {x = 3, y = 4}}
+v_odd_1 = Error("odd")
+sg_t3 = ""
+sg_t9 = 0
+sg_t8 = {x = 0, y = 0}
 ```
 
 | The line | What it says |
 |---|---|
 | `v_word_1 = "dünya"` | A text. Of a text longer than 200 bytes the first 200 are shown, and then its length in bytes: `"..."... len=104857600` |
-| `v_xs_3 = len=2 cap=4 = {3, 4}` | A list: the items it has, the items it has room for, and the items |
-| `v_ages_5 = len=1 = {["ada"] = 36}` | A map: each value under its key, in the order the entries were added. A set is shown as its keys |
-| `v_missing_6 = null` | A `T?` that holds nothing |
-| `v_spot_7 = {x = 1, y = 2}` | A `T?` that holds a value is shown as the value; a struct, with its fields by the names SG gives them |
-| `v_shape_8 = Label = {text = ...}` | An enum: the variant it is, and what that variant carries |
-| `v_odd_9 = Error("odd")` | A `Result`: `Ok(...)` or `Error(...)` |
+| `v_xs_1 = len=2 cap=4 = {3, 4}` | A list: the items it has, the items it has room for, and the items |
+| `v_ages_1 = len=1 = {["ada"] = 36}` | A map: each value under its key, in the order the entries were added. A set is shown as its keys |
+| `v_missing_1 = null` | A `T?` that holds nothing |
+| `v_spot_1 = {x = 1, y = 2}` | A `T?` that holds a value is shown as the value; a struct, with its fields by the names SG gives them |
+| `v_shape_1 = Label = {text = ...}` | An enum: the variant it is, and what that variant carries |
+| `v_odd_1 = Error("odd")` | A `Result`: `Ok(...)` or `Error(...)` |
 | `sg_t10`, `sg_t16`, `sg_t15` | What the lines below compute on the way, before they have a value: they show what their memory happens to hold. A build compiled by clang leaves them out |
 
-A tuple is shown as `print` writes it, `v_pair_11 = (3, 1)`, its items by their places, `0` and `1`, also when
-they have names; lldb names its type as SG writes it, `((int, int)) v_pair_11 = (3, 1)`.
+A tuple is shown as `print` writes it, `v_pair_1 = (3, 1)`, its items by their places, `0` and `1`, also when
+they have names; lldb names its type as SG writes it, `((int, int)) v_pair_1 = (3, 1)`.
 
 `sg-locals` lists the parameters and the variables without those last three:
 
 ```text
 (gdb) sg-locals
 v_word_1 = "dünya"
-v_xs_3 = len=2 cap=4 = {3, 4}
-v_ages_5 = len=1 = {["ada"] = 36}
-v_missing_6 = null
-v_spot_7 = {x = 1, y = 2}
-v_shape_8 = Label = {text = "hi", at = {x = 3, y = 4}}
-v_odd_9 = Error("odd")
+v_xs_1 = len=2 cap=4 = {3, 4}
+v_ages_1 = len=1 = {["ada"] = 36}
+v_missing_1 = null
+v_spot_1 = {x = 1, y = 2}
+v_shape_1 = Label = {text = "hi", at = {x = 3, y = 4}}
+v_odd_1 = Error("odd")
 ```
 
 lldb shows the same, the items of a value on lines of their own, and a value of a map named by its key;
@@ -243,11 +242,11 @@ lldb shows the same, the items of a value on lines of their own, and a value of 
 (lldb) command script import sg_lldb.py
 (lldb) breakpoint set --file main.sg --line 28
 (lldb) run
-(lldb) frame variable v_ages_5 v_shape_8
-(sg_M6_string_int) v_ages_5 = len=1 {
+(lldb) frame variable v_ages_1 v_shape_1
+(sg_M6_string_int) v_ages_1 = len=1 {
   ["ada"] = 36
 }
-(E_Shape) v_shape_8 = Label {
+(E_Shape) v_shape_1 = Label {
   text = "hi"
   at = (x = 3, y = 4)
 }
@@ -263,7 +262,7 @@ A debug build names more than a release build given `-g`, whose C is that of a r
 | | A debug build | A release build given `-g` |
 |---|---|---|
 | The variant of an enum | `Label` | `tag 2`, the number of the variant, counted from 0 in the order they are written |
-| A `char` by itself | `'ş'` | `351`; `sg-char v_letter_6` says `'ş' U+015F`. Inside a list, an array, a map or a `char?` it is shown as a character in both |
+| A `char` by itself | `'ş'` | `351`; `sg-char v_letter_1` says `'ş' U+015F`. Inside a list, an array, a map or a `char?` it is shown as a character in both |
 | A `shared` value | `owners=2 weak=0`, the owners and those that look at it with `weak`, and what it points at | a pointer; `sg-rc v_owner_50` says `owners=2 weak=0` |
 | A panic | stops the program in the debugger | ends it |
 
@@ -275,10 +274,10 @@ And in both:
   shown are the real ones. In gdb `set sg-max-text 4096` and `set sg-max-children 100000` change them, in lldb
   `script sg_lldb.MAX_TEXT = 4096` and `script sg_lldb.MAX_CHILDREN = 100000`. The debugger's own limit
   comes first (`set print elements` in gdb, `settings set target.max-children-count` in lldb). An item
-  beyond them is read through the pointer: `print v_xs_3.ptr[5000]`.
+  beyond them is read through the pointer: `print v_xs_1.ptr[5000]`.
 - **A character that is not seen**, or that drives the terminal, is shown by its code in a text and in a
   character (`"\u{1b}[2J"`), and in the name of a test in a frame, of which 512 bytes are read.
-- **As the C has it**: `print /r v_xs_3` in gdb, `frame variable --raw v_xs_3` in lldb.
+- **As the C has it**: `print /r v_xs_1` in gdb, `frame variable --raw v_xs_1` in lldb.
 
 `sg.natvis` has not been tried in a debugger yet, and covers only the language's own item types. natvis finds a
 type by its whole name, so the file shows what has a name known beforehand: a text, and a list, a slice, an
@@ -310,18 +309,18 @@ panic: index 5 is out of range: the length is 2
 $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) run
 A panic of SG: `bt` shows where, `sg-panic-stop off` takes this stop away.
-Breakpoint -2, sg_panic_stop () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:17
+Breakpoint -2, sg_panic_stop () at ./sg.c:19
 (gdb) bt
-#0  sg_panic_stop () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:17
-#1  0x0000aaaaaaaa57cc in sg_item_fail (at=5, len=2, loc=0xaaaaaaab0d90 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:3655
-#2  0x0000aaaaaaaaf844 in sg_at_L_int (v=len=2 cap=4 = {...}, at=5, loc=0xaaaaaaab0d90 <sg_loc_0> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:5886
-#3  0x0000aaaaaaaaf884 in pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
-#4  0x0000aaaaaaaaf8f4 in main () at /home/me/pick/main.sg:7
-#5  0x0000aaaaaaaaf954 in sg_main (argc=1, argv=0xfffffffffc88) at /home/me/pick/main.c:5917
-#6  0x0000aaaaaaaa1dec in sg_main_thread (given=0xfffffffffac0) at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:595
-#7  0x0000aaaaaaaa1e14 in sg_main_switched () at /tmp/sg-ffi-102-18eb82bbdd8a1e54-0/main.c:616
+#0  sg_panic_stop () at ./sg.c:19
+#1  0x0000aaaaaaaa2c2c in sg_item_fail (at=5, len=2, loc=0xaaaaaaaa3400 <sg.sgp_0_f_pick> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at ./sg.c:3755
+#2  0x0000aaaaaaaa2f84 in sg_at_L_int (v=len=2 cap=4 = {...}, at=5, loc=0xaaaaaaaa3400 <sg.sgp_0_f_pick> "  --> main.sg:2:12\n 2 |     return xs[at]\n   |", ' ' <repeats 12 times>, "^^^^^^\n") at ./sg.c:6028
+#3  0x0000aaaaaaaa2e78 in pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
+#4  0x0000aaaaaaaa2e14 in main () at /home/me/pick/main.sg:7
+#5  0x0000aaaaaaaa2448 in sg_main (argc=1, argv=0xfffffffffca8) at ./sg.c:7
+#6  0x0000aaaaaaaa18a8 in sg_main_thread (given=0xfffffffffae0) at ./sg.c:608
+#7  0x0000aaaaaaaa18d0 in sg_main_switched () at ./sg.c:629
 (gdb) frame 3
-#3  0x0000aaaaaaaaf884 in f_pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
+#3  0x0000aaaaaaaa2e78 in f_pick (v_xs=len=2 cap=4 = {...}, v_at=5) at /home/me/pick/main.sg:2
 2	    return xs[at]
 (gdb) sg-locals
 v_xs = len=2 cap=4 = {3, 4}
@@ -380,23 +379,23 @@ It prints:
 $ sg build main.sg && gdb -q -iex "source sg_gdb.py" ./main
 (gdb) break main.sg:4
 (gdb) run
-Thread 3 "main" hit Breakpoint 1, a_poll_worker (sg_f=0xaaaaaaaf4318) at /home/me/tasks/main.sg:4
+Thread 3 "main" hit Breakpoint 1, a_poll_worker (sg_f=0xaaaaaaae4318) at /home/me/tasks/main.sg:4
 4	    var total = count + (int)name.length()
 (gdb) bt 3
-#0  worker (sg_f=0xaaaaaaaf4318) at /home/me/tasks/main.sg:4
-#1  0x0000aaaaaaabb8b0 in main (sg_f=0xaaaaaaaf4310) at /home/me/tasks/main.sg:9
-#2  0x0000aaaaaaabb788 in a_run_main (t=0xaaaaaaaf42a0) at /home/me/tasks/main.c:9582
+#0  worker (sg_f=0xaaaaaaae4318) at /home/me/tasks/main.sg:4
+#1  0x0000aaaaaaaacd84 in main (sg_f=0xaaaaaaae4310) at /home/me/tasks/main.sg:9
+#2  0x0000aaaaaaaac36c in a_run_main (t=0xaaaaaaae42a0) at ./sg.c:5
 (gdb) sg-locals
 sg_f->v_name = "fast"
 v_ms = 10
 v_count_1 = 20
-v_total_3 = 0
+v_total_1 = 65535
 (gdb) up
-#1  0x0000aaaaaaabb8b0 in a_poll_main (sg_f=0xaaaaaaaf4310) at /home/me/tasks/main.sg:9
+#1  0x0000aaaaaaaacd84 in a_poll_main (sg_f=0xaaaaaaae4310) at /home/me/tasks/main.sg:9
 9	    var first = await worker("fast", 10)
 (gdb) sg-locals
-sg_f->sg_u.sg_t1 = {name = "fast", ms = 10, count = 20}
-v_first_3 = 0
+sg_f->sg_u.sg_w1 = {name = "fast", ms = 10, count = 20}
+v_first_1 = 0
 (gdb) print *sg_f
 $1 = {awaits = {name = "fast", ms = 10, count = 20}}
 ```

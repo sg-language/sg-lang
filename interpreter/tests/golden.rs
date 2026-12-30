@@ -372,11 +372,11 @@ fn ready(mut cc: std::process::Command, code: &str) -> std::process::Command {
 }
 
 /// `cc`, which builds a program of the C `code` in `c_file`, with that C compiled in units, as `sg
-/// build` compiles it (choice 4561); `release`: as a release build does.
-fn in_units(cc: &std::process::Command, c_file: &Path, code: &str, name: &str, release: bool) -> Result<std::process::Command, String> {
+/// build` compiles it (choice 4561), run; `release`: as a release build does.
+fn in_units(cc: &std::process::Command, c_file: &Path, code: &str, name: &str, release: bool) -> Result<std::process::Output, String> {
     let work = sg::cc::Work::new().unwrap();
     match sg::units::build(cc, code, work.path(), release) {
-        Ok(built) => Ok(built.linked(cc, c_file)),
+        Ok(built) => Ok(built.linked(cc, c_file).output().unwrap()),
         Err(sg::units::Not::Asked) => Err(format!("--- {name}: the C compiler rejected it, or it was not built in units")),
         Err(sg::units::Not::Failed(why)) => Err(format!("--- {name}: it was not built in units: {why}")),
     }
@@ -1509,14 +1509,13 @@ fn compiled() {
             }
             done.record = Some((record, key));
         }
-        let mut cc = match held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, true)) {
+        let cc = match held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, true)) {
             Ok(cc) => cc,
             Err(failure) => {
                 done.failures.push(failure);
                 return done;
             }
         };
-        let cc = cc.output().unwrap();
         if !cc.status.success() {
             done.failures.push(format!("--- {name}: the C compiler rejected it\n{}", String::from_utf8_lossy(&cc.stderr)));
             return done;
@@ -3476,17 +3475,18 @@ fn compiled_tests() {
             let mut cc = c_command();
             cc.args(["-std=c11", "-ffp-contract=off"]).args(flags).arg("-o").arg(binary).args(c_input(&c_file)).args(libraries_of(&code, binary)).args(system_libs(&work));
             let mut cc = ready(cc, &code);
-            if *binary == &plain {
-                cc = match held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, false)) {
-                    Ok(cc) => cc,
-                    Err(failure) => {
-                        failures.push(failure);
-                        rejected = true;
-                        continue;
-                    }
-                };
-            }
-            let cc = cc.output().unwrap();
+            let cc = match *binary == &plain {
+                true => held_to_the_warnings(&cc, &c_file, &name).and_then(|()| in_units(&cc, &c_file, &code, &name, false)),
+                false => Ok(cc.output().unwrap()),
+            };
+            let cc = match cc {
+                Ok(cc) => cc,
+                Err(failure) => {
+                    failures.push(failure);
+                    rejected = true;
+                    continue;
+                }
+            };
             if !cc.status.success() {
                 failures.push(format!("--- {name}: the C compiler rejected it ({})\n{}", flags.join(" "), String::from_utf8_lossy(&cc.stderr)));
                 rejected = true;
