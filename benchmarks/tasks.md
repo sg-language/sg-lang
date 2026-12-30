@@ -24,6 +24,30 @@ an editor and an idle virtual machine open: Apple clang 21.0.0. Go is 1.27.4 and
 the median is taken. Every build printed the same, byte for byte, before anything was timed. The ten runs of SG lay further apart than 10% of
 their median in 4 to 8 of the 25 cases on the servers with the first input and in 8 to 12 with the second, and in 9 and 8 on the Mac. Windows is not measured yet.
 
+**Since 30 December 2026** a task called without `await` runs beside its caller
+([choice 4547](../design/decisions/2026-12-30.md#a-task-called-without-await-runs-beside-its-caller)); until then it ran on its caller until it
+first waited, which is how the tables below were taken. They are taken again with the rest when the last module has been through
+([4141](../design/decisions/2026-12-25.md#the-tasks-are-closed)). Six cases moved with the choice, and none of them went past the line; the others are within 5% of what they were, but `run`, a case of 4 ms
+(1.00 to 1.50 of its time), `lock-work` on one of the Neoverses (1.12) and `atomic-shared` (0.92 to 0.98).
+SG just before the choice (`782e9144`) and with it (`40e39481`), in turn with Go and Rust: the first input, eight rounds, the median, on four servers of
+GitHub with 4 processors each (EPYC 7763, Xeon 6973P-C and two Neoverse N2, so not the four of the tables; the Mac was not run again). A cell is the lowest and the highest
+of the four, in time · time of the processor · memory:
+
+| Case | With the choice, as a part of before | SG to the best of Go or Rust, before | With the choice |
+|---|---:|---:|---:|
+| `start-many` | 1.70 to 1.92 · 2.06 to 2.48 · 1.00 | 0.28 to 0.51 · 0.13 to 0.32 · 1.22 to 1.33 | 0.50 to 0.93 · 0.33 to 0.63 · 1.21 to 1.33 |
+| `tree` | 1.50 to 1.93 · 5.80 to 6.87 · 14.2 to 15.5 | 0.14 to 0.21 · 0.04 to 0.06 · 0.03 | 0.28 to 0.34 · 0.26 to 0.34 · 0.40 to 0.43 |
+| `group` | 1.32 to 1.58 · 1.49 to 2.05 · 0.98 to 1.02 | 0.37 to 0.56 · 0.19 to 0.42 · 0.72 to 0.81 | 0.53 to 0.76 · 0.39 to 0.65 · 0.73 to 0.81 |
+| `when-any` | 1.40 to 1.62 · 2.00 to 2.36 · 1.01 to 1.06 | 0.39 to 0.53 · 0.14 to 0.18 · 0.57 to 0.62 | 0.60 to 0.85 · 0.28 to 0.42 · 0.60 to 0.62 |
+| `cancel` | 0.68 to 0.93 · 1.07 to 1.29 · 1.03 to 1.04 | 0.37 to 0.48 · 0.25 to 0.29 · 0.55 | 0.33 to 0.39 · 0.29 to 0.34 · 0.56 to 0.57 |
+| `delay-many` | 1.00 to 1.01 · 1.26 to 1.32 · 1.00 | 1.01 to 1.03 · 0.51 to 0.57 · 1.04 | 1.02 to 1.03 · 0.66 to 0.74 · 1.04 |
+
+A task that is started and awaited later was run at once by the thread that called it, and is now left where any thread may take it; the caller
+takes it back itself if nobody has when it awaits it. That costs most in `tree`: its million tasks ran one inside the other on one thread, in 0.45 to 0.65 s
+with 3 MB, and now keep all four processors at work for 0.72 to 1.16 s with 38 to 42 MB (Go 3.4 to 4.6 s and 234 to 249 MB, the better Rust 2.2 to 3.7 s and 96 to 98 MB).
+In `cancel` the token is cancelled as soon as the tasks are called, in all three languages: a task of SG may now find it cancelled before it has begun to wait, as a goroutine
+or a task of Tokio may, where every one had set its clock by then.
+
 Each cell of the next two tables is SG divided by the best build of Go or Rust, in **time · time of the processor · memory**: below 1 SG is
 better, in bold it is past the line. The best is looked for in each measure by itself, so a row can hold SG to three
 different builds.
