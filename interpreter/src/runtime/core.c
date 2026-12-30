@@ -4499,15 +4499,27 @@ static inline void sg_move(void* to, const void* from, size_t n) {
     if (n <= 64) sg_move_small(to, from, n);
     else memmove(to, from, n);
 }
+/* A piece of 16 bytes or more, or one there is no room for, written at the end of a text. It stands
+   apart and takes and gives values, as growing does (`sg_roomier`): where the piece is a short
+   constant of the program GCC looks at the long copy too, and warns that it reads past its end. */
+__attribute__((noinline, unused)) static sg_text_block sg_put_long(uint8_t* ptr, int64_t len, int64_t cap, const void* bytes, int64_t count) {
+    sg_text_block at = { ptr, cap };
+    if (len + count > cap) at = sg_roomier(ptr, len, cap, count);
+    memcpy(at.ptr + len, bytes, (size_t)count);
+    return at;
+}
 /* A piece written at the end of a text, a short one with no call: around a call the compiler
    puts by what it holds in registers that a call may change, at every piece (choice 4552).
    `inline`, since GCC finds the few bytes in a row of comparisons too much to put into a loop
    unasked, and a call of this function costs what the call of `memcpy` did. */
 static inline void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
-    sg_room(out, count);
-    if (count < 16) sg_move_known(out->ptr + out->len, bytes, (size_t)count);
-    else memcpy(out->ptr + out->len, bytes, (size_t)count);
+    if (__builtin_expect(count < 16 && out->len + count <= out->cap, 1)) sg_move_known(out->ptr + out->len, bytes, (size_t)count);
+    else {
+        sg_text_block at = sg_put_long(out->ptr, out->len, out->cap, bytes, count);
+        out->ptr = at.ptr;
+        out->cap = at.cap;
+    }
     out->len += count;
 }
 /* `string.withCapacity(n)`: an empty text with room for `n` bytes; none is taken for 0. */
