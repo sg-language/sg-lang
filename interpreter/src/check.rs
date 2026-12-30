@@ -4615,6 +4615,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         written_methods.extend(generic.iter().map(|method| ((owner.clone(), method.name.clone()), method.clone())));
         *generic_methods = generic;
     }
+    let late = std::cell::RefCell::new(Uncalled::default());
     let body_of = |func: &mut Func, sig: &FuncSig, owner: Option<&str>, const_table: &ConstTable| -> Res<crate::unread::Seen> {
         let first = sees.get(&func.name).map_or_else(Scope::default, |scope| Scope { consts: scope.consts.clone(), statics: scope.statics.clone(), ..Scope::default() });
         let mut checker = Checker {
@@ -4724,6 +4725,10 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         if !names.templates.is_empty() {
             methods_called(&mut func.body);
         }
+        // What a generic function calls is told by its copies, which run.
+        if func.generics.is_empty() && func.owner_generics.is_empty() {
+            late.borrow_mut().called_in(&mut func.body, names);
+        }
         Ok(checker.seen)
     };
     // The unions, whose `decode` the compiler makes reads a variant with what it carries.
@@ -4793,6 +4798,18 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             Place::Interface(owner, method) => &interface_sigs[&(owner, method)],
         })
         .collect();
+    // The bodies inside `sg` wait until something the program runs calls them; not where every
+    // name is noted, for the editor and for the tools that show the whole program.
+    if let (Some(built_in), None) = (prog.built_in, &names.record) {
+        let mut late = late.borrow_mut();
+        for (index, place) in places.iter().enumerate() {
+            let func = place.func(prog);
+            if func.name_span.start >= built_in && place.is_late(func) {
+                late.wait(owners[index].as_deref(), &func.name, index);
+            }
+        }
+        late.contracts(names);
+    }
     // Where each body lies, from its name to the end of its last statement: a mistake a later
     // rule finds is the mistake of the body it lies in.
     let reach = |name: Span, body: &Block| (name.start, body.last().map_or(name.end, |last| last.span.end.max(name.end)));
@@ -4807,7 +4824,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // What each body was found to use, in the order of the bodies, for the rule of values that
     // are never read; nothing for a body with a mistake.
     let mut seen: Vec<Option<crate::unread::Seen>> = Vec::new();
-    for (index, place) in places.iter().enumerate() {
+    let read = |prog: &mut Program, found: &mut Found, seen: &mut [Option<crate::unread::Seen>], index: usize| {
+        let place = places[index];
         let kept = Kept::now();
         // What a body the compiler made notes is let go of: no name of it is written in the
         // program, and its parts stand where the name of its type is (choice 3190).
@@ -4817,7 +4835,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             names.back_to(mark);
         }
         match read {
-            Ok(used) => seen.push(Some(used)),
+            Ok(used) => seen[index] = Some(used),
             Err(diag) => {
                 kept.back();
                 // A mistake of a copy of a body an interface writes, which the body as it is
@@ -4830,15 +4848,24 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
                     _ => diag,
                 };
                 found.first[index] = Some(diag);
-                seen.push(None);
             }
+        }
+    };
+    seen.resize_with(places.len(), || None);
+    for index in 0..places.len() {
+        if !late.borrow().inside(index) {
+            read(prog, &mut found, &mut seen, index);
         }
     }
     for diag in const_asserts(prog, const_table, structs, src) {
         found.at(diag);
     }
     if tests {
-        for (index, checked) in check_tests(prog, names, const_table, &sets, structs, enums, sigs, src).into_iter().enumerate() {
+        let checked = check_tests(prog, names, const_table, &sets, structs, enums, sigs, src);
+        for test in &mut prog.tests {
+            late.borrow_mut().called_in(&mut test.body, names);
+        }
+        for (index, checked) in checked.into_iter().enumerate() {
             match checked {
                 Ok(used) => seen.push(Some(used)),
                 Err(diag) => {
@@ -4874,6 +4901,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         (Place::EnumGeneric(owner, method), Some(_)) => Some((prog.enums[*owner].name.clone(), prog.enums[*owner].generic_methods[*method].name.clone())),
         _ => None,
     }).collect();
+    let declared = (prog.structs.len(), prog.enums.len());
     let mut endless: HashSet<String> = HashSet::new();
     let mut structs_made = 0;
     let mut waiting: Vec<String> = Vec::new();
@@ -4884,6 +4912,16 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     let mut methods_made: HashSet<(String, String)> = HashSet::new();
     let mut methods_broken: HashSet<String> = HashSet::new();
     loop {
+        // The bodies inside `sg` that were called since the last round, and those they call.
+        loop {
+            let called = late.borrow_mut().called();
+            if called.is_empty() {
+                break;
+            }
+            for index in called {
+                read(prog, &mut found, &mut seen, index);
+            }
+        }
         let wanted = WANTED.with(|wanted| std::mem::take(&mut *wanted.borrow_mut()));
         // The generic structs written with types since the last round, in a body, a
         // declaration or a copy: each is a struct of the program, with its methods (2827).
@@ -5013,6 +5051,12 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             if !sig.generics.is_empty() {
                 continue;
             }
+            // As it is written it is read before the first of its copies, which are read by what
+            // was noted of it.
+            let as_written = late.borrow_mut().take(&known.template, &method);
+            if let Some(index) = as_written {
+                read(prog, &mut found, &mut seen, index);
+            }
             let Some(mut copy) = crate::generic::copy_method(&known.template, generics, written_methods, &method, &known.args, first) else { continue };
             let kept = Kept::now();
             COPY.with(|now| *now.borrow_mut() = Some((format!("{owner}.{method}"), 0)));
@@ -5097,6 +5141,10 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
                     },
                 },
             };
+            let as_written = late.borrow_mut().take(want.owner.as_deref().map_or("", base_name), &want.of);
+            if let Some(index) = as_written {
+                read(prog, &mut found, &mut seen, index);
+            }
             let first = TYPE_ARGS.with(|types| {
                 let mut types = types.borrow_mut();
                 types.extend(want.types.iter().cloned());
@@ -5214,17 +5262,28 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     prog.value_layouts = layouts;
     // Whether every body is whole, read to its end with nothing wrong: the rules of the whole
     // program read each of them. (A `const assert` that fails inside a body leaves it whole.)
-    let whole = copies_whole && seen.iter().all(Option::is_some);
+    let late = late.into_inner();
+    let whole = copies_whole && seen.iter().enumerate().all(|(index, seen)| seen.is_some() || late.waits(index));
     // What gives a static of a block its value is a body of its own, written inside the body
     // of the block and seeing none of its variables. With a mistake there the body around it is
     // not whole either: a variable of the block may be never read for that reason alone.
     let mut around = vec![false; found.reach.len()];
-    for inner in (0..found.reach.len()).filter(|index| seen[*index].is_none()) {
+    for inner in (0..found.reach.len()).filter(|index| seen[*index].is_none() && !late.waits(*index)) {
         let (start, end) = found.reach[inner];
         for (outer, reach) in found.reach.iter().enumerate() {
             around[outer] |= outer != inner && reach.0 <= start && end <= reach.1;
         }
     }
+    let mut never_read: Vec<(usize, Diag)> = Vec::new();
+    let written = places.iter().map(|place| &place.func(prog).body);
+    let tested = prog.tests.iter().map(|test| &test.body).take(if tests { usize::MAX } else { 0 });
+    for (index, (body, seen)) in written.chain(tested).zip(&seen).enumerate() {
+        let (None, Some(seen), false, false) = (&found.first[index], seen, around[index], late.inside(index)) else { continue };
+        if let Err(diag) = crate::unread::check(body, seen, &|ty: &Ty| disposes(ty, structs), src) {
+            never_read.push((index, diag));
+        }
+    }
+    late.leave_out(prog, &places);
     for diag in thread_rule_of_locked(structs, enums, names).into_iter().chain(raw_rule(structs)) {
         found.at(diag);
     }
@@ -5285,11 +5344,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         }
     }
     // A value never read, in each body no rule before this one found a mistake in.
-    let bodies = places.iter().map(|place| &place.func(prog).body);
-    let tested = prog.tests.iter().map(|test| &test.body).take(if tests { usize::MAX } else { 0 });
-    for (index, (body, seen)) in bodies.chain(tested).zip(&seen).enumerate() {
-        let (None, Some(seen), false) = (&found.first[index], seen, around[index]) else { continue };
-        if let Err(diag) = crate::unread::check(body, seen, &|ty: &Ty| disposes(ty, structs), src) {
+    for (index, diag) in never_read {
+        if found.first[index].is_none() {
             found.first[index] = Some(diag);
         }
     }
@@ -5315,10 +5371,160 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         return all;
     }
     prog.windows = WINDOWS.with(|found| std::mem::take(&mut *found.borrow_mut()));
+    in_order(prog, declared);
     // A static whose value was found here needs no function to find it.
     let found: HashSet<String> = prog.statics.iter().filter(|decl| decl.value.is_some()).map(|decl| decl.init.clone()).collect();
     prog.funcs.retain(|func| !found.contains(&func.name));
     Vec::new()
+}
+
+/// Puts the copies of the generic functions, structs and unions in the order of the text they
+/// were made from, and by name where they were made from the same: the order they were asked for
+/// in follows every call of the program, and with it what is written of one part of the program
+/// would change with a line of another. `declared`: how many structs and enums are no copies.
+fn in_order(prog: &mut Program, declared: (usize, usize)) {
+    let copies = prog.funcs.iter().position(|func| func.made_of.is_some()).unwrap_or(prog.funcs.len());
+    let by_place = |one: &Func, other: &Func| (one.name_span.start, &one.name).cmp(&(other.name_span.start, &other.name));
+    prog.funcs[copies..].sort_by(by_place);
+    prog.structs[declared.0..].sort_by(|one, other| (one.name_span.start, &one.name).cmp(&(other.name_span.start, &other.name)));
+    prog.enums[declared.1..].sort_by(|one, other| (one.name_span.start, &one.name).cmp(&(other.name_span.start, &other.name)));
+    // The copies of the methods with type parameters of their own come after the methods the
+    // type is written with; every method of a copy of a generic type is one.
+    let methods = prog.structs.iter_mut().enumerate().map(|(at, decl)| (at >= declared.0, &mut decl.methods)).chain(prog.enums.iter_mut().enumerate().map(|(at, decl)| (at >= declared.1, &mut decl.methods)));
+    for (copy, methods) in methods {
+        let first = if copy { 0 } else { methods.iter().position(|method| method.name.ends_with('>')).unwrap_or(methods.len()) };
+        methods[first..].sort_by(by_place);
+    }
+}
+
+/// The bodies that come inside `sg`, those of the language's own module, each of which waits
+/// here until a body the program runs calls it. `std` is checked where `sg` is built, so what a
+/// program does not reach of it has nothing to say, and is not in the program after this.
+#[derive(Default)]
+struct Uncalled {
+    /// By the type of a method (nothing for a function) and by name: the place in the list of
+    /// the bodies.
+    waiting: HashMap<String, HashMap<String, usize>>,
+    /// Of each body, whether it waited at first, and whether it does still.
+    state: Vec<(bool, bool)>,
+    called: Vec<usize>,
+    /// The types whose methods wait, by the interfaces of the program's own they have.
+    having: HashMap<String, Vec<String>>,
+}
+
+impl Uncalled {
+    fn wait(&mut self, owner: Option<&str>, name: &str, index: usize) {
+        self.waiting.entry(owner.unwrap_or_default().to_string()).or_default().insert(name.to_string(), index);
+        if self.state.len() <= index {
+            self.state.resize(index + 1, (false, false));
+        }
+        self.state[index] = (true, true);
+    }
+
+    /// Finds the types a call through an interface may run a method of, as `interface_callers` does.
+    fn contracts(&mut self, names: &Names) {
+        for (owner, _) in self.waiting.iter().filter(|(owner, _)| !owner.is_empty()) {
+            let said = names.implements.get(owner).into_iter().flatten().map(String::as_str);
+            let contracts = Ty::of_contracts(owner).and_then(|ty| ty.contracts()).map_or(&[][..], |(_, said)| said);
+            for said in said.chain(contracts.iter().copied()).filter(|said| names.interfaces.contains_key(*said)) {
+                for under in &names.interfaces[said].all {
+                    self.having.entry(under.clone()).or_default().push(owner.clone());
+                }
+            }
+        }
+    }
+
+    fn waits(&self, index: usize) -> bool {
+        self.state.get(index).is_some_and(|state| state.1)
+    }
+
+    fn inside(&self, index: usize) -> bool {
+        self.state.get(index).is_some_and(|state| state.0)
+    }
+
+    /// The body of `name`, when it waits, which it no longer does.
+    fn take(&mut self, owner: &str, name: &str) -> Option<usize> {
+        let index = self.waiting.get_mut(owner)?.remove(name)?;
+        self.state[index].1 = false;
+        Some(index)
+    }
+
+    fn call(&mut self, owner: &str, name: &str) {
+        if let Some(index) = self.take(owner, name) {
+            self.called.push(index);
+        }
+    }
+
+    /// The bodies called since the last time, in the order they are written.
+    fn called(&mut self) -> Vec<usize> {
+        let mut called = std::mem::take(&mut self.called);
+        called.sort_unstable();
+        called
+    }
+
+    /// Notes what a body, read to its end, calls: by name, as a value, through an interface, whose
+    /// method may be that of any type that has it, and in the table a value made one of an
+    /// interface is given; and the statics it reads, whose values a function gives.
+    fn called_in(&mut self, body: &mut Block, names: &Names) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        crate::generic::each_expr(body, &mut |expr: &mut Expr| match &expr.kind {
+            ExprKind::Static(full) => self.call("", &static_init(full)),
+            ExprKind::FuncRef(name) => match name.rsplit_once('.') {
+                Some((owner, method)) if self.waiting.contains_key(owner) => self.call(owner, method),
+                _ => self.call("", name),
+            },
+            ExprKind::Method { callee: Callee::Method { owner, .. }, name, .. } => self.call(owner, name),
+            ExprKind::Call { callee: Callee::Static { owner, name }, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, .. } => self.call(owner, name),
+            ExprKind::Call { name, callee: Callee::Plain, .. } => self.call("", name),
+            ExprKind::Method { callee: Callee::Interface { interface, .. }, name, .. } => {
+                for owner in self.having.get(interface).cloned().unwrap_or_default() {
+                    self.call(&owner, name);
+                }
+            }
+            ExprKind::AsInterface { from, interface, .. } => {
+                if let Some(owner) = from.method_owner().filter(|owner| self.waiting.contains_key(*owner)) {
+                    for (of, place) in &names.interfaces[interface].methods {
+                        self.call(owner, &names.interfaces[of].own[*place].name);
+                    }
+                }
+            }
+            _ => {}
+        });
+    }
+
+    /// Takes the functions and methods that wait still out of the program, and the statics
+    /// nothing reads.
+    fn leave_out(&self, prog: &mut Program, places: &[Place]) {
+        let (mut funcs, mut structs, mut enums) = (HashSet::new(), HashMap::<usize, HashSet<usize>>::new(), HashMap::<usize, HashSet<usize>>::new());
+        for (index, place) in places.iter().enumerate().filter(|(index, _)| self.waits(*index)) {
+            match *place {
+                Place::Func(at) => _ = funcs.insert(at),
+                Place::Struct(owner, method) => _ = structs.entry(owner).or_default().insert(method),
+                Place::Enum(owner, method) => _ = enums.entry(owner).or_default().insert(method),
+                _ => debug_assert!(index < places.len()),
+            }
+        }
+        if !funcs.is_empty() {
+            let left: HashSet<&str> = funcs.iter().map(|at| prog.funcs[*at].name.as_str()).collect();
+            prog.statics.retain(|decl| !left.contains(decl.init.as_str()));
+        }
+        let without = |all: &mut Vec<Func>, left: &HashSet<usize>| {
+            let mut at = 0;
+            all.retain(|_| {
+                at += 1;
+                !left.contains(&(at - 1))
+            });
+        };
+        without(&mut prog.funcs, &funcs);
+        for (owner, methods) in &structs {
+            without(&mut prog.structs[*owner].methods, methods);
+        }
+        for (owner, methods) in &enums {
+            without(&mut prog.enums[*owner].methods, methods);
+        }
+    }
 }
 
 /// The mistakes found in the bodies of a program: the first of each body, and those that lie in
@@ -5595,6 +5801,16 @@ impl Place {
             Place::StructGeneric(owner, method) => &prog.structs[owner].generic_methods[method],
             Place::EnumGeneric(owner, method) => &prog.enums[owner].generic_methods[method],
             Place::Interface(owner, method) => &prog.interfaces[owner].methods[method],
+        }
+    }
+
+    /// Whether a body inside `sg` is read only when it is called: any but what C calls, and what
+    /// the language calls without a call being written.
+    fn is_late(self, func: &Func) -> bool {
+        match self {
+            Place::Func(_) => !func.export,
+            Place::Struct(..) | Place::Enum(..) => !LANGUAGE_CALLS.contains(&func.name.as_str()),
+            _ => true,
         }
     }
 
@@ -10220,10 +10436,10 @@ fn template_into(number: usize) -> String {
 }
 
 /// The record of a template, written in the read-only data (choice 3398): its number.
-fn template_record(text: String, span: Span, places: Vec<PlaceRecord>) -> usize {
+fn template_record(text: String, span: Span, places: Vec<PlaceRecord>, within: (String, usize)) -> usize {
     TEMPLATES.with(|list| {
         let mut list = list.borrow_mut();
-        list.push(TemplateRecord { text, span, places });
+        list.push(TemplateRecord { text, span, places, within });
         list.len() - 1
     })
 }
@@ -11219,6 +11435,8 @@ struct Checker<'a> {
     /// after it, or the place right after its `)` when it says nothing (choice 2526).
     from_place: Option<Span>,
     func_name: String,
+    /// How many templates the bodies read before this one have.
+    templates_before: usize,
     /// A `test` block is being checked: `try` passes any error on, and the test fails with it.
     in_test: bool,
     /// Every name an `is` pattern has given, with where and whether it is seen where the test
@@ -11682,6 +11900,7 @@ impl<'a> Checker<'a> {
             from_this_by_default: false,
             from_place: None,
             func_name,
+            templates_before: TEMPLATES.with(|list| list.borrow().len()),
             in_test: false,
             is_names: Vec::new(),
             owner: None,
@@ -25498,7 +25717,7 @@ impl<'a> Checker<'a> {
                 InterpPart::Text(_) => None,
             })
             .collect();
-        let number = template_record(template_written(self.src, span), span, places);
+        let number = template_record(template_written(self.src, span), span, places, self.template_within());
         let pieces = parts
             .into_iter()
             .map(|part| match part {
@@ -25521,7 +25740,7 @@ impl<'a> Checker<'a> {
                 KeptPart::Text(_) => None,
             })
             .collect();
-        let number = template_record(template_written(self.src, kept.span), kept.span, places);
+        let number = template_record(template_written(self.src, kept.span), kept.span, places, self.template_within());
         let mut index = 0;
         let pieces = kept
             .parts
@@ -25595,7 +25814,7 @@ impl<'a> Checker<'a> {
                 .hint(format!("`{}`, or a parameter `Template<{short}> text` and `text.into(ref made)`", template_asked(&short, "begin"))));
         }
         let this_ty = Ty::Struct(owner.to_string());
-        let local = template_local(number);
+        let local = template_local(number - self.templates_before);
         let at = |kind: ExprKind| Expr { kind, span, ty: Ty::Void, moved: false };
         let mut args = vec![at(ExprKind::Record { template: number, place: None })];
         let mut callee = Callee::Plain;
@@ -25626,11 +25845,17 @@ impl<'a> Checker<'a> {
         self.lent_from(expr, owner, number, pieces)
     }
 
+    /// What the next template is known by: the function it is in, and its place among those there.
+    fn template_within(&self) -> (String, usize) {
+        let function = self.owner.map_or_else(|| self.func_name.clone(), |owner| format!("{owner}.{}", self.func_name));
+        (function, TEMPLATES.with(|list| list.borrow().len()) - self.templates_before)
+    }
+
     /// The lambda of a template lent (see `lent_template`), from the pieces of the template of
     /// record `number`: its body is checked with the call it is given to (`lambda_bodies`).
     fn lent_from(&mut self, expr: &mut Expr, owner: &str, number: usize, pieces: Vec<Piece>) -> Res<Ty> {
         let span = expr.span;
-        let into = template_into(number);
+        let into = template_into(number - self.templates_before);
         let made = Ty::Struct(owner.to_string());
         let calls = self.template_calls(pieces, owner, &into, number, span, false)?;
         let body = calls.into_iter().map(|call| Stmt { span: call.span, kind: StmtKind::Expr(call) }).collect();
@@ -32810,6 +33035,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The functions of the language's own module a program has once it is checked are those it
+    /// reaches (choice 4591), and all of them where every name is noted, as for an editor. A
+    /// static nothing reads is gone with the function that gives its value.
+    #[test]
+    fn a_program_has_what_it_reaches_of_std() {
+        let sources = crate::Sources::single("void main() {\n    print(Path.join(\"a\", \"b\"))\n}\n", "few.sg");
+        let of_std = |record: Option<super::Recorder>| {
+            crate::on_large_stack(|| {
+                let mut prog = crate::parse(&sources, false).unwrap_or_else(|_| panic!("it parses"));
+                let Ok((Ok(()), found)) = super::check_or_back(&mut prog, &sources.text, false, record, |prog, _| {
+                    for decl in &prog.statics {
+                        assert!(prog.funcs.iter().any(|func| func.name == decl.init), "{} has no value", decl.name);
+                    }
+                    let methods = prog.structs.iter().flat_map(|decl| decl.methods.iter().map(move |method| format!("{}.{}", decl.name, method.name)));
+                    prog.funcs.iter().map(|func| func.name.clone()).chain(methods).filter(|name| name.starts_with("std.")).collect::<Vec<String>>()
+                }) else {
+                    panic!("it is right")
+                };
+                found
+            })
+        };
+        let (reached, all) = (of_std(None), of_std(Some(super::Recorder::default())));
+        assert!(reached.iter().any(|name| name == "std.files.Path.join"), "{reached:?}");
+        assert!(reached.iter().all(|name| all.contains(name)), "{reached:?}");
+        assert!(all.iter().any(|name| name == "std.files.Path.extension") && !reached.iter().any(|name| name == "std.files.Path.extension"), "{reached:?}");
     }
 
     /// What `bodies` finds in a program that is one text, each mistake as it is shown; `None`

@@ -19,14 +19,29 @@ pub(crate) type Structs = Vec<(Vec<Ty>, String)>;
 /// What the name of each struct made of a tuple starts with.
 pub const PREFIX: &str = "#tuple";
 
+/// Where the sum of FNV-1a starts, and what it is multiplied by at each byte.
+const FNV_START: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
+
 /// Declares a struct for each tuple type of the program and puts it in the place of the tuple
 /// everywhere on the tree. Its fields are written as `#tuple3#1`, which `field` reads back.
 pub(crate) fn lower(prog: &mut Program) {
     if prog.tuples.is_empty() {
         return;
     }
+    // In an order of their own, a tuple inside another before it: the one they were met in
+    // follows every line of the program.
+    prog.tuples.sort_by_cached_key(|items| {
+        let written = format!("{items:?}");
+        (written.matches("Tuple(").count(), written)
+    });
     let mut structs: Structs = Vec::new();
-    for (number, items) in prog.tuples.iter().enumerate() {
+    for items in &prog.tuples {
+        // Named by its items, so that a tuple the program writes renames none of `std`.
+        let mut number = items.iter().fold(FNV_START, |hash, item| format!("{item:?},").bytes().fold(hash, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)));
+        while structs.iter().any(|(_, name)| name[PREFIX.len()..] == number.to_string()) {
+            number = number.wrapping_add(1);
+        }
         let items: Vec<Ty> = items.iter().map(|item| lowered(item, &structs)).collect();
         let name = format!("{PREFIX}{number}");
         let nowhere = Span::new(0, 0);
@@ -58,9 +73,13 @@ pub(crate) fn lower(prog: &mut Program) {
 
 /// The type of a field of a struct made of a tuple, written `#tuple3#1`.
 pub(crate) fn field<'p>(written: &str, structs: &'p [(Vec<Ty>, String)]) -> Option<&'p Ty> {
-    let rest = written.strip_prefix(PREFIX)?;
-    let (number, place) = rest.split_once('#')?;
-    structs.get(number.parse::<usize>().ok()?)?.0.get(place.parse::<usize>().ok()?)
+    let (name, place) = written.strip_prefix(PREFIX).and_then(|_| written.rsplit_once('#'))?;
+    items(name, structs)?.get(place.parse::<usize>().ok()?)
+}
+
+/// The types of the items of the tuple the struct `name` is made of.
+pub(crate) fn items<'p>(name: &str, structs: &'p [(Vec<Ty>, String)]) -> Option<&'p [Ty]> {
+    structs.iter().find(|(_, own)| own == name).map(|(items, _)| items.as_slice())
 }
 
 /// The struct made of a tuple whose items, already taken as structs where they are tuples

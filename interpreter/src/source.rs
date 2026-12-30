@@ -752,13 +752,11 @@ impl Sources {
                 named.insert(ADDRESS_TEXT.to_string());
             }
             for (at, inner) in STD_MODULES.iter().enumerate() {
-                for (part, (file, text, types)) in inner.files.iter().enumerate() {
+                for (part, (_, text, types)) in inner.files.iter().enumerate() {
                     if !taken[at][part] && types.iter().any(|name| named.contains(*name)) {
                         taken[at][part] = true;
                         more = true;
-                        let start = self.add(format!("<built-in>/std/{file}"), inner.module, text, false, maps[at].clone());
-                        let file = &self.files[start];
-                        names_brought(&self.text[..file.end], file.start, &mut named);
+                        names_brought(text, 0, &mut named);
                     }
                 }
             }
@@ -767,14 +765,22 @@ impl Sources {
                 if !added[at] && (called || types.iter().any(|name| named.contains(*name))) {
                     added[at] = true;
                     more = true;
-                    let start = self.add(format!("<built-in>/std/{file}"), STD_MODULE, text, false, std_map());
-                    let file = &self.files[start];
-                    names_brought(&self.text[..file.end], file.start, &mut named);
+                    names_brought(text, 0, &mut named);
                 }
             }
             if !more {
                 break;
             }
+        }
+        // In an order of their own, and not the one they were named in: a type the program names
+        // for the first time then moves none of what it had.
+        for (at, inner) in STD_MODULES.iter().enumerate() {
+            for (file, text, _) in inner.files.iter().zip(&taken[at]).filter(|(_, taken)| **taken).map(|(file, _)| file) {
+                self.add(format!("<built-in>/std/{file}"), inner.module, text, false, maps[at].clone());
+            }
+        }
+        for (file, text, _) in STD_FILES.iter().zip(&added).filter(|(_, added)| **added).map(|(file, _)| file) {
+            self.add(format!("<built-in>/std/{file}"), STD_MODULE, text, false, std_map());
         }
     }
 

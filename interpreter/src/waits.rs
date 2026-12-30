@@ -110,6 +110,11 @@ struct Body {
     lent_ref: Option<Span>,
     /// Whether it calls C, which may call any `export` function back.
     calls_c: bool,
+    /// Whether a `lock` is anywhere in it, and one with a `when`.
+    locks: bool,
+    whens: bool,
+    /// Whether a task is waited for with `wait` anywhere in it.
+    waits: bool,
 }
 
 pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
@@ -139,102 +144,43 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     let own = bodies.len();
     let mut lambdas: Vec<(String, &Block, usize, Ty, Given)> = Vec::new();
     let mut in_place: HashSet<usize> = HashSet::new();
-    for body in bodies.iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
-        walk_block(
-            body,
-            &mut |expr| {
-                if let Some(ExprKind::Lambda(lambda)) = crate::lent::item_func(expr).map(|arg| &arg.kind) {
-                    in_place.insert(lambda.id);
-                }
-                if let (ExprKind::Lambda(lambda), Ty::Read(func)) = (&expr.kind, &expr.ty) {
-                    if let Ty::Func(params, ret, waits) = &**func {
-                        let given = if *waits { Given::Lent } else { Given::Plain };
-                        lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone(), given));
-                    }
-                }
-                // The calls of a template lent run where the function it is lent to calls
-                // `into` (choice 3989), as a lambda's run where it is called.
-                if let ExprKind::LentTemplate { lambda, .. } = &expr.kind {
-                    lambdas.push((format!("{LAMBDA}{}{TEMPLATE}", lambda.id), &lambda.body, 1, Ty::Void, Given::Template));
-                }
-            },
-            &mut |_| {},
-        );
-    }
-    lambdas.retain(|(name, ..)| !name.strip_prefix(LAMBDA).and_then(|id| id.parse().ok()).is_some_and(|id: usize| in_place.contains(&id)));
-    let mut taken: Vec<(String, usize, Ty, Given)> = Vec::new();
-    for (name, body, params, ret, waits) in lambdas {
-        taken.push((name.clone(), params, ret, waits));
-        bodies.push((name, body));
-    }
     // What the language calls without a call written reaches these bodies too.
     let names: HashSet<String> = bodies.iter().map(|(name, _)| name.clone()).collect();
     let mut finder = Finder::new(fields, &names);
-    let mut scans: HashMap<&str, Body> = HashMap::new();
+    // Each body is walked once, for the lambdas and all a scan holds; what looks closer at one
+    // below does so only where its scan says there is something to see.
+    let mut taken: Vec<(String, usize, Ty, Given)> = Vec::new();
+    let mut found: Vec<Body> = Vec::with_capacity(own);
     for (name, body) in &bodies {
-        let mut scan = Body::default();
-        let mut lock = None;
-        let mut when = None;
-        finder.begin();
-        let mut left = None;
-        let mut each = |expr: &Expr| {
-            left = left.or_else(|| let_go.get(&(expr.span.start, expr.span.end)).copied());
-            look(expr, &mut scan, &mut taken, &mut finder);
-        };
-        walk_block(body, &mut each, &mut |stmt| {
-            lock.get_or_insert(stmt.span);
-            // `lock ... when` that is not awaited waits on its thread.
-            if let StmtKind::Lock { when: Some(_), awaited: false, .. } = &stmt.kind {
-                when.get_or_insert(stmt.span);
-            }
-        });
-        scan.let_go = left.cloned();
-        // The C that the language's own module calls (HACL*, fiat, its runtime) calls no function
-        // of a program back: only a program's own call of C may reach one it exports.
-        if crate::source::names_std(module_of(name)) {
-            scan.calls_c = false;
-        }
-        if let Some(span) = when {
-            if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
-                scan.holds = Some((span, "`lock ... when`".to_string()));
-            }
-        }
-        // `await for x in lines(...)` awaits the function, whose copy runs in the frame of
-        // this one (choice 3044).
-        each_stmt(body, &mut |stmt| {
-            let StmtKind::ForEach { awaited: true, iter, .. } = &stmt.kind else { return };
-            if scan.itself.is_none_or(|(other, _)| stmt.span.start < other.start) {
-                scan.itself = Some((stmt.span, How::Await));
-            }
-            match &iter.kind {
-                ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.awaits.push((name.clone(), *name_span)),
-                ExprKind::Call { name_span, callee: Callee::Static { owner, name }, .. }
-                | ExprKind::Method { name_span, callee: Callee::Static { owner, name }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
-                ExprKind::Method { name, name_span, callee: Callee::Method { owner, .. }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
-                _ => {}
-            }
-        });
-        // `for x in jobs` receives from the channel in each round.
-        if let Some(span) = first_channel_loop(body) {
-            if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
-                scan.holds = Some((span, "a `for` over a channel".to_string()));
-            }
-            if scan.itself.is_none_or(|(other, _)| span.start < other.start) {
-                scan.itself = Some((span, How::Channel));
-            }
-        }
-        // The one written first.
-        if let Some(span) = lock {
-            if scan.itself.is_none_or(|(wait, _)| span.start < wait.start) {
-                scan.itself = Some((span, How::Lock));
-            }
-        }
-        scans.insert(name, scan);
+        found.push(scanned(name, body, &let_go, &mut taken, &mut finder, &mut |expr| lambda_of(expr, &mut lambdas, &mut in_place)));
     }
+    for test in &prog.tests {
+        walk_block(&test.body, &mut |expr| lambda_of(expr, &mut lambdas, &mut in_place), &mut |_| {});
+    }
+    lambdas.retain(|(name, ..)| !name.strip_prefix(LAMBDA).and_then(|id| id.parse().ok()).is_some_and(|id: usize| in_place.contains(&id)));
+    // The lambdas are told before the functions whose addresses are taken.
+    let mut given: Vec<(String, usize, Ty, Given)> = Vec::new();
+    for (name, body, params, ret, waits) in lambdas {
+        given.push((name.clone(), params, ret, waits));
+        bodies.push((name, body));
+    }
+    given.append(&mut taken);
+    let mut taken = given;
+    for (name, body) in &bodies[own..] {
+        found.push(scanned(name, body, &let_go, &mut taken, &mut finder, &mut |_| {}));
+    }
+    let scans: HashMap<&str, Body> = bodies.iter().map(|(name, _)| name.as_str()).zip(found).collect();
+    // The `lock` blocks and the conditions of `when` in the tests, which no call reaches.
+    let mut tested: Vec<Body> = Vec::new();
     for test in &prog.tests {
         finder.begin();
         let mut scan = Body::default();
-        walk_block(&test.body, &mut |expr| look(expr, &mut scan, &mut taken, &mut finder), &mut |_| {});
+        let (mut locks, mut whens) = (false, false);
+        walk_block(&test.body, &mut |expr| look(expr, &mut scan, &mut taken, &mut finder), &mut |stmt| {
+            locks = true;
+            whens |= matches!(stmt.kind, StmtKind::Lock { when: Some(_), .. });
+        });
+        tested.push(Body { locks, whens, ..scan });
     }
 
     // Which functions wait: those that do it themselves, then those that call them, until
@@ -267,39 +213,22 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
         waits.extend(found);
     }
 
-    for (_, body) in &bodies[..own] {
+    for (_, body) in bodies[..own].iter().filter(|(name, _)| scans[name.as_str()].locks) {
         locks_in(body, &waits, &let_go, &taken, &exports, &mut finder)?;
     }
-    // What the language's own functions read that changes while no `lock` block ends: the
-    // conditions of `when` do not call them.
-    let mut outside: HashMap<&str, &'static str> = HashMap::new();
-    for (name, body) in bodies[..own].iter().filter(|(name, _)| in_std(name)) {
-        let mut found = None;
-        walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
-        if let Some(what) = found {
-            outside.insert(name, what);
+    let whens: Vec<&Block> = bodies[..own].iter().filter(|(name, _)| scans[name.as_str()].whens).map(|(_, body)| *body).chain(prog.tests.iter().zip(&tested).filter(|(_, scan)| scan.whens).map(|(test, _)| &test.body)).collect();
+    if !whens.is_empty() {
+        let outside = read_outside(&bodies[..own], &scans);
+        for body in whens {
+            whens_in(body, &outside)?;
         }
-    }
-    loop {
-        let found: Vec<(&str, &'static str)> = scans
-            .iter()
-            .filter(|(name, _)| in_std(name) && !outside.contains_key(*name))
-            .filter_map(|(name, scan)| scan.calls.iter().find_map(|(callee, _)| outside.get(callee.as_str())).map(|what| (*name, *what)))
-            .collect();
-        if found.is_empty() {
-            break;
-        }
-        outside.extend(found);
-    }
-    for body in bodies[..own].iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
-        whens_in(body, &outside)?;
     }
     // What gives the value of a static does not wait either: a task that finds it holds up
     // every task that reads it meanwhile.
     for decl in &prog.statics {
         static_waits(decl, &scans[decl.init.as_str()], &waits, &taken, &exports)?;
     }
-    for test in &prog.tests {
+    for (test, _) in prog.tests.iter().zip(&tested).filter(|(_, scan)| scan.locks) {
         locks_in(&test.body, &waits, &let_go, &taken, &exports, &mut finder)?;
     }
 
@@ -338,13 +267,153 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
         }
         holds.extend(found);
     }
-    for (_, body) in &async_bodies {
+    // Only a body whose scan has something that may hold is looked at again.
+    let may_hold = |scan: &Body| {
+        scan.holds.is_some()
+            || scan.waits
+            || scan.let_go.is_some()
+            || scan.calls.iter().any(|(callee, _)| holds.contains_key(callee))
+            || scan.values.iter().any(|(count, ret, _, lent)| value_target(&taken, &holds, *count, ret, *lent).is_some())
+            || (scan.calls_c && exports.iter().any(|export| holds.contains_key(export)))
+    };
+    for (_, body) in async_bodies.iter().filter(|(name, _)| may_hold(&scans[name.as_str()])) {
         held_in(body, &holds, &let_go, &taken, &exports, &mut finder)?;
     }
     for (name, _) in &async_bodies {
         awaits_itself(name, &scans, &asyncs, &taken)?;
     }
     Ok(())
+}
+
+/// Notes a lambda that a call through a `read Func` may run, a template lent, and a lambda given
+/// to a method of the items, which runs where it is written.
+fn lambda_of<'a>(expr: &'a Expr, lambdas: &mut Vec<(String, &'a Block, usize, Ty, Given)>, in_place: &mut HashSet<usize>) {
+    if let Some(ExprKind::Lambda(lambda)) = crate::lent::item_func(expr).map(|arg| &arg.kind) {
+        in_place.insert(lambda.id);
+    }
+    if let (ExprKind::Lambda(lambda), Ty::Read(func)) = (&expr.kind, &expr.ty) {
+        if let Ty::Func(params, ret, waits) = &**func {
+            let given = if *waits { Given::Lent } else { Given::Plain };
+            lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone(), given));
+        }
+    }
+    // The calls of a template lent run where the function it is lent to calls
+    // `into` (choice 3989), as a lambda's run where it is called.
+    if let ExprKind::LentTemplate { lambda, .. } = &expr.kind {
+        lambdas.push((format!("{LAMBDA}{}{TEMPLATE}", lambda.id), &lambda.body, 1, Ty::Void, Given::Template));
+    }
+}
+
+/// What one body does that matters here, found in one walk; `also` sees each expression too.
+fn scanned<'a>(name: &str, body: &'a Block, let_go: &HashMap<(usize, usize), &LetGo>, taken: &mut Vec<(String, usize, Ty, Given)>, finder: &mut Finder, also: &mut dyn FnMut(&'a Expr)) -> Body {
+    let mut scan = Body::default();
+    let mut lock = None;
+    let mut when = None;
+    let mut whens = false;
+    finder.begin();
+    let mut left = None;
+    // The blocks inside expressions, whose statements are looked at after this one's.
+    let mut blocks: Vec<&Block> = vec![body];
+    let mut each = |expr: &'a Expr| {
+        also(expr);
+        match &expr.kind {
+            ExprKind::Match { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
+            ExprKind::Select { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
+            ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => blocks.push(&lambda.body),
+            _ => {}
+        }
+        if !let_go.is_empty() {
+            left = left.or_else(|| let_go.get(&(expr.span.start, expr.span.end)).copied());
+        }
+        look(expr, &mut scan, taken, finder);
+    };
+    walk_block(body, &mut each, &mut |stmt| {
+        lock.get_or_insert(stmt.span);
+        // `lock ... when` that is not awaited waits on its thread.
+        if let StmtKind::Lock { when: Some(_), awaited, .. } = &stmt.kind {
+            whens = true;
+            if !awaited {
+                when.get_or_insert(stmt.span);
+            }
+        }
+    });
+    scan.locks = lock.is_some();
+    scan.whens = whens;
+    scan.let_go = left.cloned();
+    // The C that the language's own module calls (HACL*, fiat, its runtime) calls no function
+    // of a program back: only a program's own call of C may reach one it exports.
+    if crate::source::names_std(module_of(name)) {
+        scan.calls_c = false;
+    }
+    if let Some(span) = when {
+        if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
+            scan.holds = Some((span, "`lock ... when`".to_string()));
+        }
+    }
+    // `await for x in lines(...)` awaits the function, whose copy runs in the frame of
+    // this one (choice 3044).
+    let mut channel_loop = false;
+    let mut stmt = |stmt: &Stmt| {
+        let StmtKind::ForEach { awaited, iter, .. } = &stmt.kind else { return };
+        channel_loop |= matches!(iter.ty.strip_borrow(), Ty::Channel(_));
+        if !awaited {
+            return;
+        }
+        if scan.itself.is_none_or(|(other, _)| stmt.span.start < other.start) {
+            scan.itself = Some((stmt.span, How::Await));
+        }
+        match &iter.kind {
+            ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.awaits.push((name.clone(), *name_span)),
+            ExprKind::Call { name_span, callee: Callee::Static { owner, name }, .. }
+            | ExprKind::Method { name_span, callee: Callee::Static { owner, name }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
+            ExprKind::Method { name, name_span, callee: Callee::Method { owner, .. }, .. } => scan.awaits.push((format!("{owner}.{name}"), *name_span)),
+            _ => {}
+        }
+    };
+    for block in blocks {
+        each_stmt_here(block, &mut stmt);
+    }
+    // `for x in jobs` receives from the channel in each round.
+    if let Some(span) = channel_loop.then(|| first_channel_loop(body)).flatten() {
+        if scan.holds.as_ref().is_none_or(|(other, _)| span.start < other.start) {
+            scan.holds = Some((span, "a `for` over a channel".to_string()));
+        }
+        if scan.itself.is_none_or(|(other, _)| span.start < other.start) {
+            scan.itself = Some((span, How::Channel));
+        }
+    }
+    // The one written first.
+    if let Some(span) = lock {
+        if scan.itself.is_none_or(|(wait, _)| span.start < wait.start) {
+            scan.itself = Some((span, How::Lock));
+        }
+    }
+    scan
+}
+
+/// What the language's own functions read that changes while no `lock` block ends: the
+/// conditions of `when` do not call them.
+fn read_outside<'a>(bodies: &'a [(String, &Block)], scans: &HashMap<&'a str, Body>) -> HashMap<&'a str, &'static str> {
+    let mut outside: HashMap<&str, &'static str> = HashMap::new();
+    for (name, body) in bodies.iter().filter(|(name, _)| in_std(name)) {
+        let mut found = None;
+        walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
+        if let Some(what) = found {
+            outside.insert(name, what);
+        }
+    }
+    loop {
+        let found: Vec<(&str, &'static str)> = scans
+            .iter()
+            .filter(|(name, _)| in_std(name) && !outside.contains_key(*name))
+            .filter_map(|(name, scan)| scan.calls.iter().find_map(|(callee, _)| outside.get(callee.as_str())).map(|what| (*name, *what)))
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        outside.extend(found);
+    }
+    outside
 }
 
 /// Refuses what holds the thread in the body of an async function.
@@ -1001,6 +1070,7 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)
     scan.calls_c |= calls_c(expr).is_some();
     match &expr.kind {
         ExprKind::Method { callee: Callee::Wait, name_span, .. } => {
+            scan.waits = true;
             scan.itself.get_or_insert((*name_span, How::Wait));
         }
         ExprKind::Method { callee: Callee::Chan(ChanCall::Send | ChanCall::Receive, _), name_span, .. } => {
