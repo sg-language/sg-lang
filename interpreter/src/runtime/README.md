@@ -66,8 +66,9 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 The folder [`hacl/`](hacl/README.md) is not of this table: it holds the C of HACL\*, the arithmetic of the
 ciphers of `std.crypto`, as the files of one commit, byte for byte. That C is no part `emit_c.rs` puts in by a
 name: a file of `std` names it as a program names a C file of its own (`extern "./hacl/chacha20poly1305.c"`,
-`extern "./hacl/aesgcm.c"`), and `src/hacl.rs` writes it out whole at the end of the C of a program that uses it
-([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), its files of assembly as
+`extern "./hacl/aesgcm.c"`), and it stands whole at the end of the C of a program that uses it
+([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), written out by `src/hacl.rs` where `sg` is built
+([choice 4590](../../../design/decisions/2026-12-30.md#the-c-of-std-is-written-out-where-sg-is-built)), its files of assembly as
 assembly at the level of the file (choice 3312). Nor are [`fiat/`](fiat/README.md), [`s2n/`](s2n/README.md) and [`boring/`](boring/README.md), the C of
 fiat-crypto for P-384 where a processor has no machine code, the machine code of s2n-bignum for P-256, P-384, RSA,
 Ed25519 and X25519 and for AES-GCM on ARM64, and that of BoringSSL for long texts of AES-GCM on x86-64, which get into a program

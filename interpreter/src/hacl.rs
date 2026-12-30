@@ -7,7 +7,7 @@
 //! `#include` lines that say which files of HACL\* it is made of.
 //!
 //! A program is one file of C, and the interpreter builds one for the functions of C a program
-//! calls, so no file of HACL\* is given to the C compiler by its path: `text` writes a C file of
+//! calls, so no file of HACL\* is given to the C compiler by its path: `whole` writes a C file of
 //! `std` out whole, each `#include "..."` in it replaced by the text of the file it names, found
 //! as the C compiler finds it (beside the file that names it, then in the three folders HACL\*
 //! is compiled with). Every such line is replaced where it stands, inside a condition too, so the
@@ -25,8 +25,45 @@
 //! s2n-bignum in `src/runtime/s2n/` (choices 4420, 4422, 4427, 4428, 4433 and 4434) are named `s2n/...` and written by `src/s2n.rs`;
 //! those of BoringSSL in `src/runtime/boring/` (choice 4423) are named `boring/...` and written by
 //! `src/boring.rs`.
+//!
+//! This is done once, where `sg` itself is built (choice 4590): this file and those two are part of
+//! `build.rs`, which keeps what `whole` gives for `src/std_c.rs`, and of the tests. `sg` has none of
+//! them in it.
 
-include!(concat!(env!("OUT_DIR"), "/hacl_files.rs"));
+use std::path::Path;
+use std::sync::LazyLock;
+
+/// The files of HACL\* `std` carries, by their paths in `src/runtime/hacl/`. `README.md`, `SHA256SUMS`
+/// and `LICENSE.txt` at the top are not C.
+pub(crate) static FILES: LazyLock<Files> = LazyLock::new(|| files("hacl", "").into_iter().filter(|(path, _)| path.contains('/')).collect());
+
+/// The files of fiat-crypto `std` carries, by `fiat/` and their names in `src/runtime/fiat/`.
+pub(crate) static FIAT: LazyLock<Files> = LazyLock::new(|| files("fiat", "fiat/").into_iter().filter(|(path, _)| path.ends_with(".c")).collect());
+
+/// Files by their paths, in the order of the bytes of those, and the text of each.
+pub(crate) type Files = Vec<(&'static str, &'static str)>;
+
+/// The files in the folder `folder` of `src/runtime/` and in the folders inside it, each by `prefix`
+/// and its path from there: a file taken in needs no line of Rust. They are read where `sg` is
+/// built, and kept until that ends.
+pub(crate) fn files(folder: &str, prefix: &str) -> Files {
+    fn read(folder: &Path, prefix: &str, found: &mut Files) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if path.is_dir() {
+                read(&path, &format!("{name}/"), found);
+            } else {
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                found.push((name.leak(), text.leak()));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("runtime").join(folder), prefix, &mut found);
+    found.sort();
+    found
+}
 
 /// The C files of `std`, each by its path from `src/std/` and its text.
 pub(crate) static UNITS: &[(&str, &str)] = &[("internal/hacl/chacha20poly1305.c", include_str!("std/internal/hacl/chacha20poly1305.c")), ("internal/hacl/aesgcm.c", include_str!("std/internal/hacl/aesgcm.c")), ("crypto/s2n/p256.c", include_str!("std/crypto/s2n/p256.c")), ("internal/s2n/aesgcm.c", include_str!("std/internal/s2n/aesgcm.c")), ("crypto/s2n/ed25519.c", include_str!("std/crypto/s2n/ed25519.c")), ("crypto/s2n/p384.c", include_str!("std/crypto/s2n/p384.c")), ("crypto/s2n/rsa.c", include_str!("std/crypto/s2n/rsa.c")), ("crypto/s2n/x25519.c", include_str!("std/crypto/s2n/x25519.c"))];
@@ -40,38 +77,17 @@ static OURS: &[(&str, &str)] = &[("config.h", include_str!("std/internal/hacl/co
 /// names one gives nothing, so the C compiler looks for none beside the program.
 const ABSENT: [&str; 1] = ["libintvector_debug.h"];
 
-/// What the path of a C file of `std` starts with, where a C file of a program has the place it
-/// lies at.
-pub const BUILT_IN: &str = "<built-in>/std/";
-
 /// The folders HACL\* is compiled with (`-I`), from `src/runtime/hacl/`.
 const FOLDERS: [&str; 3] = ["gcc-compatible", "karamel/include", "karamel/krmllib/dist/minimal"];
 
-/// The licence of the files (`dist/LICENSE.txt`), which goes with the compiler (choice 3311).
-pub const LICENSE: &str = include_str!("runtime/hacl/LICENSE.txt");
-
-/// The licence of the files of fiat-crypto, the MIT licence of the three it is under, which goes
-/// with the compiler (choice 3345), and the list of authors it names.
-pub const FIAT_LICENSE: &str = include_str!("runtime/fiat/LICENSE-MIT");
-pub const FIAT_AUTHORS: &str = include_str!("runtime/fiat/AUTHORS");
-
-/// The path of the C file `written` (`./hacl/chacha20poly1305.c`) names in a file of the module
-/// of `std` whose folder is `folder` (`internal`), if `std` has it.
-pub fn path(folder: &str, written: &str) -> Option<String> {
-    let name = format!("{folder}/{}", written.strip_prefix("./")?);
-    UNITS.iter().any(|(unit, _)| *unit == name).then(|| format!("{BUILT_IN}{name}"))
-}
-
-/// The C file of `std` at `path` (one `path` gave), written out whole.
-pub fn text(path: &str) -> Option<String> {
-    let name = path.strip_prefix(BUILT_IN)?;
-    let (_, unit) = *UNITS.iter().find(|(unit, _)| *unit == name)?;
+/// The C file of `std` whose text in `UNITS` is `unit`, written out whole.
+pub(crate) fn whole(unit: &'static str) -> String {
     let mut out = String::from(HIDDEN);
     if unit.contains("#include \"s2n/") {
         out.push_str(crate::s2n::NAMES);
     }
     expand("", unit, &mut Written::default(), &mut out);
-    Some(out)
+    out
 }
 
 /// What hides a mask from the optimizer: its value goes through an assembly of no instructions,
@@ -382,8 +398,8 @@ mod tests {
             sum.update(text.as_bytes());
             crate::sha256::hex(&sum.finish())
         };
-        let mut files: Vec<(&str, &str)> = FILES.to_vec();
-        files.push(("LICENSE.txt", LICENSE));
+        let mut files = FILES.clone();
+        files.push(("LICENSE.txt", crate::std_c::HACL_LICENSE));
         files.sort();
         assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/hacl/`, in order");
         for ((sum, path), (_, text)) in listed.iter().zip(&files) {
@@ -403,8 +419,8 @@ mod tests {
             crate::sha256::hex(&sum.finish())
         };
         let mut files: Vec<(&str, &str)> = FIAT.iter().map(|(path, text)| (path.strip_prefix("fiat/").unwrap(), *text)).collect();
-        files.push(("AUTHORS", FIAT_AUTHORS));
-        files.push(("LICENSE-MIT", FIAT_LICENSE));
+        files.push(("AUTHORS", crate::std_c::FIAT_AUTHORS));
+        files.push(("LICENSE-MIT", crate::std_c::FIAT_LICENSE));
         files.sort();
         assert_eq!(listed.iter().map(|(_, path)| *path).collect::<Vec<_>>(), files.iter().map(|(path, _)| *path).collect::<Vec<_>>(), "`SHA256SUMS` names the files of `src/runtime/fiat/`, in order");
         for ((sum, path), (_, text)) in listed.iter().zip(&files) {
@@ -487,11 +503,14 @@ mod tests {
     #[test]
     fn every_c_file_of_std_is_whole() {
         let mut all = String::new();
-        for (unit, _) in UNITS {
+        for (unit, c) in UNITS {
             let (folder, name) = unit.split_once('/').unwrap();
-            let path = path(folder, &format!("./{name}")).expect("a C file of `std`");
-            let text = text(&path).unwrap();
+            let path = crate::std_c::path(folder, &format!("./{name}")).expect("a C file of `std`");
+            let text = crate::std_c::text(&path).unwrap();
+            assert!(text == whole(c), "{unit} in `sg` is not what this file writes of it");
             assert!(text.lines().all(|line| included(line).is_none()), "{unit} still includes a file by its name");
+            // `place_lines` puts it into the C of a program without reading its lines.
+            assert!(text.lines().all(|line| !line.starts_with("#line ")) && text.ends_with('\n'), "{unit} has a `#line`, or no end of its last line");
             // Every program that uses it hands this to the C compiler: headers written out again and again
             // under a condition once made it 10 MB (choice 4420). The longest is that of P-384, 2.7 MB: each of
             // its three functions that multiply a point is a file of 150 to 450 KB that calls no other, in one
@@ -499,9 +518,9 @@ mod tests {
             // them (choice 4433). That of Ed25519 is 1.6 MB: the table of its base point, 6,072 numbers, is in
             // it three times, once in the file of each form of the machine code (choice 4428).
             assert!(text.len() < 3_000_000, "{unit} is {} bytes written out", text.len());
-            all.push_str(&text);
+            all.push_str(text);
         }
-        for (path, file) in FILES.iter().chain(FIAT) {
+        for (path, file) in FILES.iter().chain(FIAT.iter()) {
             let line = file.lines().find(|line| line.len() > 24 && !line.trim_start().starts_with(['#', '/', '*'])).unwrap_or_else(|| panic!("{path} has no line of its own"));
             assert!(all.contains(line), "{path} is in no C file of `std`: nothing uses it");
         }
