@@ -1585,6 +1585,15 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
 
 /* A panic is never the usual path: its code is kept out of the way of the code that runs. */
 #define SG_COLD __attribute__((cold, noinline))
+/* Before a loop of the program that only adds to sums. GCC writes such a loop once and keeps one
+   sum, where Clang writes it several times over with a sum for each copy: this has GCC write it
+   four times over, and `sg build` gives GCC the flag that makes the sums. Clang reads the same
+   line as an order to itself, so only GCC is given it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define SG_SUM_LOOP _Pragma("GCC unroll 4")
+#else
+#define SG_SUM_LOOP
+#endif
 /* What a slice whose width the source says is made and copied with, inlined by order: the width is
    known only where it stands, and GCC makes a call of a helper many places use (choice 4391). */
 #define SG_INLINE __attribute__((always_inline, unused)) static inline

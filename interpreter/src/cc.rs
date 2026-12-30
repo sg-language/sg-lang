@@ -143,6 +143,26 @@ pub fn debug_flags(compiler: &str) -> Vec<String> {
     if is_clang(compiler) { vec!["-fno-global-isel".to_string()] } else { Vec::new() }
 }
 
+/// What a release build compiled by GCC is given right after its level. GCC adds up the items of
+/// a loop in one sum, two of them in a round where it writes the loop for the registers of SIMD,
+/// and Clang in two sums, four in a round. A loop of the program that only adds to sums is marked
+/// (`SG_SUM_LOOP`) and GCC writes it four times over; with these each copy has a sum of its
+/// own. They change nothing in a loop that is not marked. Only a compiler that says it is GCC is
+/// given them, since Clang does not know them; the C files of `std` are compiled without them
+/// (`slowed`).
+pub fn release_flags(compiler: &str) -> Vec<String> {
+    if is_clang(compiler) {
+        return Vec::new();
+    }
+    match identity(std::ffi::OsStr::new(compiler)) {
+        Ok(said) if said.contains("Free Software Foundation") => GCC_RELEASE.iter().map(|flag| (*flag).to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// See `release_flags`.
+const GCC_RELEASE: &[&str] = &["-fvariable-expansion-in-unroller", "--param", "max-variable-expansions-in-unroller=3"];
+
 /// The C compiler as a message names it, when it is not known which one was found.
 pub fn shown_here() -> String {
     compiler().map_or_else(|_| if cfg!(windows) { "clang".to_string() } else { "cc".to_string() }, |compiler| shown(&compiler))
@@ -290,15 +310,18 @@ pub const RELEASE: &str = "-O3";
 /// and fiat-crypto keep the time of a secret, and less is done here to C that says so (4066).
 const RELEASE_STD_C: &str = "-O2";
 
-/// The arguments of a release build, with the level of the C files of `std` in place of sg's own.
-/// A level the user gave after `--` comes later and stays, so it is the one that counts.
+/// The arguments of a release build as the C files of `std` are compiled with them: their level in
+/// place of sg's own, and without what sg gives GCC right after its level (`release_flags`). A
+/// level or a flag the user gave after `--` comes later and stays, so it is the one that counts.
 fn slowed<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
-    let mut own = true;
-    args.map(|arg| match arg == RELEASE && std::mem::take(&mut own) {
-        true => RELEASE_STD_C.into(),
-        false => arg.to_owned(),
-    })
-    .collect()
+    let args: Vec<&std::ffi::OsStr> = args.collect();
+    let Some(own) = args.iter().position(|arg| *arg == RELEASE) else {
+        return args.into_iter().map(std::ffi::OsStr::to_owned).collect();
+    };
+    let after = &args[own + 1..];
+    let besides = if after.len() >= GCC_RELEASE.len() && after.iter().zip(GCC_RELEASE).all(|(arg, flag)| **arg == **flag) { GCC_RELEASE.len() } else { 0 };
+    let level = std::ffi::OsStr::new(RELEASE_STD_C);
+    args[..own].iter().copied().chain(std::iter::once(level)).chain(after[besides..].iter().copied()).map(std::ffi::OsStr::to_owned).collect()
 }
 
 /// How long an object of the C of `std` is kept in the cache after it was last used.
@@ -563,7 +586,7 @@ pub fn program_file(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{allocator_flags, compile_only, debug_flags, is_clang, judge_flags, shell_word, together, Judged, RELEASE};
+    use super::{allocator_flags, compile_only, debug_flags, is_clang, judge_flags, release_flags, shell_word, together, Judged, GCC_RELEASE, RELEASE};
 
     /// The C files of `std` keep their own level whether they are compiled apart or in the program,
     /// and a level given after `--` is left as it is (choice 4066).
@@ -580,6 +603,32 @@ mod tests {
         assert_eq!(built(&["-std=c11", RELEASE, "-c", "a.c", "-O3"], &carries), ["-std=c11", "-O2", "-c", "a.c", "-O3"]);
         assert_eq!(built(&["-std=c11", RELEASE, "-c", "a.c"], "int a;\n"), ["-std=c11", RELEASE, "-c", "a.c"]);
         assert_eq!(built(&["-std=c11", "-O0", "-c", "a.c"], &carries), ["-std=c11", "-O0", "-c", "a.c"]);
+        // What GCC is given with sg's own level goes with it; the same flag after `--` stays.
+        let with_gcc: Vec<&str> = ["-std=c11", RELEASE].into_iter().chain(GCC_RELEASE.iter().copied()).chain(["-c", "a.c", GCC_RELEASE[0]]).collect();
+        assert_eq!(built(&with_gcc, &carries), ["-std=c11", "-O2", "-c", "a.c", GCC_RELEASE[0]]);
+        assert_eq!(built(&with_gcc, "int a;\n"), with_gcc);
+    }
+
+    /// A release build gives its flags of GCC to a compiler that says it is GCC, whatever its
+    /// name, and to no other.
+    #[cfg(unix)]
+    #[test]
+    fn only_gcc_is_given_the_flags_of_gcc() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("sg-says-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let says = |name: &str, said: &str| {
+            let compiler = folder.join(name);
+            std::fs::write(&compiler, format!("#!/bin/sh\nprintf '%s\\n' '{said}'\n")).unwrap();
+            std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+            release_flags(&compiler.to_string_lossy())
+        };
+        assert_eq!(says("cc", "cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0 Copyright (C) 2023 Free Software Foundation, Inc."), GCC_RELEASE);
+        assert_eq!(says("aarch64-linux-gnu-gcc-13", "aarch64-linux-gnu-gcc-13 (Ubuntu 13.3.0) 13.3.0 Copyright (C) 2023 Free Software Foundation, Inc."), GCC_RELEASE);
+        assert!(says("c99", "Ubuntu clang version 18.1.3 (1ubuntu1)").is_empty());
+        assert!(says("clang-18", "cc (Ubuntu 13.3.0) 13.3.0 Copyright (C) 2023 Free Software Foundation, Inc.").is_empty());
+        assert!(release_flags(&folder.join("none").to_string_lossy()).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// The allocator is compiled for the machine and the level of the program, without its

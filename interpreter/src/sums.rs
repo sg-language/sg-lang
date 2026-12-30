@@ -79,6 +79,35 @@ pub fn sums<'a>(body: &'a Block, var: &str, type_of: impl Fn(&str) -> Option<Int
     found
 }
 
+/// The most statements and expressions the body of a loop that only adds up has (`adds_up`).
+const SMALL: usize = 16;
+
+/// Whether the body of a loop only adds to sums: each of its statements is `name += value` or
+/// `name -= value` of an integer declared before the loop, which the loop reaches only by its
+/// name (`type_of`, as for `sums`), and nothing in it is a loop, a call or a way out of the
+/// round. `var` is the loop's own variable, never a sum.
+///
+/// GCC writes such a loop once and keeps one sum, each step of which waits for the step before,
+/// where Clang writes it several times over and gives each copy a sum of its own; `emit_c` marks
+/// it for GCC.
+pub fn adds_up(body: &Block, var: &str, type_of: impl Fn(&str) -> Option<IntTy>) -> bool {
+    let mut scan = Scan::default();
+    scan.block(body);
+    if scan.loops || scan.calls || scan.leaves || scan.size > SMALL || scan.steps.is_empty() {
+        return false;
+    }
+    // A statement inside an `if` is a step too, and such a body is left as it is: only the
+    // statements of the body itself count.
+    let mut steps = 0;
+    for stmt in body {
+        if !scan.steps.iter().any(|&(_, step, _, _)| std::ptr::eq(step, stmt)) {
+            return false;
+        }
+        steps += 1;
+    }
+    steps == scan.steps.len() && scan.steps.iter().all(|&(name, ..)| !scan.bound.contains(name) && !scan.spoiled.contains(name) && name != var && type_of(name).is_some())
+}
+
 /// The least and the most a value added to a sum of type `sum` can be, when that is small:
 /// a constant, or a value of a narrower integer type (widened to the sum's, or cast to it).
 fn bounds(value: &Expr, sum: IntTy) -> Option<(i128, i128)> {
@@ -119,6 +148,10 @@ struct Scan<'a> {
     spoiled: HashSet<&'a str>,
     /// `name += value` and `name -= value`.
     steps: Vec<(&'a str, &'a Stmt, BinOp, &'a Expr)>,
+    /// Something in the body leaves the round or the loop: `break`, `continue`, `return`, `yield`, a `try`.
+    leaves: bool,
+    /// How many statements and expressions the body has.
+    size: usize,
 }
 
 impl<'a> Scan<'a> {
@@ -129,6 +162,7 @@ impl<'a> Scan<'a> {
     }
 
     fn stmt(&mut self, stmt: &'a Stmt) {
+        self.size += 1;
         match &stmt.kind {
             StmtKind::Let { name, init, .. } => {
                 self.bound.insert(name);
@@ -176,12 +210,18 @@ impl<'a> Scan<'a> {
             }
             StmtKind::Unsafe(body) => self.block(body),
             StmtKind::Return(value) => {
+                self.leaves = true;
                 if let Some(value) = value {
                     self.expr(value);
                 }
             }
-            StmtKind::Break(_) | StmtKind::Continue(_) | StmtKind::Const { .. } | StmtKind::Static { .. } => {}
-            StmtKind::Expr(value) | StmtKind::Discard(value) | StmtKind::Yield(value) => self.expr(value),
+            StmtKind::Break(_) | StmtKind::Continue(_) => self.leaves = true,
+            StmtKind::Const { .. } | StmtKind::Static { .. } => {}
+            StmtKind::Yield(value) => {
+                self.leaves = true;
+                self.expr(value);
+            }
+            StmtKind::Expr(value) | StmtKind::Discard(value) => self.expr(value),
         }
     }
 
@@ -196,8 +236,14 @@ impl<'a> Scan<'a> {
     }
 
     fn expr(&mut self, expr: &'a Expr) {
+        self.size += 1;
         match &expr.kind {
             ExprKind::Borrow { mutable: true, expr: inner } => self.lent(inner),
+            // A `try` returns from the function where its value is an error.
+            ExprKind::Try { expr: inner, .. } => {
+                self.leaves = true;
+                self.expr(inner);
+            }
             ExprKind::IsVariant { expr: inner, pattern, by_ref, .. } => {
                 self.bound.extend(pattern.names());
                 // `ref` names change what they point into.
