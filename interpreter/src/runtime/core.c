@@ -4486,8 +4486,8 @@ SG_INLINE void sg_move_known(void* to_, const void* from_, size_t n) {
     }
     if (n >= 8) { uint64_t a, b; memcpy(&a, from, 8); memcpy(&b, from + n - 8, 8); memcpy(to, &a, 8); memcpy(to + n - 8, &b, 8); return; }
     if (n >= 4) { uint32_t a, b; memcpy(&a, from, 4); memcpy(&b, from + n - 4, 4); memcpy(to, &a, 4); memcpy(to + n - 4, &b, 4); return; }
-    if (n >= 2) { uint16_t a, b; memcpy(&a, from, 2); memcpy(&b, from + n - 2, 2); memcpy(to, &a, 2); memcpy(to + n - 2, &b, 2); return; }
-    if (n) *to = *from;
+    /* Of one to three bytes the first, the middle and the last are all there are. */
+    if (n) { uint8_t a = from[0], b = from[n >> 1], c = from[n - 1]; to[0] = a; to[n >> 1] = b; to[n - 1] = c; }
 #else
     memmove(to_, from_, n);
 #endif
@@ -4500,8 +4500,10 @@ static inline void sg_move(void* to, const void* from, size_t n) {
     else memmove(to, from, n);
 }
 /* A piece written at the end of a text, a short one with no call: around a call the compiler
-   puts by what it holds in registers that a call may change, at every piece (choice 4552). */
-static void sg_put(sg_string* out, const void* bytes, int64_t count) {
+   puts by what it holds in registers that a call may change, at every piece (choice 4552).
+   `inline`, since GCC finds the few bytes in a row of comparisons too much to put into a loop
+   unasked, and a call of this function costs what the call of `memcpy` did. */
+static inline void sg_put(sg_string* out, const void* bytes, int64_t count) {
     if (count <= 0) return;
     sg_room(out, count);
     if (count < 16) sg_move_known(out->ptr + out->len, bytes, (size_t)count);
