@@ -5713,7 +5713,6 @@ fn the_servers_of_the_server_lane() {
 
 /// A port that is free on every address, for a server that listens on all of them: one that is free on 127.0.0.1 alone may
 /// be that of a connection another program has over the network.
-#[cfg(unix)]
 fn free_port() -> u16 {
     std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
 }
