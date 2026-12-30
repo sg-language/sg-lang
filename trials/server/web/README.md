@@ -32,6 +32,8 @@ each, with what its library has for it. SG is held to the best of the four, case
 | `POST /upload` | The SHA-256 of the body, read as it comes and not held |
 | `POST /form` | How many fields and files a form has, and their bytes, whether it is urlencoded or in parts |
 
+The long bodies are cut from one pattern, which each server makes when it is first asked for such a body. So none of that is in the time a server takes to start, nor in what it holds before it is asked ([what a start costs](../../build.md)).
+
 `web PORT [--http2] [--tls CHAIN KEY] [--log-file PATH] [--log-net HOST:PORT]` starts each of them. With `--http2` SG, `net/http` and hyper speak HTTP/2 and nothing else; the other two do not take it.
 
 ## The cases

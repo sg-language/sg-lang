@@ -2157,11 +2157,11 @@ static void sg_thread_keen(void) {
 }
 #endif
 /* A thread starts with the guard of its stack (choice 1815): what it runs and with what, and where its stack lies, if
-   that is known. */
+   that was taken here (`sg_thread_start_kept`). */
 typedef struct { sg_thread_body body; void* arg; bool keen; void* stack; size_t size; } sg_thread_begin;
 static void* sg_thread_guarded(void* given) {
     sg_thread_begin begin = *(sg_thread_begin*)given;
-    (free)(given);
+    if (!begin.stack) (free)(given);
 #if defined(__linux__)
     if (begin.keen) sg_thread_keen();
 #endif
@@ -2191,45 +2191,47 @@ static int sg_place_above(int step) {
     return step + (back > 0 ? back : 0);
 }
 #endif
+#if defined(__linux__)
+/* A thread that stays as long as the program, on a stack taken here (choice 4593): so it knows where that lies, and finds
+   above it, on the page it begins with, what it is to run. To ask the C library of GNU for the one or to free a block with
+   the other would each give the thread a heap of its own there: four calls of the system, some of which hold up all the
+   threads. 0, or the error the system gave. */
+static int sg_thread_start_kept(sg_thread* thread, sg_thread_body body, void* arg) {
+    size_t size = sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK;
+    void* stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED) return ENOMEM;
+    size_t below = size - 64;
+    _Static_assert(sizeof(sg_thread_begin) <= 64, "what a thread is to run has its place above the stack");
+    sg_thread_begin* begin = (sg_thread_begin*)((char*)stack + below);
+    *begin = (sg_thread_begin){ body, arg, true, stack, size };
+    pthread_attr_t attr;
+    int code = pthread_attr_init(&attr);
+    if (code == 0) {
+        code = pthread_attr_setstack(&attr, stack, below);
+        if (code == 0) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (code == 0) code = pthread_create(thread, &attr, sg_thread_guarded, begin);
+        pthread_attr_destroy(&attr);
+    }
+    if (code != 0) munmap(stack, size);
+    return code;
+}
+#endif
 /* 0, or the error the system gave. */
 static int sg_thread_start_as(sg_thread* thread, sg_thread_body body, void* arg, bool detached, bool keen) {
+#if defined(__linux__)
+    /* The keen ones here are those of the pool and of the clock. Where there is no such stack they start as the others. */
+    if (keen && detached && sg_thread_start_kept(thread, body, arg) == 0) return 0;
+#endif
     sg_thread_begin* begin = (malloc)(sizeof(sg_thread_begin));
     if (!begin) return ENOMEM;
     begin->body = body;
     begin->arg = arg;
     begin->keen = keen;
     begin->stack = NULL;
-    begin->size = 0;
     pthread_attr_t attr;
     int code = pthread_attr_init(&attr);
     if (code == 0) {
-        size_t size = sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK;
-#if defined(__linux__)
-        /* One that is keen here stays as long as the program (those of the pool and of the clock), and so may its stack, which
-           is taken here (choice 4593): then the thread knows where it lies. Of the C library of GNU it would have to ask that, and
-           each thread that does is given a heap of its own for the answer (see `sg_guard_thread`). */
-        if (keen && detached) {
-            void* stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
-            if (stack != MAP_FAILED) {
-                begin->stack = stack;
-                begin->size = size;
-                code = pthread_attr_setstack(&attr, stack, size);
-                if (code == 0) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-                if (code == 0) code = pthread_create(thread, &attr, sg_thread_guarded, begin);
-                pthread_attr_destroy(&attr);
-                if (code == 0) return 0;
-                /* Then as any other thread: with a stack of the C library, or a smaller one. */
-                munmap(stack, size);
-                begin->stack = NULL;
-                code = pthread_attr_init(&attr);
-                if (code != 0) {
-                    (free)(begin);
-                    return code;
-                }
-            }
-        }
-#endif
-        code = pthread_attr_setstacksize(&attr, size);
+        code = pthread_attr_setstacksize(&attr, sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK);
         if (code == 0 && detached) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 #if defined(__APPLE__)
         struct sched_param place;

@@ -1544,8 +1544,9 @@ static struct {
     _Alignas(128) sg_worker* workers;
     int threads;
     int most;
-    /* What opened the loops of the network, for whom all the threads are started (`sg_pool_fill`). */
+    /* What opened the loops of the network, for whom all the threads are started (`sg_pool_more`), and whether one of them does that. */
     const char* driven;
+    bool filled;
 } sg_pool = { .lock = SG_MTX_INIT };
 #define SG_SEARCHING ((uint64_t)1 << 32)
 /* A thread of the pool asleep in a round of its loop of the network (`sg_pool_park`) is counted
@@ -1864,24 +1865,20 @@ static void sg_pool_start(int i, const char* at) {
 #endif
     if (code != 0) sg_refused(code, "the pool of async tasks", at ? at : "");
 }
-/* Once the network has loops, `more` of the threads that are still missing are started. The one that opened the loops
-   starts one, and each thread two before anything else, so that they start side by side and that first one goes on at
-   once (choice 4594): a server accepts and answers while the last of them are still to come. A socket may go on the loop
-   of a thread that is not there yet, whose first round finds what came for it. */
-static void sg_pool_fill(int more) {
-    for (; more > 0 && __atomic_load_n(&sg_pool.threads, __ATOMIC_RELAXED) < __atomic_load_n(&sg_pool.most, __ATOMIC_RELAXED); more--) {
-        sg_mtx_lock(&sg_pool.lock);
-        int i = sg_pool.threads;
-        bool missing = i < sg_pool.most;
-        const char* at = sg_pool.driven;
-        if (missing) {
-            __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
-            __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
-            sg_live_up();
-        }
-        sg_mtx_unlock(&sg_pool.lock);
-        if (missing) sg_pool_start(i, at);
+/* Once the network has loops: one more of the threads that are still missing is started, or none is missing. */
+static bool sg_pool_more(void) {
+    sg_mtx_lock(&sg_pool.lock);
+    int i = sg_pool.threads;
+    bool missing = i < sg_pool.most;
+    const char* at = sg_pool.driven;
+    if (missing) {
+        __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
+        sg_live_up();
     }
+    sg_mtx_unlock(&sg_pool.lock);
+    if (missing) sg_pool_start(i, at);
+    return missing;
 }
 /* Work is there: one more thread searches, unless one does or none is asleep. The thread asleep
    last is woken (in its loop of the network, or on its condition), or a new one started.
@@ -2289,7 +2286,12 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
     sg_used_begin(&of);
     __atomic_store_n(&w->of, of, __ATOMIC_RELEASE);
 #endif
-    if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) sg_pool_fill(2);
+    /* The thread that opened the loops starts one, and that one all the others, before anything else (choice 4594): so a
+       server accepts and answers while they are still to come. A socket may go on the loop of a thread that is not there
+       yet, whose first round finds what came for it. */
+    if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE) && !__atomic_exchange_n(&sg_pool.filled, true, __ATOMIC_ACQ_REL)) {
+        while (sg_pool_more()) {}
+    }
     bool searching = true;
     int skip = 0;
     for (uint32_t tick = 1;; tick++) {
@@ -2383,7 +2385,7 @@ static int sg_pool_count(void) {
     sg_mtx_unlock(&sg_pool.lock);
     return most;
 }
-/* The loops of the network are open (`poll` and `kick`): every thread of the pool starts (`sg_pool_fill`), since a
+/* The loops of the network are open (`poll` and `kick`): every thread of the pool starts (`sg_pool_more`), since a
    socket may go on the loop of any, and those asleep on their condition go to wait on their loop. */
 static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), const char* at) {
     sg_mtx_lock(&sg_pool.lock);
@@ -2393,7 +2395,7 @@ static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), c
     for (sg_worker* w = sg_pool.asleep; w; w = w->next_asleep) sg_cnd_signal(&w->wake);
     sg_pool.driven = at;
     sg_mtx_unlock(&sg_pool.lock);
-    sg_pool_fill(1);
+    (void)sg_pool_more();
 }
 /* The socket that goes on a loop now goes on that of the thread with the fewest, this thread's
    when it has no more than the others (1710); the count is its owner's until it is closed. */
