@@ -418,8 +418,8 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   between a slice and raw memory, which compiles to `memcpy`, and a buffer lent to a value for as long as
   the value lives (a `raw` view that carries a borrow).
 
-- **Checking that a line is UTF-8** (`netlines`, 1.09 times `getline`, which checks nothing, 0.89 without
-  the check, choice 493; 1.14 before 1550; `lines` takes 0.79 times with it): the reader checks its block at
+- **Checking that a line is UTF-8** (`netlines`, 1.23 times `getline`, which checks nothing; 1.09 times, and 0.89 without
+  the check, when the check was measured, choice 493; 1.14 before 1550; `lines` takes 0.79 times with it): the reader checks its block at
   once (491), with sixteen bytes at a time while they are ASCII (492), and goes straight to the first byte
   past ASCII among them (1550), about 10 GB/s on a log with a character past ASCII every forty bytes; the
   check is still some 0.01 s of the 0.09 s. The output a program keeps of another (`capture`,
@@ -428,7 +428,9 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   one with vector instructions, as `simdutf` does: NEON on ARM64, SSSE3 or, since choice 4413, AVX2 on x86-64, which the
   program asks for once with `cpuid`; a loop of `string.fromUtf8` checks such a log at 12.4 GB/s on macOS where it took
   6.8, and Chinese at 12.4 where it took 1.0 (Zig's `std.unicode.utf8ValidateSlice` 3.1 on both;
-  [the table](library.md#utf-8)). `netlines` and `capture` were not measured again. **Why**: a check safety
+  [the table](library.md#utf-8)). `capture` was not measured again. `netlines` was, on 30 December 2026: 0.100 s in its best run and 0.113 to 0.115 s in most, against 0.080 s
+  (1.41 times in the middle run of fifteen, for 1.51 times the processor and 2.8 MB against 2.0). What has slowed it since was not looked into;
+  the task that runs beside its caller (choice 4547) is not it, the build before that choice takes the same. **Why**: a check safety
   needs, which Zig built ReleaseFast does not run on a line.
 
 - **The size of a program without an operating system** (`kernel`, 2.31 times the same kernel in C, 5168
@@ -617,24 +619,24 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   `raise` hands on, so the pipe is left to signals from outside. Whether a handler may write a variable
   of the thread in every case is to be checked first.
 
-- **Starting a task that ends at once** (`async`, 1.08 times C, choice 430): a task that never waits
+- **Starting a task that ends at once** (`async`, 1.06 times C, choice 430): a task that never waits
   still takes its allocation and the atomic steps of a task that might be woken from another thread.
   Candidates: a task that ends before it first waits could skip those steps, and its block could come
   from a list of freed ones.
 
-- **Reading the input the async way** (`asynclines`, 1.18 times C, choice 439; 1.37 before choice 491, 1.28 before 1550): a line the block holds
+- **Reading the input the async way** (`asynclines`, 1.19 times C, choice 439; 1.37 before choice 491, 1.28 before 1550): a line the block holds
   is read in place, but each block of 64 KB is filled on a thread of input and output, and the task is
   woken through the pool after it: about 12 µs a block, 0.023 s of the 0.035 s. Candidates: the thread
   fills the next block while the task reads this one (reading ahead), a larger block for a reader read
   the async way, and a task that goes on on the thread that woke it.
 
-- **Taking tasks out of a list** (`tasklist`, 1.24 times C, choice 451; the same tasks awaited one by one
+- **Taking tasks out of a list** (`tasklist`, 1.26 times C, choice 451; the same tasks awaited one by one
   take 1.06): each list makes a group with a mutex and a condition, and each task takes its lock once when
   it ends and once when it is taken. Candidates: no group for a list whose tasks had all ended when they
   were added (a count is enough), a group kept from a list that ended for the next one, and room for the
   tasks reserved at once when the list is filled in a loop.
 
-- **Waiting for the network the async way** (`echo`, 1.06 times C on macOS and 7.5 times on Linux in a
+- **Waiting for the network the async way** (`echo`, 1.08 times C on macOS, for 1.48 times the processor, and 7.5 times on Linux in a
   container, choices 478, 674, 688, 700 and 1708-1714; 1.00 and 0.91 without async): since the 157th slice each
   thread of the pool waits on a loop of its own, and the server's end and the client's of a connection lie on
   the loops of two threads, so each message wakes the other's thread (0.89 times C on macOS and 7.2 times on

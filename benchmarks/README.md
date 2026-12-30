@@ -53,9 +53,9 @@ are 0.1 to 0.8 MB away ([all of them, and why the others are not](tasks.md)).
 
 | Operation | Time | Processor | Memory |
 |---|---:|---:|---:|
-| A million tasks alive at once | 0.32 to 0.51 | 0.14 to 0.31 | 1.24 to 1.33 |
-| Tasks that start ten tasks each, down to a million | 0.17 to 0.21 | 0.04 to 0.05 | 0.03 |
-| A million tasks of which a thousand run at once | 0.38 to 0.60 | 0.19 to 0.49 | 0.74 to 0.79 |
+| A million tasks alive at once | 0.50 to 0.93 | 0.33 to 0.63 | 1.21 to 1.33 |
+| Tasks that start ten tasks each, down to a million | 0.28 to 0.34 | 0.26 to 0.34 | 0.40 to 0.43 |
+| A million tasks of which a thousand run at once | 0.53 to 0.76 | 0.39 to 0.65 | 0.73 to 0.81 |
 | Two tasks that ask and answer | 0.41 to 0.57 | 0.36 to 0.52 | 1.09 to 1.30 |
 | Tasks that take work from one channel | 0.49 to 2.27 | 0.45 to 3.50 | 1.06 to 1.26 |
 | Answers waited for with a limit of time | 0.40 to 0.47 | 0.29 to 0.31 | 0.82 to 0.95 |
@@ -64,6 +64,9 @@ are 0.1 to 0.8 MB away ([all of them, and why the others are not](tasks.md)).
 | A list under a lock, waited for by threads (Go's goroutines take turns on one) | 0.99 to 1.79 | 1.73 to 3.15 | 1.08 to 1.33 |
 | A log of 1 GB summed up on every core | 1.01 to 1.20 | 1.01 to 1.23 | 1.14 to 1.23 |
 | A service asked 12,000 times a second, the middle answer (not among the 25; on a virtual machine) | 0.77 | 1.01 | 2.00 |
+
+The first three rows were taken again on 30 December 2026, on four other servers, when a task called without `await` began to run beside its caller
+([what moved with it](tasks.md)); the others are from before it.
 
 ## At a glance: text and data against Go and Rust
 
