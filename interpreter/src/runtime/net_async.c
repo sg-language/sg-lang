@@ -1211,7 +1211,8 @@ static bool sg_slot_is_dry(int fd, int bit) {
    calls it shares; alone it is done at once, so the other side has it no later (`full`: once it found the
    connection full). The kernel sends all of it before it answers. */
 static int sg_net_ring(sg_net_op* op, bool full) {
-    if (!sg_rings && __atomic_load_n(&sg_loop_open_now, __ATOMIC_ACQUIRE)) return SG_NO_RING;
+    /* `sg_rings` is looked at once the loops are open, not before: the thread that opens them writes it. */
+    if (__atomic_load_n(&sg_loop_open_now, __ATOMIC_ACQUIRE) && !sg_rings) return SG_NO_RING;
     if (op->plain || op->done >= op->len) return SG_NO_RING;
     int st = SG_NO_RING;
     if (op->kind == SG_RECEIVE) {
