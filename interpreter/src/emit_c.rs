@@ -2371,7 +2371,12 @@ fn local_cname(name: &str) -> String {
         let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect();
         return format!("tuple_{}", words.join("_"));
     }
-    name.replace(OR_NULL, "held")
+    // Its place in the source, which the name has to be another in each chain, is left out: every local has a number
+    // of its function's own after its name, and a letter more in one file would change the C of the others.
+    match name.starts_with(OR_NULL) {
+        true => "held".to_string(),
+        false => name.replace(OR_NULL, "held"),
+    }
 }
 
 /// The C name of a const: `sg_k_` and its full name, one of a block with where it is written.

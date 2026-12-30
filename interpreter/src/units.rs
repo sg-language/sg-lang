@@ -98,6 +98,8 @@ struct Text {
 const ADDRESSED: u8 = 1;
 /// A name of a place, a call or a sum, numbered in the order they were written.
 const NUMBERED: u8 = 2;
+/// A name with the place in the source of what it names, which is a const or a `static` of a block.
+const MOVING: u8 = 16;
 /// A name used as a whole, with neither `[`, `.` nor `(` after it: of an array or a function, its address.
 const WHOLE: u8 = 4;
 /// A name whose size is asked for: of an array that leaves it to its value, that is known only where the value is.
@@ -197,6 +199,14 @@ fn in_name(byte: u8) -> bool {
 fn is_numbered(name: &[u8]) -> bool {
     const STARTS: [&[u8]; 6] = [b"sg_loc_", b"sg_site_", b"sg_sum_", b"sg_template_call_", b"sg_template_", b"sg_place_"];
     name.starts_with(b"sg_") && STARTS.iter().any(|start| name.strip_prefix(*start).is_some_and(|rest| !rest.is_empty() && rest.iter().all(|b| b.is_ascii_digit() || *b == b'_')))
+}
+
+/// Whether a name ends with the place in the source of what it names (`sg_k_lowest_at856783`), which
+/// a letter more before that place changes: how long it is without that.
+fn is_moving(name: &[u8]) -> Option<usize> {
+    let digits = name.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let rest = &name[..name.len() - digits];
+    (digits > 0 && rest.ends_with(b"_at")).then_some(rest.len())
 }
 
 /// Whether the number that ends `before` is written in hexadecimal, where `e` is a digit.
@@ -451,7 +461,11 @@ fn scan(source: &[u8]) -> Result<Text, String> {
             let next = names.len() as u32;
             let id = *table.entry(&bytes[at..to]).or_insert_with(|| {
                 names.push((at as u32, (to - at) as u32));
-                marks.push(if is_numbered(&bytes[at..to]) { NUMBERED } else { 0 });
+                marks.push(match &bytes[at..to] {
+                    name if is_numbered(name) => NUMBERED,
+                    name if is_moving(name).is_some() => MOVING,
+                    _ => 0,
+                });
                 last_in.push(NONE);
                 looped_in.push(NONE);
                 next
@@ -480,9 +494,10 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 }
             }
             let known = &mut marks[id as usize];
-            if *known & NUMBERED != 0 {
+            if *known & (NUMBERED | MOVING) != 0 {
                 text.numbered.push((at as u32, id));
-            } else if *known & ADDRESSED == 0 {
+            }
+            if *known & (NUMBERED | ADDRESSED) == 0 {
                 let before = bytes[start..at].iter().rposition(|b| !b.is_ascii_whitespace() && *b != b'(').map_or(&bytes[..0], |last| &bytes[..=start + last]);
                 let after = bytes[to..].iter().find(|b| !b.is_ascii_whitespace());
                 *known |= match before.last() {
@@ -955,6 +970,9 @@ enum Role {
     Whole,
 }
 
+/// The group of the program's own files of C, whose units start with it as no other does.
+const C_FILES: &str = "c-files";
+
 /// Which item stands in which unit.
 struct Plan<'t> {
     text: &'t Text,
@@ -970,6 +988,8 @@ struct Plan<'t> {
     renamed: Table<u32, String>,
     copied: usize,
     tiny: usize,
+    /// The first file of C of the program: what comes after it may need it.
+    first_file: usize,
     /// Each function a loop that waits for nothing calls, or one that such a function calls.
     hot: Vec<bool>,
     /// A lent function is a copy of the unit's own.
@@ -1013,7 +1033,7 @@ impl<'t> Plan<'t> {
             }
             (starts, items)
         };
-        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, tiny: sizes.tiny, hot: Vec::new(), copies: std::env::var_os("SG_UNITS_COPIES").is_none_or(|said| said != "off") };
+        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, tiny: sizes.tiny, first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX), hot: Vec::new(), copies: std::env::var_os("SG_UNITS_COPIES").is_none_or(|said| said != "off") };
         let reached = plan.reached();
         plan.hot = plan.hot(&reached, sizes.deep);
         // What stands once. A constant whose address nothing takes is known in each unit.
@@ -1121,7 +1141,7 @@ impl<'t> Plan<'t> {
         let text = self.text;
         for (number, item) in text.items.iter().enumerate() {
             let owns = matches!(item.kind, Kind::Function | Kind::Variable) && (once[number] || item.kind == Kind::Function) && item.numbered.0 != item.numbered.1;
-            let Some(&owner) = text.given(item).first().filter(|name| owns && text.marks[**name as usize] & NUMBERED == 0) else { continue };
+            let Some(&owner) = text.given(item).first().filter(|name| owns && text.marks[**name as usize] & (NUMBERED | MOVING) == 0) else { continue };
             let mut turn = 0;
             let mut left = vec![number as u32];
             while let Some(number) = left.pop() {
@@ -1130,7 +1150,9 @@ impl<'t> Plan<'t> {
                     if self.renamed.contains_key(id) {
                         continue;
                     }
-                    self.renamed.insert(*id, format!("sgp_{turn}_{}", String::from_utf8_lossy(text.name(owner))));
+                    let name = text.name(*id);
+                    let what = is_moving(name).map_or("sgp".into(), |len| String::from_utf8_lossy(&name[..len]));
+                    self.renamed.insert(*id, format!("{what}_{turn}_{}", String::from_utf8_lossy(text.name(owner))));
                     turn += 1;
                     left.extend(self.givers(*id));
                 }
@@ -1143,7 +1165,7 @@ impl<'t> Plan<'t> {
         let text = self.text;
         let number_of = |at: usize| at as u32;
         let program: Vec<bool> = (0..text.names.len() as u32).map(|id| of_program(text.name(id))).collect();
-        let first_file = text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX);
+        let first_file = self.first_file;
         // Who names each function that stands once: one other alone, or more.
         let mut caller = vec![NONE; text.items.len()];
         const MANY: u32 = NONE - 1;
@@ -1245,7 +1267,7 @@ impl<'t> Plan<'t> {
         let text = self.text;
         let item = &text.items[number];
         if number >= first_file && first_file != usize::MAX {
-            return (true, "own-c".to_string());
+            return (true, C_FILES.to_string());
         }
         let Some(&name) = text.given(item).first() else { return (true, "alone".to_string()) };
         if text.marks[name as usize] & NUMBERED != 0 {
@@ -1267,8 +1289,9 @@ impl<'t> Plan<'t> {
     }
 
     /// Whether other units have the body of a function that stands once.
-    fn lent(&self, item: &Item, most: usize) -> bool {
-        item.kind == Kind::Function && item.is_static && !item.stays && !item.root && (item.to - item.head) as usize <= most && self.text.given(item).iter().all(|name| self.text.marks[*name as usize] & (ADDRESSED | WHOLE) == 0)
+    fn lent(&self, number: u32, most: usize) -> bool {
+        let item = &self.text.items[number as usize];
+        (number as usize) < self.first_file && item.kind == Kind::Function && item.is_static && !item.stays && !item.root && (item.to - item.head) as usize <= most && self.text.given(item).iter().all(|name| self.text.marks[*name as usize] & (ADDRESSED | WHOLE) == 0)
     }
 
     /// The functions of other units whose bodies `unit` has: those it calls in a loop, and those that is reached
@@ -1290,7 +1313,7 @@ impl<'t> Plan<'t> {
                     // One of the unit itself, or one every unit has.
                     if self.unit[*other as usize] == unit || self.unit[*other as usize] == NONE {
                         left.push((*other, true));
-                    } else if self.lent(next, self.copied) {
+                    } else if self.lent(*other, self.copied) {
                         wanted.insert(*other);
                         left.push((*other, true));
                     }
@@ -1342,7 +1365,7 @@ impl<'t> Plan<'t> {
                     seen[*other as usize] = unit;
                     left.push((*other, match self.unit[*other as usize] {
                         NONE => Role::Whole,
-                        _ if self.lent(next, self.tiny) || wanted.contains(other) => Role::Lent,
+                        _ if self.lent(*other, self.tiny) || wanted.contains(other) => Role::Lent,
                         _ => Role::Seen,
                     }));
                 }
@@ -1651,7 +1674,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         let unit = order[turn];
         let (written, key) = &texts[unit];
         let name = &plan.units[unit].0;
-        let own_c = name.starts_with("own-c");
+        let own_c = name.starts_with(C_FILES);
         let place = folder.as_deref().unwrap_or(work);
         let object = place.join(format!("{key}.o"));
         let told = place.join(format!("{key}.txt"));
