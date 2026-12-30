@@ -60,7 +60,9 @@ the text, keep the object in the cache (`SG_CACHE`, the folder `c`) and build th
 `apart`; [choice 3519](../../../../design/decisions/2026-12-15.md#the-c-of-std-compiled-once)). The C of
 `sg emit-c` still builds alone, with the files in it.
 
-`build.rs` lists the files for `src/hacl.rs`, so a file added here needs no line of Rust.
+This is done once, where `sg` is built: `src/hacl.rs` is part of `build.rs`, and `sg` carries the C files of `std`
+written out ([choice 4590](../../../../design/decisions/2026-12-30.md#the-c-of-std-is-written-out-where-sg-is-built)).
+It reads this folder itself, so a file added here needs no line of Rust.
 
 ## The masks
 

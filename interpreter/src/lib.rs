@@ -19,7 +19,8 @@ macro_rules! tell_line {
 }
 
 pub mod ast;
-pub mod boring;
+#[cfg(test)]
+mod boring;
 pub mod calls;
 pub mod cc;
 pub mod complete;
@@ -37,7 +38,8 @@ pub mod help;
 pub mod index;
 pub mod ffi;
 pub mod freestanding;
-pub mod hacl;
+#[cfg(test)]
+mod hacl;
 pub mod hardware_aes;
 pub mod interp;
 pub mod input;
@@ -56,7 +58,8 @@ pub mod reading;
 pub mod reach;
 pub mod rename;
 pub mod root;
-pub mod s2n;
+#[cfg(test)]
+mod s2n;
 pub mod shortest;
 pub mod signature;
 #[cfg(unix)]
@@ -79,6 +82,7 @@ pub mod lens;
 pub mod semantic;
 pub mod sha256;
 pub mod sha512;
+pub mod std_c;
 pub mod opening;
 pub mod json;
 pub mod lsp;
@@ -173,7 +177,7 @@ fn c_files(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
         // A file of a module inside `std` names a C file `std` carries (choice 3314), which is on
         // no disk: read from its sources in a folder too, it is the one built into `sg`.
         if let Some(inner) = source::std_module(&file.module) {
-            let Some(path) = hacl::path(inner.name, written) else {
+            let Some(path) = std_c::path(inner.name, written) else {
                 return Err(Diag::error(foreign.span, format!("`std` carries no C file `{written}` for its module `{}`", inner.name)));
             };
             found.insert(foreign.span.start, path.clone());
