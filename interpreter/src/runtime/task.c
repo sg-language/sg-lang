@@ -2069,7 +2069,9 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
     for (;;) {
         if (w->notified) {
             sg_mtx_unlock(&sg_pool.lock);
-            if (sg_pool_poll) sg_watch_wake();
+            /* Without the lock: another thread may be opening the loops. One it does not see yet is asked to be watched
+               by that thread, after they are open (`sg_watch_start`). */
+            if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) sg_watch_wake();
             return true;
         }
         if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) {

@@ -1,0 +1,50 @@
+// The first wait of a program for the network, made while another thread of the pool has just been woken and is at work.
+// As it wakes, that thread looks whether the program is on the network, and holds no lock while it does; meanwhile
+// this one opens the loops of the network and says so. The thread sanitizer sees a look that is not atomic (choice 4554)
+// in nearly every run, because of three things. The one woken computes until long after, so nothing it does later puts its
+// look before the opening. It computes in long rounds, which leave the sanitizer no trace: with many calls the look is
+// forgotten, and nothing is told. And no delay is waited for, since a third thread that looks takes the place of the look.
+int compute(int ms) {
+    var start = Instant.now()
+    var mixed = 0
+    while start.elapsed().milliseconds() < ms {
+        for i in 0..100000 {
+            mixed = (mixed * 31 + i) % 65521
+        }
+    }
+    return mixed == ms + 70000 ? 0 : ms
+}
+
+async int computeAsync(int ms) {
+    return compute(ms)
+}
+
+async Result<int, IoError> answerAsync(TcpStream client) {
+    var took = compute(60)
+    try await client.writeBytesAsync("late".asBytes())
+    return Ok(took)
+}
+
+async Result<void, IoError> talkAsync(TcpStream conn, TcpStream client) {
+    // Two threads of the pool have had a task. This goes on on one of them, and the other goes to sleep.
+    var first = computeAsync(5)
+    var second = computeAsync(5)
+    print(await first + await second)
+    _ = compute(20)
+
+    var answer = answerAsync(client)
+    _ = compute(20)
+    var buffer = byte[16](0)
+    var n = try await conn.readBytesAsync(ref buffer)
+    print(string.fromUtf8(buffer[0..n]) ?? "not text")
+    print(try await answer)
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try TcpStream.connect($"127.0.0.1:{listener.port()}".toString())
+    var conn = try listener.accept()
+    try talkAsync(conn, client).wait()
+    return Ok()
+}
