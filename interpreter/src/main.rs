@@ -392,6 +392,10 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             }
             ExitCode::FAILURE
         }
+        Ok(_) if cannot_write(&os_path(&out)).is_some() => {
+            tell!("error: cannot write {out}: {}", cannot_write(&os_path(&out)).expect("matched"));
+            ExitCode::FAILURE
+        }
         // A compiler that names no error, as `false` does, has not been shown the C sg writes.
         Ok(status) if !said.to_ascii_lowercase().contains("error") => {
             let ended = match status.code() {
@@ -428,6 +432,15 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             ExitCode::FAILURE
         }
     }
+}
+
+/// Why a file cannot be written where the output of a build that failed goes, if it cannot.
+fn cannot_write(out: &std::path::Path) -> Option<std::io::Error> {
+    if out.exists() {
+        return std::fs::OpenOptions::new().write(true).open(out).err();
+    }
+    let made = std::fs::OpenOptions::new().write(true).create_new(true).open(out);
+    made.map(|_| _ = std::fs::remove_file(out)).err()
 }
 
 /// The name `-l` finds a shared library by, from the file `-o` gave it: `score` for

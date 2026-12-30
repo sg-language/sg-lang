@@ -81,9 +81,9 @@ submodule, a name that not every system can hold and two names that differ only 
 that lists more than 20,000 files and folders is not read further. The files
 are kept once for the user, read only, under the address and the version: in `SG_CACHE`, else in
 `~/Library/Caches/sg` on macOS, `$XDG_CACHE_HOME/sg` or `~/.cache/sg` on Linux, and `%LOCALAPPDATA%\sg` on
-Windows. To remove the cache, it is made writable first (`chmod -R u+w`). A program whose lock names a package
-the cache has not fetches it when it runs; a tag moved to other files is refused, since its SHA-256 is not the
-lock's. `SG_MIRROR` names a folder of bare repositories, one at the path of each address, from which the
+Windows. The folder `units` in it holds what [`sg build`](sg-build.md) has compiled. To remove the cache, it is
+made writable first (`chmod -R u+w`). A program whose lock names a package the cache has not fetches it when it
+runs; a tag moved to other files is refused, since its SHA-256 is not the lock's. `SG_MIRROR` names a folder of bare repositories, one at the path of each address, from which the
 packages are taken in place of the network.
 
 Fetching is bounded, since an address may be anyone's. One run of `sg` gives git 30 minutes in all, and two

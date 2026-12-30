@@ -98,7 +98,8 @@ types (`-m16`, `-m32`, `-mx32`, `-fshort-enums`, `-fpack-struct`, `-fshort-wchar
 The C compiler writes its own messages as it goes, and when it builds nothing, sg says whose mistake it found: a
 mistake in a C file of the program's own (`extern "./native.c"`) is that file's, and its first errors are said
 again under sg's line; a compiler that ends without naming an error, or ends with 0 and writes nothing, may not be
-a C compiler at all; C that sg wrote and the compiler refused is a mistake in sg, to be reported.
+a C compiler at all; an output that cannot be written is told with the system's own error; C that sg wrote and the
+compiler refused is a mistake in sg, to be reported.
 
 The exit code is 0 when it is built; 1 when the checker refuses the program, or the C compiler cannot be run
 or does not build it; 2 when the command line is not one of the forms (a second path, a flag given twice, `-o`,

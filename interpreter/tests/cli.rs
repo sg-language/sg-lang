@@ -1064,6 +1064,17 @@ fn a_c_compiler_that_fails_is_told_by_whose_mistake_it_is() {
         // A program built before is not taken for one this compiler wrote.
         assert_eq!(ran(&sg(&dir, &["build", "hello.sg", "-o", "x3"])).0, 0);
         assert_eq!(with_cc("true", "x3").0, 1);
+        // Where the output cannot be written, nobody has made a mistake in C.
+        use std::os::unix::fs::PermissionsExt;
+        let closed = dir.join("closed");
+        std::fs::create_dir_all(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // The user who may write anywhere can write there too.
+        if std::fs::File::create(closed.join("tried")).is_err() {
+            let (code, _, err) = ran(&sg(&dir, &["build", "hello.sg", "-o", "closed/hello"]));
+            assert!(code == 1 && err.contains("error: cannot write closed/hello: Permission denied") && !err.contains("mistake in sg"), "{err}");
+        }
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
 
