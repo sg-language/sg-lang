@@ -343,13 +343,7 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
     let compiler = cc.get_program().to_owned();
     let flags = compile_only(slowed(cc.get_args()).iter().map(|arg| arg.as_os_str()));
     let source = format!("#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
-    let mut sum = crate::sha256::Sha256::default();
-    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())) {
-        sum.update(part.as_encoded_bytes());
-        sum.update(&[0]);
-    }
-    sum.update(identity(&compiler)?.as_bytes());
-    sum.update(&[0]);
+    let mut sum = made_with(&compiler, &flags)?;
     sum.update(source.as_bytes());
     let key = crate::sha256::hex(&sum.finish()[..16]);
     let object = kept(&key, "o", &source, |c_file, made| {
@@ -424,14 +418,9 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
     use crate::mimalloc::{FILES, FLAGS, PAGES};
     let compiler = cc.get_program().to_owned();
     let flags = allocator_flags(cc.get_args());
-    let mut sum = crate::sha256::Sha256::default();
-    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())) {
-        sum.update(part.as_encoded_bytes());
-        sum.update(&[0]);
-    }
-    let said = identity(&compiler)?;
+    let mut sum = made_with(&compiler, &flags)?;
     let pages = cfg!(target_os = "linux").then_some(PAGES);
-    for part in [said.as_str()].into_iter().chain(FLAGS.iter().copied()).chain(FILES.iter().chain(&pages).flat_map(|(path, text)| [*path, *text])) {
+    for part in FLAGS.iter().copied().chain(FILES.iter().chain(&pages).flat_map(|(path, text)| [*path, *text])) {
         sum.update(part.as_bytes());
         sum.update(&[0]);
     }
@@ -565,17 +554,45 @@ pub(crate) fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) 
     flags
 }
 
-/// What the C compiler says it is (`--version`), asked once in a process.
+/// What the C compiler says it is (`--version`).
 pub(crate) fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
-    static KNOWN: std::sync::Mutex<std::collections::BTreeMap<std::ffi::OsString, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    asked(compiler, &["--version".into()]).map(|(said, _)| said)
+}
+
+/// What the C compiler writes to its output and to its error when it is run with `args`, asked once in a process.
+fn asked(compiler: &std::ffi::OsStr, args: &[std::ffi::OsString]) -> Result<(String, String), String> {
+    type Said = std::collections::BTreeMap<Vec<std::ffi::OsString>, (String, String)>;
+    static KNOWN: std::sync::Mutex<Said> = std::sync::Mutex::new(Said::new());
     let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(said) = known.get(compiler) {
+    let words: Vec<std::ffi::OsString> = std::iter::once(compiler.to_owned()).chain(args.iter().cloned()).collect();
+    if let Some(said) = known.get(&words) {
         return Ok(said.clone());
     }
-    let output = std::process::Command::new(compiler).arg("--version").stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
-    let said = String::from_utf8_lossy(&output.stdout).into_owned();
-    known.insert(compiler.to_owned(), said.clone());
+    let output = std::process::Command::new(compiler).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+    let said = (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned());
+    known.insert(words, said.clone());
     Ok(said)
+}
+
+/// The start of the sum an object of the cache is named by, before its text: the compiler, what it says it is, its flags, and what
+/// these leave to the machine or to the environment, since a cache may be taken from one machine to another.
+pub(crate) fn made_with(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString]) -> Result<crate::sha256::Sha256, String> {
+    let mut parts: Vec<std::ffi::OsString> = std::iter::once(compiler.to_owned()).chain(flags.iter().cloned()).collect();
+    parts.push(identity(compiler)?.into());
+    // `-march=native`: the commands the compiler would run name the processor it found.
+    if flags.iter().any(|flag| flag.to_string_lossy().ends_with("=native")) {
+        let asks: Vec<std::ffi::OsString> = flags.iter().cloned().chain(["-###", "-E", "-x", "c", "-"].map(Into::into)).collect();
+        parts.push(asked(compiler, &asks)?.1.into());
+    }
+    if cfg!(target_os = "macos") {
+        parts.extend(["MACOSX_DEPLOYMENT_TARGET", "SDKROOT"].map(|name| std::env::var_os(name).unwrap_or_default()));
+    }
+    let mut sum = crate::sha256::Sha256::default();
+    for part in parts {
+        sum.update(part.as_encoded_bytes());
+        sum.update(&[0]);
+    }
+    Ok(sum)
 }
 
 /// Puts an object made under another name at `object`, unless another build, of another process,

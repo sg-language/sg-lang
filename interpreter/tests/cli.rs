@@ -1688,6 +1688,22 @@ fn builds_a_library() {
         let (_, out, _) = ran(&sg(&dir, &["build", "calc.sg", "--shared", "-o", &format!("out/score.{ending}")]));
         assert!(out.ends_with(&format!("its path, since `-l` finds only a name like `libname.{ending}`\n")), "{out}");
     }
+    // A program of C may link two of them: each shows its `export` functions and nothing else, though both have the
+    // same functions of `std` inside.
+    if !cfg!(windows) {
+        write(&dir, "first.sg", "export int first(int count) {\n    var numbers = List<int>()\n    for i in 0..count {\n        numbers.add(i * i)\n    }\n    return numbers[count - 1]\n}\n");
+        write(&dir, "second.sg", "export int second(int count) {\n    var numbers = List<int>()\n    for i in 0..count {\n        numbers.add(i + i)\n    }\n    return numbers[count - 1]\n}\n");
+        write(&dir, "both.c", "#include <stdio.h>\n#include \"first.h\"\n#include \"second.h\"\n\nint main(void) {\n    printf(\"%d %d\\n\", first(5), second(5));\n    return 0;\n}\n");
+        for level in [&[][..], &["--release"]] {
+            for source in ["first.sg", "second.sg"] {
+                let (code, _, err) = ran(&sg(&dir, &[&["build", source, "--library"], level].concat()));
+                assert_eq!((code, err.as_str()), (0, ""));
+            }
+            let built = Command::new(sg::cc::compiler().unwrap()).args(["both.c", "-o", "both", "libfirst.a", "libsecond.a", "-lm", "-pthread"]).current_dir(&dir).finished();
+            assert!(built.status.success(), "{level:?}: {}", text(&built.stderr));
+            assert_eq!(ran(&Command::new(dir.join("both")).finished()).1, "16 8\n", "{level:?}");
+        }
+    }
     // A library has no `main`.
     let (code, _, err) = ran(&sg(&dir, &["build", "hello.sg", "--library"]));
     assert_eq!(code, 1);
@@ -9906,6 +9922,104 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(ran(&built), (0, String::new(), String::new()));
     assert_eq!(ran(&Command::new(program(&dir, "agree")).current_dir(&dir).finished()), (0, AGREED.to_string(), String::new()));
     assert_eq!(objects_in(&cache), Vec::new());
+}
+
+/// The objects of the units of programs in the cache `cache`, each with its time.
+fn units_in(cache: &Path) -> Vec<(String, std::time::SystemTime)> {
+    let mut found: Vec<(String, std::time::SystemTime)> = std::fs::read_dir(cache.join("units"))
+        .map(|read| read.flatten().filter(|entry| entry.path().extension().is_some_and(|extension| extension == "o")).map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.metadata().unwrap().modified().unwrap())).collect())
+        .unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// Choice 4561: a program is compiled in units, which the cache keeps until their text changes: the same program built
+/// again compiles none, in a debug build too, whose units name the lines of the source; an edit compiles the few it touches,
+/// and the program is the edited one. A flag that asks for all of it in one text gets that.
+#[test]
+fn a_program_is_compiled_in_units_the_cache_keeps() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_is_compiled_in_units_the_cache_keeps");
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    write(&app, "main.sg", "void main() {\n    long total = 0\n    for i in 0..1000 {\n        total += price(i)\n    }\n    print($\"{total} {label(3)}\")\n}\n");
+    write(&app, "prices.sg", "long price(long count) {\n    return count * 3 + 1\n}\n");
+    write(&app, "labels.sg", "string label(int number) {\n    return $\"item {number}\".toString()\n}\n");
+    let cache = dir.join("cache");
+    let build = |words: &[&str]| Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "app", "-o", "built"]).args(words).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished();
+    let runs = || ran(&Command::new(program(&dir, "built")).current_dir(&dir).finished());
+    let quiet = (0, String::new(), String::new());
+    for level in [&[][..], &["--release"]] {
+        write(&app, "labels.sg", "string label(int number) {\n    return $\"item {number}\".toString()\n}\n");
+        let before = units_in(&cache).len();
+        assert_eq!(ran(&build(level)), quiet);
+        assert_eq!(runs(), (0, "1499500 item 3\n".to_string(), String::new()));
+        let first = units_in(&cache);
+        assert!(first.len() > before + 3, "{first:?}");
+        assert_eq!(ran(&build(level)), quiet);
+        assert_eq!(units_in(&cache), first, "{level:?}: the same program compiled again");
+        assert_eq!(runs().1, "1499500 item 3\n");
+        // A line more in front of the function, and another text in it.
+        write(&app, "labels.sg", "\nstring label(int number) {\n    return $\"number {number}\".toString()\n}\n");
+        assert_eq!(ran(&build(level)), quiet);
+        assert_eq!(runs(), (0, "1499500 number 3\n".to_string(), String::new()));
+        let more = units_in(&cache).len() - first.len();
+        assert!((1..=4).contains(&more), "{level:?}: {more} units of {} compiled again", first.len());
+        // What a debugger reads on macOS lies beside a debug build.
+        assert_eq!(dir.join("built.dSYM").exists(), cfg!(target_os = "macos"), "{level:?}");
+    }
+    let all = units_in(&cache);
+    let whole = build(&["--release", "--", "-v"]);
+    assert!(whole.status.success(), "{}", text(&whole.stderr));
+    assert_eq!(runs().1, "1499500 number 3\n");
+    assert_eq!(units_in(&cache), all);
+}
+
+/// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.
+#[cfg(unix)]
+#[test]
+fn units_are_not_taken_from_a_cache_others_can_write() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("units_are_not_taken_from_a_cache_others_can_write");
+    write(&dir, "hello.sg", HELLO);
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(cache.join("units")).unwrap();
+    std::fs::set_permissions(cache.join("units"), std::fs::Permissions::from_mode(0o777)).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "hello.sg"]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert_eq!(ran(&built), (0, String::new(), String::new()));
+    assert_eq!(ran(&Command::new(program(&dir, "hello")).finished()).0, 0);
+    assert_eq!(units_in(&cache), Vec::new());
+}
+
+/// Choice 4561: what the C compiler says of a file of C of the program is said at every build, also at one that takes its
+/// object from the cache; a mistake in it is told as that file's.
+#[test]
+fn a_file_of_c_is_warned_about_at_every_build() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_file_of_c_is_warned_about_at_every_build");
+    write(&dir, "own.c", "#warning \"this file is old\"\nint three(void) { return 3; }\nint never(void) { return 1 / 0; }\n");
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int three()\n}\n\nvoid main() {\n    print(unsafe three())\n}\n");
+    let cache = dir.join("cache");
+    let build = || ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg"]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished());
+    // What the preprocessor says, and what the compiler does.
+    let warned = |err: &str| ["this file is old", "division by zero"].iter().all(|said| err.contains(said));
+    let (code, out, first) = build();
+    assert!(code == 0 && out.is_empty() && warned(&first), "{code} {first}");
+    let kept = units_in(&cache);
+    let (code, _, again) = build();
+    assert!(code == 0 && warned(&again), "{code} {again}");
+    assert_eq!(units_in(&cache), kept);
+    assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "3\n".to_string(), String::new()));
+    write(&dir, "own.c", "int three(void) { return three_of; }\n");
+    let (code, _, err) = build();
+    assert!(code == 1 && err.contains("three_of") && err.contains("the mistake is in that file"), "{err}");
 }
 
 /// A program whose name starts with `@` or `-` is built under that name: the C compiler and the

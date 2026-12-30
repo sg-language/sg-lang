@@ -3,13 +3,18 @@
 //! `sg` writes a program as one text of C, which one run of the C compiler takes on one core, all
 //! of it again after every edit. Here the text goes through the preprocessor, is parted into what
 //! stands at its top level (`scan`), and each function and each variable gets one unit it is
-//! compiled in: the functions of a file of the program in units of that file, those of a module of
-//! `std` in units of that module, what is made for a type of the program (its drops, its lists) in
-//! units of their own. A unit holds besides what its functions need to be compiled: the types, the
-//! declarations, and the bodies of small functions of other units, which the C compiler may write
-//! into their callers and makes no code of otherwise (`inline` in C11), so that a program is as quick
-//! in units as in one text and hardly larger. An object is kept under the sum of its unit's text,
-//! so an edit compiles the units it changed and no other.
+//! compiled in (`Plan`): the functions of a file of the program in units of that file, those of a
+//! module of `std` in units of that module, what is made for a type of the program (its drops, its
+//! lists) in units of their own. A unit holds besides what its functions need to be compiled: the
+//! types and the declarations. An object is kept under the sum of its unit's text, so an edit
+//! compiles the units it changed and no other; what stands in a unit, how it is ordered and what
+//! its places are called comes from that unit alone, so that an edit changes few of them.
+//!
+//! A program is as quick in units as in one text. The C compiler can write a function into its
+//! caller only where it has its body, so a unit also has the bodies of functions of other units
+//! that a loop calls (`Plan::wanted`), as copies of its own: how much, the loop decides, since a
+//! call costs only where it comes again and again. A function that no loop leads to is called
+//! where it stands, and its unit is compiled for size and in half the time.
 //!
 //! What a unit shows the others is hidden from the rest of the world, and its name for the linker
 //! starts with `sg.`, which no name of C has: a library of C with an `f_open` of its own and a
@@ -122,7 +127,7 @@ const SIZED: u8 = 8;
 const KNOWN: &[&str] = &[
     "static", "inline", "__inline", "__inline__", "__forceinline", "extern", "typedef", "struct", "union", "enum", "const", "__const", "volatile", "__volatile__", "_Thread_local", "__thread", "_Noreturn", "register", "restrict", "__restrict",
     "__restrict__", "__extension__", "__attribute__", "__attribute", "__declspec", "_Alignas", "__asm__", "asm", "__asm", "__typeof__", "typeof", "__typeof", "_Atomic", "_BitInt", "_Static_assert", "static_assert", "__cdecl", "__stdcall",
-    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main", "for", "while", "sg_go", "if",
+    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main", "for", "while", "sg_go", "if", "do",
 ];
 const STATIC: u32 = 0;
 /// `inline` in its spellings.
@@ -151,11 +156,13 @@ const COLD: std::ops::RangeInclusive<u32> = 44..=45;
 /// What the system starts or keeps by itself.
 const ROOTS: std::ops::RangeInclusive<u32> = 46..=48;
 const MAIN: u32 = 49;
-/// What starts a loop.
+/// What starts a loop, and ends one that `do` starts.
 const LOOPS: std::ops::RangeInclusive<u32> = 50..=51;
+const WHILE: u32 = 51;
 /// Where a function that awaits goes on: a loop that asks it has an `await` in it.
 const GOES_ON: u32 = 52;
 const IF: u32 = 53;
+const DO: u32 = 54;
 
 /// A quick sum of a name, for the table of the names of one text.
 #[derive(Default, Clone, Copy)]
@@ -305,6 +312,9 @@ struct Loop {
     depth: usize,
     /// How far it is read.
     at: LoopAt,
+    /// It starts with `do`: what it asks comes last, from that place on.
+    does: bool,
+    asked: usize,
     /// It has an `await` in it: a round of it takes as long as what it waits for.
     waits: bool,
     /// What is called in it, and in no loop inside it.
@@ -320,6 +330,8 @@ enum LoopAt {
     /// What each round does: a block, or one statement.
     Block,
     Statement,
+    /// Before the `while` of a `do`.
+    Until,
 }
 
 /// What `scan` has read of the item it is in.
@@ -359,26 +371,64 @@ impl Reading {
     fn new() -> Self {
         Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: None }
     }
-    /// A sign of a body is read, before which it was `depth` deep.
-    fn loops_at(&mut self, sign: u8, depth: usize) {
+    /// The word `for`, `while` or `do` of a body is read, at `depth`, and ends at `to`.
+    fn loop_at(&mut self, word: u32, depth: usize, to: usize) {
+        // A loop alone is what each round of the one around it does.
+        if let Some(last) = self.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
+            last.at = LoopAt::Statement;
+        }
+        match self.loops.last_mut() {
+            Some(last) if word == WHILE && last.at == LoopAt::Until => (last.at, last.asked) = (LoopAt::Asked, to),
+            _ if word == DO => self.loops.push(Loop { depth, at: LoopAt::Next, does: true, asked: 0, waits: false, calls: Vec::new() }),
+            _ => self.loop_begins = true,
+        }
+    }
+    /// A sign of a body is read, before which it was `depth` deep: the one before `at` in `bytes`.
+    fn loops_at(&mut self, sign: u8, depth: usize, bytes: &[u8], at: usize) {
         if let Some(last) = self.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
             last.at = if sign == b'{' { LoopAt::Block } else { LoopAt::Statement };
         }
         if std::mem::take(&mut self.loop_begins) && sign == b'(' {
-            self.loops.push(Loop { depth, at: LoopAt::Asked, waits: false, calls: Vec::new() });
+            self.loops.push(Loop { depth, at: LoopAt::Asked, does: false, asked: 0, waits: false, calls: Vec::new() });
             return;
         }
+        // `if (a) { ... } else b();` is one statement.
+        let goes_on = |last: &Loop| last.at == LoopAt::Statement && bytes[at..].trim_ascii_start().strip_prefix(b"else").is_some_and(|rest| !rest.first().is_some_and(|byte| in_name(*byte)));
         while let Some(last) = self.loops.last_mut() {
             match (sign, &last.at) {
-                (b')', LoopAt::Asked) if depth == last.depth + 1 => last.at = LoopAt::Next,
+                (b')', LoopAt::Asked) if depth == last.depth + 1 => {
+                    if !last.does {
+                        last.at = LoopAt::Next;
+                    } else if bytes[last.asked..at - 1].trim_ascii() == b"(0" {
+                        // `do { ... } while (0)`, as macros have it, goes round once.
+                        let once = self.loops.pop().expect("looked at");
+                        if let Some(around) = self.loops.last_mut() {
+                            around.calls.extend(once.calls);
+                        }
+                    } else {
+                        self.loop_ends();
+                    }
+                }
                 (b'}', LoopAt::Block | LoopAt::Statement) if depth == last.depth + 1 => {
-                    self.loop_ends();
-                    continue;
+                    if goes_on(last) {
+                        return;
+                    }
+                    if !last.does {
+                        self.loop_ends();
+                        continue;
+                    }
+                    last.at = LoopAt::Until;
                 }
                 // The end of the block a loop of one statement is in ends the loop, as `;` does.
                 (b';', LoopAt::Statement) | (b'}', _) if depth <= last.depth => {
-                    self.loop_ends();
-                    continue;
+                    if sign == b';' && goes_on(last) {
+                        return;
+                    }
+                    if !(last.does && sign == b';') {
+                        self.loop_ends();
+                        continue;
+                    }
+                    last.at = LoopAt::Until;
                 }
                 _ => {}
             }
@@ -574,9 +624,8 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 if id == IF && !rare {
                     reading.rare = rarely(&bytes[to..]).map(|from| (to + from, reading.depth, LoopAt::Next));
                 }
-                if LOOPS.contains(&id) && !rare {
-                    reading.loops_at(0, reading.depth);
-                    reading.loop_begins = true;
+                if (LOOPS.contains(&id) || id == DO) && !rare {
+                    reading.loop_at(id, reading.depth, to);
                 } else if id == GOES_ON {
                     reading.loops.iter_mut().for_each(|one| one.waits = true);
                 } else if let Some(last) = reading.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
@@ -645,7 +694,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
         let sign = Word { from: at as u32, to: at as u32 + 1, name: NONE, sign: byte };
         at += 1;
         if reading.body.is_some() {
-            reading.loops_at(byte, reading.depth);
+            reading.loops_at(byte, reading.depth, &bytes, at);
             reading.rare_at(at - 1, byte, reading.depth);
         }
         match byte {
@@ -927,7 +976,8 @@ fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, St
         None if is_tag && all.len() <= 2 => &all[all.len()..],
         None => &all[..],
     };
-    if rest.is_empty() {
+    // `struct node;`: with braces after it, its tag was given above.
+    if rest.is_empty() && braces.is_none() {
         if let Some(Part::Name(at)) = all.get(1) {
             text.given.push(words[*at].name);
         }
@@ -985,21 +1035,23 @@ fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, St
     Ok(item)
 }
 
-/// How large units are and what of other units they hold (measured, see `trials/build.md`).
+/// How large units are, in bytes of C, and what of other units they hold, by `Item::weight` (measured, see `trials/build.md`).
 struct Sizes {
-    /// Up to how many bytes of C a function of another unit is given with its body, where a loop calls it.
-    copied: usize,
-    /// The same for a unit of the program itself.
-    copied_own: usize,
-    /// The same where no loop does.
-    tiny: usize,
-    /// The same as `copied` of one whose address is used.
-    inlined: usize,
-    /// Up to how many a function that one other calls stands in the unit of that one.
+    /// How much a loop may go through on its way, all functions on it counted, that is written into it: a loop of the program's own.
+    own_way: u32,
+    /// The same of any other loop, counted from the unit on.
+    way: u32,
+    /// Up to how much a function called in no loop is given to another unit with its body.
+    tiny: u32,
+    /// Up to how much one whose address is used is.
+    addressed: u32,
+    /// How far from a loop a function still counts as one the loop calls.
+    hot: u32,
+    /// Up to how long a function that one other calls stands in the unit of that one.
     near: usize,
     /// The same of a function made for the program that one of its own calls: an edit changes the caller and not it.
     beside: usize,
-    /// How much C of its own a unit of the program takes at least, and at most.
+    /// How long a unit of the program is at least, and at most.
     own: (usize, usize),
     /// The same for the units of `std` and of the runtime, which no edit touches.
     std: (usize, usize),
@@ -1008,18 +1060,8 @@ struct Sizes {
 impl Sizes {
     /// As measured; without bodies of others where the build does not optimise (`lent`), which has no use for them.
     fn measured(lent: bool) -> Self {
-        let number = |name: &str, otherwise: usize| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(otherwise);
-        let of = |name: &str, otherwise: usize| if lent { number(name, otherwise) } else { 0 };
-        Sizes {
-            copied: of("SG_UNITS_COPIED", 35),
-            copied_own: of("SG_UNITS_COPIED_OWN", 400),
-            tiny: of("SG_UNITS_TINY", 6),
-            inlined: of("SG_UNITS_INLINED", 10),
-            near: number("SG_UNITS_NEAR", 20_000),
-            beside: number("SG_UNITS_BESIDE", 500),
-            own: (number("SG_UNITS_OWN", 8_000), number("SG_UNITS_OWN_MOST", 60_000)),
-            std: (number("SG_UNITS_STD", 200_000), number("SG_UNITS_STD_MOST", 400_000)),
-        }
+        let weight = |most: u32| if lent { most } else { 0 };
+        Sizes { own_way: weight(400), way: weight(35), tiny: weight(6), addressed: weight(10), hot: 150, near: 20_000, beside: 500, own: (8_000, 60_000), std: (200_000, 400_000) }
     }
 }
 
@@ -1032,6 +1074,13 @@ struct Before {
     own: bool,
 }
 
+impl Before {
+    /// The file of SG a function comes from.
+    fn file_of(&self, name: &[u8]) -> Option<&str> {
+        self.of.get(std::str::from_utf8(name).ok()?).map(|file| self.files[*file as usize].as_str())
+    }
+}
+
 /// The C `code` made ready for the preprocessor: without the C files of `std`, which are compiled
 /// apart, and without the marks of lines unless `lines`, since a line that moves would make every
 /// unit after it another; the program's own files of C stand between two marks.
@@ -1042,6 +1091,10 @@ fn before(code: &str, lines: bool) -> Before {
         Some((front, back)) => (front, back),
         None => (code, ""),
     };
+    if lines {
+        // The folder the C is written into is another in every build.
+        made.text.push_str("#line 1 \"sg.c\"\n");
+    }
     let mut known: HashMap<&str, u32> = HashMap::new();
     let mut file: Option<u32> = None;
     for line in front.split_inclusive('\n').chain(back.split_inclusive('\n')) {
@@ -1131,40 +1184,49 @@ struct Need {
 
 /// The group of the program's own files of C, whose units start with it as no other does.
 const C_FILES: &str = "c-files";
+/// How the groups of the program's files of SG start.
+const OWN: &str = "own-";
+/// How the path of a file of `std` starts.
+const BUILT_IN: &str = "<built-in>";
+
+/// What stands in one unit alone.
+struct Held {
+    name: String,
+    items: Vec<u32>,
+    /// It holds functions worth all the optimisation there is.
+    quick: bool,
+    /// It holds functions a file of the program has.
+    own: bool,
+}
 
 /// Which item stands in which unit.
 struct Plan<'t> {
     text: &'t Text,
+    sizes: &'t Sizes,
     /// The items that give a name: those from `gives.0[name]` to `gives.0[name + 1]` of `gives.1`.
     gives: (Vec<u32>, Vec<u32>),
     /// The unit an item stands in alone, or `NONE` for one that each unit has that needs it.
     unit: Vec<u32>,
     /// Where the declaration of an item that stands once goes: the first that was written.
     seen_at: Vec<u32>,
-    /// What each unit is called, and what stands in it alone.
-    units: Vec<(String, Vec<u32>)>,
+    units: Vec<Held>,
     /// The names the numbered places have in the units, by the function they are in.
     renamed: Table<u32, String>,
-    copied: usize,
-    copied_own: usize,
-    /// See `lengths_together`.
-    together: Vec<u32>,
-    own_units: Vec<bool>,
-    tiny: usize,
-    inlined: usize,
     /// The first file of C of the program: what comes after it may need it.
     first_file: usize,
-    /// Each function a loop that waits for nothing calls.
+    /// See `weights_together`.
+    together: Vec<u32>,
+    /// The functions the files of the program have.
+    of_file: Vec<bool>,
+    /// The functions a loop that waits for nothing calls, itself or by way of others near it.
     hot: Vec<bool>,
-    /// How much a loop of the program's own goes through until it comes to the end of each function, by the shortest way
-    /// and by the weight of all on it, or `NONE` where that is more than `copied_own`.
-    ways: Vec<u32>,
-    /// Each function that is reached from one of those.
+    /// The functions reached from those.
     warm: Vec<bool>,
-    /// Each function that is worth all the optimisation there is: one with such a loop in it, or one such a loop calls.
+    /// How much a loop of the program's own goes through until it comes to the end of each function, by the shortest way
+    /// and by the weight of all on it, or `NONE` where that is more than `Sizes::own_way`.
+    ways: Vec<u32>,
+    /// The functions worth all the optimisation there is (`Plan::quick`).
     quick: Vec<bool>,
-    /// Which units hold those.
-    quick_units: Vec<bool>,
 }
 
 /// Which names were made for a type or a function of the program, not of `std` or the runtime alone.
@@ -1225,7 +1287,7 @@ fn module_in(name: &[u8]) -> Option<&str> {
 }
 
 impl<'t> Plan<'t> {
-    fn new(text: &'t Text, before: &Before, sizes: &Sizes) -> Self {
+    fn new(text: &'t Text, before: &Before, sizes: &'t Sizes) -> Self {
         let count = text.items.len();
         let gives = {
             let mut starts = vec![0u32; text.names.len() + 1];
@@ -1247,14 +1309,27 @@ impl<'t> Plan<'t> {
             }
             (starts, items)
         };
-        let mut plan = Plan { text, gives, unit: vec![NONE; count], seen_at: (0..count as u32).collect(), units: Vec::new(), renamed: Table::default(), copied: sizes.copied, copied_own: sizes.copied_own, together: Vec::new(), own_units: Vec::new(), tiny: sizes.tiny, inlined: sizes.inlined, first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX), hot: Vec::new(), ways: Vec::new(), warm: Vec::new(), quick: Vec::new(), quick_units: Vec::new() };
+        let mut plan = Plan {
+            text,
+            sizes,
+            gives,
+            unit: vec![NONE; count],
+            seen_at: (0..count as u32).collect(),
+            units: Vec::new(),
+            renamed: Table::default(),
+            first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX),
+            together: Vec::new(),
+            of_file: text.items.iter().map(|item| item.kind == Kind::Function && text.given(item).first().is_some_and(|name| before.file_of(text.name(*name)).is_some_and(|file| !file.starts_with(BUILT_IN)))).collect(),
+            hot: Vec::new(),
+            warm: Vec::new(),
+            ways: Vec::new(),
+            quick: Vec::new(),
+        };
         let reached = plan.reached();
-        let near = std::env::var("SG_UNITS_HOT").ok().and_then(|n| n.parse().ok()).unwrap_or(150);
-        plan.hot = plan.ways(|number| reached[number], near).into_iter().map(|way| way != NONE).collect();
-        let of_file: Vec<bool> = text.items.iter().map(|item| item.kind == Kind::Function && text.given(item).first().is_some_and(|name| before.of.get(&*String::from_utf8_lossy(text.name(*name))).is_some_and(|file| !before.files[*file as usize].starts_with("<built-in>")))).collect();
-        plan.ways = plan.ways(|number| reached[number] && of_file[number], sizes.copied_own as u32);
+        plan.hot = plan.ways(|number| reached[number], sizes.hot).into_iter().map(|way| way != NONE).collect();
+        plan.ways = plan.ways(|number| reached[number] && plan.of_file[number], sizes.own_way);
         plan.warm = plan.warm();
-        plan.quick = if sizes.copied_own > 0 { plan.quick() } else { vec![false; count] };
+        plan.quick = plan.quick();
         // What stands once. A constant whose address nothing takes is known in each unit.
         let once: Vec<bool> = text
             .items
@@ -1282,7 +1357,7 @@ impl<'t> Plan<'t> {
             }
         }
         plan.rename(&once);
-        plan.part(&once, before, sizes);
+        plan.part(&once, before);
         plan
     }
 
@@ -1316,8 +1391,9 @@ impl<'t> Plan<'t> {
         reached
     }
 
-    /// How much a round of a loop that waits for nothing goes through until it comes to the end of each function: the weight of
-    /// all on the shortest way there, itself with it. `NONE` for one that is further than `most` and is not called by the loop itself.
+    /// How much a round of a loop that waits for nothing goes through until it comes to the end of each function, for the loops of
+    /// the functions `reached` has: the weight of all on the shortest way there, itself with it. `NONE` for one that is further
+    /// than `most` and is not called by the loop itself.
     fn ways(&self, reached: impl Fn(usize) -> bool, most: u32) -> Vec<u32> {
         use std::cmp::Reverse;
         let text = self.text;
@@ -1395,8 +1471,8 @@ impl<'t> Plan<'t> {
     }
 
     /// Gives each item that stands once its unit.
-    fn part(&mut self, once: &[bool], before: &Before, sizes: &Sizes) {
-        let text = self.text;
+    fn part(&mut self, once: &[bool], before: &Before) {
+        let (text, sizes) = (self.text, self.sizes);
         let number_of = |at: usize| at as u32;
         let of_program = OfProgram::new(text);
         let program: Vec<bool> = (0..text.names.len() as u32).map(|id| of_program.has(id)).collect();
@@ -1419,8 +1495,6 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        // The functions the program itself has, which an edit changes, beside what is made for them.
-        let of_file: Vec<bool> = text.items.iter().map(|item| item.kind == Kind::Function && text.given(item).first().is_some_and(|name| before.of.get(&*String::from_utf8_lossy(text.name(*name))).is_some_and(|file| !before.files[*file as usize].starts_with("<built-in>")))).collect();
         // The group of each: the file it comes from, the module, or what it is made for.
         let mut groups: std::collections::BTreeMap<(bool, String, bool), Vec<u32>> = std::collections::BTreeMap::new();
         let mut follows: Vec<Vec<u32>> = vec![Vec::new(); text.items.len()];
@@ -1428,7 +1502,7 @@ impl<'t> Plan<'t> {
             let size = (item.to - item.from) as usize;
             let by = caller[number];
             // A function one other calls stands beside it, where the C compiler writes it into its caller.
-            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (of_file[number] == of_file[by as usize] || (!of_file[number] && (self.hot[number] || size <= sizes.beside))) {
+            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (self.of_file[number] == self.of_file[by as usize] || (!self.of_file[number] && (self.hot[number] || size <= sizes.beside))) {
                 follows[by as usize].push(number_of(number));
                 continue;
             }
@@ -1460,7 +1534,7 @@ impl<'t> Plan<'t> {
             }
             all
         };
-        let mut units: Vec<(String, Vec<u32>, bool)> = Vec::new();
+        let mut units: Vec<Held> = Vec::new();
         // What is made for the program stands in the order it was asked for, which an edit changes: by name instead.
         let renamed = &self.renamed;
         let name_of = |number: u32| -> &[u8] { text.given(&text.items[number as usize]).first().map_or(b"", |name| renamed.get(name).map_or(text.name(*name), |renamed| renamed.as_bytes())) };
@@ -1477,6 +1551,7 @@ impl<'t> Plan<'t> {
                 true => sizes.own,
                 false => sizes.std,
             };
+            let held = |count: usize, items: Vec<u32>| Held { name: format!("{name}{}.{count}", if quick { "-quick" } else { "" }), items, quick, own: name.starts_with(OWN) };
             let mut unit: Vec<u32> = Vec::new();
             let (mut size, mut count) = (0, 0);
             let mut members: std::collections::VecDeque<u32> = members.into();
@@ -1492,30 +1567,27 @@ impl<'t> Plan<'t> {
                 let mut sum = Quick::default();
                 std::hash::Hasher::write(&mut sum, name_of(head));
                 if !unit.is_empty() && (size + adds > most || (size >= least && std::hash::Hasher::finish(&sum) % 4 == 0)) {
-                    units.push((format!("{name}{}.{count}", if quick { "-quick" } else { "" }), std::mem::take(&mut unit), quick));
+                    units.push(held(count, std::mem::take(&mut unit)));
                     (size, count) = (0, count + 1);
                 }
                 size += adds;
                 unit.extend(cluster);
             }
-            units.push((format!("{name}{}.{count}", if quick { "-quick" } else { "" }), unit, quick));
+            units.push(held(count, unit));
         }
         let left: Vec<u32> = (0..text.items.len()).filter(|number| once[*number] && !placed[*number]).map(number_of).collect();
         if !left.is_empty() {
-            units.push(("rest".to_string(), left, true));
+            units.push(Held { name: "rest".to_string(), items: left, quick: true, own: false });
         }
-        units.retain(|(_, members, _)| !members.is_empty());
-        self.quick_units = units.iter().map(|(_, _, quick)| *quick).collect();
-        self.own_units = units.iter().map(|(name, _, _)| name.starts_with("own-")).collect();
-        let mut units: Vec<(String, Vec<u32>)> = units.into_iter().map(|(name, members, _)| (name, members)).collect();
-        for (number, (_, members)) in units.iter_mut().enumerate() {
-            members.sort_unstable();
-            for member in members {
-                self.unit[*member as usize] = number as u32;
+        units.retain(|unit| !unit.items.is_empty());
+        for (number, unit) in units.iter_mut().enumerate() {
+            unit.items.sort_unstable();
+            for item in &unit.items {
+                self.unit[*item as usize] = number as u32;
             }
         }
         self.units = units;
-        self.together = self.lengths_together();
+        self.together = self.weights_together();
     }
 
     /// The group of an item that stands once, and whether an edit of the program may change it.
@@ -1529,15 +1601,14 @@ impl<'t> Plan<'t> {
         if text.marks[name as usize] & NUMBERED != 0 {
             return (true, "places".to_string());
         }
-        let shown = String::from_utf8_lossy(text.name(name));
-        let file = before.of.get(&*shown).map(|file| before.files[*file as usize].as_str());
+        let file = before.file_of(text.name(name));
         match file {
-            Some(file) if !file.starts_with("<built-in>") => (true, format!("own-{}", file.rsplit(['/', '\\']).next().unwrap_or(file))),
+            Some(file) if !file.starts_with(BUILT_IN) => (true, format!("{OWN}{}", file.rsplit(['/', '\\']).next().unwrap_or(file))),
             _ if mine => (true, format!("made-{}", if file.is_some() { module_in(text.name(name)).unwrap_or("std") } else { "glue" })),
-            Some(file) => (false, format!("std-{}", file.trim_start_matches("<built-in>").trim_start_matches(['/', '\\']).trim_start_matches("std").trim_start_matches(['/', '\\']).split(['/', '\\', '.']).next().unwrap_or("std"))),
+            Some(file) => (false, format!("std-{}", file.trim_start_matches(BUILT_IN).trim_start_matches(['/', '\\']).trim_start_matches("std").trim_start_matches(['/', '\\']).split(['/', '\\', '.']).next().unwrap_or("std"))),
             None => match module_in(text.name(name)) {
                 Some(module) => (false, format!("std-{module}")),
-                None if shown.contains("3std") => (false, "std-glue".to_string()),
+                None if text.name(name).windows(4).any(|part| part == b"3std") => (false, "std-glue".to_string()),
                 // What the types of the language need (`List<int>`), which the next edit may ask for one more of.
                 None if number >= text.made.0 => (true, "made-glue".to_string()),
                 None => (false, "runtime".to_string()),
@@ -1546,9 +1617,9 @@ impl<'t> Plan<'t> {
     }
 
     /// Whether other units have the body of a function that stands once.
-    fn lent(&self, number: u32, most: usize) -> bool {
+    fn lent(&self, number: u32, most: u32) -> bool {
         let item = &self.text.items[number as usize];
-        (number as usize) < self.first_file && item.kind == Kind::Function && item.is_static && !item.stays && !item.root && item.weight as usize <= most
+        (number as usize) < self.first_file && item.kind == Kind::Function && item.is_static && !item.stays && !item.root && item.weight <= most
     }
 
     /// Whether the address of a function is used: it is the same in every unit, so none has a function of its own of it.
@@ -1561,9 +1632,9 @@ impl<'t> Plan<'t> {
         needs.iter().filter(|need| need.role == Role::Lent && !self.has_address(need.item)).map(|need| need.item).collect()
     }
 
-    /// How long the body of each function is with those its writer means to be written into it (`inline`), and into these:
-    /// lent without them it would call them, which is slower than one call of it where it stands.
-    fn lengths_together(&self) -> Vec<u32> {
+    /// The weight of each function with those its writer means to be written into it (`inline`), and into these: lent
+    /// without them it would call them, which is slower than one call of it where it stands.
+    fn weights_together(&self) -> Vec<u32> {
         const ASKED: u32 = u32::MAX;
         fn of(plan: &Plan, number: usize, known: &mut [u32]) -> u32 {
             let item = &plan.text.items[number];
@@ -1572,15 +1643,15 @@ impl<'t> Plan<'t> {
             }
             if known[number] == 0 {
                 known[number] = ASKED;
-                let mut length = item.weight.max(1);
+                let mut weight = item.weight.max(1);
                 for name in plan.text.calls(item) {
                     for other in plan.givers(*name) {
                         if plan.unit[*other as usize] != NONE && plan.text.items[*other as usize].inline {
-                            length = length.saturating_add(of(plan, *other as usize, known)).min(ASKED - 1);
+                            weight = weight.saturating_add(of(plan, *other as usize, known)).min(ASKED - 1);
                         }
                     }
                 }
-                known[number] = length;
+                known[number] = weight;
             }
             known[number]
         }
@@ -1595,20 +1666,20 @@ impl<'t> Plan<'t> {
     /// is on the way from the loop is not more than a limit, since only then may all of it be written into the loop. A loop
     /// of the program's own has a wide one; from any other the way is counted from the unit on.
     fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
-        let text = self.text;
+        let (text, sizes, held) = (self.text, self.sizes, &self.units[unit as usize]);
         // How much more may be on the way from each: the most by any way that leads to it.
-        let mut found: HashMap<u32, usize> = HashMap::new();
-        let mut left: std::collections::VecDeque<(u32, bool, usize)> = std::collections::VecDeque::new();
-        for number in &self.units[unit as usize].1 {
-            let (at, own) = (*number as usize, self.own_units[unit as usize]);
+        let mut found: HashMap<u32, u32> = HashMap::new();
+        let mut left: std::collections::VecDeque<(u32, bool, u32)> = std::collections::VecDeque::new();
+        for number in &held.items {
+            let at = *number as usize;
             if !text.calls_in_loops(&text.items[at]).is_empty() {
-                left.push_back((*number, false, if own { self.copied_own } else { self.copied }));
+                left.push_back((*number, false, if held.own { sizes.own_way } else { sizes.way }));
             }
             if self.ways[at] != NONE {
-                left.push_back((*number, true, self.copied_own.saturating_sub(self.ways[at] as usize)));
+                left.push_back((*number, true, sizes.own_way.saturating_sub(self.ways[at])));
             }
             if self.hot[at] {
-                left.push_back((*number, true, self.copied));
+                left.push_back((*number, true, sizes.way));
             }
         }
         while let Some((number, hot, most)) = left.pop_front() {
@@ -1623,8 +1694,8 @@ impl<'t> Plan<'t> {
                     let everywhere = self.unit[*other as usize] == NONE;
                     // The small functions one that is lent goes on with were counted with it.
                     let counted = everywhere || (next.inline && self.unit[number as usize] != unit && self.unit[number as usize] != NONE);
-                    let weight = if counted { 0 } else { self.together[*other as usize] as usize };
-                    if weight > most || (!everywhere && !self.lent(*other, if self.has_address(*other) { self.inlined } else { usize::MAX })) {
+                    let weight = if counted { 0 } else { self.together[*other as usize] };
+                    if weight > most || (!everywhere && !self.lent(*other, if self.has_address(*other) { sizes.addressed } else { u32::MAX })) {
                         continue;
                     }
                     let after = most - weight;
@@ -1648,7 +1719,7 @@ impl<'t> Plan<'t> {
         let mut needs: Vec<Need> = Vec::new();
         let mut left: Vec<(u32, Role)> = Vec::new();
         let wanted = self.wanted(unit);
-        for number in &self.units[unit as usize].1 {
+        for number in &self.units[unit as usize].items {
             seen[*number as usize] = unit;
             left.push((*number, Role::Whole));
         }
@@ -1682,7 +1753,7 @@ impl<'t> Plan<'t> {
                     seen[*other as usize] = unit;
                     left.push((*other, match self.unit[*other as usize] {
                         NONE => Role::Whole,
-                        _ if wanted.contains(other) || (self.lent(*other, self.tiny) && !self.has_address(*other)) => Role::Lent,
+                        _ if wanted.contains(other) || (self.lent(*other, self.sizes.tiny) && !self.has_address(*other)) => Role::Lent,
                         _ => Role::Seen,
                     }));
                 }
@@ -1941,13 +2012,14 @@ fn units(source: &[u8], before: &Before, sizes: &Sizes, lines: bool, threads: us
         needs
     });
     let texts = beside(threads, count, || (), |(), unit| plan.write(&needs[unit], &shared, lines));
-    Ok(plan.units.iter().zip(texts).zip(&plan.quick_units).map(|(((name, _), text), quick)| Unit { name: name.clone(), text, quick: *quick }).collect())
+    Ok(plan.units.iter().zip(texts).map(|(held, text)| Unit { name: held.name.clone(), text, quick: held.quick }).collect())
 }
 
-/// What a build in units came to: what is linked in place of the C file, and what the C compiler
-/// said of the program's own files of C.
+/// What a build in units came to.
 pub struct Built {
+    /// What is linked in place of the C file.
     objects: Vec<PathBuf>,
+    /// What the C compiler said of the program's own files of C.
     pub said: Vec<u8>,
     /// Some units have bodies of functions of others, which may then stand there for nothing.
     lent: bool,
@@ -2017,89 +2089,110 @@ fn needs_one_text(flag: &str) -> bool {
     STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-combine" | "-Q" | "-H")
 }
 
+/// What every unit is compiled with besides the flags of the build: a section for each function and each variable, so that the
+/// linker leaves out what nothing calls, and none of them in the one GCC and Clang once kept for variables without a value.
+const SECTIONS: [&str; 3] = ["-ffunction-sections", "-fdata-sections", "-fno-common"];
+
 /// Compiles the C `code` of a program in units beside each other, or takes the objects the cache
 /// has of them. `cc`: the whole command that builds the program, in the folder `work`.
-/// `lent`: bodies of small functions stand in the units that call them, which only a build that
-/// optimises has any use for.
+/// `lent`: units have bodies of functions of others, which only a build that optimises has any
+/// use for.
 pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built, Not> {
     let words: Vec<String> = cc.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    if words.iter().any(|word| needs_one_text(word)) || std::env::var("SG_UNITS").is_ok_and(|said| said == "off") {
+    if words.iter().any(|word| needs_one_text(word)) {
         return Err(Not::Asked);
     }
-    let begun = std::time::Instant::now();
-    let mut laps: Vec<(&str, f64)> = Vec::new();
-    let lap = |name: &'static str, laps: &mut Vec<(&str, f64)>| laps.push((name, begun.elapsed().as_secs_f64()));
     // A debugger and a sanitizer read the lines of SG; nothing else does.
-    let lines = words.iter().any(|word| (word.starts_with("-g") && word != "-g0" && !word.starts_with("-gno")) || word.starts_with("-fsanitize"));
+    let debugged = words.iter().any(|word| word.starts_with("-g") && word != "-g0" && !word.starts_with("-gno"));
+    let lines = debugged || words.iter().any(|word| word.starts_with("-fsanitize"));
     let compiler = cc.get_program().to_owned();
     let flags = crate::cc::compile_only(cc.get_args());
     let before = before(code, lines);
-    lap("before", &mut laps);
-    let given = work.join("units.c");
-    let out = work.join("units.i");
+    let (source, mut said) = preprocessed(&compiler, &flags, &before, lines, work)?;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let units = units(&source, &before, &Sizes::measured(lent), lines, threads)?;
+    drop(source);
+    // The flags of each kind of unit, and the sum of all an object is made with besides its text.
+    let of_kind = |quick: bool| {
+        let mut flags = crate::cc::unit_flags(&compiler, &flags, !quick);
+        flags.extend(SECTIONS.map(std::ffi::OsString::from));
+        crate::cc::made_with(&compiler, &flags).map(|sum| (flags, sum))
+    };
+    let kinds = [of_kind(false)?, of_kind(true)?];
+    let folder = crate::cc::kept_folder("units").ok();
+    // The largest first, so that none of them is left alone at the end.
+    let mut order: Vec<usize> = (0..units.len()).collect();
+    order.sort_by_key(|unit| std::cmp::Reverse(units[*unit].text.len()));
+    let made = beside(threads, units.len(), || (), |(), turn| {
+        let unit = &units[order[turn]];
+        let (flags, with) = &kinds[usize::from(unit.quick)];
+        let mut sum = with.clone();
+        sum.update(&unit.text);
+        unit.object(&crate::sha256::hex(&sum.finish()[..16]), &compiler, flags, folder.as_deref(), work)
+    });
+    let mut objects = vec![PathBuf::new(); units.len()];
+    let mut any_new = false;
+    for (turn, made) in made.into_iter().enumerate() {
+        let Object { path, told, new } = made?;
+        objects[order[turn]] = path;
+        said.extend(told);
+        any_new |= new;
+    }
+    if let Some(folder) = folder.filter(|_| any_new) {
+        crate::cc::sweep_units(&folder);
+    }
+    // The C compiler of macOS writes the `.dSYM` a debugger reads where it links what it compiled itself.
+    if debugged && cfg!(target_os = "macos") {
+        let nothing = work.join("nothing.c");
+        std::fs::write(&nothing, "typedef int sg_nothing;\n").map_err(|error| format!("cannot write {}: {error}", nothing.display()))?;
+        objects.push(nothing);
+    }
+    Ok(Built { objects, said, lent })
+}
+
+/// The C as it comes out of the preprocessor, and what that said of the program's own files of C (`#warning`). These are in
+/// it under their whole path; what they take in lies beside them.
+fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<(Vec<u8>, Vec<u8>), Not> {
+    let (given, out) = (work.join("units.c"), work.join("units.i"));
     std::fs::write(&given, &before.text).map_err(|error| format!("cannot write {}: {error}", given.display()))?;
-    let mut preprocess = Command::new(&compiler);
-    preprocess.args(&flags).arg("-E");
+    let mut preprocess = Command::new(compiler);
+    preprocess.args(flags).arg("-E");
     if !lines && !before.own {
         preprocess.arg("-P");
     }
-    // The program's own files of C are named by their whole path; what they take in lies beside them.
     let ran = preprocess.arg("-o").arg(&out).arg(&given).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
     if !ran.status.success() {
         return Err(if before.own { Not::Asked } else { Not::Failed(crate::cc::first_lines(&ran.stderr)) });
     }
     let source = std::fs::read(&out).map_err(|error| format!("cannot read {}: {error}", out.display()))?;
-    lap("preprocess", &mut laps);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let units = units(&source, &before, &Sizes::measured(lent), lines, threads)?;
-    drop(source);
-    lap("units", &mut laps);
-    // What every object is made with besides its text.
-    let tried = std::env::var("SG_UNITS_FLAGS").unwrap_or_default();
-    let extra: Vec<&str> = ["-ffunction-sections", "-fdata-sections", "-fno-common"].into_iter().chain(tried.split_whitespace()).collect();
-    let calm = std::env::var("SG_UNITS_COLD").unwrap_or_default();
-    let identity = crate::cc::identity(&compiler)?;
-    // The flags of each kind of unit, and the sum of all an object is made with besides its text.
-    let kinds = [false, true].map(|quick| {
-        let own: Vec<std::ffi::OsString> = crate::cc::unit_flags(&compiler, &flags, !quick).into_iter().chain(extra.iter().map(std::ffi::OsString::from)).chain(calm.split_whitespace().filter(|_| !quick).map(std::ffi::OsString::from)).chain(std::env::var("SG_UNITS_QUICK").unwrap_or_default().split_whitespace().filter(|_| quick).map(std::ffi::OsString::from)).collect();
-        let mut with = crate::sha256::Sha256::default();
-        for part in std::iter::once(compiler.as_os_str()).chain(own.iter().map(|flag| flag.as_os_str())) {
-            with.update(part.as_encoded_bytes());
-            with.update(&[0]);
+    Ok((source, if before.own { ran.stderr } else { Vec::new() }))
+}
+
+/// The object of a unit.
+struct Object {
+    path: PathBuf,
+    /// What the C compiler said of it, where it holds the program's own C.
+    told: Vec<u8>,
+    /// It was compiled now, not taken from the cache.
+    new: bool,
+}
+
+impl Unit {
+    /// Its object: that of the cache's `folder`, or one compiled now under `key`, there or in `work` where there is no cache.
+    fn object(&self, key: &str, compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], folder: Option<&Path>, work: &Path) -> Result<Object, Not> {
+        let own_c = self.name.starts_with(C_FILES);
+        let place = folder.unwrap_or(work);
+        let (path, words) = (place.join(format!("{key}.o")), place.join(format!("{key}.txt")));
+        if kept(&path) {
+            let told = if own_c { std::fs::read(&words).unwrap_or_default() } else { Vec::new() };
+            return Ok(Object { path, told, new: false });
         }
-        with.update(identity.as_bytes());
-        with.update(&[0]);
-        (own, with)
-    });
-    let folder = crate::cc::kept_folder("units").ok();
-    if let Some(folder) = std::env::var_os("SG_UNITS_TEXTS") {
-        for (number, unit) in units.iter().enumerate() {
-            let _ = std::fs::write(Path::new(&folder).join(format!("{number}-{}.i", unit.name)), &unit.text);
-        }
-    }
-    // The largest first, so that none of them is left alone at the end.
-    let mut order: Vec<usize> = (0..units.len()).collect();
-    order.sort_by_key(|unit| std::cmp::Reverse(units[*unit].text.len()));
-    let made: Vec<Result<(PathBuf, Vec<u8>, f64), Not>> = beside(threads, units.len(), || (), |(), turn| {
-        let Unit { name, text, quick } = &units[order[turn]];
-        let (flags, with) = &kinds[usize::from(*quick)];
-        let mut sum = with.clone();
-        sum.update(text);
-        let key = crate::sha256::hex(&sum.finish()[..16]);
-        let own_c = name.starts_with(C_FILES);
-        let place = folder.as_deref().unwrap_or(work);
-        let object = place.join(format!("{key}.o"));
-        let told = place.join(format!("{key}.txt"));
-        if kept(&object) {
-            return Ok((object, if own_c { std::fs::read(&told).unwrap_or_default() } else { Vec::new() }, 0.0));
-        }
-        let begun = std::time::Instant::now();
-        let c_file = work.join(format!("{}-{name}.i", order[turn]));
-        std::fs::write(&c_file, text).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
         // The tests build many programs at once, two of which may have the same unit.
         static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let fresh = place.join(format!(".{key}.{}-{}.o", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        let mut compile = Command::new(&compiler);
+        let name = format!(".{key}.{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
+        let (c_file, fresh) = (work.join(format!("{name}.i")), place.join(format!("{name}.o")));
+        std::fs::write(&c_file, &self.text).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
+        let mut compile = Command::new(compiler);
         compile.args(flags);
         if !own_c {
             compile.arg("-w");
@@ -2107,50 +2200,14 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         let ran = compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
         if !ran.status.success() {
             let _ = std::fs::remove_file(&fresh);
-            if own_c {
-                return Err(Not::Asked);
-            }
-            if std::env::var_os("SG_UNITS_KEEP").is_some() {
-                let _ = std::fs::copy(&c_file, std::env::temp_dir().join("sg-unit-failed.i"));
-            }
-            return Err(Not::Failed(format!("the unit {name}: {}", crate::cc::first_lines(&ran.stderr))));
+            return Err(if own_c { Not::Asked } else { Not::Failed(format!("the unit {}: {}", self.name, crate::cc::first_lines(&ran.stderr))) });
         }
         if own_c && !ran.stderr.is_empty() {
-            let _ = crate::cc::write_new(&told, &ran.stderr);
+            let _ = crate::cc::write_new(&words, &ran.stderr);
         }
-        crate::cc::place(&fresh, &object)?;
-        Ok((object, if own_c { ran.stderr } else { Vec::new() }, begun.elapsed().as_secs_f64()))
-    });
-    lap("compile", &mut laps);
-    let mut objects = vec![PathBuf::new(); units.len()];
-    let mut said = Vec::new();
-    let mut times = vec![0.0; units.len()];
-    for (turn, made) in made.into_iter().enumerate() {
-        let (object, told, time) = made?;
-        objects[order[turn]] = object;
-        times[order[turn]] = time;
-        said.extend(told);
+        crate::cc::place(&fresh, &path)?;
+        Ok(Object { path, told: if own_c { ran.stderr } else { Vec::new() }, new: true })
     }
-    if let Some(folder) = folder.filter(|_| times.iter().any(|time| *time > 0.0)) {
-        crate::cc::sweep_units(&folder);
-    }
-    if let Some(path) = std::env::var_os("SG_UNITS_SAY") {
-        use std::io::Write;
-        let mut line = String::new();
-        let mut last = 0.0;
-        for (name, at) in &laps {
-            line.push_str(&format!("{name} {:.0} ms, ", (at - last) * 1000.0));
-            last = *at;
-        }
-        line.push_str(&format!("units {}, compiled {}, C {} KB\n", units.len(), times.iter().filter(|time| **time > 0.0).count(), units.iter().map(|unit| unit.text.len()).sum::<usize>() / 1000));
-        for (unit, time) in units.iter().zip(&times) {
-            line.push_str(&format!("  {}: {time:.2} s, {} KB of C\n", unit.name, unit.text.len() / 1000));
-        }
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = file.write_all(line.as_bytes());
-        }
-    }
-    Ok(Built { objects, said, lent })
 }
 
 /// Whether the cache has an object, whose time says when it was last used: to half a day, since the
@@ -2190,4 +2247,267 @@ fn beside<S, T: Send>(threads: usize, count: usize, own: impl Fn() -> S + Sync, 
     });
     done.sort_by_key(|(number, _)| *number);
     done.into_iter().map(|(_, answer)| answer).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the items of `c` are, each with the names it gives.
+    fn items(c: &str) -> Vec<(Kind, String)> {
+        let text = scan(c.as_bytes()).unwrap_or_else(|error| panic!("{error}: {c}"));
+        text.items.iter().map(|item| (item.kind, said(&text, text.given(item)))).collect()
+    }
+
+    fn said(text: &Text, names: &[u32]) -> String {
+        names.iter().map(|name| String::from_utf8_lossy(text.name(*name)).into_owned()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The function `name` of a text, with that text.
+    fn function(c: &str, name: &str, mut look: impl FnMut(&Text, &Item)) {
+        let text = scan(c.as_bytes()).unwrap_or_else(|error| panic!("{error}: {c}"));
+        let item = text.items.iter().find(|item| item.kind == Kind::Function && said(&text, text.given(item)) == name).unwrap_or_else(|| panic!("no function {name} in {c}"));
+        look(&text, item);
+    }
+
+    /// The units of a program: `c` is what `sg` writes, with the marks that say which file of SG a function comes from.
+    fn parted(c: &str) -> Vec<Unit> {
+        let before = before(c, false);
+        units(before.text.as_bytes(), &before, &Sizes::measured(true), false, 2).unwrap()
+    }
+
+    fn text_of<'u>(units: &'u [Unit], name: &str) -> &'u str {
+        let named: Vec<&Unit> = units.iter().filter(|unit| unit.name.starts_with(name)).collect();
+        assert_eq!(named.len(), 1, "{name}: {:?}", units.iter().map(|unit| &unit.name).collect::<Vec<_>>());
+        std::str::from_utf8(&named[0].text).unwrap()
+    }
+
+    /// The forms a declaration of C takes in the headers of the systems, in the runtime and in what `sg` writes.
+    #[test]
+    fn the_items_of_a_text_are_told_apart() {
+        use Kind::*;
+        for (c, kind, given) in [
+            ("typedef struct { int a; } S_Point;", Shown, "S_Point"),
+            ("typedef struct node { struct node* next; } node_t, *node_p;", Shown, "node node_t node_p"),
+            ("typedef int (*call)(int, void*);", Shown, "call"),
+            ("typedef int numbers[4];", Shown, "numbers"),
+            ("struct node { struct node* next; };", Shown, "node"),
+            ("struct node;", Shown, "node"),
+            ("union __attribute__((aligned(16))) wide { long a; char b[16]; };", Shown, "wide"),
+            ("enum color { RED, GREEN = 1 << 2, BLUE = f(1, 2), };", Shown, "color RED GREEN BLUE"),
+            ("enum { ONE, TWO };", Shown, "ONE TWO"),
+            ("extern int printf(const char* restrict form, ...) __attribute__((format(printf, 1, 2)));", Shown, "printf"),
+            ("extern char** environ;", Shown, "environ"),
+            ("__extension__ typedef long long wide;", Shown, "wide"),
+            ("static int f(int a);", Declared, "f"),
+            ("int f(int a), g(void);", Declared, "f g"),
+            ("static int* f(int (*asked)(int), int n);", Declared, "f"),
+            ("static __attribute__((noinline)) _Noreturn void f(void) __attribute__((cold));", Declared, "f"),
+            ("static void (*handler(int which))(int);", Declared, "handler"),
+            ("static int f(int a) { return a; }", Function, "f"),
+            ("static __inline__ __attribute__((__always_inline__, __gnu_inline__)) int f(int a) { return a; }", Function, "f"),
+            ("static struct point { int x; } f(void) { struct point p = { 1 }; return p; }", Function, "f"),
+            ("static void (*handler(int which))(int) { return table[which]; }", Function, "handler"),
+            ("static void __stdcall f(void) { }", Function, "f"),
+            ("int (main)(void) { return 0; }", Function, "main"),
+            ("static int a = 1, b, *c = &a, d[2] = { 1, 2 };", Variable, "a b c d"),
+            ("static int (*table[2])(int) = { f, g };", Variable, "table"),
+            ("static int (__cdecl *hook)(int);", Variable, "hook"),
+            ("static const char text[] = \"a;{\\\"b\", other[] = \"}\";", Variable, "text other"),
+            ("static _Thread_local struct { int a; } here;", Variable, "here"),
+            ("struct point { int x; } origin;", Variable, "point origin"),
+            ("static __typeof__(int*) q;", Variable, "q"),
+            ("static _BitInt(128) wide = 1;", Variable, "wide"),
+            ("_Alignas(64) static struct { _Alignas(128) int a; } apart_from;", Variable, "apart_from"),
+            ("static int (*f)(void) = (int (*)(void))g;", Variable, "f"),
+            ("_Static_assert(sizeof(int) == 4, \"int; is { 4\");", Alone, ""),
+            ("__asm__(\".globl x\\nx: ret\");", Alone, ""),
+            ("#pragma GCC diagnostic ignored \"-Wunused\"", Pragma, ""),
+        ] {
+            assert_eq!(items(c), [(kind, given.to_string())], "{c}");
+        }
+        // One after another, with what may stand between them.
+        assert_eq!(items("static int a;;\nstatic char b = '\\'', c = ';';\n# 12 \"x.c\" 2\nstatic int f(void) { return 0x1e+1 + sizeof \"}\"; } int g(void);"), [(Variable, "a".to_string()), (Variable, "b c".to_string()), (Function, "f".to_string()), (Declared, "g".to_string())]);
+        for broken in ["static int f(void) {", "static int f(void) { } }", "static char* a = \"b\n\";", "static int a"] {
+            assert!(scan(broken.as_bytes()).is_err(), "{broken}");
+        }
+    }
+
+    /// The loops of a function that wait for nothing, however they are written: what they call, and what is called at all.
+    #[test]
+    fn what_a_loop_calls_is_told() {
+        for (body, in_loops, called, loops) in [
+            ("a(); for (int i = 0; i < b(); i++) { c(); } d();", "b c", "a b c d", true),
+            ("while (a()) b(); c();", "a b", "a b c", true),
+            ("do { a(); } while (b()); c();", "a b", "a b c", true),
+            ("do a(); while (b()); c();", "a b", "a b c", true),
+            ("do { while (a()) b(); c(); } while (d());", "a b c d", "a b c d", true),
+            ("for (;;) do a(); while (b()); c();", "a b", "a b c", true),
+            // What macros write goes round once.
+            ("do { a(); } while (0); b();", "", "a b", false),
+            ("while (a()) do { b(); } while ( 0 ); c();", "a b", "a b c", true),
+            ("for (;;) if (a()) { b(); } else c(); d();", "a b c", "a b c d", true),
+            ("for (;;) if (a()) b(); else { c(); } d();", "a b c", "a b c d", true),
+            ("if (a()) { while (b()) { c(); } } d();", "b c", "a b c d", true),
+            ("for (;;) for (;;) a(); b();", "a", "a b", true),
+            ("while (a > 0) { b = c + 1; }", "", "", true),
+            ("a(); b();", "", "a b", false),
+            // A loop that awaits takes as long as what it waits for; one in it that does not is one all the same.
+            ("while (a()) { sg_go: b(); }", "", "a b", false),
+            ("while (a()) { sg_go: b(); while (c()) d(); }", "c d", "a b c d", true),
+            // A function given to another may be called in a loop there.
+            ("sort(list, less);", "less list", "list sort less", false),
+            ("x = y; __attribute__((cleanup(gone))) int z;", "", "cleanup", false),
+        ] {
+            function(&format!("static void f(void) {{ {body} }}"), "f", |text, item| {
+                let sorted = |names: &[u32]| {
+                    let mut names: Vec<String> = said(text, names).split_whitespace().map(str::to_string).collect();
+                    names.sort();
+                    names
+                };
+                let words = |names: &str| {
+                    let mut names: Vec<String> = names.split_whitespace().map(str::to_string).collect();
+                    names.sort();
+                    names
+                };
+                assert_eq!(sorted(text.calls_in_loops(item)), words(in_loops), "in loops of: {body}");
+                assert_eq!(sorted(text.calls(item)), words(called), "called by: {body}");
+                assert_eq!(item.loops, loops, "{body}");
+            });
+        }
+    }
+
+    /// What a function weighs is what it does: neither its casts nor what stands where it hardly ever comes.
+    #[test]
+    fn a_function_weighs_what_it_does() {
+        let weight = |body: &str| {
+            let mut found = 0;
+            function(&format!("static long f(long a) {{ {body} }}"), "f", |_, item| found = item.weight);
+            found
+        };
+        assert_eq!(weight("return a + b;"), weight("return ((long)((long)a) + (long)b);"));
+        let asked = weight("if (__builtin_expect(a == 0, 0)) { } return a;");
+        assert_eq!(asked, weight("if (__builtin_expect(a == 0, 0)) { stop(a, b, c); } return a;"));
+        assert_eq!(asked, weight("if (__builtin_expect(a == 0, 0)) stop(a, b, c); return a;"));
+        assert_eq!(asked, weight("if (__builtin_expect(a == 0, 0)) { while (b) { c(); } d(); } return a;"));
+        assert!(weight("if (__builtin_expect(a == 0, 1)) { go_on(a, b, c); } return a;") > asked);
+        assert!(weight("if (a == 0) { go_on(a, b, c); } return a;") > asked);
+        // What is hardly ever done calls nothing that counts, in a loop or not.
+        function("static void f(void) { while (a()) { if (__builtin_expect(b == 0, 0)) stop(); c(); } }", "f", |text, item| assert_eq!(said(text, text.calls(item)), "a __builtin_expect c"));
+    }
+
+    /// Three files of a program: `f_one` goes round a loop that calls `f_two` of another, and `f_large` is called here and there, in no loop.
+    const THREE_FILES: &str = "static long f_one(long a);\nstatic long f_two(long a);\nstatic long f_large(long a);\nstatic long f_other(long a);\n\
+        #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    for (long i = 0; i < a; i++) { a += f_two(i); }\n    return a;\n}\n\
+        #line 1 \"/x/b.sg\"\nstatic long f_two(long a) {\n    return a * 2 + 1;\n}\n\
+        static long f_large(long a) {\n    return a + b_1 + b_2 + b_3 + b_4 + b_5 + b_6 + b_7 + b_8;\n}\n\
+        #line 1 \"/x/main.sg\"\nstatic long f_other(long a) {\n    return f_large(a) - f_one(a);\n}\n\
+        int main(void) {\n    return (int)(f_one(3) + f_two(4) + f_large(5) + f_other(6));\n}\n";
+
+    #[test]
+    fn a_loop_has_the_body_it_calls_and_nothing_else_has() {
+        let units = parted(THREE_FILES);
+        let (one, two, large, main) = (text_of(&units, "own-a.sg"), text_of(&units, "own-b.sg-quick"), text_of(&units, "own-b.sg."), text_of(&units, "own-main.sg"));
+        // Each stands once, seen by the others under a name no C has, and hidden.
+        assert!(one.contains("long f_one(long a) {") && !one.contains("static long f_one"), "{one}");
+        assert!(large.contains("__attribute__((visibility(\"hidden\")))  long f_large(long a) __asm__(\"sg.f_large\") ;"), "{large}");
+        assert!(main.contains("long f_one(long a) __asm__(\"sg.f_one\") ;"), "{main}");
+        assert!(main.contains("int main(void) {"), "{main}");
+        // The loop has a copy of its own of what it calls; `main`, which calls it once, has it as it is that small.
+        assert!(one.contains("static long f_two(long a) {\n    return a * 2 + 1;\n}"), "{one}");
+        assert!(main.contains("static long f_two(long a) {"), "{main}");
+        assert!(!main.contains("b_8") && !one.contains("f_large"), "{main}{one}");
+        // Then nothing calls it where it stands, and no code is made of it there.
+        assert!(two.contains("static long f_two(long a) {"), "{two}");
+        // What only one other calls stands beside that one.
+        assert!(main.contains("static long f_other(long a) {"), "{main}");
+        // A build that does not optimise has no body twice.
+        let before = before(THREE_FILES, false);
+        for unit in super::units(before.text.as_bytes(), &before, &Sizes::measured(false), false, 1).unwrap() {
+            let text = String::from_utf8(unit.text).unwrap();
+            assert_eq!(text.contains("return a * 2 + 1;"), unit.name.starts_with("own-b.sg-quick"), "{}", unit.name);
+        }
+    }
+
+    /// A function that goes round a loop, or that a loop calls, is worth all the optimisation there is; the others are not.
+    #[test]
+    fn what_no_loop_leads_to_is_compiled_calmly() {
+        let units = parted(THREE_FILES);
+        let quick: Vec<(&str, bool)> = units.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
+        assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-b.sg-quick.0", true), ("own-main.sg.0", false)]);
+    }
+
+    /// A function whose address is used is one and the same everywhere: a body another unit has is only to be written into its callers.
+    #[test]
+    fn a_function_whose_address_is_used_stands_once() {
+        let units = parted(&THREE_FILES.replace("(int)(f_one(3)", "(int)(f_one((long)&f_two)"));
+        let one = text_of(&units, "own-a.sg");
+        assert!(one.contains("extern __inline__ __attribute__((gnu_inline))  long f_two(long a) {"), "{one}");
+        let two = text_of(&units, "own-b.sg-quick");
+        assert!(two.contains("long f_two(long a) __asm__(\"sg.f_two\") ;") && !two.contains("static long f_two"), "{two}");
+    }
+
+    /// The units an edit changes: those of the function that changed, and those that have its body.
+    #[test]
+    fn an_edit_changes_the_units_it_touches() {
+        let changed = |edited: &str| {
+            let old = parted(THREE_FILES);
+            let mut changed: Vec<String> = parted(edited).into_iter().filter(|unit| !old.iter().any(|before| before.name == unit.name && before.text == unit.text)).map(|unit| unit.name).collect();
+            changed.sort();
+            changed
+        };
+        assert_eq!(changed(THREE_FILES), [""; 0]);
+        assert_eq!(changed(&THREE_FILES.replace("b_1 + b_2", "b_2 + b_1")), ["own-b.sg.0"]);
+        assert_eq!(changed(&THREE_FILES.replace("a * 2 + 1", "a * 2 + 3")), ["own-a.sg-quick.0", "own-b.sg-quick.0", "own-main.sg.0"]);
+        assert_eq!(changed(&THREE_FILES.replace("f_two(4)", "f_two(7)")), ["own-main.sg.0"]);
+        // One function more is in its own file's unit, and moves the lines of what comes after it.
+        let more = THREE_FILES.replace("#line 1 \"/x/b.sg\"\n", "static long f_new(long a) {\n    return a ? f_new(a - 1) : f_one(a);\n}\n#line 4 \"/x/b.sg\"\n").replace("f_one(3)", "f_new(3)");
+        assert_eq!(changed(&more), ["own-a.sg-quick.0", "own-main.sg.0"]);
+    }
+
+    /// The names `sg` numbers in the order it writes them are told by the function they are in, so that one more in one function
+    /// leaves the others as they were.
+    #[test]
+    fn a_place_is_named_by_its_function() {
+        // The place of `f_one` is the first or, with one more function before it, the third.
+        let program = |more: &str, first: u32| {
+            let second = first + 1;
+            format!(
+                "static const char sg_loc_{first}[] = \"a:1\";\nstatic const char sg_loc_{second}[] = \"b:1\";\nextern void sg_fail(const char* at);\nstatic long f_one(long a);\nstatic long f_two(long a);\n\
+                 #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {{\n    {more}sg_fail(sg_loc_{first}); return a + b_1 + b_2 + b_3 + b_4 + b_5;\n}}\n\
+                 #line 1 \"/x/b.sg\"\nstatic long f_two(long a) {{\n    return f_one(a) + 1;\n}}\nint main(void) {{\n    sg_fail(sg_loc_{second}); return (int)(f_one(1) + f_two(2));\n}}\n"
+            )
+        };
+        let (old, new) = (parted(&program("", 0)), parted(&program("a++; ", 7)));
+        assert!(text_of(&new, "own-b.sg").contains("sg_fail(sgp_0_main)"), "{}", text_of(&new, "own-b.sg"));
+        assert!(text_of(&new, "own-a.sg").contains("a++; sg_fail(sgp_0_f_one)"), "{}", text_of(&new, "own-a.sg"));
+        assert_eq!(text_of(&old, "own-b.sg"), text_of(&new, "own-b.sg"));
+        assert_eq!(text_of(&old, "places"), text_of(&new, "places"));
+    }
+
+    /// A file of C of the program stands in one unit as it is, with what follows it, which may use what it has.
+    #[test]
+    fn a_file_of_c_is_never_cut() {
+        let c = "static long f_one(long a);\n#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    return a;\n}\n#include \"/x/own.c\"\nstatic long own_glue(long a) { return f_one(a) + twice(a); }\nint main(void) { return (int)own_glue(1); }\n";
+        let before = before(c, false);
+        assert!(before.own);
+        let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\n# 9 \"units.c\" 2\n");
+        let units = super::units(source.as_bytes(), &before, &Sizes::measured(true), false, 1).unwrap();
+        let own = text_of(&units, C_FILES);
+        for part in ["static int twice(int a) { return 2 * a; }\nint seen_outside;", "long own_glue(long a) { return f_one(a) + twice(a); }", "int main(void)"] {
+            assert!(own.contains(part), "{part}: {own}");
+        }
+        assert!(units.iter().all(|unit| unit.name.starts_with(C_FILES) == unit.quick || unit.name.starts_with("own-")));
+    }
+
+    /// The flags after `--` that ask for the whole program, or for files beside the C, are given one text.
+    #[test]
+    fn some_flags_need_one_text() {
+        for flag in ["-fwhole-program", "-fprofile-generate", "--coverage", "-save-temps", "-MD", "-MMD", "-fdump-tree-all", "-v", "-H", "-ftime-report"] {
+            assert!(needs_one_text(flag), "{flag}");
+        }
+        for flag in ["-O2", "-march=native", "-flto", "-g", "-fsanitize=address", "-DM", "-m64", "-fno-inline", "-Wall", "-lM"] {
+            assert!(!needs_one_text(flag), "{flag}");
+        }
+    }
 }
