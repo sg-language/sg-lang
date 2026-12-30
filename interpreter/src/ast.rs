@@ -52,6 +52,10 @@ pub struct Program {
     pub interfaces: Vec<InterfaceDecl>,
     /// The files the program was read from, in the order of their text.
     pub files: Vec<FileScope>,
+    /// Where the files that come inside `sg` start in the text, after every other: the files of
+    /// the language's own module, whose bodies are read only when the program reaches them.
+    /// `None` where there is none, and where `std` itself is what is read.
+    pub built_in: Option<usize>,
     /// The record of each `$"..."` made into a type that names `IFromTemplate` (choice 3398):
     /// what `ExprKind::Record` gives. Filled in by the checker.
     pub templates: Vec<TemplateRecord>,
@@ -2757,6 +2761,10 @@ pub struct TemplateRecord {
     /// Where the template is written: the back end tells the file and the line from it.
     pub span: Span,
     pub places: Vec<PlaceRecord>,
+    /// The function it is written in, a method with its type in front, and which of the
+    /// templates there it is: what the C names it by, so that a template written in one function
+    /// renames nothing in another.
+    pub within: (String, usize),
 }
 
 /// One value of a template, as it is written.

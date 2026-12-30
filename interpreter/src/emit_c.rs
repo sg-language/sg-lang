@@ -845,6 +845,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         targets: Vec::new(),
         sites: Vec::new(),
         records: std::collections::BTreeSet::new(),
+        template_names: template_names(&prog.templates),
         // An iterator function is written only as the copies its loops run, never as itself.
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         // An iterator function that waits is written as a copy for each loop, as one that does
@@ -1511,20 +1512,22 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     // The records of the templates made into a type that the C names (choice 3398).
     let text = |text: &str| format!("{{ (uint8_t*){}, {}, 0 }}", c_string(text), text.len());
-    for (number, place) in &emitter.records {
-        let record = &prog.templates[*number];
+    let mut records: Vec<(&str, Option<usize>, usize)> = emitter.records.iter().map(|(number, place)| (emitter.template_names[*number].as_str(), *place, *number)).collect();
+    records.sort_unstable();
+    for (name, place, number) in records {
+        let record = &prog.templates[number];
         match place {
             None => {
                 let (file, line) = sources.file_line(record.span.start);
-                let _ = writeln!(out, "static const sg_template sg_template_{number} = {{ {}, {}, {line} }};", text(&record.text), text(file));
+                let _ = writeln!(out, "static const sg_template sg_template_{name} = {{ {}, {}, {line} }};", text(&record.text), text(file));
             }
             Some(index) => {
-                let at = &record.places[*index];
+                let at = &record.places[index];
                 let (code, digits) = match at.spec.and_then(|spec| spec.letter) {
                     Some((letter, digits)) => (format!("'{}'", letter.name()), digits.unwrap_or(letter.default_digits())),
                     None => ("0".to_string(), 0),
                 };
-                let _ = writeln!(out, "static const sg_place sg_place_{number}_{index} = {{ &sg_template_{number}, {index}, {}, {}, {}, {code}, {digits} }};", at.width(), text(&at.written), text(&at.letter()));
+                let _ = writeln!(out, "static const sg_place sg_place_{name}_{index} = {{ &sg_template_{name}, {index}, {}, {}, {}, {code}, {digits} }};", at.width(), text(&at.written), text(&at.letter()));
             }
         }
     }
@@ -2861,6 +2864,30 @@ fn method_cname(owner: &str, name: &str) -> String {
     out
 }
 
+/// The end of the C names of what is written of each template: the function it is in, every sign
+/// but a letter or a digit as its code, and its place among the templates there. Two functions of
+/// one name, `test` blocks of two files, are told apart by a `x` more.
+fn template_names(templates: &[TemplateRecord]) -> Vec<String> {
+    let mut taken = HashSet::new();
+    let name = |record: &TemplateRecord| {
+        let mut name = String::new();
+        for sign in record.within.0.chars() {
+            match sign.is_ascii_alphanumeric() {
+                true => name.push(sign),
+                false => {
+                    let _ = write!(name, "_{:02x}", sign as u32);
+                }
+            }
+        }
+        let _ = write!(name, "_{}", record.within.1);
+        while !taken.insert(name.clone()) {
+            name.push('x');
+        }
+        name
+    };
+    templates.iter().map(name).collect()
+}
+
 fn cname(full: &str) -> String {
     // A copy of a generic function, `shop.larger<shop.Point>`: `0`, which starts no other name,
     // the name of the function, and its types with every sign written as `_` and its code in
@@ -3681,6 +3708,8 @@ struct Emitter<'a> {
     /// The records of templates the C names, `sg_template_3` and `sg_place_3_0` (choice 3398):
     /// one `static const` each, written at the end.
     records: std::collections::BTreeSet<(usize, Option<usize>)>,
+    /// What the C names the record of each template by (see `template_names`).
+    template_names: Vec<String>,
     /// The functions of the program: a task started through a function value finds the name
     /// of its function by its address (`sg_func_name`).
     funcs: Vec<&'a str>,
@@ -10046,7 +10075,7 @@ impl<'a> Emitter<'a> {
         let body = &lent.body;
         let _ = writeln!(self.side_protos, "static void {body}_into(void* sg_e, void* sg_r);");
         let _ = writeln!(self.side_bodies, "static void {body}_into(void* sg_e, void* sg_r) {{\n    {body}(({})sg_e, ({made})sg_r);\n}}", lent.env);
-        let _ = writeln!(self.template_calls, "static const sg_template_calls {body}_calls = {{ &sg_template_{template}, {body}_into }};");
+        let _ = writeln!(self.template_calls, "static const sg_template_calls {body}_calls = {{ &sg_template_{}, {body}_into }};", self.template_names[*template]);
         Ok(format!("((sg_template_lent){{ (void*){reached}, &{body}_calls }})"))
     }
 
@@ -18313,9 +18342,10 @@ impl<'a> Emitter<'a> {
             ExprKind::Record { template, place } => {
                 self.records.insert((*template, None));
                 self.records.insert((*template, *place));
+                let name = &self.template_names[*template];
                 Ok(match place {
-                    Some(place) => format!("(&sg_place_{template}_{place})"),
-                    None => format!("(&sg_template_{template})"),
+                    Some(place) => format!("(&sg_place_{name}_{place})"),
+                    None => format!("(&sg_template_{name})"),
                 })
             }
             ExprKind::Var(_) | ExprKind::Field { .. } if expr.moved && self.droppable(&expr.ty) => {
@@ -22298,6 +22328,60 @@ fn lets_go_of_borrow(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{FAR_OUTPUT, HashSet, Kept, c_tokens, far_output, hoisted, laid_open, may_write, nodebug_temps};
+
+    /// A line more in the program leaves the functions of the language's own module in the C as they
+    /// were and in the order they were (choice 4591): what is compiled apart and kept is then not
+    /// compiled again. The numbers of what is counted through the whole text are left out.
+    #[test]
+    fn a_line_of_the_program_moves_nothing_of_std() {
+        const COUNTED: [&str; 3] = ["sg_loc_", "sg_site_", "_at"];
+        let of_std = |text: &str| -> Vec<(String, String)> {
+            let code = crate::emit_c(text, "server.sg", false).unwrap_or_else(|found| panic!("{:?}\n{text}", found.0[0].msg));
+            let mut found = Vec::new();
+            let mut lines = code.lines();
+            while let Some(head) = lines.next() {
+                let name = head.split('(').next().unwrap_or_default();
+                if head.starts_with([' ', '#', '}', '/']) || !head.ends_with(") {") || !name.contains("3std") {
+                    continue;
+                }
+                let mut body = head.to_string();
+                for line in lines.by_ref().take_while(|line| *line != "}").filter(|line| !line.starts_with("#line")) {
+                    body.push('\n');
+                    body.push_str(line);
+                }
+                for counted in COUNTED {
+                    let mut parts = body.split(counted);
+                    let first = parts.next().unwrap_or_default().to_string();
+                    body = parts.fold(first, |done, part| done + counted + part.trim_start_matches(|sign: char| sign.is_ascii_digit()));
+                }
+                found.push((body.split('(').next().unwrap_or_default().to_string(), body));
+            }
+            found
+        };
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let server = std::fs::read_to_string(folder.join("tests/std/http/ok_http_server_aborted_read.sg")).unwrap().replace("\r\n", "\n");
+        let before = of_std(&server);
+        assert!(before.len() > 500, "{} functions of std", before.len());
+        let main = "async Result<void, IoError> main() {\n";
+        assert!(server.contains(main));
+        let more = [
+            ("a comment", "// One line more.\n\n", ""),
+            ("a lambda", "int twice(read Func<int, int> f) {\n    return f(f(1))\n}\n\n", "    var more = 3\n    print(twice(x => x + more))\n"),
+            ("a call of std", "", "    print(Path.join(\"a\", \"b\"))\n    print(DateTime.now())\n"),
+            ("copies and a tuple", "struct Pair<A, B> {\n    A one\n    B two\n}\n\nbool less<T>(T a, T b) where T : IComparable {\n    return a < b\n}\n\n", "    var pair = Pair<int, bool> { one = 1, two = less(2, 3) }\n    var both = (pair.one, 2.5)\n    print(both.0)\n"),
+            ("a template", "", "    var who = 7\n    Log.info($\"asked by {who}\")\n"),
+        ];
+        for (what, above, inside) in more {
+            let after = of_std(&format!("{above}{}", server.replace(main, &format!("{main}{inside}"))));
+            let known: std::collections::HashSet<&str> = before.iter().map(|(name, _)| name.as_str()).collect();
+            let same: Vec<&(String, String)> = after.iter().filter(|(name, _)| known.contains(name.as_str())).collect();
+            assert_eq!(same.len(), before.len(), "{what}: a function of std is gone");
+            for (now, then) in same.into_iter().zip(&before) {
+                assert_eq!(now.0, then.0, "{what}: the order changed");
+                assert!(now.1 == then.1, "{what}: {} changed", now.0);
+            }
+        }
+    }
 
     /// The headers of Windows define these words as macros, `near` and `far` as nothing at all, so a
     /// variable of the runtime named so breaks every program there and none elsewhere.

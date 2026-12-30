@@ -127,6 +127,7 @@ fn parse(sources: &Sources, tests: bool) -> Result<ast::Program, Diags> {
 fn parse_all(sources: &Sources, tests: bool) -> (ast::Program, Vec<Diag>) {
     let files: Vec<parser::FileIn> = sources.files.iter().map(|file| (file.start, file.end, file.module.clone(), file.map.clone())).collect();
     let (mut prog, wrong) = parser::parse_all(&sources.text, &files);
+    prog.built_in = sources.files.iter().rev().take_while(|file| source::std_file_name(&file.path).is_some()).last().map(|file| file.start);
     prog.tests.retain(|test| !tests || (sources.file_at(test.name_span.start).tested && sources.only_test.as_ref().is_none_or(|only| test.name == *only)));
     (prog, wrong)
 }

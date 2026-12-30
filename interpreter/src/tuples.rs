@@ -1,8 +1,8 @@
 //! A tuple in compiled code.
 //!
 //! The C back end takes each tuple type of the program as a struct of C with a name no program
-//! can write, `#tuple` and a number made of the types of its items, whose fields are the items, `0`,
-//! `1`, in their order: what a struct has (drop, copy, `==`, hash, clone) it has with nothing more written. The checker
+//! can write, `#tuple0`, `#tuple1`, whose fields are the items, `0`, `1`, in their order: what
+//! a struct has (drop, copy, `==`, hash, clone) it has with nothing more written. The checker
 //! lists the tuple types (`Program::tuples`), a tuple inside another before it; here a struct
 //! is declared for each, and every type on the tree that is or holds a tuple is changed into
 //! the one that holds the struct (`erase::lower`). Names of items are gone by then (choice
@@ -25,15 +25,21 @@ pub(crate) fn lower(prog: &mut Program) {
     if prog.tuples.is_empty() {
         return;
     }
+    // In an order of their own, a tuple inside another before it: the one they were met in
+    // follows every line of the program.
+    prog.tuples.sort_by_cached_key(|items| {
+        let written = format!("{items:?}");
+        (written.matches("Tuple(").count(), written)
+    });
     let mut structs: Structs = Vec::new();
     for items in &prog.tuples {
-        let items: Vec<Ty> = items.iter().map(|item| lowered(item, &structs)).collect();
-        // Not its place among them, which a tuple more in one file would move (choice 4561).
-        let mut sum = crate::emit_c::sum_of(&format!("{items:?}"));
-        while structs.iter().any(|(_, name)| name.strip_prefix(PREFIX) == Some(&sum.to_string())) {
-            sum = sum.wrapping_add(1);
+        // Named by its items, so that a tuple the program writes renames none of `std`.
+        let mut number = crate::emit_c::sum_of(&items.iter().map(|item| format!("{item:?},")).collect::<String>());
+        while structs.iter().any(|(_, name)| name[PREFIX.len()..] == number.to_string()) {
+            number = number.wrapping_add(1);
         }
-        let name = format!("{PREFIX}{sum}");
+        let items: Vec<Ty> = items.iter().map(|item| lowered(item, &structs)).collect();
+        let name = format!("{PREFIX}{number}");
         let nowhere = Span::new(0, 0);
         let fields = (0..items.len())
             .map(|place| FieldDecl {
@@ -63,11 +69,11 @@ pub(crate) fn lower(prog: &mut Program) {
 
 /// The type of a field of a struct made of a tuple, written `#tuple3#1`.
 pub(crate) fn field<'p>(written: &str, structs: &'p [(Vec<Ty>, String)]) -> Option<&'p Ty> {
-    let (name, place) = written.rsplit_once('#')?;
+    let (name, place) = written.strip_prefix(PREFIX).and_then(|_| written.rsplit_once('#'))?;
     items(name, structs)?.get(place.parse::<usize>().ok()?)
 }
 
-/// The types of the items of the tuple the struct `name` was made of.
+/// The types of the items of the tuple the struct `name` is made of.
 pub(crate) fn items<'p>(name: &str, structs: &'p [(Vec<Ty>, String)]) -> Option<&'p [Ty]> {
     structs.iter().find(|(_, own)| own == name).map(|(items, _)| items.as_slice())
 }
