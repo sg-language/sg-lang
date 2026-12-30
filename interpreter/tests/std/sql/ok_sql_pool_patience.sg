@@ -75,6 +75,7 @@ async Result<string, DbError> tried(string address, bool before, long least, lon
         number = try await asking(share db)
     } else {
         var asked = asking(share db)
+        await untilOpen(db, 2)
         await givesUp(db)
         number = try await asked
     }
@@ -85,6 +86,14 @@ async Result<string, DbError> tried(string address, bool before, long least, lon
 
 async Result<long, DbError> asking(shared DbSource db) {
     return await db.queryValueAsync<long>($"select n", CancellationToken.None)
+}
+
+// Until `count` connections of `db` are open or being opened: a task called without `await` runs
+// beside its caller, which waits here until one is being opened for it.
+async void untilOpen(read DbSource db, nint count) {
+    while db.stats().open != count {
+        await Task.delay(1)
+    }
 }
 
 async void givesUp(read DbSource db) {

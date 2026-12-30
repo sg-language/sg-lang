@@ -71,12 +71,21 @@ async void waits(shared DbSource db) {
     }
 }
 
+// Until `db` has given `count` connections: a task called without `await` runs beside its caller,
+// which waits here until that task has the connection.
+async void untilGiven(read DbSource db, long count) {
+    while db.stats().given < count {
+        await Task.delay(1)
+    }
+}
+
 async Result<void, DbError> main() {
     var drivers = List<IDriver*> { new SlowDriver {} }
     var db = new shared try await DbSource.openAsync(drivers, "slow:shop", DbSourceOptions { max = 1 }, CancellationToken.None)
-    for _ in 0..3 {
+    for round in 0..3 {
         var group = TaskGroup()
         group.add(failing(share db))
+        await untilGiven(db, 3 * round + 1)
         group.add(waits(share db))
         group.add(waits(share db))
         await group.whenAll()

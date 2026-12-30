@@ -109,7 +109,9 @@ is served through a struct of the program's own that names `IStream` and passes 
 ## `HttpServer`
 
 A server is made of an application and its options, listens at one address or more, and runs until its token is
-cancelled or the program is told to stop by `SIGTERM` or Ctrl-C. Each connection is a task of its own, which keeps
+cancelled or the program is told to stop by `SIGTERM` or Ctrl-C. It listens for those signals once `runAsync`
+is called, before it takes a connection; a program that runs its server in a task of its own, called without
+`await`, cannot count on that task having begun when the call returns. Each connection is a task of its own, which keeps
 one context for all of its requests and runs on a thread with nothing to do, while the listener takes the next; after
 16 requests in a row it lets the other tasks of its thread go first, so a client that sends requests faster than it
 reads the answers holds no thread from the others. The application is shared by them all and lent `read`, so what it changes as

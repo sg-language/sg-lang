@@ -798,6 +798,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         unwinds: unwinds(prog, tests),
         items_given: items_given(prog, tests),
         grouping: None,
+        waiting: None,
+        keeping: None,
         frame_drops: std::cell::RefCell::new(Vec::new()),
         quiet_drops: std::cell::RefCell::new(HashSet::new()),
         asked: std::cell::RefCell::new(HashMap::new()),
@@ -1308,8 +1310,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     // An async function that may drop a writer has it closed on a thread (`sg_closing_put`).
     let _ = writeln!(out, "#define SG_CLOSING {}", u8::from(emitter.made.contains("closing")));
-    // A task is told whether it still runs on its caller's thread (`sg_turn_leave`).
-    let _ = writeln!(out, "#define SG_LEAVES {}", u8::from(emitter.made.contains("leaves")));
+    // The tasks that start a program do so in turn (`sg_turns`).
+    let _ = writeln!(out, "#define SG_TURNS {}", u8::from(emitter.made.contains("turns")));
     // `lock ... when`: a list of waiters in front of each `locked` value (see `sg_when_on`).
     let _ = writeln!(out, "#define SG_WHEN {}", u8::from(emitter.made.contains("when")));
     // `wait` and the notifies of an atomic value: a table of waiters by address (2385).
@@ -3176,7 +3178,7 @@ const MOVED_TAG: usize = 255;
 /// alive holds itself up, and is reported (only a debug build keeps the list, see `sg_leaks`),
 /// unless a task that was left still runs (`sg_left_runs`, which gives it a moment to end);
 /// and a program in which a task of a `TaskGroup` panicked ends with 1 (choice 2634).
-const LEAKS: &str = "    bool sg_left = sg_left_runs();\n    (void)sg_left;\n#if defined(SG_LEAKS) || SG_COUNT\n    if (!sg_left) {\n#ifdef SG_STATICS\n        sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n        if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n    }\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
+const LEAKS: &str = "    bool sg_left = sg_left_runs();\n    (void)sg_left;\n#if defined(SG_LEAKS) || SG_COUNT\n    if (!sg_left) {\n#ifdef SG_STATICS\n        sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n        if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n        if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n    }\n#endif\n#if SG_TURNS && defined(SG_TURNS_HELD)\n    if (!sg_left && sg_turns_left()) return 1;\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
 
 /// What computing an expression can do besides giving its value. It decides whether the
 /// order in which two expressions are computed can be seen.
@@ -3507,6 +3509,12 @@ struct Emitter<'a> {
     /// The task given to a group as it is started (`group.add(f(x))`): its place, which its
     /// `sg_site` says (see `site`).
     grouping: Option<Span>,
+    /// The call whose task is waited for where it is started (`f(x).wait()`): it runs on the thread that
+    /// waits, at once, which its `sg_site` says (choice 4547).
+    waiting: Option<Span>,
+    /// The call whose task is kept beyond the one that starts it (`System.taskKeep(f(x))`): it keeps no
+    /// look at that one from the call on, which its `sg_site` says.
+    keeping: Option<Span>,
     /// In an async function of a program that unwinds: each variable of its frame that holds what
     /// it drops, with its type, which the frame drops as a panic unwinds it (`a_unwind_...`).
     frame_drops: std::cell::RefCell<Vec<(String, Ty)>>,
@@ -8977,7 +8985,7 @@ impl<'a> Emitter<'a> {
                 let site = self.site(c_string("disposeAsync"), method.name_span).value;
                 let start = cname(&format!("{}.disposeAsync", decl.name));
                 let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
-                let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ sg_site site = *{site}; site.name = sg_job_now->name; site.at = sg_job_now->at; return &a_start_{start}(&site, (S_{name}*)p)->head; }}");
+                let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ sg_site site = *{site}; site.name = sg_job_now->name; site.at = sg_job_now->at; site.here = true; return &a_start_{start}(&site, (S_{name}*)p)->head; }}");
                 // What ends after it: nothing when no field of the value holds anything to end.
                 let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name} held = *(S_{name}*)p;\n    S_{name}* v = &held;\n    (void)v;\n    sg_free_as(p, S_{name});\n{drops}}}");
                 drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = sg_alloc(sizeof *held, _Alignof(S_{name}));\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
@@ -9203,7 +9211,7 @@ impl<'a> Emitter<'a> {
             true => {
                 let task = Ty::Task(Box::new(self.written(&main.ret)?));
                 self.ctype(&task, main.name_span)?;
-                self.sites.push(if self.unwinds { "{ NULL, NULL, false }" } else { "{ NULL, NULL }" }.to_string());
+                self.sites.push(if self.unwinds { "{ NULL, NULL, true, false, false }" } else { "{ NULL, NULL, true }" }.to_string());
                 let site = format!("&sg_site_{}", self.sites.len() - 1);
                 let args = call.strip_prefix("f_main(").expect("a call of `main`").trim_end_matches(')');
                 let args = if args.is_empty() { String::new() } else { format!(", {args}") };
@@ -9748,13 +9756,11 @@ impl<'a> Emitter<'a> {
         let no_room = if roomy { format!(" f->{ISLOT} = (sg_islot){{ 0 }};") } else { String::new() };
         let _ = writeln!(bodies, "{init} {{{empty} f->sg_state = 0;{no_room}{sets} }}");
         let result = if ret == Ty::Void { "" } else { " j->base.result = j->frame.sg_ret;" };
-        // Whether the task is given to a group as it starts, only where a panic unwinds (2632).
-        let grouped = if self.unwinds { ", site->grouped" } else { "" };
         if task {
             let _ = writeln!(bodies, "static bool a_run_{name}(sg_task* t) {{ {job}* j = ({job}*)t; if (!a_poll_{name}(&j->frame)) return false;{result} return true; }}");
             let _ = writeln!(
                 bodies,
-                "{start} {{\n    {job}* j = sg_task_block(sizeof *j, _Alignof({job}));\n    a_init_{name}(&j->frame{gives});\n    sg_job_start(&j->base.head, a_run_{name}, site->name, site->at{grouped});\n    return &j->base;\n}}"
+                "{start} {{\n    {job}* j = sg_task_block(sizeof *j, _Alignof({job}));\n    a_init_{name}(&j->frame{gives});\n    sg_job_start(&j->base.head, a_run_{name}, site);\n    return &j->base;\n}}"
             );
         }
         bodies.push_str(&defines);
@@ -14885,7 +14891,14 @@ impl<'a> Emitter<'a> {
     /// file system and of the environment: a function of the glue for each, written once.
     fn system(&mut self, call: SystemCall, args: &'a [Expr], head: bool, expr: &'a Expr) -> Res<String> {
         let fname = self.system_glue(call, &expr.ty, expr.span)?;
-        self.call(fname.to_string(), None, args, head, &expr.ty)
+        // The task of `System.taskKeep(f(x))` is alone from the call that starts it.
+        let keeping = match call {
+            SystemCall::TaskKeep => self.keeping.replace(args[0].span),
+            _ => self.keeping,
+        };
+        let written = self.call(fname.to_string(), None, args, head, &expr.ty);
+        self.keeping = keeping;
+        written
     }
 
     /// The function of the glue a call of the system goes through, giving `result`, written
@@ -15295,8 +15308,7 @@ impl<'a> Emitter<'a> {
             | SystemCall::LogFeedNextAsync
             | SystemCall::WatchWaitAsync
             | SystemCall::YieldAsync
-            | SystemCall::LeaveCallerAsync
-            | SystemCall::LeaveCallerInTurnAsync => {
+            | SystemCall::StartInTurnAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
             }
             // The loop of the network watches the connection (see `NET_ASYNC_RUNTIME`).
@@ -15466,10 +15478,6 @@ impl<'a> Emitter<'a> {
             SystemCall::TaskKeep => {
                 self.made.insert("tasks".to_string());
                 ("sg_system_task_keep", vec![Ty::Task(Box::new(Ty::Void))], "return (int64_t)(intptr_t)a0;".to_string())
-            }
-            SystemCall::TaskAlone => {
-                self.made.insert("tasks".to_string());
-                ("sg_system_task_alone", Vec::new(), "sg_task_alone();".to_string())
             }
             SystemCall::TaskLeave => {
                 self.made.extend(["tasks", "tasks left"].map(str::to_string));
@@ -16056,10 +16064,13 @@ impl<'a> Emitter<'a> {
             }
             false => self.loc(span),
         };
-        // A task given to a group where it is started is under the group from its first line.
+        // A task waited for where it is started runs on the thread that waits (choice 4547). One given
+        // to a group where it is started is under the group from its first line, and one kept beyond
+        // its starter has no look at it: asked only where a panic unwinds.
+        let here = self.waiting == Some(span);
         match self.unwinds {
-            true => self.sites.push(format!("{{ {name}, {loc}, {} }}", self.grouping == Some(span))),
-            false => self.sites.push(format!("{{ {name}, {loc} }}")),
+            true => self.sites.push(format!("{{ {name}, {loc}, {here}, {}, {} }}", self.grouping == Some(span), self.keeping == Some(span))),
+            false => self.sites.push(format!("{{ {name}, {loc}, {here} }}")),
         }
         Part {
             ctype: "const sg_site*".to_string(),
@@ -16410,17 +16421,16 @@ impl<'a> Emitter<'a> {
             }
             // `await System.yieldAsync()`: the task goes to the back of its thread's queue, where
             // another thread may take it, and runs on from here when one does (choice 3465).
-            // `await System.leaveCallerAsync()`: the same while the task runs on its caller's thread, and
-            // nothing once it does not (choice 4437); `leaveCallerInTurnAsync`, two such tasks at a time
-            // (choice 4416).
-            ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync)), .. } => {
+            // `await System.startInTurnAsync()`: a task in its first run leaves its thread, and goes on with
+            // one of the two turns to start a program once one is free (choices 4416 and 4547).
+            ExprKind::Method { callee: Callee::System(call @ (SystemCall::YieldAsync | SystemCall::StartInTurnAsync)), .. } => {
                 self.made.insert("tasks".to_string());
                 let wait = self.temp();
                 let start = match call {
                     SystemCall::YieldAsync => "sg_turn_start",
-                    left => {
-                        self.made.insert("leaves".to_string());
-                        if *left == SystemCall::LeaveCallerAsync { "sg_turn_leave" } else { "sg_turn_leave_in_turn" }
+                    _ => {
+                        self.made.insert("turns".to_string());
+                        "sg_turn_in_turn"
                     }
                 };
                 self.pre.push(format!("sg_turn {wait}; {start}(&{wait});"));
@@ -19508,7 +19518,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 Callee::Wait => {
+                    let waiting = self.waiting.replace(recv.span);
                     let task = self.first(recv, head)?;
+                    self.waiting = waiting;
                     let loc = self.loc(expr.span);
                     Ok(format!("sg_wait_{}({task}, {loc})", mangle(recv.ty.strip_borrow()).expect("a task has a C name")))
                 }

@@ -207,12 +207,11 @@ public struct TlsStream<S> : IStream where S : IStream {
     // the certificate the name it asks for chooses, and the protocol of ALPN, as `options` say,
     // within 10 seconds when no token is given. A handshake that fails closes `stream`, and gives
     // why: options with no certificate and no source of them are `Io(IoError.InvalidInput)`, and a client that offers
-    // TLS 1.2 alone is refused with `ProtocolVersion`. In a task called without `await` that has not
-    // waited yet, the caller goes on first and the handshake is made on another thread (choice 4437):
-    // a client's first message is mostly there already, and the signature that answers it would hold
-    // the loop that takes the connections.
+    // TLS 1.2 alone is refused with `ProtocolVersion`. In a task called without `await` the handshake
+    // is made beside the caller, as all of such a task is (choice 4547): a client's first message is
+    // mostly there already, and the signature that answers it does not hold the loop that takes the
+    // connections.
     public async Result<TlsStream<S>, TlsError> acceptAsync(S stream, read TlsServerOptions options, read CancellationToken token = CancellationToken.None) {
-        await System.leaveCallerAsync()
         var side = match acceptSide(options) {
             Ok(started) => started
             Error(e) => {

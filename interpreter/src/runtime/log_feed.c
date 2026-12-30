@@ -382,10 +382,7 @@ static bool sg_log_wait_ready(sg_log_wait* x) {
     }
     return true;
 }
-/* `System.logOutputTask()`: this task writes to an output, and what it logs is the console's alone.
-   Its `LogFeed` may go to another task and outlive the one that started it (`System.taskKeep`). */
+/* `System.logOutputTask()`: this task writes to an output, and what it logs is the console's alone. */
 static void sg_log_output_task(void) {
-    if (!sg_task_now) return;
-    sg_task_now->quiet = true;
-    sg_task_alone();
+    if (sg_task_now) sg_task_now->quiet = true;
 }

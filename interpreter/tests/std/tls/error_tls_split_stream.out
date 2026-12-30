@@ -4,7 +4,7 @@ error: `split` asks for an `ISplitStream` type as `S`, and `IStream*` is not `IS
  4 |     var halves = conn.split()
    |                  ^^^^^^^^^^^^
   asked for here:
-  --> <built-in>/std/tls/stream.sg:489:37
- 489 |     public StreamHalves split(this) where S : ISplitStream {
+  --> <built-in>/std/tls/stream.sg:488:37
+ 488 |     public StreamHalves split(this) where S : ISplitStream {
      |                                     ^^^^^^^^^^^^^^^^^^^^^^
   hint: a struct of the program that names `ISplitStream` and passes each call to the `IStream*` it holds

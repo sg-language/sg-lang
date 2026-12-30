@@ -1,0 +1,85 @@
+// The turn a task has as it starts a program is given up however the task goes on (choices 4416 and
+// 4547): when the program could not be started; when its token was cancelled before the call, where
+// the task waits for its turn all the same and starts nothing with it; and when the token is
+// cancelled right after the calls, while most of the tasks wait in the line, whether one had started
+// by then or not. After each way forty programs called at once all start. One turn that was kept
+// shows in nothing a program writes, which goes on with the other: a test builds this one with
+// `SG_TURNS_HELD`, and the runtime then tells of a turn still held at the end. The program
+// started is `sg-test-tool` (tests/tool), whose words are its steps.
+Command tool(string step) {
+    var command = Command("sg-test-tool")
+    command.arg(step)
+    return command
+}
+
+async Result<string, ProcessError> output(Command command, CancellationToken token) {
+    var text = try await command.outputAsync(token)
+    return Ok(text.trim().clone())
+}
+
+async Result<ExitStatus, IoError> status(Command command) {
+    return await command.statusAsync()
+}
+
+async Result<void, ProcessError> run(Command command, CancellationToken token) {
+    return await command.runAsync(token)
+}
+
+// Forty programs called at once: the sum of what they say.
+async int forty() {
+    var many = List<Task<Result<string, ProcessError>>>()
+    for i in 0..40 {
+        many.add(output(tool($"out={i}".toString()), CancellationToken.None))
+    }
+    var sum = 0
+    for one in await Task.whenAll(many) {
+        match one {
+            Ok(number) => sum += int.parse(number) ?? 1000
+            Error(cause) => print($"{cause}")
+        }
+    }
+    return sum
+}
+
+async void main() {
+    var none = List<Task<Result<ExitStatus, IoError>>>()
+    for _ in 0..10 {
+        none.add(status(Command("no-such-program-anywhere")))
+    }
+    var failed = 0
+    for one in await Task.whenAll(none) {
+        if one is Error(_) {
+            failed += 1
+        }
+    }
+    print($"could not be started: {failed}, then {await forty()}")
+
+    var before = CancellationSource()
+    before.cancel()
+    var never = List<Task<Result<void, ProcessError>>>()
+    for _ in 0..10 {
+        never.add(run(tool("out=never said"), before.token()))
+    }
+    var cancelled = 0
+    for one in await Task.whenAll(never) {
+        if one is Error(_) {
+            cancelled += 1
+        }
+    }
+    print($"cancelled before the calls: {cancelled}, then {await forty()}")
+
+    // Whether one had started by then or not.
+    var after = CancellationSource()
+    var late = List<Task<Result<string, ProcessError>>>()
+    for _ in 0..20 {
+        late.add(output(tool("sleep=60000"), after.token()))
+    }
+    after.cancel()
+    var ended = 0
+    for one in await Task.whenAll(late) {
+        if one is Error(_) {
+            ended += 1
+        }
+    }
+    print($"cancelled after the calls: {ended}, then {await forty()}")
+}

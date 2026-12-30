@@ -1,0 +1,81 @@
+the group went on, then 780
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^
+panic: with the turn it had
+  --> panic_task_group_process_turn.sg:17:9
+ 17 |         panic("with the turn it had")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `falls` started here:
+  --> panic_task_group_process_turn.sg:24:19
+ 24 |         group.add(falls())
+    |                   ^^^^^^^

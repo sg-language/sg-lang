@@ -1,0 +1,23 @@
+// What must have happened when a call returns stands in a plain function, which gives the task: an
+// async function called without `await` runs beside its caller, and nothing of it has run for
+// certain when the call returns (choice 4547). Here the plain function has noted each ask when its
+// call returns, whatever the tasks have done by then.
+async string answered(int number, int ms) {
+    await Task.delay(ms)
+    return $"answer {number}".toString()
+}
+
+Task<string> ask(ref List<int> asked, int number, int ms) {
+    asked.add(number)
+    return answered(number, ms)
+}
+
+async void main() {
+    var asked = List<int>()
+    var first = ask(ref asked, 1, 30)
+    print($"asked when the first call returns: {asked}")
+    var second = ask(ref asked, 2, 1)
+    print($"asked when the second call returns: {asked}")
+    print(await second)
+    print(await first)
+}

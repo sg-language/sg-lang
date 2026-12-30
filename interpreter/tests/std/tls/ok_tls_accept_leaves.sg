@@ -1,7 +1,7 @@
-// A handshake that an async function called without `await` answers, before that function first
-// waits, lets the code that called go on first (choice 4437). What the task gives is the same: the
-// connection, the error of options with no certificate, and `Cancelled` where the token is cancelled
-// before the call or between the call and the wait. From code that is not async too.
+// A handshake that an async function called without `await` answers goes on beside the code that
+// called (choices 4437 and 4547). What the task gives is the same: the connection, the error of
+// options with no certificate, and `Cancelled` where the token is cancelled before the call or right
+// after it, whether the task had begun by then or not. From code that is not async too.
 
 async string answer(TcpStream tcp, TlsServerOptions options, CancellationToken token) {
     match await TlsStream.acceptAsync(tcp, options, token) {

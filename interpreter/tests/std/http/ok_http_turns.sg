@@ -1,7 +1,9 @@
 // A connection whose requests are always ready, and whose answers are always taken, never makes the
 // task of its connection wait: every 16 requests in a row it lets the other tasks of its thread go
 // first (choice 3691). One such connection on every thread, and one more, still leave a plain
-// connection served; without the turns the test would never end.
+// connection served; without the turns the test would never end. A task called without `await`
+// runs beside its caller, so the plain connection comes once every other has had an answer: by then
+// each of them has a thread, or waits for one.
 
 struct Ping : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -16,6 +18,15 @@ struct Endless : IStream, IDisposable {
     CancellationToken stop
     nint at
     long written
+    // How many of these connections have had an answer.
+    shared atomic nint answered
+
+    void took(ref this, nint count) {
+        if this.written == 0 && count > 0 {
+            _ = this.answered.fetchAdd(1)
+        }
+        this.written += count
+    }
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
         if this.stop.isCancelled() {
@@ -33,7 +44,7 @@ struct Endless : IStream, IDisposable {
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
-        this.written += bytes.length()
+        this.took(bytes.length())
         return Ok()
     }
 
@@ -63,7 +74,7 @@ struct Endless : IStream, IDisposable {
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
         for piece in pieces {
-            this.written += piece.length()
+            this.took(piece.length())
         }
         return Ok()
     }
@@ -170,8 +181,13 @@ async void main() {
     var server = new shared HttpServer(Ping {}, HttpServerOptions { stopOnSignals = false })
     var stop = CancellationSource()
     var group = TaskGroup()
-    for _ in 0..Task.processorCount() + 1 {
-        group.add(serve(share server, Endless { stop = stop.token(), at = 0, written = 0 }))
+    var answered = new shared atomic (nint)0
+    nint endless = Task.processorCount() + 1
+    for _ in 0..endless {
+        group.add(serve(share server, Endless { stop = stop.token(), at = 0, written = 0, answered = share answered }))
+    }
+    while answered.load() < endless {
+        await Task.delay(1)
     }
     var input = List<byte>()
     input.addAll("GET /ping HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes())

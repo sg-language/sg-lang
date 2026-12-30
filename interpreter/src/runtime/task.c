@@ -70,13 +70,17 @@ static void sg_wake_pause(void) {
 #define SG_LINGER() ((void)0)
 #endif
 /* Where a task is started: the name of its function (`NULL` for a function value, whose name is
-   found by its address, see `sg_func_name`), the line, and whether it is started as it is given to
-   a `TaskGroup` (`group.add(f(x))`), so that it is under the group from its first line. */
+   found by its address, see `sg_func_name`), the line, and whether the code that starts an async
+   task waits for it in the same expression (`f(x).wait()`, the entry of the program), so that it
+   runs on that thread at once (choice 4547). Where a panic unwinds also whether it is started as
+   it is given to a `TaskGroup` (`group.add(f(x))`), so that it is under the group from its first
+   line, and whether it is kept beyond the task that starts it (`System.taskKeep(f(x))`), so that
+   it keeps no look at that one (`sg_task_alone`). */
 #if SG_UNWIND
-typedef struct { const char* name; const char* at; bool grouped; } sg_site;
+typedef struct { const char* name; const char* at; bool here; bool grouped; bool alone; } sg_site;
 #define SG_GROUPED_PARAM , bool grouped
 #else
-typedef struct { const char* name; const char* at; } sg_site;
+typedef struct { const char* name; const char* at; bool here; } sg_site;
 #define SG_GROUPED_PARAM
 #endif
 /* The async task whose machine this thread is running. */
@@ -281,9 +285,14 @@ static bool sg_task_ask(sg_task* task, int as);
 /* What the thread that is to sleep gives a task it waits for: its core, or its place beside those that
    have one. */
 static inline int sg_me_gives(void) { return __atomic_load_n(&sg_me.counts, __ATOMIC_RELAXED) > 1 ? SG_LENT : SG_INSTEAD; }
+/* A task that this thread started and still holds in its slot is run here, by the code that waits for it. */
+static bool sg_take_back(sg_task* t);
+/* This thread of the pool is to sleep with tasks in its slot or its ring: another is woken for them. */
+static void sg_pool_hand_over(void);
 /* Code that is not async waits for an async task or a delay: its thread sleeps until it ends. */
 static void sg_park(sg_task* t, const char* loc) {
     if (sg_ended_settle(t, __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE)) == SG_ENDED) return;
+    if (t->kind == SG_ASYNC && sg_take_back(t) && sg_ended_settle(t, __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE)) == SG_ENDED) return;
     if (t->kind == SG_THREAD) {
         __atomic_store_n(&t->waited, true, __ATOMIC_RELAXED);
         if (sg_tasks_crowd()) (void)sg_task_ask(t, sg_me_gives());
@@ -292,6 +301,8 @@ static void sg_park(sg_task* t, const char* loc) {
     sg_sleeper_init(&p);
     void* none = NULL;
     if (__atomic_compare_exchange_n(&t->waiter, &none, (void*)((uintptr_t)&p + 1), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        /* What this thread started and did not run (`sg_job_start`) is not held until the watch looks. */
+        sg_pool_hand_over();
         sg_sleeper_sleep(&p, false, loc);
     } else {
         (void)sg_ended_settle(t, none);
@@ -310,6 +321,7 @@ static bool sg_ready(sg_task* t, const char* loc) {
         if (sg_tasks_crowd()) (void)sg_task_ask(t, SG_AHEAD);
     }
     void* w = __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE);
+    if (!w && t->kind == SG_ASYNC && sg_take_back(t)) w = __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE);
     /* One of `Task.run` is at work on another core. A thread with nothing else to do looks for its
        end for some microseconds, awake, as a `sg_sleeper` does, before it goes to sleep. */
     if (!w && t->kind == SG_THREAD) {
@@ -1197,6 +1209,14 @@ static inline void sg_task_under(sg_task* task, bool grouped) {
     task->starter = sg_task_now;
     task->panicked = false;
     task->left = NULL;
+}
+/* A task kept beyond the one that starts it (`System.taskKeep(f(x))`, as the one that opens a
+   connection for the pool of a `DbSource`) keeps no look at that one, which may have ended when
+   this one runs: it is under a group if that one is now (choice 4086). Settled at the call, before
+   any thread can run the task (choice 4547). */
+static inline void sg_task_alone(sg_task* task) {
+    if (!task->bounded) task->bounded = sg_task_now && sg_under_group(sg_task_now);
+    task->starter = NULL;
 }
 #endif
 static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name, const char* at SG_GROUPED_PARAM) {
@@ -2106,14 +2126,23 @@ static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
     if (!job) job = sg_pool_take_shared(w, true);
     return job;
 }
-#if SG_LEAVES
-/* The tasks that leave their caller in turn (`sg_turn_leave_in_turn`) go on two at a time; the others wait here, and the thread
-   that is through with one takes the next. Each thread that starts programs holds pages of the allocator for
-   every size it asks for, and with one more thread for each program started a program held half as much again; two are as quick as one
-   for each processor, since the system starts the programs of one process nearly one after the other. One may be
-   held up (a named pipe that nobody has opened yet): if none has got through for a look of the watch
-   (`sg_pool_watch`), one more goes on. */
-#define SG_LEAVERS 2
+#if SG_TURNS
+/* The tasks called without `await` that start a program before they first wait do so two at a time (`await
+   System.startInTurnAsync()`, choices 4416 and 4547); a task that has waited before goes on and asks nothing.
+   A task in its first run leaves its thread (`sg_turn_in_turn`): with a turn free it goes on the ring of that
+   thread, and a thread is woken for it, so that the one that calls such tasks goes on calling while others
+   start the programs; it holds the turn until its next run ends (`sg_job_run`: it waits, has ended, or a panic
+   under a group ended it). With none free it waits here, and the thread on which one gets through takes the
+   next. The turn is the task's, not the thread's: a task that is run in place by the one that waits for it
+   (`sg_take_back`) has its own. Each thread that starts
+   programs holds pages of the allocator for every size it asks for, and with one more thread for each program
+   started a program held half as much again; two are as quick as one for each processor, since the system starts
+   the programs of one process nearly one after the other. One may be held up (a named pipe that nobody has opened
+   yet): if none has got through for a look of the watch (`sg_pool_watch`), one more goes on. */
+#define SG_TURNS_MOST 2
+/* What a task is to the turns: nothing once its first run is over, in its first run, leaving its thread to
+   wait for a turn, or with a turn. */
+enum { SG_TURN_NONE, SG_TURN_FIRST, SG_TURN_WAITS, SG_TURN_HELD };
 static struct {
     sg_mtx lock;
     sg_task* first;
@@ -2121,67 +2150,102 @@ static struct {
     /* Those that go on now, and how often one has got through: ever, and at the last look of the watch. */
     int going;
     uint32_t through, seen;
-} sg_leavers = { .lock = SG_MTX_INIT };
+} sg_turns = { .lock = SG_MTX_INIT };
 /* Under the lock: the one that has waited longest, if any waits. */
-static sg_task* sg_leavers_take(void) {
-    sg_task* job = sg_leavers.first;
-    if (job) sg_leavers.first = job->next;
+static sg_task* sg_turns_take(void) {
+    sg_task* job = sg_turns.first;
+    if (job) sg_turns.first = job->next;
     return job;
 }
-/* Whether the task goes on at once; if not it waits, and belongs to whoever takes it. */
-static bool sg_leaver_goes(sg_task* job) {
-    sg_mtx_lock(&sg_leavers.lock);
-    bool goes = sg_leavers.going < SG_LEAVERS;
+/* The task has left its thread (`sg_pool_queue`): whether a turn is free; if not it waits in the line, and
+   belongs to whoever takes it. Either way the turn is its own when it runs next. */
+static bool sg_turn_goes(sg_task* job) {
+    job->turn = SG_TURN_HELD;
+    sg_mtx_lock(&sg_turns.lock);
+    bool goes = sg_turns.going < SG_TURNS_MOST;
     if (goes) {
-        sg_leavers.going++;
+        sg_turns.going++;
     } else {
         job->next = NULL;
-        if (sg_leavers.first) sg_leavers.last->next = job;
-        else sg_leavers.first = job;
-        sg_leavers.last = job;
+        if (sg_turns.first) sg_turns.last->next = job;
+        else sg_turns.first = job;
+        sg_turns.last = job;
     }
-    sg_mtx_unlock(&sg_leavers.lock);
+    sg_mtx_unlock(&sg_turns.lock);
     if (!goes) sg_watch_wake();
     return goes;
 }
-/* One is through, on this thread of the pool: it takes the next, or the watch has another thread take it. */
-static void sg_leaver_through(sg_worker* w) {
-    sg_mtx_lock(&sg_leavers.lock);
-    sg_leavers.through++;
-    sg_task* next = sg_leavers.going > SG_LEAVERS ? NULL : sg_leavers_take();
-    if (!next) sg_leavers.going--;
-    sg_mtx_unlock(&sg_leavers.lock);
+static void sg_pool_put(sg_task* job);
+/* One is through, on this thread: it takes the next on its ring (the shared queue has it from outside the
+   pool), or the watch has another thread take it. */
+static void sg_turn_through(void) {
+    sg_mtx_lock(&sg_turns.lock);
+    sg_turns.through++;
+    sg_task* next = sg_turns.going > SG_TURNS_MOST ? NULL : sg_turns_take();
+    if (!next) sg_turns.going--;
+    sg_mtx_unlock(&sg_turns.lock);
     if (!next) return;
+    sg_worker* w = sg_worker_now;
+    if (!w) {
+        sg_pool_put(next);
+        return;
+    }
     sg_ring_push(w, next);
     sg_watch_slot(w);
 }
-static void sg_pool_put(sg_task* job);
+/* A run of the task is over, and it is still this thread's: its first is behind it, and a turn it held is
+   another's. One that leaves its thread to wait for a turn keeps its place (`sg_pool_queue`). */
+static void sg_turn_ran(sg_task* job) {
+    int turn = job->turn;
+    if (turn == SG_TURN_WAITS) return;
+    job->turn = SG_TURN_NONE;
+    if (turn == SG_TURN_HELD) sg_turn_through();
+}
 /* A look of the watch: whether any waits. */
-static bool sg_leavers_watch(void) {
-    sg_mtx_lock(&sg_leavers.lock);
-    bool waits = sg_leavers.first != NULL;
-    sg_task* next = waits && sg_leavers.through == sg_leavers.seen ? sg_leavers_take() : NULL;
-    if (next) sg_leavers.going++;
-    sg_leavers.seen = sg_leavers.through;
-    sg_mtx_unlock(&sg_leavers.lock);
+static bool sg_turns_watch(void) {
+    sg_mtx_lock(&sg_turns.lock);
+    bool waits = sg_turns.first != NULL;
+    sg_task* next = waits && sg_turns.through == sg_turns.seen ? sg_turns_take() : NULL;
+    if (next) sg_turns.going++;
+    sg_turns.seen = sg_turns.through;
+    sg_mtx_unlock(&sg_turns.lock);
     if (next) sg_pool_put(next);
     return waits;
 }
+#ifdef SG_TURNS_HELD
+/* Whether a turn to start a program is still held, or a task still waits for one, when the program ends: no
+   way out of a task leaves one (`sg_turn_ran`), and one turn that was kept shows in nothing a program writes,
+   which goes on with the other. A test builds with `SG_TURNS_HELD` to be told (`compiled_with`); no
+   other build has this. Looked at for a tenth of a second: a thread may still stand between the end of a
+   task and the turn it gives up. */
+static bool sg_turns_left(void) {
+    int going = 0;
+    bool waits = false;
+    for (int looks = 0; looks < 500; looks++) {
+        sg_mtx_lock(&sg_turns.lock);
+        going = sg_turns.going;
+        waits = sg_turns.first != NULL;
+        sg_mtx_unlock(&sg_turns.lock);
+        if (!going && !waits) return false;
+#if defined(_WIN32)
+        Sleep(1);
+#else
+        struct timespec t = { 0, 200000 };
+        nanosleep(&t, NULL);
+#endif
+    }
+    sg_out_flush();
+    fprintf(stderr, "turns: the program ended with %d of the turns to start a program still held%s\n", going, waits ? ", and a task that waits for one" : "");
+    return true;
+}
+#endif
 #endif
 /* Runs a task, and after it the tasks it woke into the slot, three in a row at most. */
 static void sg_pool_run(sg_worker* w, sg_task* job) {
     for (int polls = 0;;) {
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
         __atomic_store_n(&w->ran, w->ran + 1, __ATOMIC_RELAXED);
-#if SG_LEAVES
-        job->on_caller = false;
-        bool leaves = job->leaves;
-        job->leaves = false;
-#endif
         const char* waits = sg_job_run(job);
-#if SG_LEAVES
-        if (leaves) sg_leaver_through(w);
-#endif
         if (waits) w->wait_at = waits;
         job = __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE) ? __atomic_exchange_n(&w->slot, NULL, __ATOMIC_ACQ_REL) : NULL;
         if (!job) break;
@@ -2352,8 +2416,8 @@ static void sg_pool_lengths(int running, uint32_t begun) {
 static bool sg_pool_watch(void) {
     bool driven = __atomic_load_n(&sg_pool_poll, __ATOMIC_SEQ_CST) != NULL;
     int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
-#if SG_LEAVES
-    bool awake = sg_leavers_watch();
+#if SG_TURNS
+    bool awake = sg_turns_watch();
 #else
     bool awake = false;
 #endif
@@ -2492,21 +2556,19 @@ static inline bool sg_turn_ready(sg_turn* y) {
     sg_turn_now = true;
     return false;
 }
-#if SG_LEAVES
-/* `await System.leaveCallerAsync()` (choice 4437): the same for a task that still runs on the thread of the
-   code that called it without `await`, before work that would hold that code; one that a thread of the
-   pool runs goes on. */
-static inline void sg_turn_leave(sg_turn* y) { y->gone = !sg_job_now->on_caller; }
-/* `await System.leaveCallerInTurnAsync()` (choice 4416): and the tasks that leave so go on two at a time
-   (`sg_leavers`). */
-static inline void sg_turn_leave_in_turn(sg_turn* y) {
-    sg_turn_leave(y);
-    sg_job_now->leaves = !y->gone;
+#if SG_TURNS
+/* `await System.startInTurnAsync()` (choices 4416 and 4547): a task in its first run leaves its thread, as one
+   that yields does, and goes on with a turn of `sg_turns` or waits for one (`sg_pool_queue`); one that has a
+   turn, or has waited before, goes on. */
+static inline void sg_turn_in_turn(sg_turn* y) {
+    sg_task* job = sg_job_now;
+    y->gone = job->turn != SG_TURN_FIRST;
+    if (!y->gone) job->turn = SG_TURN_WAITS;
 }
 #endif
 static void sg_pool_queue(sg_task* job) {
-#if SG_LEAVES
-    if (job->leaves && !sg_leaver_goes(job)) return;
+#if SG_TURNS
+    if (job->turn == SG_TURN_WAITS && !sg_turn_goes(job)) return;
 #endif
     sg_worker* w = sg_worker_now;
     if (w && !sg_driving_now) {
@@ -2537,6 +2599,9 @@ static const char* sg_job_run(sg_task* job) {
 #endif
         sg_job_now = outer_job;
         sg_task_now = outer_task;
+#if SG_TURNS
+        if (__builtin_expect(job->turn != SG_TURN_NONE, 0)) sg_turn_ran(job);
+#endif
         if (ended) {
 #if SG_CLOSING
             if (job->closing) sg_closing_left(job);
@@ -2559,35 +2624,13 @@ static const char* sg_job_run(sg_task* job) {
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
     }
 }
-/* An async function called without `await`: its task starts on the caller's thread and runs
-   until it first has to wait, as in C#. */
-static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name, const char* at SG_GROUPED_PARAM) {
-    job->name = name;
-    job->at = at;
-    job->poll = poll;
-    job->kind = SG_ASYNC;
-    job->cut = 0;
-    job->holds_in = false;
-#if SG_LOG_FEEDS
-    job->quiet = sg_task_now && sg_task_now->quiet;
-#endif
+/* Runs an async task on the thread of the code that waits for it, until it ends or first has to
+   wait. A `dispose` that a panic runs as it unwinds this thread may wait for a task, as the pool
+   of a `DbSource` does. The task does not unwind: where it waits, its frame is not dropped
+   (`a_unwind_...`), and a panic of its own is its own. */
+static void sg_job_run_here(sg_task* job) {
+    __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
 #if SG_UNWIND
-    sg_task_under(job, grouped);
-#endif
-    job->waiter = NULL;
-    job->closing = NULL;
-    job->next = NULL;
-    job->wait_at = NULL;
-    job->frames = NULL;
-#if SG_LEAVES
-    job->on_caller = true;
-    job->leaves = false;
-#endif
-    job->state = SG_RUNNING;
-#if SG_UNWIND
-    /* A `dispose` that a panic runs as it unwinds this thread may start a task, as the pool of a
-       `DbSource` opens a connection in place of one that was lost. The task does not unwind: where it
-       waits, its frame is not dropped (`a_unwind_...`), and a panic of its own is its own. */
     int unwinds = sg_panic_now;
     sg_panic_now = 0;
 #endif
@@ -2596,6 +2639,56 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     sg_panic_now = unwinds;
 #endif
     if (waits) sg_me.at = waits;
+}
+/* An async function called without `await` (choice 4547): its task goes in this thread's slot (on
+   the shared queue from outside the pool) and the caller goes on, as after `go` in Go. Whoever
+   takes it first runs it: this thread once the caller waits, the caller itself where it waits for
+   the task (`sg_take_back`), or a thread with nothing to do; so nothing of the task is read here
+   once it is put. Where the code waits for it in the same expression (`site->here`: `f(x).wait()`,
+   the entry of the program) it runs on this thread now, until it first has to wait. */
+static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const sg_site* site) {
+    job->name = site->name;
+    job->at = site->at;
+    job->poll = poll;
+    job->kind = SG_ASYNC;
+    job->cut = 0;
+    job->holds_in = false;
+#if SG_LOG_FEEDS
+    job->quiet = sg_task_now && sg_task_now->quiet;
+#endif
+#if SG_UNWIND
+    sg_task_under(job, site->grouped);
+    if (site->alone) sg_task_alone(job);
+#endif
+    job->waiter = NULL;
+    job->closing = NULL;
+    job->next = NULL;
+    job->wait_at = NULL;
+    job->frames = NULL;
+#if SG_TURNS
+    job->turn = SG_TURN_FIRST;
+#endif
+    if (site->here) {
+        sg_job_run_here(job);
+        return;
+    }
+    job->state = SG_QUEUED;
+    sg_pool_put(job);
+}
+/* `await t` and `t.wait()` of a task that this thread put in its slot and that no other has taken:
+   it runs here, as it does when it is awaited where it is called, and the thread does not sleep
+   for a task that it alone would run. */
+static bool sg_take_back(sg_task* t) {
+    sg_worker* w = sg_worker_now;
+    if (!w || __atomic_load_n(&w->slot, __ATOMIC_RELAXED) != t) return false;
+    sg_task* held = t;
+    if (!__atomic_compare_exchange_n(&w->slot, &held, NULL, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return false;
+    sg_job_run_here(t);
+    return true;
+}
+static void sg_pool_hand_over(void) {
+    sg_worker* w = sg_worker_now;
+    if (w && sg_worker_has(w)) sg_pool_notify(NULL);
 }
 
 /* A delay, in the frame of the async function that awaits it, in a task of its own
@@ -3564,16 +3657,6 @@ __attribute__((unused)) static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
     __atomic_store_n(&t->bounded, true, __ATOMIC_RELAXED);
 #endif
     sg_tgroup_hold(g, t);
-}
-/* `System.taskAlone()`: this task may outlive the one that started it (`System.taskKeep`), so it
-   keeps no look at that one: it is under a group if that one is now (choice 4086). Asked before its
-   first wait, while the task that started it stands at the call. */
-__attribute__((unused)) static void sg_task_alone(void) {
-#if SG_UNWIND
-    if (!sg_task_now) return;
-    __atomic_store_n(&sg_task_now->bounded, sg_under_group(sg_task_now), __ATOMIC_RELAXED);
-    sg_task_now->starter = NULL;
-#endif
 }
 #if SG_TASKS_LEFT
 /* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as one that

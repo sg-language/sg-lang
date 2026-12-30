@@ -909,9 +909,11 @@ struct State {
     clock: Instant,
     /// The fibers that have a thread and have not ended.
     fibers: BTreeSet<usize>,
-    /// Those of an async call without `await` that have not given the turn away yet: in compiled
-    /// code such a task still runs on its caller's thread (`System.leaveCallerAsync`).
-    on_caller: BTreeSet<usize>,
+    /// Those of an async call without `await` that have not had the turn yet, in the order of the
+    /// calls: the fiber that started them goes on, and they get the turn before the others that are
+    /// ready once it waits (choice 4547). In compiled code such a task lies in the slot of its
+    /// caller's thread, where a thread with nothing to do may take it sooner.
+    fresh: VecDeque<usize>,
     /// What each fiber waits on for its turn, fiber 0 included: only the one that gets the
     /// turn is woken.
     wakers: HashMap<usize, std::sync::Arc<Condvar>>,
@@ -1016,7 +1018,7 @@ impl Sched {
             now: 0,
             clock: Instant::now(),
             fibers: BTreeSet::new(),
-            on_caller: BTreeSet::new(),
+            fresh: VecDeque::new(),
             wakers: HashMap::from([(0, std::sync::Arc::new(Condvar::new()))]),
             thread: None,
             stop: None,
@@ -1039,6 +1041,12 @@ impl Sched {
             awaiting: HashMap::new(),
         };
         Sched { state: Mutex::new(state) }
+    }
+
+    /// The fiber that is to have the turn next, if any is ready: those started and not begun come
+    /// first, in the order they were started.
+    fn take_ready(state: &mut State) -> Option<usize> {
+        state.fresh.pop_front().or_else(|| state.ready.pop_front())
     }
 
     /// Gives the turn to fiber `next` and wakes it.
@@ -1065,7 +1073,6 @@ impl Sched {
     /// Fiber `me`, which has said where it waits, gives the turn to `next` and waits to get it
     /// back.
     fn hand(&self, mut state: MutexGuard<'_, State>, me: usize, next: usize) -> Res<()> {
-        state.on_caller.remove(&me);
         state.thread = Some(Thread::take());
         Self::give(&mut state, next);
         let mut state = self.wait_turn(state, me);
@@ -1129,7 +1136,7 @@ impl Sched {
     fn next(state: &mut State, at: Span) -> usize {
         Self::ready_now(state);
         loop {
-            if let Some(fiber) = state.ready.pop_front() {
+            if let Some(fiber) = Self::take_ready(state) {
                 return fiber;
             }
             // Sockets and threads are waited for until the first timer is due.
@@ -1394,7 +1401,6 @@ impl Sched {
     fn finish_panicked(&self, me: usize, task: Option<Rc<RefCell<Task>>>, at: Span) {
         let mut state = self.lock();
         state.fibers.remove(&me);
-        state.on_caller.remove(&me);
         state.wakers.remove(&me);
         state.panicked = true;
         if let Some(task) = &task {
@@ -1414,7 +1420,6 @@ impl Sched {
     fn finish(&self, me: usize, task: Option<Rc<RefCell<Task>>>, result: Result<Value, Unwind>, at: Span) {
         let mut state = self.lock();
         state.fibers.remove(&me);
-        state.on_caller.remove(&me);
         state.wakers.remove(&me);
         let next = match result {
             Ok(value) => {
@@ -1781,6 +1786,16 @@ fn task_now() -> std::rc::Weak<RefCell<Task>> {
     FIBER_TASK.with(|task| task.borrow().as_ref().map_or_else(std::rc::Weak::new, |(task, _, _)| task.clone()))
 }
 
+/// How a fiber starts: beside the fiber that starts it, which goes on (an async call without
+/// `await`); now, with that fiber ready behind it (a task of `Task.run` as a turn is passed); or
+/// now, with that fiber waiting for its task.
+#[derive(Clone, Copy)]
+enum Start {
+    Beside,
+    Now,
+    Waited,
+}
+
 /// Whether the task of this fiber was given to a group, or started by one that was by then: the
 /// tasks it starts are under that group from their start.
 fn bounded_now() -> bool {
@@ -1799,17 +1814,6 @@ fn under_group() -> bool {
         next = task.starter.upgrade();
     }
     false
-}
-
-/// The task of this fiber may outlive the one that started it (`System.taskKeep`): it is under a group
-/// if that one is now, as in compiled code (`sg_task_alone`).
-fn alone_now() {
-    if let Some(task) = task_now().upgrade() {
-        let bounded = under_group();
-        let mut task = task.borrow_mut();
-        task.bounded = bounded;
-        task.starter = std::rc::Weak::new();
-    }
 }
 
 /// A panic of this fiber with the place its task was started, unless it shows a second place already:
@@ -5501,7 +5505,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 TaskState::Lazy(name, args) => {
                     task.borrow_mut().waiters.push(self.me);
                     let func = self.funcs[&*name];
-                    self.start_fiber(task, func, None, args, false)?;
+                    self.start_fiber(task, func, None, args, Start::Waited)?;
                 }
                 TaskState::Running => {
                     task.borrow_mut().waiters.push(self.me);
@@ -5563,7 +5567,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     let TaskState::Lazy(name, args) = std::mem::replace(&mut task.borrow_mut().state, TaskState::Running) else { unreachable!("just seen") };
                     task.borrow_mut().waiters.push(self.me);
                     let func = self.funcs[&*name];
-                    self.start_fiber(task, func, None, args, false).map(|_| ())
+                    self.start_fiber(task, func, None, args, Start::Waited).map(|_| ())
                 }
                 None => self.io.sched.block(self.me, at),
             };
@@ -5669,7 +5673,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     let TaskState::Lazy(name, args) = std::mem::replace(&mut task.borrow_mut().state, TaskState::Running) else { unreachable!("just seen") };
                     task.borrow_mut().waiters.push(self.me);
                     let func = self.funcs[&*name];
-                    self.start_fiber(task, func, None, args, false).map(|_| ())
+                    self.start_fiber(task, func, None, args, Start::Waited).map(|_| ())
                 }
                 None => {
                     // A cancel wakes this fiber to look again, once (the group lets go of its
@@ -5786,13 +5790,13 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
-    /// `f(x)` of an async function `f`, without `await`: the task starts now and runs until it
-    /// first waits, then this fiber goes on, as in C#.
+    /// `f(x)` of an async function `f`, without `await`: the task starts beside this fiber, which
+    /// goes on; the task has its first turn when this fiber waits (choice 4547).
     fn start_async(&mut self, func: &'a Func, this: Option<Value>, args: Vec<Value>, at: Span) -> Res<Value> {
         let bounded = bounded_now() || self.grouping == Some(at);
         let task = Rc::new(RefCell::new(Task { state: TaskState::Running, started: at, waiters: Vec::new(), fiber: None, bounded, starter: task_now() }));
         self.started.push(task.clone());
-        let fiber = self.start_fiber(&task, func, this, args, true)?;
+        let fiber = self.start_fiber(&task, func, this, args, Start::Beside)?;
         task.borrow_mut().fiber = Some(fiber);
         Ok(Value::Task(task))
     }
@@ -6224,7 +6228,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             Sched::ready_now(&mut state);
             Sched::fire_due(&mut state, TIMER_LATE);
             let lazy = state.lazy.iter().any(|task| task.upgrade().is_some_and(|task| matches!(task.borrow().state, TaskState::Lazy(..))));
-            if state.ready.is_empty() && state.outside.is_empty() && !lazy {
+            if state.fresh.is_empty() && state.ready.is_empty() && state.outside.is_empty() && !lazy {
                 return Ok(());
             }
         }
@@ -6234,7 +6238,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         if !state.outside.is_empty() {
             Sched::wait_outside(&mut state, Some(Duration::ZERO));
         }
-        let Some(next) = state.ready.pop_front() else { return Ok(()) };
+        let Some(next) = Sched::take_ready(&mut state) else { return Ok(()) };
         state.ready.push_back(self.me);
         self.io.sched.hand(state, self.me, next)
     }
@@ -6292,7 +6296,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 let TaskState::Lazy(name, args) = std::mem::replace(&mut task.borrow_mut().state, TaskState::Running) else { unreachable!("just seen") };
                 let func = self.funcs[&*name];
-                self.start_fiber(&task, func, None, args, true)?;
+                self.start_fiber(&task, func, None, args, Start::Now)?;
                 started = true;
             }
         }
@@ -6318,7 +6322,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let mut state = self.io.sched.lock();
         state.outside.insert(self.me, Outside::Work(id));
         state.thread = Some(Thread::take());
-        match state.ready.pop_front() {
+        match Sched::take_ready(&mut state) {
             Some(next) => Sched::give(&mut state, next),
             None => {
                 // Nobody is ready: a thread of its own waits for the first that is, as the
@@ -6669,7 +6673,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// Runs `func(args)` for `task` on a fiber of its own, which gets the turn now. With
     /// `caller_ready` this fiber is next once the new one waits; otherwise this one waits for
     /// the task and goes on when it ends.
-    fn start_fiber(&mut self, task: &Rc<RefCell<Task>>, func: &'a Func, this: Option<Value>, args: Vec<Value>, caller_ready: bool) -> Res<usize> {
+    fn start_fiber(&mut self, task: &Rc<RefCell<Task>>, func: &'a Func, this: Option<Value>, args: Vec<Value>, start: Start) -> Res<usize> {
         let started = task.borrow().started;
         let id = {
             let mut state = self.io.sched.lock();
@@ -6779,16 +6783,16 @@ impl<'a, 'e> Interp<'a, 'e> {
             return Err(Diag::panic(started, format!("the system refused a thread for this task: {error}")).into());
         }
         let mut state = self.io.sched.lock();
-        // A task that starts another has not waited by it.
-        let stays = state.on_caller.contains(&self.me);
-        if caller_ready {
-            state.on_caller.insert(id);
-            state.ready.push_front(self.me);
+        match start {
+            // Its thread waits for the turn, which comes when this fiber waits.
+            Start::Beside => {
+                state.fresh.push_back(id);
+                return Ok(id);
+            }
+            Start::Now => state.ready.push_front(self.me),
+            Start::Waited => {}
         }
         self.io.sched.hand(state, self.me, id)?;
-        if stays {
-            self.io.sched.lock().on_caller.insert(self.me);
-        }
         Ok(id)
     }
 
@@ -6798,6 +6802,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let sched = &self.io.sched;
         let mut state = sched.lock();
         state.ending = true;
+        state.fresh.clear();
         state.ready.clear();
         state.timers.clear();
         state.outside.clear();
@@ -9046,13 +9051,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 self.pass_turn()?;
                 Ok(self.ended_task(Value::Void, expr.span))
             }
-            // The same while the fiber has the turn its caller gave it, and has not waited since.
-            Callee::System(SystemCall::LeaveCallerAsync | SystemCall::LeaveCallerInTurnAsync) => {
-                if self.io.sched.lock().on_caller.contains(&self.me) {
-                    self.pass_turn()?;
-                }
-                Ok(self.ended_task(Value::Void, expr.span))
-            }
+            // The fibers of a run start their programs one after the other as it is: every turn is free.
+            Callee::System(SystemCall::StartInTurnAsync) => Ok(self.ended_task(Value::Void, expr.span)),
             Callee::System(call) => self.system(*call, args, frame),
             Callee::Atomic { op, .. } => self.atomic(*op, Some(recv), args, expr.span, frame),
             Callee::Extern | Callee::Variadic(_) | Callee::Pointer => unreachable!("a function of C is called by its name, and `pointer()` is read by its call"),
@@ -11841,7 +11841,6 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             SystemCall::LogOutputTask => {
                 self.quiet = true;
-                alone_now();
                 Value::Void
             }
             SystemCall::LogFeedOpen => long(feeds.borrow_mut().open(number(0) as u8, number(1) as usize, number(2) as i64, record(3), record(4))),
@@ -11890,6 +11889,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             SystemCall::TaskKeep => {
                 let Value::Task(task) = strip(values[0].clone()) else { unreachable!("the checker makes it a task") };
                 self.started.retain(|other| !Rc::ptr_eq(other, &task));
+                // It may outlive this task, which started it, and keeps no look at it: it is under a
+                // group if this one is now, as in compiled code (`sg_task_alone`).
+                {
+                    let under = under_group();
+                    let mut task = task.borrow_mut();
+                    task.bounded |= under;
+                    task.starter = std::rc::Weak::new();
+                }
                 let mut kept = self.io.tasks_kept.borrow_mut();
                 let id = kept.last_key_value().map_or(1, |(id, _)| id + 1);
                 kept.insert(id, task);
@@ -11901,10 +11908,6 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let mut left = self.io.tasks_left.borrow_mut();
                 left.retain(|other| matches!(other.borrow().state, TaskState::Running));
                 left.push(task);
-                Value::Void
-            }
-            SystemCall::TaskAlone => {
-                alone_now();
                 Value::Void
             }
             _ => Value::Task(self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64)).expect("a task kept is given back once")),
@@ -12412,8 +12415,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::WatchWaitAsync
             | SystemCall::WatchStop
             | SystemCall::YieldAsync
-            | SystemCall::LeaveCallerAsync
-            | SystemCall::LeaveCallerInTurnAsync
+            | SystemCall::StartInTurnAsync
             | SystemCall::RootOpen
             | SystemCall::RootReader
             | SystemCall::RootWriter
@@ -12457,7 +12459,6 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::TaskKeep
             | SystemCall::TaskKept
             | SystemCall::TaskLeave
-            | SystemCall::TaskAlone
             | SystemCall::StackLow
             | SystemCall::CharCategory
             | SystemCall::NameBytes

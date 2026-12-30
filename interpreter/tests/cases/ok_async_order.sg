@@ -1,21 +1,38 @@
-// An async function called without `await` starts at once and runs until it first waits;
-// then the caller goes on. In the interpreter the clock moves only when every task waits,
-// so the order is the same on every run. A compiled program keeps the time of the system: the
-// slow delay is long enough that a busy machine, which may stop the program between the two
-// calls for tens of milliseconds, does not end it first.
+// An async function called without `await` starts a task that runs beside its caller: the caller
+// goes on, and which of the two runs first is not said (choice 4547), so this program writes
+// nothing where that order would show. What it shows: two such tasks are alive at once (the fast
+// one ends first, though the slow one was called first and is awaited first); a task that nobody
+// has awaited yet does its work (its word comes before `await teller`); and `await part(...)` runs
+// the function as a part of its caller. In the interpreter the clock moves only when every task
+// waits. A compiled program keeps the time of the system: the delays are long enough that a busy
+// machine, which may stop a thread for tens of milliseconds, does not turn the lines round.
 async void worker(string name, int ms) {
-    print($"{name} starts")
     await Task.delay(ms)
     print($"{name} ends after {ms} ms")
 }
 
+async void tell(Sender<string> words) {
+    _ = await words.sendAsync("told before it is awaited")
+}
+
+async void part(string name) {
+    print($"{name} starts")
+    await Task.delay(5)
+    print($"{name} ends")
+}
+
 async void main() {
-    var slow = worker("slow", 500)
-    var fast = worker("fast", 10)
-    print("both started")
+    var slow = worker("slow", 600)
+    var fast = worker("fast", 100)
+    print("both called")
     await slow
     print("slow awaited")
     await fast
-    await worker("third", 5)
+    var words = Channel<string>(1)
+    var teller = tell(words.sender())
+    print(await words.receiveAsync() ?? "nothing")
+    await teller
+    print("before the third")
+    await part("third")
     print("done")
 }

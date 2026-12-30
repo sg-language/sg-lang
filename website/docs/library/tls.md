@@ -225,10 +225,8 @@ options hold. The stream it gives is the same `TlsStream`, and a server of HTTP 
 names `tls` ([HTTPS](./http.md#https)).
 
 A handshake costs the server a signature, and the client's first message is mostly there by the time its
-connection is taken. So in a task that was called without `await` and has not waited yet, `acceptAsync` first
-lets the code that called it go on, and the handshake is made on another thread: a loop that takes connections
-and calls a task for each goes on taking them, while the handshakes are made side by side. What the task gives
-is the same.
+connection is taken. A task called without `await` runs beside the code that called it, so a loop that takes
+connections and calls a task for each goes on taking them, while the handshakes are made side by side.
 
 | Signature | What it does |
 |---|---|

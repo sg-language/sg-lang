@@ -127,7 +127,6 @@ Result<shared HttpListenSetup, IoError> httpSetupOf(ListenOptions options, read 
 // within the time of a head, then the chain. A connection without a header, or with one that does not
 // read, is closed.
 async void httpServeChained<A>(shared HttpServerCore<A> core, HttpStream stream, shared HttpListenSetup setup, HttpConnectionInfo info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
-    await System.yieldAsync()
     var given = stream
     if setup.proxy {
         var limit = CancellationSource.linked(aborted.token())

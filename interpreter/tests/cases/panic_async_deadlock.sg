@@ -1,6 +1,10 @@
 // The async task waits for an item that `main` sends only after it has awaited the task: every
 // task waits, and nothing is left that could end a wait. In compiled code the threads of the pool
-// fall asleep with nothing to run, and the last one to sleep sees the count reach nothing.
+// fall asleep with nothing to run, and the last one to sleep sees the count reach nothing. The place
+// named is the receive in both. The interpreter names where the last task began to wait, and there
+// the task called without `await` first runs when `main` waits for it. In compiled code a thread of
+// the pool runs the task beside `main`, and of the places where the threads wait that of a thread of
+// the pool is named before that of the thread of `main`.
 async int take(Channel<int> inbox) {
     return (await inbox.receiveAsync()) ?? -1
 }

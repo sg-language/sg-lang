@@ -7156,7 +7156,7 @@ Result<void, IoError> main(List<string> args) {{
 }
 
 /// A program started by an async function called without `await` does not hold the code that called it
-/// (choice 4416): its input is a named pipe, whose opening waits until someone writes to it, and only
+/// (choices 4416 and 4547): its input is a named pipe, whose opening waits until someone writes to it, and only
 /// the caller does, after the call. Each async call that runs a program, of a `Command` and of a
 /// `Pipeline`. Compiled alone: the interpreter runs its tasks in turn on one thread, which that
 /// opening would hold.
@@ -7267,8 +7267,150 @@ Result<void, ProcessError> main(List<string> args) {
     assert_eq!(ran(&out), (0, "one two three\n780\n".to_string(), String::new()));
 }
 
+/// Tasks called without `await` that begin with computing run beside each other and beside the code that
+/// called them (choice 4547): each goes on only once it sees the other at work, which a task that ran on
+/// the thread of its caller until it first waited would never see. Told by what is at work at once, not
+/// by the time taken. Compiled alone: the interpreter runs its tasks in turn on one thread.
+#[test]
+fn tasks_that_begin_with_computing_run_beside_each_other() {
+    const SOURCE: &str = r#"// Goes on once `together` tasks are here at once, and gives how many it saw.
+async nint computes(shared atomic nint here, nint together) {
+    _ = here.fetchAdd(1)
+    nint seen = 0
+    while seen < together {
+        seen = here.load()
+    }
+    return seen
+}
+
+async void main() {
+    var here = new shared atomic (nint)0
+    var first = computes(share here, 2)
+    var second = computes(share here, 2)
+    print("the caller goes on")
+    print($"{await first} {await second}")
+}
+"#;
+    if !has_compiler() || std::thread::available_parallelism().map_or(1, |n| n.get()) < 3 {
+        return;
+    }
+    let dir = work("tasks_that_begin_with_computing_run_beside_each_other");
+    write(&dir, "beside.sg", SOURCE);
+    let built = sg(&dir, &["build", "beside.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(program(&dir, "beside")).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "the caller goes on\n2 2\n".to_string(), String::new()));
+}
+
+/// In a server written by hand, whose loop takes a connection and calls the function that answers it
+/// without `await`, an answer that begins with computing does not hold the loop (choice 4547): the first
+/// answer computes until the loop has taken the second connection. Compiled alone: the interpreter runs
+/// its tasks in turn on one thread.
+#[test]
+fn an_answer_called_without_await_does_not_hold_the_loop_that_takes_connections() {
+    const SOURCE: &str = r#"async Result<void, IoError> answer(TcpStream conn, shared atomic nint taken) {
+    while taken.load() < 2 {
+    }
+    try await conn.writeBytesAsync("answered\n".asBytes())
+    return Ok()
+}
+
+async Result<void, IoError> serve(TcpListener listener, shared atomic nint taken) {
+    var answering = List<Task<Result<void, IoError>>>()
+    for _ in 0..2 {
+        var conn = try await listener.acceptAsync()
+        _ = taken.fetchAdd(1)
+        answering.add(answer(conn, share taken))
+    }
+    for done in await Task.whenAll(answering) {
+        try done
+    }
+    return Ok()
+}
+
+async Result<nint, IoError> heard(TcpStream conn) {
+    var buffer = byte[64](0)
+    return Ok(try await conn.readBytesAsync(ref buffer[..]))
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var one = try await TcpStream.connectAsync(address)
+    var two = try await TcpStream.connectAsync(address)
+    var serving = serve(listener, new shared atomic (nint)0)
+    print($"{try await heard(one)} {try await heard(two)}")
+    try await serving
+    return Ok()
+}
+"#;
+    if !has_compiler() || std::thread::available_parallelism().map_or(1, |n| n.get()) < 3 {
+        return;
+    }
+    let dir = work("an_answer_called_without_await_does_not_hold_the_loop_that_takes_connections");
+    write(&dir, "byhand.sg", SOURCE);
+    let built = sg(&dir, &["build", "byhand.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(program(&dir, "byhand")).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "9 9\n".to_string(), String::new()));
+}
+
+/// `f(x).wait()` runs the task on the thread that waits, until it first has to wait, and a task kept in a
+/// variable and awaited next runs on the thread of the task that called it where no other thread took it
+/// first (choice 4547): in a hundred rounds, at least once. Compiled alone: the interpreter has one thread
+/// for its tasks.
+#[test]
+fn a_task_waited_for_at_its_call_runs_on_the_thread_that_waits() {
+    const SOURCE: &str = r#"extern {
+    nuint pthread_self()
+    uint GetCurrentThreadId()
+}
+
+// The thread this code runs on, as the system names it.
+nuint thread() {
+    if OperatingSystem.isWindows() {
+        return unsafe GetCurrentThreadId()
+    }
+    return unsafe pthread_self()
+}
+
+async nuint where() {
+    return thread()
+}
+
+// In how many of a hundred rounds a task kept and awaited next ran on the thread of this one.
+async int keptThenAwaited() {
+    var same = 0
+    for _ in 0..100 {
+        var mine = thread()
+        var kept = where()
+        if await kept == mine {
+            same += 1
+        }
+    }
+    return same
+}
+
+void main() {
+    var mine = thread()
+    print($"waited for at its call: {where().wait() == mine}")
+    var rounds = keptThenAwaited()
+    print($"kept, then awaited: {rounds.wait() > 0}")
+}
+"#;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_task_waited_for_at_its_call_runs_on_the_thread_that_waits");
+    write(&dir, "where.sg", SOURCE);
+    let built = sg(&dir, &["build", "where.sg"]);
+    assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(program(&dir, "where")).finished_within(std::time::Duration::from_secs(60));
+    assert_eq!(ran(&out), (0, "waited for at its call: true\nkept, then awaited: true\n".to_string(), String::new()));
+}
+
 /// A handshake of TLS that an async function called without `await` answers does not begin on the thread of
-/// the code that called it (choice 4437): the stream under it keeps the thread its first read comes on, and
+/// the code that called it (choices 4437 and 4547): the stream under it keeps the thread its first read comes on, and
 /// the code that calls is not async, so no thread of the tasks runs it. The client's first message may be
 /// there before the call or not; the first read is the handshake's first step either way. Compiled alone:
 /// the interpreter gives each task a thread of its own.
