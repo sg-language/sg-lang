@@ -149,6 +149,9 @@ processors, four at the most, and what asks it the other, on the same machine. `
 when each request was due, and programs of ours in C do what neither can, each answer held to its bytes. A server is started anew for each case and has two seconds of the load before the ten that count; three
 rounds count, and the tables show the median. The processor and the memory are the server's alone. Where what asks had no time left, the number has a mark. Its [page](../trials/server/web/README.md) says what is asked and why, and whom each case favours.
 
+**What it costs to build a program and to have it answer** is measured by `trials/build.py` (choice 4560): four programs that were there, from 24 lines to 2,130, each built from nothing, after an edit and without optimising, and the servers among them started alone and in
+an image. The builds of a program are taken in turn, and the median is shown. Its [page](../trials/build.md) says why each case is there and whom it favours.
+
 **What a server with a database behind it answers** is measured by `trials/web_sql.py` (choice 4509) in the same way, on Linux with four processors or more: PostgreSQL has half of them, the server a quarter and what asks it a quarter. What PostgreSQL took for an answer has a row of its own, a table whose database had no time left
 says so, and PostgreSQL counts what was read and changed, to which the answers are held. Its [page](../trials/server/sql/README.md) says what is asked and why, and whom each case favours.
 
@@ -226,6 +229,7 @@ python3 trials/measure.py --tables FILE # the tables again, from the numbers of 
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
 python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
 python3 trials/web.py --linux           # what a server of HTTP answers, how late, and what that costs
+python3 trials/build.py                 # what it costs to build a program and to have it answer
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room; --linux for Linux
 python3 trials/shop/load/load.py --linux # how long the customers of a whole service wait
