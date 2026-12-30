@@ -4,6 +4,8 @@
 //   icon of the files, the icon of the extension, ...);
 //   every `require("...")` reached from the program finds its file inside the package, the
 //   packages of `node_modules` among them (`vscode` and Node's own modules are the editor's);
+//   where a package names one file for a `require` in a newer Node (`module-sync`) and another
+//   for an older one, both are there, since the editor may be on either;
 //   a JavaScript file nothing loads lies beside one that is loaded (a package's other functions
 //   come with the ones used); a folder of JavaScript nothing loads, such as a build for a
 //   browser, belongs in `.vscodeignore`;
@@ -61,6 +63,23 @@ for (const path of named) {
 // Every file a `require` reaches, from the program on. A `require` whose word is not a text
 // cannot be followed and is told of.
 const own = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`), 'vscode']);
+// The files the package of WORD, found at TARGET, names for a `require` in a Node that takes an
+// ES module there (from 22.12 on) and in one that does not.
+function eachNode(word, target) {
+  const name = /^(?:@[^/]+\/)?[^/]+/.exec(word)[0];
+  const at = target.lastIndexOf(`${sep}node_modules${sep}${name.split('/').join(sep)}${sep}`);
+  if (/^[./]/.test(word) || at < 0) return [];
+  const folder = join(target.slice(0, at), 'node_modules', name);
+  const { exports } = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
+  const entry = exports?.[`.${word.slice(name.length)}`];
+  if (!entry?.['module-sync']) return [];
+  return ['module-sync', 'require'].flatMap((condition) => {
+    const file = entry[condition]?.default ?? entry[condition];
+    if (typeof file === 'string' && existsSync(join(folder, file))) return [join(folder, file)];
+    problems.push(`${name} names ${file} for \`${condition}\`, which is not in the package`);
+    return [];
+  });
+}
 const loaded = new Set();
 const queue = [join(root, manifest.main)];
 while (queue.length > 0) {
@@ -81,7 +100,7 @@ while (queue.length > 0) {
       continue;
     }
     if (!target.startsWith(root + sep)) problems.push(`${relative(root, file)} finds \`${word}\` outside the package, at ${target}`);
-    else queue.push(target);
+    else queue.push(target, ...eachNode(word, target));
   }
   for (const found of text.matchAll(/\brequire\(\s*(?!["'\s)])([^)]{0,40})/g)) {
     problems.push(`${relative(root, file)} loads what this test cannot follow: require(${found[1]}`);
