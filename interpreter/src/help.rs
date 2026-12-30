@@ -85,7 +85,7 @@ pub enum Refusal {
 
 /// What `sg help` prints for the words after it: the list of the words with a page, the index (`index`), or the
 /// page of one name. A name is looked for as it is written, then in any case, then as a command (`build` is
-/// `sg build`).
+/// `sg build`, `licenses` is `sg help licenses`).
 pub fn text(words: &[String]) -> Result<String, Refusal> {
     match words {
         [] => Ok(overview()),
@@ -99,9 +99,12 @@ pub fn text(words: &[String]) -> Result<String, Refusal> {
                 .find(|n| n.name == word)
                 .or_else(|| all.iter().find(|n| n.name.eq_ignore_ascii_case(word)))
                 .or_else(|| all.iter().find(|n| n.kind == "command" && n.name.strip_prefix("sg ").is_some_and(|c| c.eq_ignore_ascii_case(word))))
+                .or_else(|| all.iter().find(|n| n.kind == "command" && n.name.strip_prefix("sg help ").is_some_and(|c| c.eq_ignore_ascii_case(word))))
                 .or_else(|| all.iter().find(|n| !n.page.is_empty() && n.page.eq_ignore_ascii_case(word)))
                 .or_else(|| all.iter().find(|n| n.kind == "sign" && !marks(word).is_empty() && marks(n.name) == marks(word)));
             match found {
+                // The licences follow the page that tells of them (choice 4592).
+                Some(n) if n.page == crate::licenses::PAGE => Ok(format!("{}{}", page(n.page).unwrap_or_default(), crate::licenses::text())),
                 Some(n) => Ok(match page(n.page) {
                     Some(text) if !n.page.is_empty() => text.to_string(),
                     _ => line_of(n),
@@ -143,6 +146,7 @@ fn overview() -> String {
     let mut out = String::from("SG HELP\n");
     out.push_str("     sg help <name>     the page of a word, or the line of any other name\n");
     out.push_str("     sg help index      every name of SG, with what it is in one line\n");
+    out.push_str("     sg help licenses   the licences of the code in a program, to give with it\n");
     out.push_str("     sg build --help    the page of a command; so does sg help sg-build\n\n");
     for (title, commands) in [("THE COMMANDS", true), ("THE WORDS WITH A PAGE", false)] {
         let with_page: Vec<&Name> = all.iter().filter(|n| !n.page.is_empty() && (n.kind == "command") == commands).collect();

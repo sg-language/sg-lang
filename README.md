@@ -76,7 +76,8 @@ Windows, the editor and everything else: [sg-lang.org](https://sg-lang.org).
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
 at your option. A program written in SG is yours, under whatever license you choose. The notices
 of the logo, its font and the Unicode tables are in [brand/README.md](brand/README.md) and in the
-files they cover.
+files they cover; `sg help licenses` prints the licenses of the code `sg` puts into a program, as one
+file to give with it.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion
 in this work by you, as defined in the Apache-2.0 license, shall be dual licensed as above,

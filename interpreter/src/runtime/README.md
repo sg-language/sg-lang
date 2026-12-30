@@ -90,3 +90,8 @@ interpreter (`cargo test`) build and run programs of each kind on every system.
 `a_small_program_carries_a_small_runtime` in `tests/cli.rs` holds the smallest program to `core.c`
 alone, and to at most 24 KB more than the same program in C; what programs carry is told in the
 book, [What a program carries](../../../website/docs/learn/book/14-building.md#what-a-program-carries).
+
+Each folder of files taken from another project holds the licence they are under, and `LICENSE-MIT` here is SG's own, a copy a test holds
+to the one of the repository. `sg help licenses` prints them all, for the file that goes with a program given to
+others (`src/licenses.rs`, [choice 4592](../../../design/decisions/2026-12-30.md#the-licences-of-what-a-program-carries)):
+a test there fails where a file here or in `std` names a holder of a copyright that the command does not.
