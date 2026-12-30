@@ -104,11 +104,11 @@ func (s *seen) show() {
 
 // ---- the file
 
-// A database whose connections hold their foreign keys, wait five seconds for a lock and do not wait for the disk.
+// A database whose connections hold their foreign keys, wait a minute for a lock and do not wait for the disk.
 // `database/sql` gives a connection to one goroutine at a time, so SQLite need not lock it, as the other two do not; and
 // the statements of `Query` are kept, as many as SG's driver keeps, which the package leaves to be asked for.
 func open(path string) (*sql.DB, error) {
-	return sql.Open("sqlite3", "file:"+path+"?_foreign_keys=1&_synchronous=off&_busy_timeout=5000&_mutex=no&_stmt_cache_size=256")
+	return sql.Open("sqlite3", "file:"+path+"?_foreign_keys=1&_synchronous=off&_busy_timeout=60000&_mutex=no&_stmt_cache_size=256")
 }
 
 func create(path string) (*sql.DB, error) {

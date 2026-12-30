@@ -476,26 +476,30 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
 
 /// The flags of a command that builds a program that the allocator is compiled with too: those that
 /// say for which machine and how far to optimise. What names a header, a folder of them or a
-/// macro is the program's, and could reach the files of another mimalloc.
+/// macro is the program's, and could reach the files of another mimalloc, and so could what is
+/// handed on to a part of the compiler (`-Xclang -include`).
 fn allocator_flags<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+    const PROGRAM: &[&str] = &["-D", "-U", "-I", "-F", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-iprefix", "-iwithprefix", "-Xclang", "-Xpreprocessor", "-g", "-W"];
     let mut flags = Vec::new();
-    let mut skip = false;
-    for flag in compile_only(slowed(args).iter().map(|arg| arg.as_os_str())) {
-        if std::mem::take(&mut skip) {
-            continue;
-        }
+    let mut words = compile_only(slowed(args).iter().map(|arg| arg.as_os_str())).into_iter();
+    while let Some(flag) = words.next() {
         let text = flag.to_string_lossy();
-        let program = ["-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-g", "-W"].iter().any(|start| text.starts_with(start));
-        skip = program && WITH_VALUE.contains(&&*text);
-        if !program {
+        // A value goes with its flag, whatever it looks like (`-Xclang -Wno-x`).
+        let value = if WITH_VALUE.contains(&&*text) { words.next() } else { None };
+        if !PROGRAM.iter().any(|start| text.starts_with(start)) {
             flags.push(flag);
+            flags.extend(value);
         }
     }
     flags
 }
 
-/// The flags of a C compiler whose value may be the word after them.
-const WITH_VALUE: &[&str] = &["-D", "-U", "-I", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-isysroot", "-arch", "-target", "-Xclang", "-Xpreprocessor", "-mllvm"];
+/// The flags of a C compiler whose value may be the word after them. One that is not here loses
+/// its value where a file is compiled alone, and takes the flag after it for one.
+const WITH_VALUE: &[&str] = &[
+    "-D", "-U", "-I", "-F", "-B", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-iprefix", "-iwithprefix", "-iwithprefixbefore", "-isysroot", "--sysroot", "--param",
+    "-arch", "-target", "-Xclang", "-Xpreprocessor", "-Xassembler", "-mllvm",
+];
 
 /// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
 /// not compiled apart: at the level those keep, if it carries any.
@@ -641,6 +645,32 @@ mod tests {
         assert_eq!(kept, ["-std=c11", "-O2", "-pthread", "-arch", "x86_64", "-isysroot", "/sdk", "-march=native"]);
         let kept: Vec<String> = compile_only(["-D", "N", "-framework", "Cocoa", "-I", "x", "p.c"].iter().map(std::ffi::OsStr::new)).iter().map(|flag| flag.to_string_lossy().into_owned()).collect();
         assert_eq!(kept, ["-D", "N", "-I", "x"]);
+    }
+
+    /// Every flag whose value is a word of its own keeps it where a file is compiled alone, for the C
+    /// of `std` and for the allocator, and the flag after it stays a flag (choice 4557).
+    #[test]
+    fn a_value_goes_with_its_flag() {
+        let words = |flags: Vec<std::ffi::OsString>| flags.iter().map(|flag| flag.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        for (given, allocator) in [
+            (["--param", "inline-unit-growth=50"], true),
+            (["--sysroot", "/sdk"], true),
+            (["-B", "/opt/bin"], true),
+            (["-Xassembler", "--noexecstack"], true),
+            (["-mllvm", "-inline-threshold=50"], true),
+            (["-F", "/opt/frameworks"], false),
+            (["-iframework", "/opt/frameworks"], false),
+            (["-iprefix", "/opt/"], false),
+            (["-iwithprefix", "include"], false),
+            (["-iwithprefixbefore", "include"], false),
+            (["-Xclang", "-Wno-unused"], false),
+            (["-Xpreprocessor", "-DN=1"], false),
+        ] {
+            let build = [&["-std=c11"][..], &given, &["-pthread"]].concat();
+            assert_eq!(words(compile_only(build.iter().map(std::ffi::OsStr::new))), build);
+            let expected = if allocator { build.clone() } else { vec!["-std=c11", "-pthread"] };
+            assert_eq!(words(allocator_flags(build.iter().map(std::ffi::OsStr::new))), expected);
+        }
     }
 
     /// Choice 3519: the C files of `std` are compiled apart with the flags of the build that

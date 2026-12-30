@@ -106,10 +106,12 @@ Seen nothing() {
 
 // ---- the file
 
-// A connection that holds its foreign keys and does not wait for the disk. Its driver waits five seconds for a lock.
+// A connection that holds its foreign keys and does not wait for the disk. It waits a minute for a lock where its driver waits
+// five seconds: SQLite keeps no order among those that wait, and on a busy machine one of many may be passed over for longer.
 async Result<DbConnection, DbError> openAsync(read string path) {
     var drivers = List<IDriver*> { new SqliteDriver() }
     var db = try await Sql.openAsync(drivers, $"sqlite:{path}".toString(), CancellationToken.None)
+    _ = try await db.queryValueAsync<int>($"pragma busy_timeout = 60000", CancellationToken.None)
     _ = try await db.executeAsync($"pragma foreign_keys = 1", CancellationToken.None)
     _ = try await db.executeAsync($"pragma synchronous = off", CancellationToken.None)
     return Ok(db)
