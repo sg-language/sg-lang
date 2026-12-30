@@ -8150,13 +8150,29 @@ fn help_from_sg_itself() {
     assert!(err.contains("`sg help index` lists every name"), "{err}");
     let (code, _, err) = ran(&sg(&dir, &["help", "read", "ref"]));
     assert_eq!(code, 2);
-    assert!(err.starts_with("usage: sg ") && err.contains("sg help [name | index]"), "{err}");
+    assert!(err.starts_with("usage: sg ") && err.contains("sg help [name | index | licenses]"), "{err}");
     // An empty name is told as one, not between empty backticks (choice 2238).
     for empty in ["", " "] {
         assert_eq!(
             ran(&sg(&dir, &["help", empty])),
             (2, String::new(), "error: `sg help` takes a name, and this one is empty; `sg help` alone lists the commands and the words with a page\n".into())
         );
+    }
+}
+
+/// `sg help licenses` prints its page and then every licence whole (choice 4592), under any name the page has.
+#[test]
+fn help_prints_the_licences() {
+    let dir = work("help_prints_the_licences");
+    let (code, out, err) = ran(&sg(&dir, &["help", "licenses"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let (page, texts) = out.split_once("\n== ").unwrap();
+    assert!(page.starts_with("NAME\n     sg help licenses - ") && page.contains("\nSEE ALSO\n"), "{page}");
+    for words in ["Copyright (c) 2026 Selçuk GÜRAL", "Daan Leijen", "UNICODE LICENSE V3", "Jean-loup Gailly", "HACL* Contributors", "All Rights Reserved.", "END OF TERMS AND CONDITIONS", "Thomas Pornin", "Andres Erbsen"] {
+        assert!(texts.contains(words), "{words}");
+    }
+    for name in ["Licenses", "sg help licenses", "sg-help-licenses"] {
+        assert_eq!(ran(&sg(&dir, &["help", name])).1, out, "{name}");
     }
 }
 

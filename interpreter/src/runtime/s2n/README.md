@@ -45,6 +45,7 @@ path it has there:
 - `include/`: the header the files of each processor share.
 - `LICENSE`: Apache-2.0, ISC and MIT-0, any one of them, at the choice of whoever takes the files. Those of
   `arm/aes_gcm/` come from OpenSSL's and are under Apache-2.0 alone, as each says at its top.
+- `NOTICE`: the notice Apache-2.0 has go with a copy of the licence. `sg help licenses` prints both.
 - `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths. A
   test of `src/s2n.rs` holds the files to it.
 

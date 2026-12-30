@@ -8,7 +8,7 @@
 
 include!(concat!(env!("OUT_DIR"), "/mimalloc_files.rs"));
 
-/// The licence of the files (MIT), which goes with the compiler.
+/// The licence of the files (MIT), which `sg help licenses` prints.
 pub const LICENSE: &str = include_str!("runtime/mimalloc/LICENSE");
 
 /// Compiled in front of the files on Linux: which pages it asks the system for (choice 4436).

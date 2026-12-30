@@ -180,3 +180,5 @@ text. A program run with `sg file.sg` runs the same three.
 
 The machine code for ARM64 comes from OpenSSL's, and it and BoringSSL's are under the Apache-2.0 licence alone: a
 program that names `Aes128Gcm` or `Aes256Gcm`, or speaks TLS, and is given to others goes with a copy of that licence.
+[`sg help licenses`](../learn/book/14-building.md#giving-a-program-to-others) prints it with the others, as one file to
+put beside the program.

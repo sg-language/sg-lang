@@ -900,7 +900,7 @@ const REFERENCE_GROUPS = [
   ['Testing', ['assert', 'test']],
   ['Tasks', ['async', 'atomic', 'await', 'lock', 'locked', 'select']],
   ['C and the machine', ['align', 'cfunc', 'embed', 'export', 'extern', 'packed', 'pointer', 'raw', 'unsafe', 'vector']],
-  ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-lsp', 'sg-test']],
+  ['Commands', ['sg', 'sg-add', 'sg-build', 'sg-emit-c', 'sg-fmt', 'sg-help', 'sg-help-licenses', 'sg-lsp', 'sg-test']],
 ];
 {
   const bySlug = new Map(wordPages.map((page) => [page.url.replace(/^reference\/|\.html$/g, ''), page]));
