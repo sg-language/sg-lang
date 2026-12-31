@@ -313,6 +313,7 @@ def cases(closing):
     if closing:
         return [*stood,
                 flood("begun", "100 connections with 100 requests of 100 KB each, taken back as their answers begin", "begun", "--conns", 100, "--path", "/large"),
+                flood("empty", "Headers that never end, in frames with nothing in them, on 100 connections", "empty", "--conns", 100),
                 soak(STORE, "values of 1 KB, half of them written anew", ["--value", 1024, "--sets", 50], 25, 200, 50),
                 soak(WEB, "100 KB back", ["--get", "/large,102400"], 25, 200, 50)]
     return [*stood,
@@ -408,7 +409,7 @@ class Witness(threading.Thread):
                     assert last == -1 or self.flood in ("resets", "begun"), "a frame in the middle of headers"
                     answered.add((kind, flags, stream, held))
                 elif kind == 1:
-                    assert held == request and stream == max(last + 2, 1) and flags == (1 if self.flood == "heads" else 5), f"a request on {stream} after {last}: {flags}, {held}"
+                    assert held == request and stream == max(last + 2, 1) and flags == (1 if self.flood in ("heads", "empty") else 5), f"a request on {stream} after {last}: {flags}, {held}"
                     last = stream
                     open_ones.append(stream)
                     if self.flood == "begun":
@@ -419,13 +420,13 @@ class Witness(threading.Thread):
                     assert held == bytes([0, 0, 0, 8]) and stream in open_ones, f"{stream} is taken back, and open are {open_ones}"
                     open_ones.remove(stream)
                 elif kind == 9:
-                    assert self.flood == "heads" and (flags, stream, last) == (0, 1, 1), "headers that go on"
+                    assert self.flood in ("heads", "empty") and (flags, stream, last) == (0, 1, 1), "headers that go on"
                     assert len(held) == (16384 if self.flood == "heads" else 0), f"a frame of {len(held)}"
                     assert all(held[i:i + 10] == bytes([0, 10]) + b"x-flood-" and held[i + 12] == 115 for i in range(0, len(held), 128)), "headers that are none"
                     more += 1
                 else:
                     raise AssertionError(f"a frame of kind {kind}")
-            assert more > 50 if self.flood == "heads" else last > 1000, f"{more} frames that go on, {last} the last request"
+            assert more > 50 if self.flood in ("heads", "empty") else last > 1000, f"{more} frames that go on, {last} the last request"
             if self.flood in ("resets", "begun"):
                 assert answered == {(4, 1, 0, b""), (6, 1, 0, b"a ping??")}, f"what is said to the settings and to a ping: {answered}"
             # All of it has been looked at by now, and the flood may be gone when its time is up.
@@ -445,7 +446,7 @@ class Witness(threading.Thread):
 
 
 def hold_floods():
-    for flood in ("resets", "begun", "heads"):
+    for flood in ("resets", "begun", "heads", "empty"):
         witness = Witness(flood)
         said = measure.run([web.OUT / "floods", witness.address, flood, "--conns", "1", "--duration", "1"]).stdout
         witness.listener.close()
@@ -457,11 +458,12 @@ def hold_floods():
 
 
 def hold_under_flood(name, path):
-    """What `oha` does in a case, without it: in each flood others are answered, and after it too. The rates are not looked at."""
+    """What `oha` does in a case, without it: in each flood others are answered, and after it too. SG's server ends the connections of each but `begun`,
+    whose answers may have gone out whole before they are taken back. The rates are not looked at."""
     for case in [*cases(False), *cases(True)]:
         if not case[0].startswith("flood-"):
             continue
-        flood = {"flood-resets": ("resets",), "flood-heads": ("heads",), "flood-begun": ("begun", "--path", "/large")}[case[0]]
+        flood = {"flood-resets": ("resets",), "flood-heads": ("heads",), "flood-begun": ("begun", "--path", "/large"), "flood-empty": ("empty",)}[case[0]]
         with web.Server(path, None, "--http2") as server:
             def page(when):
                 came = OUT / f"{server.program}.came"
@@ -475,6 +477,8 @@ def hold_under_flood(name, path):
             code, said = ended(flooding, 60)
             if code != 0 or not json.loads(said)["frames"]:
                 sys.exit(f"  {case[0]} of {name} ended with {code}: {said}")
+            if name == "SG" and flood[0] != "begun" and not json.loads(said)["reasons"].get("ENHANCE_YOUR_CALM"):
+                server.fail(f"does not end the connections of {case[0]}: {said}")
             page("after")
 
 
