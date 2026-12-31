@@ -10251,7 +10251,7 @@ fn a_file_taken_in_by_the_assembler_is_read_at_every_build() {
     write(
         &dir,
         "own.c",
-        "#define SAID(x) #x\n#define TEXT(x) SAID(x)\n#define NAME TEXT(__USER_LABEL_PREFIX__) \"picture\"\n\
+        "#define SAID(x) #x\n#define NAME_OF(x) SAID(x)\n#define NAME NAME_OF(__USER_LABEL_PREFIX__) \"picture\"\n\
          __asm__(\".data\\n.globl \" NAME \"\\n\" NAME \":\\n.incbin \\\"picture.txt\\\"\\n.byte 0\\n.text\\n\");\n\
          extern const char picture[];\nint first(void) { return picture[0]; }\n",
     );

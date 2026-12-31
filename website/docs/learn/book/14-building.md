@@ -179,18 +179,18 @@ What that comes to, built with `sg build --release` and stripped with `strip`:
 
 | Program | macOS | Linux |
 |---|---|---|
-| `puts("hello")` in C, `cc -O3` | 33.4 KB | 67.6 KB |
-| `print("hello")` | 51.8 KB | 67.9 KB |
-| `print` of the sum of two `Task.run` | 186.8 KB | 199.5 KB |
-| the first program of [Files and folders](../../library/files.md) | 186.6 KB | 199.5 KB |
-| the first program of [The network](../../library/network.md) | 203.8 KB | 199.6 KB |
-| the first program of [Programs and the system](../../library/process.md) | 221.5 KB | 265.3 KB |
+| `puts("hello")` in C, `cc -O3` | 32.6 KB | 66.0 KB |
+| `print("hello")` | 50.7 KB | 66.3 KB |
+| `print` of the sum of two `Task.run` | 183.3 KB | 194.9 KB |
+| the first program of [Files and folders](../../library/files.md) | 166.2 KB | 194.8 KB |
+| the first program of [The network](../../library/network.md) | 166.9 KB | 195.0 KB |
+| the first program of [Programs and the system](../../library/process.md) | 184.7 KB | 259.2 KB |
 
 macOS 27 on an Apple M3 Max with Apple's clang 21; Linux on arm64 with GCC 14. A program is laid out in pages:
-of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 1.6 KB of code and one page of the
+of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 2 KB of code and one page of the
 runtime's data (the buffer of the output, 64 KB, takes room in memory once written, not in the file); of 64 KB on
-Linux on arm64, where C's program is about 68 KB too. The allocator is 117 to 134 KB of each program on macOS, and two or
-three of those pages on Linux, but not of the first two, which take no memory for a value.
+Linux on arm64, where C's program is about 66 KB too. The code of the allocator is about 90 KB of each program on macOS and
+82 KB on Linux, but not of the first two, which take no memory for a value.
 
 ## Giving a program to others
 
