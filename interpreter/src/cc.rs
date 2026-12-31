@@ -504,21 +504,18 @@ const WITH_VALUE: &[&str] = &[
 /// one: there GCC's lowest level, with what makes code smaller besides, takes half the time and gives code as quick. Clang takes
 /// as long at any level, and gets its flags as they are.
 pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], calm: bool) -> Vec<std::ffi::OsString> {
-    let Some(own) = flags.iter().position(|flag| *flag == RELEASE) else { return flags.to_vec() };
-    let level: &[&str] = match identity(compiler).is_ok_and(|said| said.contains("Free Software Foundation")) {
-        true if calm => GCC_CALM,
-        true => GCC_QUICK,
-        false => &[RELEASE],
-    };
-    flags[..own].iter().cloned().chain(level.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
+    let own = flags.iter().position(|flag| *flag == RELEASE).filter(|_| calm && identity(compiler).is_ok_and(|said| said.contains("Free Software Foundation")));
+    let Some(own) = own else { return flags.to_vec() };
+    flags[..own].iter().cloned().chain(GCC_CALM.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
 }
 
-/// GCC lets the functions it writes into their callers make a program larger by two fifths at most, but a text of less than 10,000
-/// instructions as large as it likes: units are smaller than that, and the program they make is not.
-const GCC_GROWTH: &str = "--param=large-unit-insns=1000";
-/// See `unit_flags`.
-const GCC_QUICK: &[&str] = &[RELEASE, GCC_GROWTH];
-const GCC_CALM: &[&str] = &["-O1", GCC_GROWTH, "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls", "-fstore-merging", "-fcode-hoisting"];
+/// See `unit_flags`. GCC lets the functions it writes into their callers make a program larger by two fifths at most, but a text of
+/// less than 10,000 instructions as large as it likes: units are smaller than that, and the program they make is not. Where a loop
+/// is, that is as it should be: held to the same limit, a loop over dates took three times as long.
+const GCC_CALM: &[&str] = &[
+    "-O1", "--param=large-unit-insns=1000", "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls",
+    "-fstore-merging", "-fcode-hoisting",
+];
 
 /// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
 /// not compiled apart: at the level those keep, if it carries any.

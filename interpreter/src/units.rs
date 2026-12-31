@@ -129,7 +129,7 @@ const SIZED: u8 = 8;
 const KNOWN: &[&str] = &[
     "static", "inline", "__inline", "__inline__", "__forceinline", "extern", "typedef", "struct", "union", "enum", "const", "__const", "volatile", "__volatile__", "_Thread_local", "__thread", "_Noreturn", "register", "restrict", "__restrict",
     "__restrict__", "__extension__", "__attribute__", "__attribute", "__declspec", "_Alignas", "__asm__", "asm", "__asm", "__typeof__", "typeof", "__typeof", "_Atomic", "_BitInt", "_Static_assert", "static_assert", "__cdecl", "__stdcall",
-    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main", "for", "while", "sg_go", "if", "do",
+    "__fastcall", "__vectorcall", "always_inline", "__always_inline__", "noinline", "__noinline__", "cold", "__cold__", "constructor", "destructor", "used", "main", "for", "while", "sg_go", "if", "do", "__builtin_expect",
 ];
 const STATIC: u32 = 0;
 /// `inline` in its spellings.
@@ -166,6 +166,8 @@ const WHILE: u32 = 51;
 const GOES_ON: u32 = 52;
 const IF: u32 = 53;
 const DO: u32 = 54;
+/// What says how a question is answered nearly always.
+const EXPECT: u32 = 55;
 
 /// A quick sum of a name, for the table of the names of one text.
 #[derive(Default, Clone, Copy)]
@@ -386,14 +388,13 @@ struct Reading {
     /// The loops it is in, and whether the parentheses of one come next.
     loops: Vec<Loop>,
     loop_begins: bool,
-    /// The statement it is in, or comes to at that place, that is hardly ever done: how deep in brackets it stands, and how
-    /// far it is read.
-    rare: Option<(usize, usize, LoopAt)>,
+    /// What it is in, or comes to, that is hardly ever done: from where to where, the one that comes first at the end.
+    rare: Vec<(usize, usize)>,
 }
 
 impl Reading {
     fn new() -> Self {
-        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: None }
+        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: Vec::new() }
     }
     /// The word `for`, `while` or `do` of a body is read, at `depth`, and ends at `to`.
     fn loop_at(&mut self, word: u32, depth: usize, to: usize) {
@@ -459,19 +460,12 @@ impl Reading {
             return;
         }
     }
-    /// The word or the sign at `at` is read, before which it was `depth` deep: whether it belongs to what is hardly ever done.
-    fn rare_at(&mut self, at: usize, sign: u8, depth: usize) -> bool {
-        let Some((from, stands, read)) = &mut self.rare else { return false };
-        if at < *from {
-            return false;
+    /// Whether the word at `at` belongs to what is hardly ever done.
+    fn rare_at(&mut self, at: usize) -> bool {
+        while self.rare.last().is_some_and(|(_, to)| *to <= at) {
+            self.rare.pop();
         }
-        if *read == LoopAt::Next {
-            *read = if sign == b'{' { LoopAt::Block } else { LoopAt::Statement };
-        }
-        if (sign == b'}' && depth <= *stands + 1) || (sign == b';' && *read == LoopAt::Statement && depth <= *stands) {
-            self.rare = None;
-        }
-        true
+        self.rare.iter().any(|(from, _)| *from <= at)
     }
     /// The loop it is in ends: by now it is known whether that waits.
     fn loop_ends(&mut self) {
@@ -490,29 +484,92 @@ impl Reading {
         self.weight = 0;
         self.loops.clear();
         self.loop_begins = false;
-        self.rare = None;
+        self.rare.clear();
     }
 }
 
-/// Where the statement after an `if` starts whose question the C says is hardly ever answered with yes, as the runtime does
-/// before a panic and a list grows before an item goes in: `after` starts with what follows the `if`.
-fn rarely(after: &[u8]) -> Option<usize> {
-    let asked = after.iter().position(|b| !b.is_ascii_whitespace())?;
-    if !after[asked..].starts_with(b"(__builtin_expect(") {
-        return None;
-    }
-    let mut depth = 0usize;
-    for (at, byte) in after.iter().enumerate().skip(asked) {
+/// Goes on in the C from `at` on, past its texts: the place behind the first sign of which `last` says so, given it, how deep in
+/// brackets it leaves the reader, and where that is.
+fn go_on(bytes: &[u8], mut at: usize, mut last: impl FnMut(u8, i32, usize) -> bool) -> Option<usize> {
+    let mut depth = 0i32;
+    while let Some(&byte) = bytes.get(at) {
+        at += 1;
         match byte {
-            b'(' => depth += 1,
-            b')' if depth == 1 => return after[..at].trim_ascii_end().ends_with(b", 0)").then_some(at + 1),
-            b')' => depth -= 1,
-            // A sign or a text may have a bracket in it: left alone, since none of the runtime's does.
-            b'"' | b'\'' | b'{' | b';' => return None,
+            b'"' | b'\'' => {
+                while *bytes.get(at)? != byte {
+                    at += 1 + usize::from(bytes[at] == b'\\');
+                }
+                at += 1;
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
             _ => {}
+        }
+        if last(byte, depth, at) {
+            return Some(at);
         }
     }
     None
+}
+
+/// Where the statement of C that starts at `from` ends, and whether the last thing it does is to leave the block it is in.
+fn statement(bytes: &[u8], from: usize) -> Option<(usize, bool)> {
+    let level = i32::from(bytes[from..].trim_ascii_start().starts_with(b"{"));
+    let (mut begun, mut last) = (from, from);
+    let end = go_on(bytes, from, |sign, depth, at| {
+        if depth == level && matches!(sign, b'{' | b';' | b'}') {
+            if !bytes[begun..at - 1].trim_ascii().is_empty() {
+                last = begun;
+            }
+            begun = at;
+        }
+        depth == 0 && matches!(sign, b';' | b'}')
+    })?;
+    let leaves = [&b"return"[..], b"goto", b"continue", b"break"].iter().any(|word| bytes[last..end].trim_ascii_start().starts_with(word));
+    // The `;` behind a value in braces, `x = (pair){ 1, 2 };`, belongs to it.
+    let behind = bytes[end..].iter().position(|byte| !byte.is_ascii_whitespace()).map_or(end, |at| end + at);
+    Some((if bytes[behind..].starts_with(b";") { behind + 1 } else { end }, leaves))
+}
+
+/// What the C says hardly ever comes, from where to where: an `if` ends at `to`, or a `__builtin_expect` that a `?` may follow. The
+/// runtime says so before a panic, before a list grows, and before the long way that few of the values it is given take.
+fn rarely(bytes: &[u8], to: usize, is_if: bool) -> Option<(usize, usize)> {
+    let next = |at: usize| Some(at + bytes[at..].iter().position(|byte| !byte.is_ascii_whitespace())?);
+    const ASKS: &[u8] = b"(__builtin_expect";
+    let from = match is_if {
+        true => next(to).filter(|at| bytes[*at..].starts_with(ASKS))? + ASKS.len(),
+        false => to,
+    };
+    let asked = go_on(bytes, from, |sign, depth, _| sign == b')' && depth == 0)?;
+    let usual = bytes[from..asked].ends_with(b", 1)");
+    if !usual && !bytes[from..asked].ends_with(b", 0)") {
+        return None;
+    }
+    let behind = next(asked).filter(|at| bytes[*at] == if is_if { b')' } else { b'?' })? + 1;
+    if is_if {
+        let (end, leaves) = statement(bytes, behind)?;
+        if !usual {
+            return Some((behind, end));
+        }
+        let mut to = end;
+        while bytes[next(to)?..].strip_prefix(b"else").is_some_and(|rest| !in_name(rest[0])) {
+            to = statement(bytes, next(to)? + 4)?.0;
+        }
+        // Where it leaves the block, all that comes after it there comes only where it did not.
+        let rest = || go_on(bytes, end, |_, depth, _| depth < 0);
+        return if to > end { Some((end, to)) } else { leaves.then(rest)?.map(|to| (end, to)) };
+    }
+    // `asked ? one : other`, in which each may be such a choice again.
+    let ends = |from: usize| {
+        let mut choices = 0;
+        go_on(bytes, from, |sign, depth, _| {
+            choices += i32::from(depth == 0 && sign == b'?') - i32::from(depth == 0 && sign == b':');
+            choices < 0 || depth < 0 || (depth == 0 && matches!(sign, b',' | b';'))
+        })
+    };
+    let other = ends(behind)?;
+    if usual { Some((other, ends(other)?)) } else { Some((behind, other)) }
 }
 
 /// Parts the text of a C file that went through the preprocessor into what stands at its top level.
@@ -648,9 +705,9 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                 text.used.push(id);
             }
             if reading.body.is_some() {
-                let rare = reading.rare_at(at, 0, reading.depth);
-                if id == IF && !rare {
-                    reading.rare = rarely(&bytes[to..]).map(|from| (to + from, reading.depth, LoopAt::Next));
+                let rare = reading.rare_at(at);
+                if (id == IF || id == EXPECT) && !rare {
+                    reading.rare.extend(rarely(&bytes, to, id == IF));
                 }
                 if (LOOPS.contains(&id) || id == DO) && !rare {
                     reading.loop_at(id, reading.depth, to);
@@ -723,7 +780,6 @@ fn scan(source: &[u8]) -> Result<Text, String> {
         at += 1;
         if reading.body.is_some() {
             reading.loops_at(byte, reading.depth, &bytes, at);
-            reading.rare_at(at - 1, byte, reading.depth);
         }
         match byte {
             b'(' | b'[' | b'{' => {
@@ -1064,7 +1120,7 @@ fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, St
     Ok(item)
 }
 
-/// How large units are, in bytes of C, and what of other units they hold, by `Item::weight` (measured, see `trials/build.md`).
+/// How large units are, in bytes of C, and what of other units they hold, by `Item::weight` (measured, choice 4561).
 struct Sizes {
     /// How much a loop may go through on its way, all functions on it counted, that is written into it: a loop of the program's own.
     own_way: u32,
@@ -1404,10 +1460,11 @@ impl<'t> Plan<'t> {
         item.kind == Kind::Variable && !item.has_value && item.is_static && self.givers(self.text.given(item)[0]).iter().any(|other| *other != number && self.text.items[*other as usize].has_value)
     }
 
-    /// What the program reaches from where it starts.
+    /// What the program reaches from where it starts, and what stands behind its own files of C and leads to what is `static` in
+    /// them: without it the C compiler, asked for more warnings, would call that unused.
     fn reached(&self) -> Vec<bool> {
         let mut reached = vec![false; self.text.items.len()];
-        let mut left: Vec<u32> = (0..self.text.items.len() as u32).filter(|number| self.text.items[*number as usize].root).collect();
+        let mut left: Vec<u32> = (0..self.text.items.len() as u32).filter(|number| self.text.items[*number as usize].root || *number as usize >= self.first_file).collect();
         for number in &left {
             reached[*number as usize] = true;
         }
@@ -1528,18 +1585,28 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        // The group of each: the file it comes from, the module, or what it is made for.
+        // The group of each: the file it comes from, the module, or what it is made for. Its number stands for the unit of
+        // each until that is known.
+        let mut home: Vec<(bool, String)> = vec![(false, String::new()); text.items.len()];
+        let mut numbers: HashMap<(bool, String), u32> = HashMap::new();
+        for number in (0..text.items.len()).filter(|number| once[*number]) {
+            home[number] = self.group(number, before, mine[number], first_file);
+            let next = numbers.len() as u32;
+            self.unit[number] = *numbers.entry(home[number].clone()).or_insert(next);
+        }
         let mut groups: std::collections::BTreeMap<(bool, String, bool), Vec<u32>> = std::collections::BTreeMap::new();
         let mut follows: Vec<Vec<u32>> = vec![Vec::new(); text.items.len()];
         for (number, item) in text.items.iter().enumerate().filter(|(number, _)| once[*number]) {
             let size = (item.to - item.from) as usize;
             let by = caller[number];
-            // A function one other calls stands beside it, where the C compiler writes it into its caller.
-            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (self.of_file[number] == self.of_file[by as usize] || (!self.of_file[number] && (self.hot[number] || size <= sizes.beside))) {
+            // A function one other calls stands beside it, where the C compiler writes it into its caller; but not away from
+            // what it calls itself where that has to stay.
+            let leaves_some = || self.unit[number] != self.unit[by as usize] && self.called_beside(number_of(number)).iter().any(|other| caller[*other as usize] != number_of(number));
+            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (self.of_file[number] == self.of_file[by as usize] || (!self.of_file[number] && (self.hot[number] || size <= sizes.beside))) && !leaves_some() {
                 follows[by as usize].push(number_of(number));
                 continue;
             }
-            let (own, name) = self.group(number, before, mine[number], first_file);
+            let (own, name) = std::mem::take(&mut home[number]);
             // The program's own C is one text, compiled as its writer expects of a release build.
             let quick = self.quick[number] || name == C_FILES;
             groups.entry((own, name, quick)).or_default().push(number_of(number));
@@ -1669,10 +1736,14 @@ impl<'t> Plan<'t> {
     /// without them it would call them, which is slower than one call of it where it stands.
     fn weights_together(&self) -> Vec<u32> {
         const ASKED: u32 = u32::MAX;
-        fn of(plan: &Plan, number: usize, known: &mut [u32]) -> u32 {
+        fn of(plan: &Plan, number: usize, known: &mut [u32], deep: u32) -> u32 {
             let item = &plan.text.items[number];
             if item.kind != Kind::Function || known[number] == ASKED {
                 return 0;
+            }
+            // Each of them weighs something, and so many weigh more than any way may have on it.
+            if deep > plan.sizes.own_way {
+                return ASKED - 1;
             }
             if known[number] == 0 {
                 known[number] = ASKED;
@@ -1680,7 +1751,7 @@ impl<'t> Plan<'t> {
                 for name in plan.text.calls(item) {
                     for other in plan.givers(*name) {
                         if plan.unit[*other as usize] != NONE && plan.text.items[*other as usize].inline {
-                            weight = weight.saturating_add(of(plan, *other as usize, known)).min(ASKED - 1);
+                            weight = weight.saturating_add(of(plan, *other as usize, known, deep + 1)).min(ASKED - 1);
                         }
                     }
                 }
@@ -1690,14 +1761,15 @@ impl<'t> Plan<'t> {
         }
         let mut known = vec![0; self.text.items.len()];
         for number in 0..known.len() {
-            of(self, number, &mut known);
+            of(self, number, &mut known, 0);
         }
         known
     }
 
     /// The functions of other units whose bodies `unit` has: those its loops call, and those these call, as long as all that
     /// is on the way from the loop is not more than a limit, since only then may all of it be written into the loop. A loop
-    /// of the program's own has a wide one; from any other the way is counted from the unit on.
+    /// of the program's own has a wide one; from any other the way is counted from the unit on. A function that would have to call
+    /// what it has beside it where it stands is not among them: one call of it costs less than a copy with several in it.
     fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
         let (text, sizes, held) = (self.text, self.sizes, &self.units[unit as usize]);
         // How much more may be on the way from each: the most by any way that leads to it.
@@ -1741,7 +1813,43 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        found.into_keys().filter(|number| self.unit[*number as usize] != NONE).collect()
+        let mut wanted: std::collections::HashSet<u32> = found.into_keys().filter(|number| self.unit[*number as usize] != NONE).collect();
+        let beside: Vec<(u32, Vec<u32>)> = wanted.iter().map(|number| (*number, self.called_beside(*number))).collect();
+        loop {
+            let before = wanted.len();
+            for (number, called) in &beside {
+                if called.iter().any(|other| self.unit[*other as usize] != unit && !wanted.contains(other)) {
+                    wanted.remove(number);
+                }
+            }
+            if wanted.len() == before {
+                return wanted;
+            }
+        }
+    }
+
+    /// What a function calls in its own unit, where the C compiler may write it into it or knows at least what it does with
+    /// what it is given.
+    fn called_beside(&self, number: u32) -> Vec<u32> {
+        let mut met = std::collections::HashSet::from([number]);
+        let mut left = vec![number];
+        let mut called = Vec::new();
+        while let Some(at) = left.pop() {
+            for other in self.text.calls(&self.text.items[at as usize]).iter().flat_map(|name| self.givers(*name)).copied() {
+                let next = &self.text.items[other as usize];
+                // The smallest are in every unit that calls them.
+                if next.kind != Kind::Function || next.cold || next.stays || next.weight <= self.sizes.tiny || !met.insert(other) {
+                    continue;
+                }
+                match self.unit[other as usize] {
+                    // Written into it in every unit, with what it calls.
+                    NONE => left.push(other),
+                    home if home == self.unit[number as usize] && !self.is_apart(other as usize) => called.push(other),
+                    _ => {}
+                }
+            }
+        }
+        called
     }
 
     /// What a unit holds, in the order it is written in. `seen`: which items were looked at, by the
@@ -2104,14 +2212,29 @@ pub struct Built {
 }
 
 impl Built {
+    /// Names the objects to a command that links them, or a file beside `c_file` that does where they are many: a command line
+    /// holds 32,767 characters on Windows, and 8,191 where `CC` is a script of its shell.
+    fn give_to(&self, command: &mut Command, c_file: &Path) {
+        const MOST: usize = 6_000;
+        let long: usize = self.objects.iter().map(|object| object.as_os_str().len() + 1).sum();
+        let listed = c_file.with_file_name("objects.txt");
+        if long > MOST && std::fs::write(&listed, named_in_a_file(&self.objects)).is_ok() {
+            let mut named = std::ffi::OsString::from("@");
+            named.push(&listed);
+            command.arg(named);
+            return;
+        }
+        command.args(&self.objects);
+    }
+
     /// `cc`, which builds the program of `c_file`, with the objects in place of that file.
     pub fn linked(&self, cc: &Command, c_file: &Path) -> Command {
         let mut link = Command::new(cc.get_program());
         for arg in cc.get_args() {
             match Path::new(arg) == c_file {
-                true => link.args(&self.objects),
-                false => link.arg(arg),
-            };
+                true => self.give_to(&mut link, c_file),
+                false => _ = link.arg(arg),
+            }
         }
         if self.lent && !cfg!(windows) && cc.get_args().all(|arg| arg != crate::cc::LEAVES_OUT) {
             link.arg(crate::cc::LEAVES_OUT);
@@ -2131,9 +2254,9 @@ impl Built {
         let mut join = Command::new(cc.get_program());
         for arg in cc.get_args().filter(|arg| *arg != "-c") {
             match Path::new(arg) == c_file {
-                true => join.args(&self.objects),
-                false => join.arg(arg),
-            };
+                true => self.give_to(&mut join, c_file),
+                false => _ = join.arg(arg),
+            }
         }
         let joined = run(join.args(["-r", "-nostdlib"]))?;
         // The linker of macOS hides them as it joins.
@@ -2143,6 +2266,23 @@ impl Built {
         let named = run(Command::new(cc.get_program()).arg("-print-prog-name=objcopy"))?;
         run(Command::new(String::from_utf8_lossy(&named.stdout).trim()).arg("--localize-hidden").arg(object))
     }
+}
+
+/// What a C compiler reads from a file it is given as `@file`: a name on each line, in quotes, since it may have a space, with a
+/// backslash before each quote and each backslash of its own.
+fn named_in_a_file(objects: &[PathBuf]) -> Vec<u8> {
+    let mut words = Vec::new();
+    for object in objects {
+        words.push(b'"');
+        for byte in object.as_os_str().as_encoded_bytes() {
+            if matches!(byte, b'"' | b'\\') {
+                words.push(b'\\');
+            }
+            words.push(*byte);
+        }
+        words.extend_from_slice(b"\"\n");
+    }
+    words
 }
 
 /// Why a program was not built in units.
@@ -2161,10 +2301,13 @@ impl From<String> for Not {
 }
 
 /// The flags after `--` that a build in units would not keep the meaning of: they ask for the whole
-/// program in one text, or for files of the compiler's own beside the C it is given.
+/// program in one text, for files of the compiler's own beside the C it is given, or to be told something of the code it writes.
 fn needs_one_text(flag: &str) -> bool {
-    const STARTS: [&str; 12] = ["-fwhole-program", "-fprofile", "-fauto-profile", "-fbranch-prob", "-ftest-coverage", "--coverage", "-save-temps", "--save-temps", "-M", "-dump", "-fdump", "-fplugin"];
-    STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-combine" | "-Q" | "-H")
+    const STARTS: [&str; 23] = [
+        "-fwhole-program", "-fprofile", "-fauto-profile", "-fbranch-prob", "-ftest-coverage", "--coverage", "-save-temps", "--save-temps", "-M", "-dump", "-fdump", "-fplugin", "-gsplit-dwarf", "-ftime-trace",
+        "-fstack-usage", "-fcallgraph-info", "-fsave-optimization-record", "-foptimization-record", "-fopt-info", "-Rpass", "-fanalyzer", "-Wframe-larger-than", "-Wstack-usage",
+    ];
+    STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-fmem-report" | "-combine" | "-Q" | "-H")
 }
 
 /// What every unit is compiled with besides the flags of the build: a section for each function and each variable, so that the
@@ -2320,7 +2463,12 @@ impl Unit {
 /// the program, and a debugger leaves out one whose time is another by then: builds beside each other give it the same.
 fn kept(object: &Path) -> bool {
     const HALF_A_DAY: u64 = 12 * 60 * 60;
-    let Ok(modified) = std::fs::metadata(object).and_then(|meta| meta.modified()) else { return false };
+    let Ok((modified, size)) = std::fs::metadata(object).and_then(|meta| Ok((meta.modified()?, meta.len()))) else { return false };
+    // What a machine that lost its power leaves of a file written shortly before.
+    if size == 0 {
+        let _ = std::fs::remove_file(object);
+        return false;
+    }
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
     let half = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds - seconds % HALF_A_DAY);
     if modified < half {
@@ -2508,8 +2656,32 @@ mod tests {
         assert_eq!(asked, weight("if (__builtin_expect(a == 0, 0)) { while (b) { c(); } d(); } return a;"));
         assert!(weight("if (__builtin_expect(a == 0, 1)) { go_on(a, b, c); } return a;") > asked);
         assert!(weight("if (a == 0) { go_on(a, b, c); } return a;") > asked);
-        // What is hardly ever done calls nothing that counts, in a loop or not.
-        function("static void f(void) { while (a()) { if (__builtin_expect(b == 0, 0)) stop(); c(); } }", "f", |text, item| assert_eq!(said(text, text.calls(item)), "a __builtin_expect c"));
+        assert!(weight("if (__builtin_expect(a, 0) || stop(b, 0)) { stop(a, b, c); } return a;") > weight("if (a || stop(b, 0)) { } return a;"));
+    }
+
+    /// What is hardly ever done calls nothing that counts, in a loop or not.
+    #[test]
+    fn what_hardly_ever_comes_is_told_apart() {
+        for (body, usual) in [
+            ("while (a()) { if (__builtin_expect(b == 0, 0)) stop(); c(); }", "a c"),
+            ("if (__builtin_expect(b == ')', 0)) { x(\"a } \\\" b\"); if (c) y(); } else d();", "d"),
+            ("if (__builtin_expect(b, 0)) x = (pair){ y() }; d();", "d"),
+            // Where the usual way leaves, the rest of the block is the other one, up to its end.
+            ("if (a()) { if (__builtin_expect(b, 1)) return c(); x(); { y(); } z(); } d();", "a c d"),
+            ("for (;;) { if (__builtin_expect(b, 1)) { a(); if (b) e(); continue; } x(); } d();", "a e d"),
+            ("if (__builtin_expect(b, 1)) return (pair){ a() }; x();", "a"),
+            ("if (__builtin_expect(b, 1)) { if (c) return; a(); } d();", "a d"),
+            ("if (__builtin_expect(b, 1)) a(); else if (c) x(); else { y(); } d();", "a d"),
+            ("if (__builtin_expect(b, 1)) a(); elsewhere(); d();", "a elsewhere d"),
+            ("f(__builtin_expect(b, 0) ? x(b ? y() : z()) : a(), c());", "f a c"),
+            ("f(__builtin_expect(b, 0) ? b ? x() : y() : a(), c());", "f a c"),
+            ("f(__builtin_expect(b, 1) ? a(\"?\") : b ? x() : y(), c());", "f a c"),
+            ("f((__builtin_expect(b, 1) ? a() : x()) + c());", "f a c"),
+            ("if (__builtin_expect(b, c)) a(); d();", "a d"),
+            ("while (__builtin_expect(b, 1)) a(); d();", "a d"),
+        ] {
+            function(&format!("static void f(void) {{ {body} }}"), "f", |text, item| assert_eq!(said(text, text.calls(item)), usual, "{body}"));
+        }
     }
 
     /// Three files of a program: `f_one` goes round a loop that calls `f_two` of another, and `f_large` is called here and there, in no loop.
@@ -2542,6 +2714,28 @@ mod tests {
         for unit in super::units(before.text.as_bytes(), &before, &Sizes::measured(false), Form::default(), 1).unwrap() {
             let text = String::from_utf8(unit.text).unwrap();
             assert_eq!(text.contains("return a * 2 + 1;"), unit.name.starts_with("own-b.sg-quick"), "{}", unit.name);
+        }
+    }
+
+    /// A copy that would have to call what the function has beside it where it stands is slower than one call of it there: a loop
+    /// has the bodies of both or of none.
+    #[test]
+    fn a_body_is_lent_with_what_it_calls_or_not_at_all() {
+        for (much, lent) in [(20, true), (390, false)] {
+            let sum: String = (0..much).map(|number| format!(" + b_{number}")).collect();
+            let units = parted(&format!(
+                "static long f_one(long a);\nstatic long f_reader(long a);\nstatic long f_digits(long a);\nstatic long f_plain(long a);\n\
+                 #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {{\n    for (long i = 0; i < a; i++) {{ a += f_reader(i); }}\n    return a;\n}}\n\
+                 #line 1 \"/x/b.sg\"\nstatic long f_reader(long a) {{\n    return f_digits(a) * f_digits(a + 1);\n}}\n\
+                 static long f_digits(long a) {{\n    for (long i = 0; i < 4; i++) {{ a = a * 10{sum}; }}\n    return a;\n}}\n\
+                 static long f_plain(long a) {{\n    return f_digits(a) + 1;\n}}\n\
+                 int main(void) {{\n    return (int)(f_one(3) + f_plain(4));\n}}\n"
+            ));
+            let one = text_of(&units, "own-a.sg");
+            assert_eq!((one.contains("long f_reader(long a) {"), one.contains("long f_digits(long a) {")), (lent, lent), "{much}: {one}");
+            // `f_one` alone calls `f_reader`, which stays all the same with what it calls.
+            let home = text_of(&units, "own-b.sg-quick");
+            assert!(home.contains("long f_reader(long a) {") && home.contains("long f_digits(long a) {"), "{much}: {home}");
         }
     }
 
@@ -2626,16 +2820,18 @@ mod tests {
     /// A file of C of the program stands in one unit as it is, with what follows it, which may use what it has.
     #[test]
     fn a_file_of_c_is_never_cut() {
-        let c = "static long f_one(long a);\n#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    return a;\n}\n#include \"/x/own.c\"\nstatic long own_glue(long a) { return f_one(a) + twice(a); }\nint main(void) { return (int)own_glue(1); }\n";
+        let c = "static long f_one(long a);\n#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    return a;\n}\n#include \"/x/own.c\"\nstatic long own_glue(long a) { return f_one(a) + twice(a); }\nstatic inline int* own_kept(void) { return &kept; }\nint main(void) { return (int)own_glue(1); }\n";
         let before = before(c, false);
         assert!(before.own);
-        let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\n# 2 \"sg.c\" 2\n");
+        let source = before.text.replace("#include \"/x/own.c\"\n", "# 1 \"/x/own.c\" 1\nstatic int twice(int a) { return 2 * a; }\nint seen_outside;\nstatic int kept;\n# 2 \"sg.c\" 2\n");
         let source = String::from_utf8(marks_of_own(source.replace("return f_one(a)", "return\n# 5363 \"/tmp/sg-1/units.c\"\nf_one(a)").as_bytes())).unwrap().replace("return\nf_one(a)", "return f_one(a)");
         let units = super::units(source.as_bytes(), &before, &Sizes::measured(true), Form::default(), 1).unwrap();
         let own = text_of(&units, C_FILES);
         for part in ["static int twice(int a) { return 2 * a; }\nint seen_outside;", "long own_glue(long a) { return f_one(a) + twice(a); }", "int main(void)"] {
             assert!(own.contains(part), "{part}: {own}");
         }
+        // What nothing calls as well: the C compiler, asked to tell of it, would find `kept` unused.
+        assert!(own.contains("int* own_kept(void) { return &kept; }"), "{own}");
         // The C compiler goes into the file from the one it comes back to.
         assert!(own.contains("#line 1 \"sg.c\"\n# 1 \"/x/own.c\" 1\n"), "{own}");
         // Its warnings are told, and none of what stands around it.
@@ -2646,11 +2842,42 @@ mod tests {
     /// The flags after `--` that ask for the whole program, or for files beside the C, are given one text.
     #[test]
     fn some_flags_need_one_text() {
-        for flag in ["-fwhole-program", "-fprofile-generate", "--coverage", "-save-temps", "-MD", "-MMD", "-fdump-tree-all", "-v", "-H", "-ftime-report"] {
+        for flag in ["-fwhole-program", "-fprofile-generate", "--coverage", "-save-temps", "-MD", "-MMD", "-fdump-tree-all", "-v", "-H", "-ftime-report", "-gsplit-dwarf", "-fopt-info-vec-missed", "-Rpass=inline", "-Wframe-larger-than=1000"] {
             assert!(needs_one_text(flag), "{flag}");
         }
         for flag in ["-O2", "-march=native", "-flto", "-g", "-fsanitize=address", "-DM", "-m64", "-fno-inline", "-Wall", "-lM"] {
             assert!(!needs_one_text(flag), "{flag}");
         }
+    }
+
+    /// What a command line has no room for the linker reads from a file: names with a space, a quote and a backslash in them too.
+    #[test]
+    fn many_objects_are_named_in_a_file() {
+        assert_eq!(String::from_utf8(named_in_a_file(&["/a b/1.o".into(), "C:\\c\\2.o".into(), "/q\"/3.o".into()])).unwrap(), "\"/a b/1.o\"\n\"C:\\\\c\\\\2.o\"\n\"/q\\\"/3.o\"\n");
+        let work = crate::cc::Work::new().unwrap();
+        let c_file = work.path().join("sg.c");
+        let mut cc = Command::new("cc");
+        cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
+        let words = |count: usize| {
+            let objects = (0..count).map(|number| PathBuf::from(format!("/cache/units/{number:032x}.o"))).collect();
+            let link = Built { objects, said: Vec::new(), lent: false }.linked(&cc, &c_file);
+            link.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(words(2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
+        let listed = work.path().join("objects.txt");
+        assert_eq!(words(1000), ["-o", "x", &format!("@{}", listed.display()), "-lm"]);
+        assert_eq!(std::fs::read_to_string(&listed).unwrap().lines().count(), 1000);
+    }
+
+    /// An object with nothing in it, which a machine that lost its power may leave, is taken for none.
+    #[test]
+    fn an_object_left_empty_is_made_again() {
+        let work = crate::cc::Work::new().unwrap();
+        let object = work.path().join("1.o");
+        assert!(!kept(&object));
+        std::fs::write(&object, "").unwrap();
+        assert!(!kept(&object) && !object.exists());
+        std::fs::write(&object, "an object").unwrap();
+        assert!(kept(&object) && object.exists());
     }
 }

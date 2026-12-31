@@ -4,6 +4,7 @@ each case why it is there. Run from the repository's root:
 
     python3 trials/build.py                      every program, every case
     python3 trials/build.py web shop             only these programs
+    python3 trials/build.py large                a program of 146,000 lines, which `large.py` writes (choice 4563), for `clean`, `edit`, `dev` and `size`
     python3 trials/build.py --cases clean,edit   only these cases
     python3 trials/build.py --rounds 5           five rounds of each build in place of three
     python3 trials/build.py --quick              one round of everything, to see that it runs
@@ -20,7 +21,7 @@ import argparse, contextlib, json, os, pathlib, re, shutil, signal, socket, stat
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import measure  # noqa: E402
+import large, measure  # noqa: E401, E402
 ROOT = HERE.parent
 OUT = HERE / "target" / "build"
 SG = os.environ.get("SG_COMPILER") or str(ROOT / "interpreter" / "target" / "release" / "sg")
@@ -148,6 +149,10 @@ def programs(wanted, more):
         add("shop", (shop, "products.sg", r"const long MostPrice = (100000000)", []),
             [("Go", "go", HERE / "shop" / "go", "products.go", r"mostPrice += (100_000_000)", []),
              ("Rust", "rust", HERE / "shop" / "rust", "src/products.rs", r"MOST_PRICE: i64 = (100_000_000)", [])], words)
+    if "large" in wanted:
+        folder = large.write(OUT / "large-source")
+        add("large", (folder / "sg", "part0.sg", r"number > (1002)\)", []),
+            [("Go", "go", folder / "go", "part0/part0.go", r"number > (1002) ", []), ("Rust", "rust", folder / "rust", "src/part0.rs", r"number > (1002) ", [])])
     return found
 
 

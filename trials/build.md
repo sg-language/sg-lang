@@ -34,6 +34,13 @@ All of them were there before this page, each the same work in the three languag
 
 `start` to `image` ask `web` alone: the other three have no server, or need a database first.
 
+## A large program
+
+No program of the trials is larger than 2,700 lines, and what a compiler does again after every edit shows only once a program has grown. `python3 trials/build.py large` builds one that
+[`large.py`](large.py) writes: 100 files of 100 functions each, 146,000 lines in each of the three languages, for `clean`, `edit`, `dev` and `size`. Nobody wrote it, so what it shows is how the time of a build grows
+and not what a program of that size takes: all functions are of five kinds (a loop over records, a text put together, something made that may fail, a count in a map, a sort by a function), and
+none awaits, is generic or uses a library beside the standard one. In Go each file is a package, as a program of that size is parted there; in Rust it is one crate, and in SG one folder.
+
 ## Every program there is
 
 Four programs tell how a service is built, and not what a tool of 40 lines or one full of generics takes. `--every` builds each program of the trials that is written in SG, Go and Rust, 57 of them: the public
