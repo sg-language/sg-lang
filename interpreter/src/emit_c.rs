@@ -350,7 +350,9 @@ const RUNTIME: &str = include_str!("runtime/core.c");
 const RAW_RUNTIME: &str = concat!("\n", include_str!("runtime/raw.c"));
 
 /// The sort of a list, an array or a slice (`sort`, `sortBy`, `sortByKey`), written once for items
-/// of any size and any order and put in place for each type (`sort_call`). Equal items keep the
+/// of any size and any order. What goes over the items is made for each order in a program
+/// (`sort_call`), so that the C compiler knows the size and the comparison there; what goes from one
+/// such part to the next is in a program once (choice 4609). Equal items keep the
 /// order they had. The runs the items already make are kept where they are long; what lies between
 /// them is put in order by a quicksort that is stable, since it parts the items into the room
 /// beside them, and hands few items to a merge sort of fours; then the runs are merged two by two.
@@ -8306,15 +8308,35 @@ impl<'a> Emitter<'a> {
     /// characters, or with no room, those that are `alike`.
     fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, before: &str, by: &str) -> String {
         let (number, alike) = match plain {
-            Some(Ty::Int(int)) if int.signed() => (-1, 0),
-            Some(Ty::Int(_) | Ty::Char) => (1, 0),
-            Some(item) => (0, u8::from(self.alike(item))),
-            None => (0, 0),
+            Some(Ty::Int(int)) if int.signed() => (-1, false),
+            Some(Ty::Int(_) | Ty::Char) => (1, false),
+            Some(item) => (0, self.alike(item)),
+            None => (0, false),
         };
+        // Where asking which goes first runs nothing that can panic or be seen.
+        let plain = u8::from(number != 0 || alike || matches!(plain, Some(Ty::Float(_))));
         self.made.insert("sort".to_string());
+        // The parts of a sort by this order, which two sorts may share: of a list and of an array.
+        if self.made.insert(format!("order {before}")) {
+            let numbers = match number {
+                0 => "NULL".to_string(),
+                _ => {
+                    let _ = writeln!(self.glue, "SG_SORT_BY_DIGITS({before}, {held}, {number})");
+                    format!("sg_numbers_of_{before}")
+                }
+            };
+            let here = match alike {
+                false => "NULL".to_string(),
+                true => {
+                    let _ = writeln!(self.glue, "SG_SORT_IN_PLACE({before}, {held})");
+                    format!("sg_here_of_{before}")
+                }
+            };
+            let _ = writeln!(self.glue, "SG_SORT_ORDER({before}, {held}, {plain}, {number}, {numbers}, {here})");
+        }
         format!(
-            "{held} sg_few[SG_SORT_KEPT(sizeof({held}), {alike})]; {held} sg_pivot; \
-             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {alike}, {before}, {by});"
+            "{held} sg_few[SG_SORT_KEPT(sizeof({held}))]; \
+             sg_sort({v}ptr, {v}len, (uint8_t*)sg_few, sizeof({held}), {before}, &sg_order_of_{before}, {by});"
         )
     }
 
@@ -8870,12 +8892,13 @@ impl<'a> Emitter<'a> {
                     (true, false) => (String::new(), format!("{} {} ", self.drop_of(ret, "ka"), self.drop_of(ret, "kb"))),
                 };
                 let compare = format!("sg_lent_key_{window_name}_{}", called.key);
-                let sort = self.sort_call(&held, "v.", None, &compare, by);
-                format!(
+                let _ = writeln!(
+                    self.glue,
                     "static bool {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
-                     bool c = {before}(&ka, &kb, NULL); {dropped}return c; }}\n\
-                     static void {helper}({window} v{extra}) {{ {sort} }}"
-                )
+                     bool c = {before}(&ka, &kb, NULL); {dropped}return c; }}"
+                );
+                let sort = self.sort_call(&held, "v.", None, &compare, by);
+                format!("static void {helper}({window} v{extra}) {{ {sort} }}")
             }
             // The order of a lambda or a function value, which the sort reaches through `by`.
             _ => {
@@ -8887,11 +8910,9 @@ impl<'a> Emitter<'a> {
                     None => (format!("(*(const {}*)by)({a}, {b})", given.ctype), "&f"),
                 };
                 let compare = format!("sg_lent_by_{window_name}_{}", called.key);
+                let _ = writeln!(self.glue, "static bool {compare}(const void* a, const void* b, const void* by) {{ return {compared} < 0; }}");
                 let sort = self.sort_call(&held, "v.", None, &compare, by);
-                format!(
-                    "static bool {compare}(const void* a, const void* b, const void* by) {{ return {compared} < 0; }}\n\
-                     static void {helper}({window} v{extra}) {{ {sort} }}"
-                )
+                format!("static void {helper}({window} v{extra}) {{ {sort} }}")
             }
         };
         let _ = writeln!(self.glue, "{code}");

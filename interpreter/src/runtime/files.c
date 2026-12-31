@@ -11,6 +11,8 @@ static inline bool sg_fs_before(const void* x, const void* y, const void* by) {
     int c = memcmp(a->name, b->name, (size_t)n);
     return c ? c < 0 : a->len < b->len;
 }
+SG_SORT_IN_PLACE(sg_fs_before, sg_fs_entry)
+SG_SORT_ORDER(sg_fs_before, sg_fs_entry, true, 0, NULL, sg_here_of_sg_fs_before)
 /* Puts the names in that order. The names of a folder are often alike at their beginning
    (`report-2026-...`), so the key of each is the eight bytes that follow what all of them begin with,
    the first the highest, and zeros where the name ends: no name holds a zero, so one that ends there
@@ -30,8 +32,8 @@ static void sg_fs_sort(sg_fs_entry* entries, int64_t n) {
         entries[i].key = key;
     }
     /* No two names in a folder are the same, so none keeps its place before its like. */
-    sg_fs_entry few[SG_SORT_KEPT(sizeof(sg_fs_entry), true)], pivot;
-    sg_sort(entries, n, (uint8_t*)few, (uint8_t*)&pivot, sizeof *entries, 0, true, sg_fs_before, NULL);
+    sg_fs_entry few[SG_SORT_KEPT(sizeof(sg_fs_entry))];
+    sg_sort(entries, n, (uint8_t*)few, sizeof *entries, sg_fs_before, &sg_order_of_sg_fs_before, NULL);
 }
 #if defined(_WIN32)
 #include <sddl.h>
