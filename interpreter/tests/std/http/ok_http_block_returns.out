@@ -1,6 +1,7 @@
 A body of 200 KB, then a request that came with it:
+  a read given 1024 bytes of room
   a read given 4096 bytes of room
-  a read given 3450 bytes of room
+  a read given 2426 bytes of room
 POST /upload: a body of 200000 bytes
   a read given 4096 bytes of room
 GET /next: a body of 0 bytes
@@ -12,11 +13,11 @@ GET /next: a body of 0 bytes
       content-length: 2
       body: ok
 A body of 100 KB in chunks, then a request with a head of 6 KB that came with it:
+  a read given 1024 bytes of room
   a read given 4096 bytes of room
-  a read given 1766 bytes of room
   a read given 4033 bytes of room
 POST /chunked: a body of 100000 bytes
-  a read given 4166 bytes of room
+  a read given 4908 bytes of room
 GET /head: a body of 0 bytes
 GET /after: a body of 0 bytes
   a read given 4096 bytes of room
@@ -31,7 +32,7 @@ GET /after: a body of 0 bytes
       content-length: 2
       body: ok
 Answers of 20 KB, whole and in chunks, and to HEAD:
-  a read given 4096 bytes of room
+  a read given 1024 bytes of room
 GET /large: a body of 0 bytes
 HEAD /large: a body of 0 bytes
 GET /chunks: a body of 0 bytes
@@ -48,7 +49,7 @@ HEAD /chunks: a body of 0 bytes
     200 OK
       transfer-encoding: chunked
 The same, from the calls that wait:
-  a read given 4096 bytes of room
+  a read given 1024 bytes of room
 GET /large, waiting
 HEAD /large, waiting
 GET /chunks, waiting
@@ -64,3 +65,76 @@ HEAD /chunks, waiting
       body: 4e20 | z*20000 | 2 | zz | 0 |  | 
     200 OK
       transfer-encoding: chunked
+Three requests of 1000 bytes, one after the other:
+  a read given 1024 bytes of room
+GET /sized: a body of 0 bytes
+GET /sized: a body of 0 bytes
+GET /sized: a body of 0 bytes
+  3 writes, 0 of pieces, 309 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+Answers of 1000 bytes to a client:
+  a read given 1024 bytes of room
+200, 2 headers
+200, 2 headers
+200, 2 headers
+  3 writes, 0 of pieces, 96 bytes
+    GET /sized HTTP/1.1
+      body: GET /sized HTTP/1.1 | host: a |  | GET /sized HTTP/1.1 | host: a |  | 
+Three requests of 1024 bytes, one after the other:
+  a read given 1024 bytes of room
+GET /sized: a body of 0 bytes
+  a read given 4096 bytes of room
+GET /sized: a body of 0 bytes
+GET /sized: a body of 0 bytes
+  3 writes, 0 of pieces, 309 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+Answers of 1024 bytes to a client:
+  a read given 1024 bytes of room
+200, 2 headers
+  a read given 4096 bytes of room
+200, 2 headers
+200, 2 headers
+  3 writes, 0 of pieces, 96 bytes
+    GET /sized HTTP/1.1
+      body: GET /sized HTTP/1.1 | host: a |  | GET /sized HTTP/1.1 | host: a |  | 
+Three requests of 1025 bytes, one after the other:
+  a read given 1024 bytes of room
+  a read given 3072 bytes of room
+GET /sized: a body of 0 bytes
+  a read given 2047 bytes of room
+GET /sized: a body of 0 bytes
+  a read given 3072 bytes of room
+GET /sized: a body of 0 bytes
+  a read given 4096 bytes of room
+  3 writes, 0 of pieces, 309 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+Answers of 1025 bytes to a client:
+  a read given 1024 bytes of room
+  a read given 3072 bytes of room
+200, 2 headers
+  1 writes, 0 of pieces, 32 bytes
+    GET /sized HTTP/1.1

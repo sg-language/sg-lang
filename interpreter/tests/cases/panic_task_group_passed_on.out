@@ -1,0 +1,105 @@
+done
+case 0
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~kept
+  ~handed on
+case 1
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~came and went
+  ~the other
+  ~handed on
+  ~kept
+case 2
+  came and went
+  ~came and went
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~beside
+  ~handed on
+  ~the other
+  ~kept
+case 3
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~the other
+  ~handed on
+  ~kept
+case 4
+  came and went
+  ~came and went
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~handed on
+  ~beside
+  ~the other
+  ~kept
+case 5
+  came and went
+  ~came and went
+  ~the other
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~beside
+  ~handed on
+  ~kept
+case 6
+  came and went
+  ~came and went
+  ~handed on
+  ~beside
+  ~the other
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^
+  ~kept
+case 7
+  came and went
+  ~came and went
+  ~the other
+  ~beside
+  ~handed on
+  ~kept
+  no panic: 19

@@ -1588,7 +1588,9 @@ fn compiled() {
             // output).
             let mut child = default_signals(&mut std::process::Command::new(binary))
                 .args(&given.args)
-                .env("ASAN_OPTIONS", "detect_leaks=0")
+                // An async function holds on the stack what it needs only between two waits (choice 4641): nothing may
+                // look there once it has returned to wait.
+                .env("ASAN_OPTIONS", "detect_leaks=0:detect_stack_use_after_return=1")
                 .env("PATH", tool_path())
                 .envs((!rings).then_some(("SG_IO_URING", "off")))
                 .stdin(std::process::Stdio::piped())

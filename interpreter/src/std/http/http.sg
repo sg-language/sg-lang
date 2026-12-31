@@ -410,7 +410,7 @@ struct HttpReading {
 
     HttpReading create(HttpOptions options) {
         return HttpReading {
-            options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, marks = List<nint>.withCapacity(32),
+            options = options, block = List<byte>.repeat(0, HttpFirstBytes), start = 0, filled = 0, headStop = 0, marks = List<nint>.withCapacity(32),
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
             next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
             trailers = 0, came = 0, waited = 0, idle = null
@@ -638,7 +638,7 @@ struct HttpReading {
             this.filled = n
         }
         if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(this.block.length() * 2)
+            this.grow(httpMoreRoom(this.block.length()))
         }
     }
 
@@ -1311,7 +1311,7 @@ struct HttpReading {
             this.filled = this.headStop + n
         }
         if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(this.block.length() * 2)
+            this.grow(httpMoreRoom(this.block.length()))
         }
     }
 
@@ -1444,6 +1444,9 @@ struct HttpReading {
             return Ok(false)
         }
         this.filled += n
+        if this.filled == this.block.length() && this.filled < HttpBlockBytes {
+            this.grow(HttpBlockBytes)
+        }
         return Ok(true)
     }
 
@@ -2141,6 +2144,9 @@ enum HttpBodyKind : ICopyable, IEquatable {
 
 // The size of the block a connection reads into, and goes back to after a request that grew it.
 const nint HttpBlockBytes = 4096
+// The size of that block until a read fills it: many connections ask for little and are told little, and
+// each holds its block for as long as it is open.
+const nint HttpFirstBytes = 1024
 // The least room a read of a head or of a body in chunks is given: with less, what is left of the
 // block moves to its start, or the block grows, so that the bytes the framing of chunks took do
 // not make reads of a few bytes.
@@ -2214,6 +2220,11 @@ async Result<nint, IoError> httpTakeAsync<T>(ref T stream, ref HttpWriting writi
         }
         Error(e) => return Error(e)
     }
+}
+
+// What a block of `size` bytes with too little room left in it grows to.
+nint httpMoreRoom(nint size) {
+    return HttpBlockBytes.max(size * 2)
 }
 
 // ---- bytes

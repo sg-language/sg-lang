@@ -1,0 +1,71 @@
+// What an async function holds only between its waits, and a parameter it hands on to the function it
+// awaits, take no room in its frame (choice 4641). A panic that unwinds the task ends each of them
+// once and in its turn, wherever it comes: before the value is handed on, in the function it went
+// to, and once that has ended.
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+void boom(bool now) {
+    if now {
+        panic("boom")
+    }
+}
+
+// Waits with what it was given.
+async int keepAsync(Slot slot, int at) {
+    await Task.delay(1)
+    boom(at == 4)
+    return (int)slot.name.length()
+}
+
+// Hands it on, once a value of its own came and went.
+async int handAsync(Slot slot, int at) {
+    if at < 8 {
+        var own = open("came and went")
+        boom(at == 1)
+        printError($"  {own.name}")
+    }
+    var beside = open("beside")
+    boom(at == 2)
+    var given = await keepAsync(slot, at)
+    boom(at == 5)
+    return given + (int)beside.name.length()
+}
+
+// Hands on what one of two is left of.
+async int chosenAsync(Slot first, Slot second, int at) {
+    var one = at % 2 == 0 ? first : second
+    boom(at == 3)
+    return await handAsync(one, at)
+}
+
+async int passAsync(Slot slot, Slot other, int at) {
+    boom(at == 0)
+    var first = await chosenAsync(slot, open("the other"), at)
+    boom(at == 6)
+    return first + (int)other.name.length()
+}
+
+async void run(int at) {
+    printError($"case {at}")
+    var sum = await passAsync(open("handed on"), open("kept"), at)
+    printError($"  no panic: {sum}")
+}
+
+async void main() {
+    for at in 0..8 {
+        var group = TaskGroup()
+        group.add(run(at))
+        await group.whenAll()
+    }
+    print("done")
+}

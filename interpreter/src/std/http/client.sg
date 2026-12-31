@@ -254,7 +254,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     public HttpClientConnection<S> create(S stream, HttpClientConnectionOptions options = HttpClientConnectionOptions {}) {
         options.check()
         return HttpClientConnection {
-            stream = stream, options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, at = 0,
+            stream = stream, options = options, block = List<byte>.repeat(0, HttpFirstBytes), start = 0, filled = 0, headStop = 0, at = 0,
             given = 0, marks = List<nint>.withCapacity(32), code = 0, minor = 1, interim = 0, keep = true, open = true, askedHead = false,
             closeAsked = false, step = HttpClientStep.Ready, kind = HttpAnswerBody.NoBody, left = 0, trailers = 0, parts = false,
             wholeRead = false, whole = List<byte>(), failedAs = 0, failedIo = IoError.InvalidData, sendBroke = false,
@@ -796,7 +796,15 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             this.filled = n
         }
         if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(this.block.length() * 2)
+            this.grow(httpMoreRoom(this.block.length()))
+        }
+    }
+
+    // `n` bytes came into the block. One a read filled has its whole size from then on.
+    void received(ref this, nint n) {
+        this.filled += n
+        if this.filled == this.block.length() && this.filled < HttpBlockBytes {
+            this.grow(HttpBlockBytes)
         }
     }
 
@@ -1324,7 +1332,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             this.filled = this.headStop + n
         }
         if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(this.block.length() * 2)
+            this.grow(httpMoreRoom(this.block.length()))
         }
     }
 
@@ -1377,7 +1385,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             got = await this.stream.readBytesAsync(ref this.block[this.filled..], linked.token())
         }
         var n = try this.came(got, token)
-        this.filled += n
+        this.received(n)
         if n == 0 && body {
             if this.kind == HttpAnswerBody.UntilClose {
                 this.finish()
@@ -1391,7 +1399,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     Result<nint, HttpClientError> fill(ref this, bool body) {
         var got = this.stream.readBytes(ref this.block[this.filled..])
         var n = try this.came(got, CancellationToken.None)
-        this.filled += n
+        this.received(n)
         if n == 0 && body {
             if this.kind == HttpAnswerBody.UntilClose {
                 this.finish()
