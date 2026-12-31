@@ -10035,6 +10035,14 @@ fn a_program_built_twice_is_the_same_file() {
     };
     assert!(!names("first"), "a program names the folder of another");
     assert!(cfg!(target_os = "macos") || names("second"), "the program names no file of its own");
+    // The C of `std` says where a check of its own failed, by the name of the file it stands in.
+    for folder in ["first", "second"] {
+        write(&dir.join(folder), "main.sg", "void main() {\n    var signer = PrivateKey.ed25519(byte[32])\n    print(signer.sign(Signature.Ed25519, byte[1]) is Ok(_))\n}\n");
+    }
+    let signs = build("first", "one", &["--release"]);
+    assert!(signs == build("second", "two", &["--release"]), "with the C of `std` two caches gave two programs");
+    let caches = dir.to_string_lossy().into_owned();
+    assert!(!signs.windows(caches.len()).any(|part| part == caches.as_bytes()), "a program names the folder of the cache");
 }
 
 /// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.

@@ -4199,7 +4199,7 @@ static inline int64_t sg_utf8_valid(const uint8_t* b, int64_t len) {
     else {
         int64_t at = 0;
         while (at < len && b[at] < 0x80) at++;
-        return at == len ? len : sg_utf8_from(b, len, at);
+        return __builtin_expect(at == len, 1) ? len : sg_utf8_from(b, len, at);
     }
     return (w & 0x8080808080808080ULL) ? sg_utf8_rest(b, len, 0) : len;
 }
@@ -5912,7 +5912,7 @@ static bool sg_split_next(sg_iter* it, sg_str* out) {
     /* Most parts are short: a separator of one byte is looked for in the next eight with no call. The
        first of the bytes `sg_ctrl_tag` names is always one, whichever byte is sought. */
     uint64_t marked = sep.len == 1 && rest.len >= 8 ? sg_ctrl_tag(sg_ctrl_at(rest.ptr), sep.ptr[0]) : 0;
-    if (marked) end = sg_ctrl_first(marked);
+    if (__builtin_expect(marked != 0, 1)) end = sg_ctrl_first(marked);
     else end = sg_find(rest, sep);
     if (end < 0) { it->done = true; *out = rest; return true; }
     *out = (sg_str){ rest.ptr, end };
