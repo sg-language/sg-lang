@@ -138,6 +138,8 @@ each file of the program in units of that file, those of each module of `std` it
 every unit is kept in your cache (`SG_CACHE`, which holds the packages too), and the next build takes from there
 all that did not change. The first release build of a program is the slow one. After an edit only the units that
 the edit changed are compiled, and another program built with the same flags finds the modules of `std` ready.
+With nothing changed the program stays as it is, and the build ends once it has read the sources, so a script may
+call `sg build` every time.
 
 On a machine that builds each push, keep that folder from one run to the next, `~/.cache/sg` on Linux unless
 `SG_CACHE` names another. In a container file a cache mount does it:
