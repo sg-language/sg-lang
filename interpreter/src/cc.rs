@@ -376,8 +376,6 @@ pub const RELEASE: &str = "-O3";
 /// How far it optimises the C files of `std`, whatever the program around them: those of HACL\*
 /// and fiat-crypto keep the time of a secret, and less is done here to C that says so (4066).
 const RELEASE_STD_C: &str = "-O2";
-/// How the parts of the allocator are compiled that a program is seldom in: to little code.
-const SMALL: &str = "-Os";
 
 /// The arguments of a release build as the C files of `std` are compiled with them: their level in
 /// place of sg's own, and without what sg gives GCC right after its level (`release_flags`). A
@@ -551,6 +549,7 @@ pub(crate) fn is_there(object: &Path) -> Option<std::fs::Metadata> {
 
 /// Takes files away of which no program could be linked: the next build makes those of the cache again.
 pub fn forget(files: &[std::path::PathBuf]) {
+    NOT_READY.store(true, std::sync::atomic::Ordering::Relaxed);
     for file in files {
         let _ = std::fs::remove_file(file);
     }
@@ -595,53 +594,50 @@ fn kept(key: &str, extension: &str, source: &str, work: &Path, make: impl FnOnce
     Ok(object)
 }
 
+/// A program could not be linked with what the cache had: the allocator is compiled from now on, since the one `sg` brings may be why.
+static NOT_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), for `cc`, the whole command that
 /// builds a program, which is given `-DSG_MIMALLOC`: a library, which the cache keeps for the compiler, its
-/// flags and the files, as it keeps the C of `std`. Without a cache it is made in `work`.
+/// flags and the files, as it keeps the C of `std`. Without a cache it is made in `work`. Most often `sg` brings it ready, and it is
+/// only written out (choice 4620).
 pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Ahead {
-    use crate::mimalloc::{Part, FILES, FLAGS};
+    use crate::mimalloc::{FILES, READY};
     let (compiler, flags, work) = (cc.get_program().to_owned(), allocator_flags(cc.get_args()), work.to_owned());
     cc.arg("-DSG_MIMALLOC");
     Ahead::new(move || {
         let parts = crate::mimalloc::parts();
-        let files: Vec<(&str, &str)> = FILES.iter().copied().chain(parts.iter().map(|part| (&*part.path, &*part.text))).collect();
         let mut sum = made_with(&compiler, &flags)?;
-        let seldom = parts.iter().filter(|part| part.seldom).map(|part| &*part.path);
-        for word in FLAGS.iter().copied().chain([SMALL]).chain(seldom).chain(files.iter().flat_map(|(path, text)| [*path, *text])) {
+        let own = flags.iter().all(|flag| crate::allocator::OWN.iter().any(|own| flag == own));
+        let brought = READY.iter().filter(|_| own).flat_map(|ready| [ready.place, ready.sum]);
+        for word in crate::allocator::made_of(FILES, &parts).chain(brought) {
             sum.update(word.as_bytes());
             sum.update(&[0]);
         }
         let key = crate::sha256::hex(&sum.finish()[..16]);
         let extension = if cfg!(windows) { "o" } else { "a" };
-        let make = |made: &Path| -> Result<(), String> {
-            let top = work.join("mimalloc");
-            for (path, text) in &files {
-                let path = top.join(path);
-                std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", &work, |_, made| {
+            if let Some(library) = if own { ready_for(&compiler, &flags) } else { None } {
+                return std::fs::write(made, library).map_err(|error| format!("cannot write {}: {error}", made.display()));
             }
-            let object = |part: &Part| -> Result<std::path::PathBuf, String> {
-                let object = top.join(&part.path).with_extension("o");
-                let mut compile = std::process::Command::new(&compiler);
-                compile.args(flags.iter().map(|flag| if part.seldom && flag == RELEASE_STD_C { SMALL.as_ref() } else { flag.as_os_str() })).args(FLAGS);
-                // Its own folders come first, whatever a variable of the environment adds.
-                compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join(&part.path));
-                let ran = compiled(&mut compile, What::Allocator);
-                ended_well(&compile, ran).map(|()| object)
-            };
-            let objects = std::thread::scope(|scope| {
-                let object = &object;
-                let each: Vec<_> = parts.iter().map(|part| scope.spawn(move || object(part))).collect();
-                each.into_iter().map(|part| part.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Result<Vec<_>, _>>()
-            })?;
-            if cfg!(windows) {
-                return std::fs::copy(&objects[0], made).map(|_| ()).map_err(|error| format!("cannot write {}: {error}", made.display()));
-            }
-            let mut archive = archive(made, &objects);
-            let ran = archive.stdin(std::process::Stdio::null()).output();
-            ended_well(&archive, ran)
-        };
-        kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", &work, |_, made| make(made))
+            crate::allocator::make(&compiler, &flags, FILES, &parts, &work.join("mimalloc"), made, |command| {
+                let ran = compiled(command, What::Allocator);
+                ended_well(command, ran)
+            })
+        })
     })
+}
+
+/// The allocator `sg` brings for a program that `compiler` makes with `flags`, all of which are of `allocator::OWN`: one for the same
+/// place. A compiler that is given flags nobody sees here, by the script it is, by a file of its own or by a variable, makes its own.
+fn ready_for(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString]) -> Option<&'static [u8]> {
+    let unseen = script(compiler).is_some_and(|text| text.starts_with(b"#!")) || std::env::var_os("CCC_OVERRIDE_OPTIONS").is_some() || identity(compiler).ok()?.contains("Configuration file: ");
+    if unseen || crate::mimalloc::READY.is_empty() || NOT_READY.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let asks: Vec<std::ffi::OsString> = flags.iter().cloned().chain(crate::allocator::NAMES.iter().map(Into::into)).collect();
+    let place = crate::allocator::place(&asked(compiler, &asks).ok()?.0)?;
+    crate::mimalloc::READY.iter().find(|ready| ready.place == place).map(|ready| ready.library)
 }
 
 /// Whether `command` did what it was run for, else what it said.
@@ -667,9 +663,10 @@ pub fn with_allocator(cc: &mut std::process::Command, library: &Path) {
 /// The flags of a command that builds a program that the allocator is compiled with too: those that
 /// say for which machine and how far to optimise. What names a header, a folder of them or a
 /// macro is the program's, and could reach the files of another mimalloc, and so could what is
-/// handed on to a part of the compiler (`-Xclang -include`).
+/// handed on to a part of the compiler (`-Xclang -include`). No panic goes through the allocator, so it is the same for a program
+/// that unwinds one (`unwind_flags`).
 fn allocator_flags<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
-    const PROGRAM: &[&str] = &["-D", "-U", "-I", "-F", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-iprefix", "-iwithprefix", "-Xclang", "-Xpreprocessor", "-g", "-W"];
+    const PROGRAM: &[&str] = &["-D", "-U", "-I", "-F", "-include", "-imacros", "-isystem", "-iquote", "-idirafter", "-iframework", "-iprefix", "-iwithprefix", "-Xclang", "-Xpreprocessor", "-g", "-W", "-fexceptions", "-fasync-exceptions"];
     let mut flags = Vec::new();
     let mut words = compile_only(slowed(args).iter().map(|arg| arg.as_os_str())).into_iter();
     while let Some(flag) = words.next() {
@@ -930,8 +927,8 @@ pub fn program_file(out: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        allocator_flags, compile_only, debug_flags, has_unknown_word, is_clang, judge_flags, made_with, release_flags, shell_word, together, Judged, Path, Work, GCC_RELEASE, LINKERS, LINKERS_MANY,
-        RELEASE,
+        allocator_flags, compile_flags, compile_only, compiler, debug_flags, has_unknown_word, is_clang, judge_flags, made_with, ready_for, release_flags, shell_word, together, Judged, Path, Work,
+        GCC_RELEASE, LINKERS, LINKERS_MANY, RELEASE,
     };
 
     /// The C files of `std` keep their own level whether they are compiled apart or in the program,
@@ -982,11 +979,25 @@ mod tests {
     /// with its flag.
     #[test]
     fn the_allocator_takes_the_flags_of_the_machine() {
-        let words = ["-std=c11", RELEASE, "-Wno-psabi", "-o", "p", "p.c", "-lm", "-pthread", "-arch", "x86_64", "-D", "malloc=mine", "-DN=1", "-I", "/opt/include", "-I/usr/x", "-include", "a.h", "-isysroot", "/sdk", "-g", "-march=native", "-framework", "Cocoa", "-Wall"];
+        let words = ["-std=c11", RELEASE, "-Wno-psabi", "-o", "p", "p.c", "-lm", "-pthread", "-arch", "x86_64", "-D", "malloc=mine", "-DN=1", "-I", "/opt/include", "-I/usr/x", "-include", "a.h", "-isysroot", "/sdk", "-g", "-march=native", "-framework", "Cocoa", "-Wall", "-fexceptions"];
         let kept: Vec<String> = allocator_flags(words.iter().map(std::ffi::OsStr::new)).iter().map(|flag| flag.to_string_lossy().into_owned()).collect();
         assert_eq!(kept, ["-std=c11", "-O2", "-pthread", "-arch", "x86_64", "-isysroot", "/sdk", "-march=native"]);
         let kept: Vec<String> = compile_only(["-D", "N", "-framework", "Cocoa", "-I", "x", "p.c"].iter().map(std::ffi::OsStr::new)).iter().map(|flag| flag.to_string_lossy().into_owned()).collect();
         assert_eq!(kept, ["-D", "N", "-I", "x"]);
+    }
+
+    /// `sg` brings the allocator, made by the C compiler that was there when it was built, and what a build for release gives reaches
+    /// it with no flag besides those it was made with (choice 4620). An `sg` built without a C compiler brings none.
+    #[test]
+    fn the_allocator_sg_brings_fits_here() {
+        let compiler = compiler().expect("a C compiler");
+        let words = [vec!["-std=c11".to_string(), RELEASE.to_string()], release_flags(&compiler), vec!["-ffp-contract=off".to_string(), "-Wno-psabi".to_string()], compile_flags(false, true), vec!["p.c".to_string(), "-lm".to_string()]].concat();
+        let words: Vec<&str> = words.iter().map(String::as_str).chain((!cfg!(windows)).then_some("-pthread")).collect();
+        let flags = allocator_flags(words.iter().map(std::ffi::OsStr::new));
+        assert!(flags.iter().all(|flag| crate::allocator::OWN.iter().any(|own| flag == own)), "{flags:?}");
+        let ready = crate::mimalloc::READY;
+        assert_eq!(ready.len(), 1, "the build of `sg` says why it brings none");
+        assert!(ready_for(compiler.as_ref(), &flags).is_some(), "it was made for {}", ready[0].place);
     }
 
     /// Every flag whose value is a word of its own keeps it where a file is compiled alone, for the C

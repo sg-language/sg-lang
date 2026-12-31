@@ -18,14 +18,18 @@ file that is not listed or a line with no file.
 
 ## How a program gets it
 
-`src/cc.rs` (`allocator`) writes the files out, compiles them, and keeps the
-library in the user's cache, once for each compiler and its flags. The program is compiled with `-DSG_MIMALLOC`, by
+`sg` brings the library ready: `build.rs` compiles it where `sg` itself is built, with the C compiler that is there ([choice
+4620](../../../../design/decisions/2026-12-31.md#the-allocator-comes-ready)). `src/cc.rs` (`allocator`) writes it into the user's cache the first time a program needs it. Where
+the ready one does not fit, `allocator` writes the files out, compiles them, and keeps that library, once for each compiler and
+its flags: for a compiler that makes code for another place (another C library, another processor, Clang in place of GCC; `place` in
+`src/allocator.rs`), for flags after `--` that would reach the allocator, and for a compiler that is a script or has a file of
+flags, since nobody sees which these are. The program is compiled with `-DSG_MIMALLOC`, by
 which `core.c` names mimalloc's functions where it would name C's, and linked with the library: the linker takes it
 in only where the program calls it.
 
 It is compiled in six parts beside each other, and beside the units of the program ([choice
 4561](../../../../design/decisions/2026-12-31.md#a-program-is-compiled-in-units-that-are-kept)): each is `src/static.c`, which takes in
-all its files of C, with the files of one folder, after the table in `src/mimalloc.rs`. The parts a program is in for each block (`alloc/`,
+all its files of C, with the files of one folder, after the table in `src/allocator.rs`. The parts a program is in for each block (`alloc/`,
 `arena/`, the page map) are compiled for release (`-O2`), those it is seldom in to little code (`-Os`): when it or a thread starts and ends,
 where the system is asked for memory, what is counted. On Windows it is one part, `src/static.c` as it is, compiled as C++, as its own
 build does there. It has neither its profiler nor what reads the environment (`MI_NO_GETENV`), so that no variable of it
@@ -57,7 +61,7 @@ leaves the allocator to the program it goes into.
 
 Download the version by its tag, copy the files listed in `SHA256SUMS` over these (and any new one `src/static.c`
 takes in on macOS, Linux or Windows), hold each to the hash git has for it in that commit, write `SHA256SUMS` again with
-`shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`, where a new folder of C needs a part. See too that the new version still
+`shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`; a new folder of C needs a part in `src/allocator.rs`. See too that the new version still
 reserves memory for blocks at a multiple of 256 MB (`MI_ARENA_ALIGNMENT`), a gigabyte at first, and still takes its own pages
 in pieces of 64 KB and of 512 KB (`MI_SMALL_PAGE_SIZE`, `MI_MEDIUM_PAGE_SIZE`), all of which `mimalloc_pages.h` counts on; the
 tests `a_small_program_takes_no_huge_page` and `a_program_of_tasks_that_start_others_takes_no_huge_page` fail on Linux where
