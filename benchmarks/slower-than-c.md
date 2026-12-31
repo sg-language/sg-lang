@@ -51,9 +51,8 @@ the best build of either.
   ([4556](../design/decisions/2026-12-30.md#a-character-of-a-text-steps-on-in-the-branch-of-its-length)), and English on
   Linux takes 0.95 to 1.17 times the best of Go and Rust, where it took 1.10 to 1.89.
 - **`mandelbrot`** (1.11 times Rust, 0.263 s against 0.237, and 8.4 MB against 5.0). **Why**: not looked into yet.
-- **Loops GCC does not see through, on Linux** (`fasta` 2.75 to 4.69 times Rust, `fannkuch-redux` 3.02 to 3.75 in time of the processor, `mandelbrot` 1.55 to 2.03; measured on 30 December 2026 on
-  [four servers](core.md#on-servers-with-linux)). **Why**: the C compiler: the same C compiled by Clang takes 0.66 to 0.90, 0.96 to 1.25 and 0.98 to 1.03. In `fasta` a loop counts the items that meet a condition; what GCC takes out of the
-  loop before leaves it two copies of the count, and it then gives up on doing several items at once. Candidate: `if` with nothing but a count in it written as an addition of the condition.
+- **Loops GCC does not see through, on Linux** (`fannkuch-redux` 3.02 to 3.75 times Rust in time of the processor, `mandelbrot` 1.55 to 2.03; measured on 30 December 2026 on [four servers](core.md#on-servers-with-linux)). **Why**: the C compiler:
+  the same C compiled by Clang takes 0.96 to 1.25 and 0.98 to 1.03. What of these loops GCC does worse was not found.
 - **A short list of plain items copied, on Linux** (`list-clone` with 1,000 numbers, 1.39 to 5.56). **Why**: our generated code: a loop that copies item by item. Candidate: one `memcpy`, 0.16 to 0.68 of the time on five
   servers, which is Rust's.
 - **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
@@ -145,8 +144,7 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   and 64 bytes in a register where the processor has AVX-512. Adler-32 was not looked into. Candidate: sixteen streams written out by hand rather than as a loop.
 - **A few bytes at a time through a contract** (`streams`, a byte 1.24 to 1.37 times Rust and 0.90 to 0.95 of Go, 1.45 on the Mac; 16 bytes 1.00 to 1.07 for 0.99 to 1.29 times the processor; four readers in one another 1.01 to 1.19 for 1.10 to 1.41; 64 bytes from memory 1.19 on the Mac alone;
   awaited 4 KB at a time 0.92 to 1.26, 64 bytes 0.98 to 1.15; choice 4389). **Why**: not looked into, for what is left.
-- **A draw counted under an `if`** (`random mixed`, a die, a chance and a coin, 3.48 and 2.24 on x86-64 and 1.43 on Arm, 0.98 on the Mac; `random pi` 2.04 and 2.03 on Arm, 0.93 and 0.84 on x86-64, 1.00 on the Mac). **Why: our code**: `if x < 0.25 { hits += 1 }` is a jump in what GCC 13 makes of SG's C, which no processor can
-  foresee; GCC 15 makes none on x86-64. What the jumps cost was not measured apart. Candidate: where a branch does nothing but add a constant to a number, C that adds it or 0.
+- **Points in a square on a Neoverse V3** (`random pi`, 1.22; 1.05 on a Neoverse N2, 0.92 and 0.93 on two Xeons; measured on 31 December 2026, [choice 4604](../design/decisions/2026-12-31.md#an-if-that-only-counts-leaves-no-branch)). **Why**: not looked into.
 - **Numbers of a range** (`random range`, up to 1,000 1.27 on Arm and 1.04 and 1.07 on x86-64; just past 2^62 1.55 to 2.53, and 0.65 to 0.98 of Go). **Why**: our library: Rust draws them in another way, and past 2^62 every second draw of SG is thrown away. Candidate: a multiplication of 128 bits; the numbers a seed gives
   would change, so before the preview or not at all. **Decks shuffled** (1.26 on Arm, 0.90 and 0.86 on x86-64): Rust takes several places out of one number; the order a seed gives is a promise of `shuffle` (choice 4315). **Bytes filled in, 16 at a time** (1.38 to 1.76, about 1 ns a call). **Why**: not looked into.
 - **A token from the random bytes of the system** (`random tokens` 2.49 to 5.03 / 3.92 to 6.60 times Rust with `rand::rng()`, `codes` 6.11 to 7.21 / 4.91 to 6.67; 0.52 to 0.96 / 0.35 to 0.68 of Rust that asks the system). **Why**: our library, by choice (1676): a generator in the process has to see a `fork` and keep its key out
