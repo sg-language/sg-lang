@@ -42,11 +42,13 @@ only its first program. `signalGroup`, `killGroup` and `Terminal.giveTo` of a pr
 its own are a panic: its group is that of this program. `newSession` starts a program in a session of its own,
 with no terminal, so that a terminal that closes sends it nothing; with `detach`, it outlives its terminal.
 
-`waitChange` gives what became of a program, as a shell sees its jobs: a `ProcessChange`, which is
-`Stopped(int number)` (`was paused by signal 20`; Ctrl-Z is 20 on Linux and 18 on macOS), `Continued`
-(`went on`) or `Ended(ExitStatus status)`. Once the end was seen, the program has been waited for, as after
-`tryWait`. `waitChangeAsync` listens for `Signal.Child` while it waits. A paused program gets `terminate` only
-once it goes on: send `Signal.Continue` after it, as `kill` does at a shell for a job.
+`waitChange` gives what became of a program, as a shell sees its jobs: a `ProcessChange`, which is `Stopped(int
+number)` (`was paused by signal 20`; Ctrl-Z is 20 on Linux and 18 on macOS), `Continued` (`went on`) or
+`Ended(ExitStatus status)`. Once the end was seen, the program has been waited for, as after `tryWait`. A
+program paused at the moment it starts another may not be seen as paused until that one goes on: the system
+holds it there until the new program runs. `waitChangeAsync` listens for `Signal.Child` while it waits. A
+paused program gets `terminate` only once it goes on: send `Signal.Continue` after it, as `kill` does at a
+shell for a job.
 
 | Signature | What it does |
 |---|---|
@@ -62,10 +64,15 @@ terminal is `IoError.NotATerminal`, and a group with no program left is `NotFoun
 ```sg
 Result<void, IoError> main() {
     var command = Command("sh")
-    command.args(List<string> { "-c", "sleep 30 & sleep 30" })
+    command.args(List<string> { "-c", "sleep 30 & echo started; wait" })
     command.newGroup()
+    command.pipeOutput()
     var job = try command.start()
     print((job.groupId() ?? 0) == job.id())
+    var output = job.takeOutput() ?? panic("asked for with pipeOutput")
+    var line = ""
+    _ = try output.readLine(ref line)      // paused only once the shell has started the `sleep`
+    print(line)
     job.signalGroup(Signal.TerminalStop)
     var paused = try job.waitChange()
     print(paused is Stopped(_))
@@ -82,6 +89,7 @@ On Linux and macOS it prints, the `sleep` the shell started in the background st
 
 ```text
 true
+started
 true
 went on
 was stopped by signal 9

@@ -1,14 +1,3 @@
-#if !defined(_WIN32)
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
-extern char** environ;
-#endif
-
 typedef struct { const char* name; void (*run)(void); } sg_test;
 /* What the program of tests is asked (choice 2233): with no word every test, with `--only N` test
    N alone, N written in digits and one of its tests. Anything else is told, with -2, which ends

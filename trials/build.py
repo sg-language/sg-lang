@@ -4,9 +4,12 @@ each case why it is there. Run from the repository's root:
 
     python3 trials/build.py                      every program, every case
     python3 trials/build.py web shop             only these programs
+    python3 trials/build.py large                a program of 146,000 lines, which `large.py` writes (choice 4563), for `clean`, `edit`, `dev` and `size`
     python3 trials/build.py --cases clean,edit   only these cases
     python3 trials/build.py --rounds 5           five rounds of each build in place of three
     python3 trials/build.py --quick              one round of everything, to see that it runs
+    python3 trials/build.py --every              every program of the trials there is in the three languages, how long each takes to build and how large it is
+    python3 trials/build.py --every --part 2/5   the second fifth of them, for a machine of five
     python3 trials/build.py --sg "lto=,,-flto=4" --sg "clang=,CC=clang"
                                                  more builds of SG: NAME=COMPILER[,VARIABLE=VALUE...][,,FLAG...], the compiler of the tree where none is
                                                  named, and the flags of C after the two commas
@@ -17,6 +20,8 @@ median is shown. Everything is done in `trials/target/build`, on a copy of each 
 import argparse, contextlib, json, os, pathlib, re, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import large, measure  # noqa: E401, E402
 ROOT = HERE.parent
 OUT = HERE / "target" / "build"
 SG = os.environ.get("SG_COMPILER") or str(ROOT / "interpreter" / "target" / "release" / "sg")
@@ -29,8 +34,8 @@ IMAGES = {"go": "scratch", "rust": "gcr.io/distroless/cc-debian13", "sg": "gcr.i
 class Build:
     """One program in one language: a copy of its source, the number in it an edit changes, and how it is built."""
 
-    def __init__(self, program, name, language, source, file, number, args=(), compiler=None, variables=(), flags=()):
-        self.program, self.name, self.language, self.args = program, name, language, list(args)
+    def __init__(self, program, name, language, source, file, number, args=(), compiler=None, variables=(), flags=(), words=()):
+        self.program, self.name, self.language, self.args, self.words = program, name, language, list(args), list(words)
         self.folder = OUT / program / re.sub(r"[^a-z0-9]+", "-", name.lower())
         self.source, self.made = self.folder / "source", self.folder / "program"
         self.kept, self.kept_dev = self.folder / "kept", self.folder / "kept-dev"
@@ -38,23 +43,39 @@ class Build:
         shutil.copytree(source, self.source, ignore=shutil.ignore_patterns("target"))
         self.file, self.edits = self.source / file, 0
         self.text = self.file.read_text()
-        if len(re.findall(number, self.text)) != 1:
+        if number is not None and len(re.findall(number, self.text)) != 1:
             sys.exit(f"{program}, {name}: {number} is not in {file} once")
-        self.number = number
+        self.number, self.spot = number, None
         self.env = {**os.environ, **dict(v.split("=", 1) for v in variables)}
         self.flags, self.compiler = list(flags), compiler or SG
         if language == "sg":
             self.env["SG_CACHE"] = str(self.kept)
-            self.main = self.source if len(list(self.source.glob("*.sg"))) > 1 or program == "shop" else self.file
+            self.main = self.source if len(list(self.source.rglob("*.sg"))) > 1 else self.file
         elif language == "go":
             self.env |= {"GOCACHE": str(self.kept), "CGO_ENABLED": "0", "GOFLAGS": "-mod=mod" if not (self.source / "go.sum").exists() else ""}
 
     def edit(self):
         """The number is another one than ever before, so that nothing kept fits."""
         self.edits += 1
+        if self.number is None:
+            self.file.write_text(f"{self.text[:self.spot]}{self.edits}{self.text[self.spot:]}")
+            return
         found = re.search(self.number, self.text)
         start, end = found.span(1)
         self.file.write_text(self.text[:start] + str(int(found[1].replace("_", "")) + self.edits) + self.text[end:])
+
+    def find_text(self):
+        """Where an edit writes in a program no number was chosen for: at the end of the first text in it, from `main` on, that can be another one and
+        makes the program another one; in one that has no such text, of a number."""
+        main = re.search({"sg": r"(?m)^\w.*\bmain\(", "go": r"\bfunc main\(", "rust": r"\bfn main\("}[self.language], self.text).start()
+        ends = [[found.end() - quote for found in re.finditer(kind, self.text)] for kind, quote in ((r'"(?:[^"\\\n]|\\.)+"', 1), (r"(?<![\w.])[1-9][0-9]{1,4}(?![\w.])", 0))]
+        before = self.take().read_bytes()
+        for self.spot in [spot for kind in ends for spot in ([end for end in kind if end > main] + [end for end in kind if end < main])[:24]]:
+            self.edit()
+            if subprocess.run(self.release(), cwd=self.source, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, check=False).returncode == 0:
+                if self.take().read_bytes() != before:
+                    return
+        sys.exit(f"{self.program}, {self.name}: no text and no number of {self.file.name} can be changed")
 
     def forget(self):
         for path in (self.kept, self.kept_dev, self.made):
@@ -71,16 +92,14 @@ class Build:
 
     def release(self):
         if self.language == "sg":
-            libraries = [w for folder in LIBRARIES for w in ("-L", folder)] if self.program == "shop" else []
-            return [self.compiler, "build", str(self.main), "--release", *libraries, "-o", str(self.made), *(["--", *self.flags] if self.flags else [])]
+            return [self.compiler, "build", str(self.main), "--release", *self.words, "-o", str(self.made), *(["--", *self.flags] if self.flags else [])]
         if self.language == "go":
             return ["go", "build", "-o", str(self.made), "."]
         return ["cargo", "build", "--release", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept)]
 
     def dev(self):
         if self.language == "sg":
-            libraries = [w for folder in LIBRARIES for w in ("-L", folder)] if self.program == "shop" else []
-            return [self.compiler, "build", str(self.main), *libraries, "-o", str(self.folder / "program-dev")]
+            return [self.compiler, "build", str(self.main), *self.words, "-o", str(self.folder / "program-dev")]
         if self.language == "go":
             return self.release()
         return ["cargo", "build", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept_dev)]
@@ -95,12 +114,10 @@ class Build:
     def take(self):
         """The program where the others have it."""
         if self.language == "rust":
-            name = re.search(r'^name = "([^"]+)"', (self.source / "Cargo.toml").read_text(), re.M)[1]
-            shutil.copy(self.kept / "release" / name, self.made)
+            package = re.search(r'^name = "([^"]+)"', (self.source / "Cargo.toml").read_text(), re.M)[1]
+            made = [self.kept / "release" / name for name in (pathlib.Path(self.program).name, package)]
+            shutil.copy(next(path for path in made if path.exists()), self.made)
         return self.made
-
-
-LIBRARIES = []
 
 
 def programs(wanted, more):
@@ -108,10 +125,10 @@ def programs(wanted, more):
     found = {}
     sgs = [("SG", None, (), ())] + more
 
-    def add(program, sg, others):
+    def add(program, sg, others, words=()):
         if program not in wanted:
             return
-        found[program] = [Build(program, name, "sg", sg[0], sg[1], sg[2], sg[3], compiler, variables, flags) for name, compiler, variables, flags in sgs]
+        found[program] = [Build(program, name, "sg", sg[0], sg[1], sg[2], sg[3], compiler, variables, flags, words) for name, compiler, variables, flags in sgs]
         found[program] += [Build(program, *rest) for rest in others]
 
     nsieve = HERE / "public" / "nsieve"
@@ -128,15 +145,99 @@ def programs(wanted, more):
          ("Rust hyper", "rust", web / "rust-hyper", "src/main.rs", r"EVERY: Duration = Duration::from_millis\((100)\)", ["{port}"]),
          ("Rust actix-web", "rust", web / "rust-actix", "src/main.rs", r"EVERY: Duration = Duration::from_millis\((100)\)", ["{port}"])])
     if "shop" in wanted:
-        shop = OUT / "shop-source"
-        shutil.rmtree(shop, ignore_errors=True)
-        shutil.copytree(HERE / "shop" / "sg", shop)
-        (shop / "postgres").mkdir()
-        shutil.copy(ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg", shop / "postgres")
+        shop, words = shop_source()
         add("shop", (shop, "products.sg", r"const long MostPrice = (100000000)", []),
             [("Go", "go", HERE / "shop" / "go", "products.go", r"mostPrice += (100_000_000)", []),
-             ("Rust", "rust", HERE / "shop" / "rust", "src/products.rs", r"MOST_PRICE: i64 = (100_000_000)", [])])
+             ("Rust", "rust", HERE / "shop" / "rust", "src/products.rs", r"MOST_PRICE: i64 = (100_000_000)", [])], words)
+    if "large" in wanted:
+        folder = large.write(OUT / "large-source")
+        add("large", (folder / "sg", "part0.sg", r"number > (1002)\)", []),
+            [("Go", "go", folder / "go", "part0/part0.go", r"number > (1002) ", []), ("Rust", "rust", folder / "rust", "src/part0.rs", r"number > (1002) ", [])])
     return found
+
+
+def shop_source():
+    """The folder of the shop in SG, with the driver it takes beside it, and the flags `sg build` finds its libraries of C by."""
+    shop = measure.with_modules(HERE / "shop" / "sg", OUT / "shop-source", {"postgres": ROOT / "interpreter" / "examples" / "postgres" / "postgres" / "postgres.sg"})
+    found = (subprocess.run(["pkg-config", "--variable=libdir", library], capture_output=True, text=True, check=True).stdout.strip() for library in ("libpq", "libsodium"))
+    return shop, [word for folder in found for word in ("-L", folder)]
+
+
+# ---- every program there is in the three languages
+
+# What a machine has built before it builds the program for the first time (`used`): the smallest one, a tool of the command line and a small server.
+BEFORE = ["public/nsieve", "std/command_line", "public/http-server"]
+
+
+def every():
+    """The programs of the trials that are written in SG, Go and Rust: the folder of each, as `measure.py` names it. `depot` is a server and a client
+    in one folder, and is left out."""
+    folders = sorted(folder.parent for folder in HERE.rglob("sg") if folder.is_dir() and "target" not in folder.parts)
+    return [str(folder.relative_to(HERE)) for folder in folders if (folder / "go").is_dir() and (folder / "rust" / "src" / "main.rs").is_file()]
+
+
+def builds_of(trial, more=()):
+    """The builds of one of `every`, each as `measure.py` has it with nothing chosen beside its language's own."""
+    folder = HERE / trial
+    if trial == "shop":
+        source, words, variables = *shop_source(), {}
+    else:
+        words, _, variables = measure.library_of(trial)
+        modules = measure.SG_MODULES.get(trial)
+        source = measure.with_modules(folder / "sg", OUT / trial / "sg-source", modules) if modules else folder / "sg"
+    variables = [f"{name}={value}" for name, value in variables.items()]
+
+    def main_of(source, pattern, main):
+        return next(str(file.relative_to(source)) for file in sorted(source.glob(pattern)) if re.search(main, file.read_text(), re.M))
+    sg, go = main_of(source, "*.sg", r"^\w.*\bmain\("), main_of(folder / "go", "*.go", r"^func main\(")
+    return [*(Build(trial, name, "sg", source, sg, None, (), compiler, set_, flags, words) for name, compiler, set_, flags in [("SG", None, (), ()), *more]),
+            Build(trial, "Go", "go", folder / "go", go, None, variables=variables),
+            Build(trial, "Rust", "rust", folder / "rust", "src/main.rs", None, variables=variables)]
+
+
+def lines_of(build):
+    """The lines of a program that are its own, without its tests."""
+    suffix = {"sg": ".sg", "go": ".go", "rust": ".rs"}[build.language]
+    own = (file for file in build.source.rglob(f"*{suffix}") if not {"tests", "postgres", "sqlite"} & set(file.relative_to(build.source).parts) and not file.name.endswith("_test.go"))
+    return sum(len(file.read_text(errors="replace").splitlines()) for file in own)
+
+
+def all_of_them(trials, count, more):
+    """How long each of TRIALS takes to build, and how large it is: a line of JSON for each, and the tables of all of them."""
+    warm = {}
+    for language in ("sg", "go"):
+        warm[language] = OUT / "before" / language
+        shutil.rmtree(warm[language], ignore_errors=True)
+    for trial in BEFORE:
+        for build in builds_of(trial)[:2]:
+            build.fetch()
+            build.env["SG_CACHE" if build.language == "sg" else "GOCACHE"] = str(warm[build.language])
+            timed(build.release(), build.source, build.env)
+    told = {}
+    for trial in trials:
+        got = told[trial] = {}
+        try:
+            builds = builds_of(trial, more)
+            for build in builds:
+                build.fetch()
+            clean = rounds(builds, "clean", count)
+            for build in builds:
+                build.take()
+                got[build.name] = {"lines": lines_of(build), "clean": clean[build.name], "size": sizes(build)}
+                build.find_text()
+            for how in ("edit", "same"):
+                for name, runs in rounds(builds, how, count + 2).items():
+                    got[name][how] = runs
+            for build in builds:
+                if build.language in warm and trial not in BEFORE:
+                    build.forget()
+                    shutil.copytree(warm[build.language], build.kept)
+                    got[build.name]["used"] = [timed(build.release(), build.source, build.env)]
+        except (SystemExit, Exception) as failed:  # noqa: BLE001: one that fails says so, and the others are still built
+            got["failed"] = str(failed)[-1500:]
+        print("RAW", json.dumps({trial: got}), flush=True)
+        shutil.rmtree(OUT / trial, ignore_errors=True)
+    return told
 
 
 # ---- what is timed
@@ -230,8 +331,9 @@ def once(build, how):
     if how == "clean":
         build.forget()
         return timed(build.release(), build.source, build.env)
-    if how == "edit":
-        build.edit()
+    if how in ("edit", "same"):
+        if how == "edit":
+            build.edit()
         return timed(build.release(), build.source, build.env)
     if how == "dev":
         build.edit()
@@ -323,6 +425,11 @@ TOLD = {"clean": "Built from nothing", "edit": "Built again after an edit", "dev
         "start": "Started, its files in memory", "cold": "Started, its files on the disk alone"}
 
 
+def named(parser, asked):
+    """Whether programs were named."""
+    return asked.programs != parser.get_default("programs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("programs", nargs="*", default=["nsieve", "backup", "web", "shop"])
@@ -331,6 +438,8 @@ def main():
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--sg", action="append", default=[])
     parser.add_argument("--only", choices=["sg"], help="without Go and Rust")
+    parser.add_argument("--every", action="store_true", help="every program there is in the three languages")
+    parser.add_argument("--part", default="1/1", help="of `every`, the first of five parts: 1/5")
     asked = parser.parse_args()
     cases = asked.cases.split(",")
     more = []
@@ -341,9 +450,11 @@ def main():
         more.append((name, compiler or None, variables, flags.split(",") if flags else []))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "small.bin").write_bytes(bytes(range(256)) * 1024)
-    if "shop" in asked.programs and not LIBRARIES:
-        for library in ("libpq", "libsodium"):
-            LIBRARIES.append(subprocess.run(["pkg-config", "--variable=libdir", library], capture_output=True, text=True, check=True).stdout.strip())
+    if asked.every:
+        part, parts = map(int, asked.part.split("/"))
+        chosen = [trial for trial in every() if not named(parser, asked) or trial in asked.programs]
+        all_of_them(chosen[part - 1::parts], 1 if asked.quick else asked.rounds, more)
+        return
     result = {}
     for program, builds in programs(asked.programs, more).items():
         if asked.only:

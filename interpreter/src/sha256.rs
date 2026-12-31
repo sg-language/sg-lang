@@ -10,6 +10,7 @@ const K: [u32; 64] = [
     0xc67178f2,
 ];
 
+#[derive(Clone)]
 pub struct Sha256 {
     state: [u32; 8],
     block: [u8; 64],
@@ -26,16 +27,20 @@ impl Default for Sha256 {
 impl Sha256 {
     pub fn update(&mut self, mut data: &[u8]) {
         self.length = self.length.wrapping_add(data.len() as u64);
-        while !data.is_empty() {
+        if self.filled > 0 {
             let take = (64 - self.filled).min(data.len());
             self.block[self.filled..self.filled + take].copy_from_slice(&data[..take]);
             self.filled += take;
             data = &data[take..];
-            if self.filled == 64 {
-                blocks(&mut self.state, &self.block);
-                self.filled = 0;
+            if self.filled < 64 {
+                return;
             }
+            blocks(&mut self.state, &self.block);
         }
+        let (whole, left) = data.split_at(data.len() / 64 * 64);
+        blocks(&mut self.state, whole);
+        self.block[..left.len()].copy_from_slice(left);
+        self.filled = left.len();
     }
 
     pub fn finish(self) -> [u8; 32] {
@@ -43,8 +48,101 @@ impl Sha256 {
     }
 }
 
-/// Each block of 64 bytes of `data`, a whole number of them, taken into the eight words.
+/// Each block of 64 bytes of `data`, a whole number of them, taken into the eight words: by the
+/// processor's own instructions where it has them, ten times as fast. A build takes the sum of all
+/// the C it may find in the cache, ten megabytes of it for a program with HTTP.
 pub fn blocks(state: &mut [u32; 8], data: &[u8]) {
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if hardware::here() {
+        // SAFETY: the processor has the instructions.
+        return unsafe { hardware::blocks(state, data) };
+    }
+    in_words(state, data);
+}
+
+#[cfg(target_arch = "aarch64")]
+mod hardware {
+    use std::arch::aarch64::*;
+
+    pub fn here() -> bool {
+        std::arch::is_aarch64_feature_detected!("sha2")
+    }
+
+    /// `blocks` of a processor for which `here` holds.
+    #[target_feature(enable = "neon,sha2")]
+    pub unsafe fn blocks(state: &mut [u32; 8], data: &[u8]) {
+        // SAFETY: each load and store is of four words or sixteen bytes inside an array.
+        unsafe {
+            let (mut abcd, mut efgh) = (vld1q_u32(state.as_ptr()), vld1q_u32(state.as_ptr().add(4)));
+            for block in data.as_chunks::<64>().0 {
+                let before = (abcd, efgh);
+                let mut w = [vdupq_n_u32(0); 4];
+                for (i, words) in w.iter_mut().enumerate() {
+                    *words = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(block.as_ptr().add(16 * i))));
+                }
+                for round in 0..16 {
+                    let words = w[round % 4];
+                    let add = vaddq_u32(words, vld1q_u32(super::K.as_ptr().add(4 * round)));
+                    if round < 12 {
+                        w[round % 4] = vsha256su1q_u32(vsha256su0q_u32(words, w[(round + 1) % 4]), w[(round + 2) % 4], w[(round + 3) % 4]);
+                    }
+                    let first = abcd;
+                    abcd = vsha256hq_u32(abcd, efgh, add);
+                    efgh = vsha256h2q_u32(efgh, first, add);
+                }
+                (abcd, efgh) = (vaddq_u32(abcd, before.0), vaddq_u32(efgh, before.1));
+            }
+            vst1q_u32(state.as_mut_ptr(), abcd);
+            vst1q_u32(state.as_mut_ptr().add(4), efgh);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod hardware {
+    use std::arch::x86_64::*;
+
+    pub fn here() -> bool {
+        is_x86_feature_detected!("sha") && is_x86_feature_detected!("ssse3") && is_x86_feature_detected!("sse4.1")
+    }
+
+    /// `blocks` of a processor for which `here` holds.
+    #[target_feature(enable = "sha,ssse3,sse4.1")]
+    pub unsafe fn blocks(state: &mut [u32; 8], data: &[u8]) {
+        // SAFETY: each load and store is of sixteen bytes inside an array, and needs no alignment.
+        unsafe {
+            let swapped = _mm_set_epi64x(0x0c0d0e0f_08090a0b, 0x04050607_00010203);
+            // The instructions take the words as `abef` and `cdgh`, the last named one lowest.
+            let cdab = _mm_shuffle_epi32(_mm_loadu_si128(state.as_ptr().cast()), 0xb1);
+            let efgh = _mm_shuffle_epi32(_mm_loadu_si128(state.as_ptr().add(4).cast()), 0x1b);
+            let (mut abef, mut cdgh) = (_mm_alignr_epi8(cdab, efgh, 8), _mm_blend_epi16(efgh, cdab, 0xf0));
+            for block in data.as_chunks::<64>().0 {
+                let before = (abef, cdgh);
+                let mut w = [_mm_setzero_si128(); 4];
+                for (i, words) in w.iter_mut().enumerate() {
+                    *words = _mm_shuffle_epi8(_mm_loadu_si128(block.as_ptr().add(16 * i).cast()), swapped);
+                }
+                for round in 0..16 {
+                    let words = w[round % 4];
+                    let add = _mm_add_epi32(words, _mm_loadu_si128(super::K.as_ptr().add(4 * round).cast()));
+                    if round < 12 {
+                        let (next, third, last) = (w[(round + 1) % 4], w[(round + 2) % 4], w[(round + 3) % 4]);
+                        w[round % 4] = _mm_sha256msg2_epu32(_mm_add_epi32(_mm_sha256msg1_epu32(words, next), _mm_alignr_epi8(last, third, 4)), last);
+                    }
+                    cdgh = _mm_sha256rnds2_epu32(cdgh, abef, add);
+                    abef = _mm_sha256rnds2_epu32(abef, cdgh, _mm_shuffle_epi32(add, 0x0e));
+                }
+                (abef, cdgh) = (_mm_add_epi32(abef, before.0), _mm_add_epi32(cdgh, before.1));
+            }
+            let (feba, dchg) = (_mm_shuffle_epi32(abef, 0x1b), _mm_shuffle_epi32(cdgh, 0xb1));
+            _mm_storeu_si128(state.as_mut_ptr().cast(), _mm_blend_epi16(feba, dchg, 0xf0));
+            _mm_storeu_si128(state.as_mut_ptr().add(4).cast(), _mm_alignr_epi8(dchg, feba, 8));
+        }
+    }
+}
+
+/// `blocks` in the words of FIPS 180-4, for any processor.
+fn in_words(state: &mut [u32; 8], data: &[u8]) {
     for block in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
@@ -112,6 +210,24 @@ mod tests {
         let mut sum = Sha256::default();
         sum.update(data);
         hex(&sum.finish())
+    }
+
+    /// The instructions of the processor give what the words of the standard do.
+    #[test]
+    fn both_ways_agree() {
+        let data: Vec<u8> = (0..64 * 37u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        for count in [0, 1, 2, 37] {
+            let (mut one, mut other) = (Sha256::default().state, Sha256::default().state);
+            blocks(&mut one, &data[..64 * count]);
+            in_words(&mut other, &data[..64 * count]);
+            assert_eq!(one, other, "{count} blocks");
+        }
+        // Given in pieces of every length up to two blocks.
+        for piece in 1..130 {
+            let mut sum = Sha256::default();
+            data.chunks(piece).for_each(|part| sum.update(part));
+            assert_eq!(hex(&sum.finish()), of(&data), "in pieces of {piece}");
+        }
     }
 
     #[test]

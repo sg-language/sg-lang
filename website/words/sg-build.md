@@ -27,12 +27,25 @@ learn: ../docs/learn/book/14-building.md#debug-and-release-builds
 ## What it means
 
 `sg build` checks the program as `sg` does, writes it as C, and has a C compiler make it. The C compiler is the
-one `CC` names, else `cc` on Linux and macOS and Clang on Windows. What the build makes on the way, the C and
-the objects, is in a folder of the temporary folder made new for it, which only its user opens, and removed
-at the end. `sg emit-c` prints that C instead. The C files of `std` a program takes in, those of its
-cryptography, are the same in every program: the build compiles them once for the C compiler and its flags and
-keeps the object in the cache, the one of packages (`SG_CACHE`, see `sg add`), where the next build with the same
-flags takes it.
+one `CC` names, else `cc` on Linux and macOS and Clang on Windows. What the build makes on the way is in a
+folder of the temporary folder made new for it, which only its user opens, and removed at the end. `sg emit-c`
+prints that C instead.
+
+The C compiler is given the program in **units**, as many at a time as the machine has cores. The functions of a
+file of the program are in units of that file, and those of a module of `std` in units of that module; a function
+that a loop calls is given to the unit of the loop as well, so that the program runs as fast as one compiled in
+one piece. The object of each unit is kept in the cache, the one of packages (`SG_CACHE`, see `sg add`), and
+taken from there by every build that has the same unit, C compiler and flags, whatever program it builds. So the
+first build is the long one: after an edit only the units the edit changed are compiled, and a machine that
+builds each push gains the same from a cache that is kept from one run to the next. An object no build has taken
+for five days is removed, and the longest unused go first once all take more than 1 GB. The C files of `std`,
+those of its cryptography, and the allocator of a release build are kept there in the same way.
+
+In one piece are compiled a build for a machine without an operating system (`--freestanding`), a static library
+on Windows and a debug build of one on macOS, and a program whose flags after `--` ask the C compiler for a word
+or a file of its own about the whole of it (`-v`, `-save-temps`, `-M`, `--coverage`, `-fprofile-generate`,
+`-fdump-tree-all`, `-ftime-report`, `-fplugin=` and the like) or stand in a file (`@flags`). A program whose units
+could not be compiled or linked is compiled in one piece too, and a note on the standard error says so.
 
 A **debug build**, the default, is compiled without optimisation (`-O0`) and checks what the interpreter checks:
 integer overflow, a cast that does not fit, a shift past the bits of its type, raw memory read at an address not
@@ -57,7 +70,8 @@ name no test has is told, with the names there are, and nothing is built. It goe
 
 A library is the `export` functions of the program, which must have no `main`. It is named after its folder or
 file: `sg build temps --library` writes `libtemps.a` and `temps.h`, and says how a program of C links it. A
-shared library shows only its `export` functions and is never unloaded. Named with `-o`, the line says to link
+library shows only its `export` functions, so a program may link two libraries of SG, and a shared one is never
+unloaded. Named with `-o`, the line says to link
 it by that name: `-o out/libscore.so` gives `-Lout -lscore`, and a name `-l` cannot find, one that does not start
 with `lib` or end with `.so` (`.dylib` on macOS), is linked by its path. `--freestanding` writes an object with
 no `main` and nothing of C's library, which the code that starts the machine links; with `--target` the
@@ -84,7 +98,8 @@ types (`-m16`, `-m32`, `-mx32`, `-fshort-enums`, `-fpack-struct`, `-fshort-wchar
 The C compiler writes its own messages as it goes, and when it builds nothing, sg says whose mistake it found: a
 mistake in a C file of the program's own (`extern "./native.c"`) is that file's, and its first errors are said
 again under sg's line; a compiler that ends without naming an error, or ends with 0 and writes nothing, may not be
-a C compiler at all; C that sg wrote and the compiler refused is a mistake in sg, to be reported.
+a C compiler at all; an output that cannot be written is told with the system's own error; C that sg wrote and the
+compiler refused is a mistake in sg, to be reported.
 
 The exit code is 0 when it is built; 1 when the checker refuses the program, or the C compiler cannot be run
 or does not build it; 2 when the command line is not one of the forms (a second path, a flag given twice, `-o`,

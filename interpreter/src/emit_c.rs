@@ -850,6 +850,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         // An iterator function that waits is written as a copy for each loop, as one that does
         // not wait is, and has no task (choice 3044).
+        held_funcs: HashSet::new(),
         asyncs: prog.funcs.iter().filter(|func| func.is_async && !func.yields).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
@@ -863,7 +864,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         async_methods: HashSet::new(),
         awaits: None,
         iter_funcs: HashMap::new(),
-        iter_sites: 0,
+        bodies: Vec::new(),
+        bodies_in: 0,
+        locals_in: HashMap::new(),
+        given_in: HashSet::new(),
         body_fns: Vec::new(),
         copy: None,
         copy_passes: false,
@@ -871,7 +875,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         copies_asked: HashSet::new(),
         iter_site: None,
         all_funcs: HashMap::new(),
-        lambdas: 0,
+        lambdas_in: 0,
         lent_copies: Vec::new(),
         lent_asked: HashMap::new(),
         lent_copy: None,
@@ -1133,9 +1137,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             let (func, owner) = emitter.iter_funcs[&name];
             emitter.copy = Some(id);
             // A copy for a loop whose call gives the function lambdas holds them too.
-            emitter.lent_copy = (!lent.is_empty()).then(|| (format!("{name}_y{id}"), lent));
+            let copy = emitter.copy_for(&name, id);
+            emitter.lent_copy = (!lent.is_empty()).then(|| (copy.clone(), lent));
             // One that waits, or gives to a body that does, is an async machine (choice 3043).
-            let written = match emitter.machine_copies.contains(&format!("{name}_y{id}")) {
+            let written = match emitter.machine_copies.contains(&copy) {
                 true => emitter.async_func(func, owner, &mut protos, &mut bodies),
                 false => emitter.func(func, owner, &mut protos, &mut bodies),
             };
@@ -1254,7 +1259,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // A task started through a function value is named by the function's address.
     if emitter.made.contains("tasks") {
         let mut tests = String::new();
-        for name in &emitter.funcs {
+        for name in emitter.funcs.iter().filter(|name| emitter.held_funcs.contains(**name)) {
             let _ = write!(tests, " if (f == (void (*)(void))f_{}) return {};", cname(name), c_string(short_name(name)));
         }
         let _ = writeln!(emitter.glue_protos, "static const char* sg_func_name(void (*f)(void));");
@@ -1471,6 +1476,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     if checked {
         out.push_str(DEBUG_NAMES);
     }
+    out.push_str(MADE_BEGIN);
     out.push_str(&emitter.types);
     out.push_str(&emitter.late_types);
     // What the lambdas reach, before the frames, which may hold it while they wait.
@@ -1588,6 +1594,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     Ok(place_lines(&out, &std_c, sources))
 }
+
+/// The line after which the C of a program is its own: what stands above it is the same text in the same
+/// order in every program that has it, and what stands below it comes in the order it was asked for (`units`).
+pub const MADE_BEGIN: &str = "/* What is made for this program: its types, what they need, its functions. */\n";
 
 /// The lines the C files of `std` stand between in the C of a program (`cc::apart`).
 pub const STD_C_BEGIN: &str = "/* sg-std-c: begin */\n";
@@ -1930,13 +1940,22 @@ fn moved_names(code: &str) -> Vec<&str> {
 
 /// Whether the C code names `name` as a whole word.
 fn mentions(code: &str, name: &str) -> bool {
+    first_mention(code, name).is_some()
+}
+
+/// Where the C code first names `name`.
+fn first_mention(code: &str, name: &str) -> Option<usize> {
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    code.match_indices(name).any(|(at, _)| {
-        let before = code.as_bytes()[..at].last().is_none_or(|&byte| !word(byte));
+    let whole = |at: &usize| {
+        let before = code.as_bytes()[..*at].last().is_none_or(|&byte| !word(byte));
         let after = code.as_bytes().get(at + name.len()).is_none_or(|&byte| !word(byte));
         before && after
-    })
+    };
+    code.match_indices(name).map(|(at, _)| at).find(whole)
 }
+
+/// Behind the name of a variable that nothing in the C looks at (see `held_to_no_end`).
+const HELD: &str = " __attribute__((unused))";
 
 /// Whether the C code takes the address of the variable `name` anywhere (`&(v_k)`, a `read`
 /// it is lent as): a `&` in front of the name, with brackets between them, that does not
@@ -2366,6 +2385,11 @@ fn cname_of_init(init: &str) -> String {
     cname(init)
 }
 
+/// A number made of a text: what a name is given in place of a number of the whole program.
+pub(crate) fn sum_of(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |sum, byte| (sum ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+}
+
 /// A local as C can name it: the name `a?.b` binds has a `?`, which C does not take.
 fn local_cname(name: &str) -> String {
     // The variable `var (q, r) = e` takes apart is named by what its parentheses hold.
@@ -2373,7 +2397,12 @@ fn local_cname(name: &str) -> String {
         let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect();
         return format!("tuple_{}", words.join("_"));
     }
-    name.replace(OR_NULL, "held")
+    // Its place in the source, which the name has to be another in each chain, is left out: every local has a number
+    // of its function's own after its name, and a letter more in one file would change the C of the others.
+    match name.starts_with(OR_NULL) {
+        true => "held".to_string(),
+        false => name.replace(OR_NULL, "held"),
+    }
 }
 
 /// The C name of a const: `sg_k_` and its full name, one of a block with where it is written.
@@ -3345,6 +3374,17 @@ struct BodyFn {
     machine: bool,
 }
 
+/// How the C names the body of a loop over an iterator function and what is made for it. No name has the
+/// number of the body in the program, which one loop more moves in front of it: the C of the
+/// functions it is in and of those it goes over stays the same then, and is not compiled again (choice 4561).
+struct LoopBody {
+    /// That of the function it is written in, `_b` and its number there.
+    name: String,
+    number: usize,
+    /// The number of the copies made to give to it (`f_multiples_y2166136261`).
+    sum: u32,
+}
+
 /// A lambda given to a `read Func` parameter, as the copy of the function it is given to sees it
 /// (choice 3019): the function of C its body is written as, which takes what the lambda reaches
 /// first, and the type of that, a pointer to a struct of the addresses of what it reaches. Given
@@ -3682,6 +3722,8 @@ struct Emitter<'a> {
     /// The functions of the program: a task started through a function value finds the name
     /// of its function by its address (`sg_func_name`).
     funcs: Vec<&'a str>,
+    /// Those of them whose address the program takes: no other can be behind a function value.
+    held_funcs: HashSet<String>,
     /// The async functions of the program, by name.
     asyncs: HashSet<&'a str>,
     /// Where each function of C is declared, by its full name.
@@ -3720,8 +3762,16 @@ struct Emitter<'a> {
     /// The iterator functions, by their names in C: each is written once for every `for` that
     /// goes over it, never as it stands (choice 2880).
     iter_funcs: HashMap<String, (&'a Func, Option<&'a str>)>,
-    /// How many loops over an iterator function have been written: the number of the next.
-    iter_sites: usize,
+    /// The bodies of loops over an iterator function written so far: the number of each is its place
+    /// here, from 1 on.
+    bodies: Vec<LoopBody>,
+    /// How many of them, and how many lambdas, stand in the function being written.
+    bodies_in: usize,
+    lambdas_in: usize,
+    /// The names of the variables written in it so far, and how many have each.
+    locals_in: HashMap<String, usize>,
+    /// The names in C of what it is given.
+    given_in: HashSet<String>,
     /// The bodies of such loops being written, the innermost last.
     body_fns: Vec<BodyFn>,
     /// The copy of an iterator function being written gives its items to the body of this
@@ -3749,8 +3799,6 @@ struct Emitter<'a> {
     /// Every function and method of the program, by its name in C: a call given a lambda runs a
     /// copy of the one it calls, made for that call (choice 3019).
     all_funcs: HashMap<String, (&'a Func, Option<&'a str>)>,
-    /// How many lambdas have been written: the number of the next.
-    lambdas: usize,
     /// The copies of functions given lambdas asked for and not written yet, and every one asked
     /// for so far, by the function and its lambdas: the name of the copy.
     lent_copies: Vec<LentCopy>,
@@ -3978,6 +4026,20 @@ impl<'a> Emitter<'a> {
     fn temp(&mut self) -> String {
         self.temps += 1;
         format!("sg_t{}", self.temps)
+    }
+
+    /// The name in C of a variable of SG: its own, and which it is of those of that name in the function.
+    fn new_local(&mut self, name: &str) -> String {
+        let name = local_cname(name);
+        let turn = self.locals_in.entry(name.clone()).or_default();
+        loop {
+            *turn += 1;
+            let cname = format!("v_{name}_{turn}");
+            // What the function is given has no number: a parameter `a_1` is `v_a_1` too.
+            if !self.given_in.contains(&cname) {
+                return cname;
+            }
+        }
     }
 
     fn text(&self, span: Span) -> &'a str {
@@ -4358,11 +4420,11 @@ impl<'a> Emitter<'a> {
             self.glue,
             "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, (void* const*)v->ptr, v->len, NULL); {ended} }}"
         );
-        let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
+        let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ {list} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
         let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
         let _ = writeln!(
             self.glue,
-            "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); v->ptr[v->len++] = item; sg_group_add(&v->group, &item->head); }}"
+            "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} v->ptr[v->len++] = item; sg_group_add(&v->group, &item->head); }}"
         );
         self.sigs.insert(format!("sg_add_{name}"), vec![item.clone()]);
         // What the tasks gave, as a list in the order of theirs.
@@ -4375,7 +4437,7 @@ impl<'a> Emitter<'a> {
                 (
                     values_c.clone(),
                     format!("sg_add_{values_name}(&out, sg_wait_{task}(v->ptr[i], NULL));"),
-                    format!("{values_c} out = {{ 0 }}; if (v->len) out.ptr = sg_reserve(NULL, &out.cap, v->len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); "),
+                    format!("{values_c} out = {{ 0 }}; if (v->len) {{ int64_t cap = 0; out.ptr = sg_reserve(NULL, &cap, v->len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); out.cap = cap; }} "),
                 )
             }
         };
@@ -5104,11 +5166,11 @@ impl<'a> Emitter<'a> {
                     };
                     let _ = writeln!(self.glue, "static void sg_drop_from_{name}({list}* v, int64_t from) {{ {ended} }}");
                 }
-                let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
+                let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ {list} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
                 let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
                 let _ = writeln!(
                     self.glue,
-                    "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); v->ptr[v->len++] = item; }}"
+                    "static inline void sg_add_{name}({list}* v, {held} item) {{ if (__builtin_expect(v->len == v->cap, 0)) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} v->ptr[v->len++] = item; }}"
                 );
                 // An item, as the place it is in. The index is checked in every build.
                 let _ = writeln!(
@@ -5199,7 +5261,7 @@ impl<'a> Emitter<'a> {
                         };
                         let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ {ended} }}");
                     }
-                    let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ sg_drop_from_{name}(v, 0); }}");
+                    let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ {array} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
                     let _ = writeln!(self.glue, "static inline {array} sg_move_{name}({array}* v) {{ {array} out = *v; for (int64_t i = 0; i < {length}; i++) (void){forget}; return out; }}");
                 }
             }
@@ -6587,7 +6649,12 @@ impl<'a> Emitter<'a> {
     fn replaced(&mut self, ty: &Ty, ctype: &str, new: &str, place: &str) -> String {
         let temp = self.temp();
         if !self.unwinds {
-            return format!("{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(ty, place));
+            if is_c_name(place) {
+                return format!("{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(ty, place));
+            }
+            // The place is found once: an index of a list is a check each time.
+            let at = self.temp();
+            return format!("{{ {ctype} {temp} = {new}; __typeof__({place})* {at} = &{place}; {} *{at} = {temp}; }}", self.drop_of(ty, &format!("(*{at})")));
         }
         if self.awaits.is_some() {
             self.frame_dropped(place, ty);
@@ -8114,7 +8181,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(
                     self.glue,
                     "static inline void {helper}(const char* loc, {list_c}* v, int64_t at, {held} item) {{ if ((uint64_t)at > (uint64_t)v->len) {{ {lost}{held} lost = item; (void)lost; sg_index_fail(at, v->len, loc); }} \
-                     if (v->len == v->cap) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); \
+                     if (v->len == v->cap) {{ int64_t cap = v->cap; v->ptr = sg_grow(v->ptr, &cap, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                      memmove(v->ptr + at + 1, v->ptr + at, (size_t)(v->len - at) * sizeof({held})); v->ptr[at] = item; v->len++; }}"
                 );
                 self.sigs.insert(helper.clone(), vec![nint, (**item).clone()]);
@@ -8169,7 +8236,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(
                     self.glue,
                     "static inline void {helper}({list_c}* v, {window} items) {{ if (items.len <= 0) return; \
-                     if (items.len > v->cap - v->len) v->ptr = sg_reserve(v->ptr, &v->cap, v->len + items.len, sizeof({held}), _Alignof({held})); \
+                     if (items.len > v->cap - v->len) {{ int64_t cap = v->cap; v->ptr = sg_reserve(v->ptr, &cap, v->len + items.len, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                      memcpy(v->ptr + v->len, items.ptr, (size_t)items.len * sizeof({held})); v->len += items.len; }}"
                 );
                 self.sigs.insert(helper.clone(), vec![Ty::Read(Box::new(slice))]);
@@ -8193,7 +8260,7 @@ impl<'a> Emitter<'a> {
         }
         let moved = |ptr: &str, len: &str| {
             format!(
-                "if ({len} > v->cap - v->len) v->ptr = sg_reserve(v->ptr, &v->cap, v->len + {len}, sizeof({held}), _Alignof({held})); \
+                "if ({len} > v->cap - v->len) {{ int64_t cap = v->cap; v->ptr = sg_reserve(v->ptr, &cap, v->len + {len}, sizeof({held}), _Alignof({held})); v->cap = cap; }} \
                  memcpy(v->ptr + v->len, {ptr}, (size_t){len} * sizeof({held})); v->len += {len};"
             )
         };
@@ -8755,7 +8822,7 @@ impl<'a> Emitter<'a> {
                 };
                 format!(
                     "static {list_c} {helper}({window} v{extra}) {{ {list_c} out{cleanup} = {{ 0 }}; \
-                     if (v.len > 0) out.ptr = sg_reserve(NULL, &out.cap, v.len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); \
+                     if (v.len > 0) {{ int64_t cap = 0; out.ptr = sg_reserve(NULL, &cap, v.len, sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); out.cap = cap; }} \
                      for (int64_t i = 0; i < v.len; i++) sg_add_{list_name}(&out, {made}); {given} }}"
                 )
             }
@@ -9329,14 +9396,13 @@ impl<'a> Emitter<'a> {
     /// in it meets is written and ends the test (see `ExprKind::Try`).
     fn test(&mut self, test: &'a TestDecl, number: usize, protos: &mut String, bodies: &mut String) -> Res<()> {
         let head = format!("static void t_{number}(void)");
-        self.written_in = format!("t_{number}");
         let _ = writeln!(protos, "{head};");
         self.line_mark(test.name_span, bodies);
         let _ = writeln!(bodies, "{head} {{");
         self.ret = Ty::Void;
-        self.temps = 0;
         self.cleaned.clear();
         self.scopes = vec![streams()];
+        self.starts_in(format!("t_{number}"));
         self.in_test = true;
         self.test_at = test.name_span;
         let mut body = String::new();
@@ -9347,6 +9413,8 @@ impl<'a> Emitter<'a> {
             for line in self.drops(0) {
                 let _ = writeln!(body, "    {line}");
             }
+        } else {
+            self.held_to_no_end(&mut body, 0);
         }
         self.scopes.clear();
         self.declare_guards(bodies);
@@ -9394,7 +9462,7 @@ impl<'a> Emitter<'a> {
             None => format!("f_{}", cname(&func.name)),
         };
         let name = match (self.copy, &self.lent_copy) {
-            (Some(id), _) => format!("{plain}_y{id}"),
+            (Some(id), _) => self.copy_for(&plain, id),
             (None, Some((copy, _))) => copy.clone(),
             (None, None) => plain.clone(),
         };
@@ -9435,7 +9503,7 @@ impl<'a> Emitter<'a> {
             params.push("const char* sg_caller".to_string());
         }
         if let Some(id) = self.copy {
-            params.push(format!("struct sg_E{id}* sg_y"));
+            params.push(format!("{}* sg_y", self.body_env(id)));
         }
         // The C names of the parameters, to tell which the body never uses.
         let params_c: Vec<String> = params.iter().filter_map(|param| param.rsplit(' ').next().map(str::to_string)).collect();
@@ -9473,11 +9541,10 @@ impl<'a> Emitter<'a> {
         self.clean = self.quiet.is_quiet(&full);
         let mut text = String::new();
         self.ret = ret;
-        self.temps = 0;
         self.cleaned.clear();
         self.scopes = vec![scope];
         self.in_func = name.clone();
-        self.written_in = name.clone();
+        self.starts_in(name.clone());
         let mut body = String::new();
         for (ctype, param, ty) in owned {
             let attr = self.cleanup(&format!("v_{param}"), &ty);
@@ -9516,6 +9583,8 @@ impl<'a> Emitter<'a> {
             if self.copy.is_some() {
                 body.push_str("    return 0;\n");
             }
+        } else {
+            self.held_to_no_end(&mut body, 0);
         }
         self.scopes.clear();
         // A parameter SG lets the function leave unused is used in C too, so C does not warn.
@@ -9588,7 +9657,7 @@ impl<'a> Emitter<'a> {
                 Some(owner) => method_cname(owner, &func.name),
                 None => format!("f_{}", cname(&func.name)),
             };
-            (format!("{plain}_y{id}"), plain, id)
+            (self.copy_for(&plain, id), plain, id)
         });
         // A copy made for a call given lambdas (choice 3028) has a frame of its own.
         let (name, lent) = match &self.lent_copy {
@@ -9635,11 +9704,10 @@ impl<'a> Emitter<'a> {
         }
         // The copy reaches the body it gives to, after what it is given.
         if let Some((_, _, id)) = &copied {
-            params.push((format!("struct sg_E{id}*"), "sg_y".to_string()));
+            params.push((format!("{}*", self.body_env(*id)), "sg_y".to_string()));
             self.in_func = name.clone();
         }
         self.ret = ret.clone();
-        self.temps = 0;
         self.cleaned.clear();
         *self.closing.get_mut() = None;
         if scope.iter().any(|local| self.owns_writer(&local.ty, &mut Vec::new())) || self.mentions_writer(&func.body) {
@@ -9649,7 +9717,7 @@ impl<'a> Emitter<'a> {
         self.scopes = vec![scope];
         self.awaits = Some(vec![func.name_span]);
         // A lambda written in it is named after its machine.
-        self.written_in = format!("a_poll_{name}");
+        self.starts_in(format!("a_poll_{name}"));
         self.ways.clear();
         self.drop_places.borrow_mut().clear();
         self.frame_drops.borrow_mut().clear();
@@ -9703,7 +9771,8 @@ impl<'a> Emitter<'a> {
         let ret = ret.clone();
         // A task polls its machine with its frame alone.
         assert!(!(task && polled.env.is_some()), "a lambda's machine is no task");
-        let hoisted = hoisted(&text, params, &polled.fixed).map_err(|at| match awaits.get(at) {
+        let drops: HashSet<String> = self.frame_drops.borrow().iter().map(|(cname, _)| cname.clone()).collect();
+        let hoisted = hoisted(&text, params, &polled.fixed, &drops).map_err(|at| match awaits.get(at) {
             Some(span) if at > 0 => not_yet(*span, "`await` in this part of a statement").hint("give the value a name first: `var x = await ...`"),
             Some(_) => not_yet(span, "an async function that leaves from inside an expression while a task it started is not awaited").hint("await the task first"),
             None => not_yet(span, "this async function"),
@@ -9737,13 +9806,11 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(defines, "#define {cname} (sg_f->{cname})");
             let _ = writeln!(undefines, "#undef {cname}");
         }
-        for field in &hoisted.fields {
-            let line = format!("{} {}{};", field.ty, field.name, field.array);
-            if field.kept != Kept::Frame {
+        for field in hoisted.fields.iter().filter(|field| field.kept != Kept::Local) {
+            let line = format!("{} {}{};", field.ty, field.place, field.array);
+            if field.kept == Kept::Slot {
                 let _ = writeln!(locals, "    {} {} = 0;", field.ty, field.name);
-                if field.kept == Kept::Slot {
-                    let _ = writeln!(fields, "    {line}");
-                }
+                let _ = writeln!(fields, "    {line}");
                 continue;
             }
             if field.ty.starts_with("F_") || field.ty.starts_with("sg_io_") || field.ty == "sg_delay" {
@@ -9751,10 +9818,10 @@ impl<'a> Emitter<'a> {
                     deps.push(held.to_string());
                 }
                 let _ = write!(shared, " {line}");
-                let _ = writeln!(defines, "#define {0} (sg_f->sg_u.{0})", field.name);
+                let _ = writeln!(defines, "#define {} (sg_f->sg_u.{})", field.name, field.place);
             } else {
                 let _ = writeln!(fields, "    {line}");
-                let _ = writeln!(defines, "#define {0} (sg_f->{0})", field.name);
+                let _ = writeln!(defines, "#define {} (sg_f->{})", field.name, field.place);
             }
             let _ = writeln!(undefines, "#undef {}", field.name);
         }
@@ -9775,7 +9842,8 @@ impl<'a> Emitter<'a> {
 
         // A function that awaits through an interface starts with no call that waits there, and
         // with the stack of its task not found yet (`sg_islot`).
-        let roomy = hoisted.fields.iter().any(|field| field.name == ISLOT);
+        let kept = |name: &str| hoisted.fields.iter().find(|field| field.name == name && field.kept == Kept::Frame);
+        let roomy = kept(ISLOT).is_some();
         if roomy {
             self.made.insert(format!("roomy {name}"));
         }
@@ -9820,9 +9888,9 @@ impl<'a> Emitter<'a> {
                 }
             }
             for (cname, ty) in self.frame_drops.borrow().iter() {
-                let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
-                if unset && *ty != Ty::Void && !holds_tasks(ty) {
-                    let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{cname}")));
+                let unset = kept(cname).filter(|_| !params.iter().any(|(_, param)| param == cname));
+                if let Some(field) = unset.filter(|_| *ty != Ty::Void && !holds_tasks(ty)) {
+                    let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{}", field.place)));
                 }
             }
         }
@@ -9897,7 +9965,7 @@ impl<'a> Emitter<'a> {
         // an expression is none of its own: C drops it (`owned`).
         let mut held: Vec<(usize, &(String, Ty))> = Vec::new();
         for drop in &drops {
-            match fields.iter().find(|field| field.name == drop.0) {
+            match fields.iter().find(|field| field.name == drop.0 && field.kept == Kept::Frame) {
                 _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, drop)),
                 Some(field) => held.push((field.first + 1, drop)),
                 None => {}
@@ -10113,7 +10181,7 @@ impl<'a> Emitter<'a> {
             body.leaves.set(true);
             let code = code_line(2, body.machine);
             return match value {
-                Some(value) => format!("sg_yr{} = {value}; {code}", body.id),
+                Some(value) => format!("sg_yr{} = {value}; {code}", self.bodies[body.id - 1].number),
                 None => code,
             };
         }
@@ -10563,7 +10631,7 @@ impl<'a> Emitter<'a> {
         // by its number (choice 3043).
         if let Some(body) = self.body_fns.last() {
             body.leaves.set(true);
-            return (format!("sg_yr{} = {value};", body.id), code_line(2, body.machine));
+            return (format!("sg_yr{} = {value};", self.bodies[body.id - 1].number), code_line(2, body.machine));
         }
         let gives = if loses { " sg_f->sg_gives = true;" } else { "" };
         (format!("sg_f->sg_ret = {value};{gives}"), "return true;".to_string())
@@ -10726,8 +10794,7 @@ impl<'a> Emitter<'a> {
 
     fn declare(&mut self, name: &str, ty: Ty) -> String {
         self.on_stack(&ty);
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         if self.unwinds && self.awaits.is_some() && self.droppable(&ty) {
             self.frame_dropped(&cname, &ty);
         }
@@ -10744,6 +10811,7 @@ impl<'a> Emitter<'a> {
     /// with the C line that declares it.
     fn block_with(&mut self, block: &'a Block, depth: usize, out: &mut String, names: Vec<(Local, String)>) -> Res<()> {
         let before = self.gone();
+        let from = out.len();
         self.scopes.push(Vec::new());
         for (local, line) in names {
             let line = self.owned_name(&local, line);
@@ -10756,10 +10824,31 @@ impl<'a> Emitter<'a> {
             for line in self.block_ends() {
                 let _ = writeln!(out, "{pad}{line}");
             }
+        } else {
+            self.held_to_no_end(out, from);
         }
         self.scopes.pop();
         self.gone_only_if(&before);
         Ok(())
+    }
+
+    /// Where a block never comes to its end (a panic), nothing drops what its variables hold, and one the program only
+    /// declares, for its `dispose`, is not used in C at all: C is told that it is meant so. The text of the block begins
+    /// at `from`. `hoisted` sees to those of an async function, some of which are of its frame.
+    fn held_to_no_end(&self, out: &mut String, from: usize) {
+        if self.awaits.is_some() {
+            return;
+        }
+        for local in self.scopes.last().expect("an open scope") {
+            if local.drop.is_some() || local.gone || self.cleaned.contains(&local.cname) || !self.droppable(&local.ty) {
+                continue;
+            }
+            // What names it first declares it.
+            let Some(end) = first_mention(&out[from..], &local.cname).map(|at| from + at + local.cname.len()) else { continue };
+            if out[end..].starts_with(" = ") && !mentions(&out[end..], &local.cname) {
+                out.insert_str(end, HELD);
+            }
+        }
     }
 
     /// The line that declares a name a block owns (the item of a round, a value an arm takes
@@ -11031,8 +11120,7 @@ impl<'a> Emitter<'a> {
                 // A `match` (or `?:`) writes its value into the variable; the variable is in
                 // scope only after it, so an arm that leaves does not drop it.
                 if branches(init) {
-                    self.temps += 1;
-                    let cname = format!("v_{}_{}", local_cname(name), self.temps);
+                    let cname = self.new_local(name);
                     let attr = self.cleanup(&cname, &ty);
                     // A panic in an arm unwinds the variable before it has a value: it starts as a
                     // variable whose value was moved out, since bytes that are all zero are a
@@ -11263,8 +11351,7 @@ impl<'a> Emitter<'a> {
                 self.nothing_gone();
                 let _ = writeln!(out, "{pad}while ({high} > {low}) {{");
                 let _ = writeln!(out, "{pad}    {high}--;");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{ty} {cname} = {high};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: from.ty.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11289,8 +11376,7 @@ impl<'a> Emitter<'a> {
                 self.nothing_gone();
                 let Ty::Int(counter_ty) = from.ty else { return Err(not_yet(from.span, "a range of this type")) };
                 self.counted_loop(&pad, out, (&counter, counter_ty), &format!("{counter} < {end}"), var, body, depth, written_number(from) && written_number(to), |this| {
-                    this.temps += 1;
-                    let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                    let cname = this.new_local(var);
                     let line = format!("{ty} {cname} = {counter};{}", unnamed(var, &cname));
                     Ok(vec![(Local { name: var.clone(), cname, ty: from.ty.clone(), gone: false, drop: None }, line)])
                 })?;
@@ -11316,8 +11402,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(out, "{inner}static const {} {flags}[{}] = {{ {} }};", int_ctype(numbers), bits.len().max(1), if bits.is_empty() { "0".to_string() } else { bits.join(", ") });
                 let _ = writeln!(out, "{inner}for (int64_t {at} = 0; {at} < {}; {at}++) {{", bits.len());
                 let _ = writeln!(out, "{inner}    if (!({it}.tag & {flags}[{at}])) continue;");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{set_c} {cname} = {{ .tag = {flags}[{at}] }};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: iter.ty.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11362,8 +11447,7 @@ impl<'a> Emitter<'a> {
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: table.clone(), gone: false, drop: Some(rest.clone()) }]);
                         let item_c = self.ctype(&item, iter.span)?;
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{item_c} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: item.clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11414,8 +11498,7 @@ impl<'a> Emitter<'a> {
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: Ty::Void, gone: false, drop: rest.clone() }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {length}"), var, body, depth + 1, true, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11450,8 +11533,7 @@ impl<'a> Emitter<'a> {
                 }
                 let loc = self.loc(iter.span);
                 let _ = writeln!(out, "{inner}while (sg_chan_receive({it}, &{at}, NULL, {loc}) == 1) {{");
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{held} {cname} = {at};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: item.clone(), gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11484,8 +11566,7 @@ impl<'a> Emitter<'a> {
                 // The parts lie in the text: what it was lent of stays until the loop ends.
                 let kept = self.hold();
                 let _ = writeln!(out, "{inner}while ({}(&{it}, &{at})) {{", next_of(kind));
-                self.temps += 1;
-                let cname = format!("v_{}_{}", local_cname(var), self.temps);
+                let cname = self.new_local(var);
                 let line = format!("{held} {cname} = {at};{}", unnamed(var, &cname));
                 let local = Local { name: var.clone(), cname, ty: item, gone: false, drop: None };
                 self.loops.push(self.scopes.len());
@@ -11534,8 +11615,7 @@ impl<'a> Emitter<'a> {
                         self.flush_post(&inner, out);
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: list.clone(), gone: false, drop: Some(rest.clone()) }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, false, |this| {
-                            this.temps += 1;
-                            let cname = format!("v_{}_{}", local_cname(var), this.temps);
+                            let cname = this.new_local(var);
                             let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
@@ -11591,7 +11671,7 @@ impl<'a> Emitter<'a> {
             Some((id, base)) => {
                 let machine = self.body_fns.last().expect("found above").machine;
                 self.body_fns.last().expect("found above").leaves.set(true);
-                let mut lines = vec![format!("sg_yl{id} = {code};")];
+                let mut lines = vec![format!("sg_yl{} = {code};", self.bodies[id - 1].number)];
                 lines.extend(self.dropped(base));
                 self.way_out(lines, code_line(3, machine), false)
             }
@@ -11653,7 +11733,39 @@ impl<'a> Emitter<'a> {
     fn copy_of(&self) -> String {
         let id = self.copy.expect("a copy is being written");
         let name = &self.in_func;
-        name.strip_suffix(&format!("_y{id}")).unwrap_or(name).to_string()
+        name.strip_suffix(&format!("_y{}", self.bodies[id - 1].sum)).unwrap_or(name).to_string()
+    }
+
+    /// The name in C of the copy of the iterator function `name` that gives to the body `id`.
+    fn copy_for(&self, name: &str, id: usize) -> String {
+        format!("{name}_y{}", self.bodies[id - 1].sum)
+    }
+
+    /// Starts the body of the function named `name` in C, once `scopes` holds what it is given: what is
+    /// written in it is numbered from its start, so that nothing written elsewhere changes its text.
+    fn starts_in(&mut self, name: String) {
+        self.written_in = name;
+        (self.temps, self.bodies_in, self.lambdas_in) = (0, 0, 0);
+        self.locals_in.clear();
+        self.given_in = self.scopes.iter().flatten().map(|local| local.cname.clone()).collect();
+    }
+
+    /// Notes the body of a loop over an iterator function: its number in the program, by which
+    /// what is known of it is found, and its name in C, which has its number in its function.
+    fn body_of(&mut self) -> usize {
+        self.bodies_in += 1;
+        let name = format!("{}_b{}", self.written_in, self.bodies_in);
+        let mut sum = sum_of(&name);
+        while self.bodies.iter().any(|body| body.sum == sum) {
+            sum = sum.wrapping_add(1);
+        }
+        self.bodies.push(LoopBody { name, number: self.bodies_in, sum });
+        self.bodies.len()
+    }
+
+    /// The name in C of the struct of what the body `id` reaches.
+    fn body_env(&self, id: usize) -> String {
+        format!("struct sg_E_{}", self.bodies[id - 1].name)
     }
 
     /// `for x in items(xs) { ... }` over an iterator function (choices 2865-2888). The
@@ -11698,8 +11810,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{pad}if ({code}) {{ {} }}", lines.join(" "));
             return Ok(());
         }
-        self.iter_sites += 1;
-        let id = self.iter_sites;
+        let id = self.body_of();
         // The checker refuses an iterator function that would need a copy for every level it
         // is deep (choice 2879); this is the net under it.
         if id > 100_000 {
@@ -11715,7 +11826,8 @@ impl<'a> Emitter<'a> {
         }
         // What the function is given is computed before the first round.
         self.nothing_gone();
-        self.iter_site = Some((id, format!("&sg_e{id}")));
+        let number = self.bodies[id - 1].number;
+        self.iter_site = Some((id, format!("&sg_e{number}")));
         self.iter_machine = over.waits || body_machine;
         let call = self.first(iter, true);
         self.iter_machine = false;
@@ -11726,8 +11838,7 @@ impl<'a> Emitter<'a> {
         // The body, as a function. Its guards are its own, and a `break` in it is of this loop.
         let item = over.item.clone();
         let item_c = self.ctype(&item, iter.span)?;
-        self.temps += 1;
-        let item_name = format!("v_{}_{}", local_cname(var), self.temps);
+        let item_name = self.new_local(var);
         let owned = self.unwinds && self.droppable(&item);
         let (param, line) = match owned && !body_machine {
             true => {
@@ -11742,7 +11853,8 @@ impl<'a> Emitter<'a> {
         let unchecked = std::mem::take(&mut self.unchecked);
         // A body that waits is written as an async function is: what waits in it comes back to
         // places of its own, and what it drops as a panic unwinds it is in its frame.
-        let machine_name = format!("{}_b{id}", self.written_in.strip_prefix("a_poll_").unwrap_or(&self.written_in));
+        let body_name = self.bodies[id - 1].name.clone();
+        let machine_name = body_name.strip_prefix("a_poll_").unwrap_or(&body_name).to_string();
         let kept = match body_machine {
             true => {
                 let kept = (
@@ -11811,7 +11923,7 @@ impl<'a> Emitter<'a> {
         // function of the language's module was called from, and what the body of the loop
         // over this function reaches, when this is a copy of an iterator function.
         let mut reached = self.reached_by(&text, &[], iter.span)?;
-        let (ret_slot, left_slot) = (format!("sg_yr{id}"), format!("sg_yl{id}"));
+        let (ret_slot, left_slot) = (format!("sg_yr{number}"), format!("sg_yl{number}"));
         let returns = mentions(&text, &ret_slot);
         let left = mentions(&text, &left_slot);
         if returns {
@@ -11825,21 +11937,22 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("{}*", self.body_env(to))));
         }
         let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug && machine.is_none() {
             text = nodebug_temps(&text);
         }
         // Before the frames of the async functions, which hold it when the loop is in one.
-        let _ = writeln!(self.env_types, "struct sg_E{id} {{{fields} char sg_none; }};");
+        let env = self.body_env(id);
+        let _ = writeln!(self.env_types, "{env} {{{fields} char sg_none; }};");
         match machine {
             // The machine, written beside the other bodies, with what it drops as a panic
             // unwinds it and the writers it closes.
             Some((guards, waited, own_drops, own_closing)) => {
                 self.body_names.insert(id, machine_name.clone());
                 let _ = writeln!(self.types, "typedef struct F_{machine_name} F_{machine_name};");
-                let params = vec![(format!("struct sg_E{id}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
+                let params = vec![(format!("{env}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
                 let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
                 let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
                 let closing_was = std::mem::replace(self.closing.get_mut(), own_closing);
@@ -11855,9 +11968,8 @@ impl<'a> Emitter<'a> {
             // write to anything, which costs a loop its vector form (measured: twice the time of
             // the loop written by hand, and the same time once the two are one).
             None => {
-                let body_name = format!("{}_b{id}", self.written_in);
                 self.body_names.insert(id, body_name.clone());
-                let head = format!("__attribute__((always_inline)) static inline int {body_name}(struct sg_E{id}* sg_e, {item_c} {param})");
+                let head = format!("__attribute__((always_inline)) static inline int {body_name}({env}* sg_e, {item_c} {param})");
                 let _ = writeln!(self.side_protos, "{head};");
                 let mut side = std::mem::take(&mut self.side_bodies);
                 self.line_mark(iter.span, &mut side);
@@ -11889,7 +12001,7 @@ impl<'a> Emitter<'a> {
         if left {
             let _ = writeln!(out, "{inner}int {left_slot} = 0;");
         }
-        let _ = writeln!(out, "{inner}struct sg_E{id} sg_e{id} = {{ {addresses}0 }};");
+        let _ = writeln!(out, "{inner}{env} sg_e{number} = {{ {addresses}0 }};");
         // A copy that is an async machine runs in its frame, awaited here (choice 3043).
         let call = match frame {
             Some((frame, copy)) => {
@@ -11971,16 +12083,15 @@ impl<'a> Emitter<'a> {
         if *waits && (lambda_waits(lambda) || self.mentions_awaited_end(&lambda.body)) {
             return self.lambda_machine(lambda, params, ret, span);
         }
-        self.lambdas += 1;
-        let body_name = format!("{}_lb{}", self.written_in, self.lambdas);
+        self.lambdas_in += 1;
+        let body_name = format!("{}_lb{}", self.written_in, self.lambdas_in);
         let ret_c = self.ctype(ret, span)?;
         let mut takes = Vec::new();
         let mut names = Vec::new();
         let mut plain = Vec::new();
         for ((name, _), ty) in lambda.params.iter().zip(params) {
             let ctype = self.ctype(ty, span)?;
-            self.temps += 1;
-            let cname = format!("v_{}_{}", local_cname(name), self.temps);
+            let cname = self.new_local(name);
             // A parameter the lambda owns is dropped by C's `cleanup` where a panic unwinds, as
             // one of a function is.
             let line = match self.unwinds && self.droppable(ty) {
@@ -12042,7 +12153,7 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_caller", "const char*"));
         }
         if let Some(to) = self.copy.filter(|_| mentions(&text, "sg_y")) {
-            reached.push(Reached::at("sg_y", format!("struct sg_E{to}*")));
+            reached.push(Reached::at("sg_y", format!("{}*", self.body_env(to))));
         }
         let (mut text, fields, addresses) = through_env(text, &reached);
         if self.debug {
@@ -12076,8 +12187,8 @@ impl<'a> Emitter<'a> {
     /// frame, as it would an async function; the struct lies in the frame of the function the
     /// lambda is written in, which waits for the call.
     fn lambda_machine(&mut self, lambda: &'a Lambda, params: &[Ty], ret: &Ty, span: Span) -> Res<(Lent, String)> {
-        self.lambdas += 1;
-        let written = format!("{}_lb{}", self.written_in, self.lambdas);
+        self.lambdas_in += 1;
+        let written = format!("{}_lb{}", self.written_in, self.lambdas_in);
         let name = written.strip_prefix("a_poll_").unwrap_or(&written).to_string();
         let _ = writeln!(self.types, "typedef struct F_{name} F_{name};");
         let mut fields: Vec<(String, String)> = Vec::new();
@@ -12085,8 +12196,7 @@ impl<'a> Emitter<'a> {
         let mut owned = Vec::new();
         for ((param, _), ty) in lambda.params.iter().zip(params) {
             let ctype = self.ctype(ty, span)?;
-            self.temps += 1;
-            let cname = format!("v_{}_{}", local_cname(param), self.temps);
+            let cname = self.new_local(param);
             if self.unwinds && self.droppable(ty) {
                 owned.push((cname.clone(), ty.clone()));
             }
@@ -12248,7 +12358,12 @@ impl<'a> Emitter<'a> {
         if depth > 64 {
             return Err(Diag::error(span, "the copies made for the lambdas of this call ask for one another more than 64 deep"));
         }
-        let copy = format!("{name}_lc{}", self.lent_asked.len() + 1);
+        // Its number is of what it is given, whose names are those of the functions the lambdas stand in.
+        let mut sum = sum_of(&key.1.iter().map(|(at, lent)| format!("{at} {} {}", lent.body, lent.env)).collect::<Vec<_>>().join(", "));
+        while self.lent_asked.values().any(|copy| copy.strip_prefix(name) == Some(&format!("_lc{sum}"))) {
+            sum = sum.wrapping_add(1);
+        }
+        let copy = format!("{name}_lc{sum}");
         self.lent_asked.insert(key.clone(), copy.clone());
         self.lent_copies.push(LentCopy { func: key.0, lent: key.1, name: copy.clone(), depth });
         Ok(copy)
@@ -12871,8 +12986,7 @@ impl<'a> Emitter<'a> {
             _ => (ty, format!("(&{at})")),
         };
         let ctype = self.ctype(&ty, span)?;
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         let line = format!("{ctype} {cname} = {init};");
         Ok((Local { name: name.to_string(), cname, ty, gone: false, drop: None }, line))
     }
@@ -12983,8 +13097,7 @@ impl<'a> Emitter<'a> {
     /// of an arm (`looks`), the address of the place, but for a number or a borrow.
     fn taken_name(&mut self, name: &str, place: &str, ty: &Ty, span: Span) -> Res<(Local, String)> {
         let ctype = self.ctype(ty, span)?;
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         let line = match self.looks && !looked_as_copy(ty) {
             true => format!("{ctype}* {cname} = &{place};"),
             false => format!("{ctype} {cname} = {place};"),
@@ -14054,7 +14167,7 @@ impl<'a> Emitter<'a> {
                 }
                 values.push(reaches);
                 // A copy that is an async machine is started in a frame (choice 3043).
-                let copy = format!("{name}_y{id}");
+                let copy = self.copy_for(&name, id);
                 match std::mem::take(&mut self.iter_machine) {
                     true => {
                         let frame = self.temp();
@@ -14711,8 +14824,7 @@ impl<'a> Emitter<'a> {
         };
         self.flush_pre(pad, out);
         self.flush_post(pad, out);
-        self.temps += 1;
-        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let cname = self.new_local(name);
         self.kept_lines.insert(cname.clone(), line);
         self.scopes.last_mut().expect("an open scope").push(Local { name: name.to_string(), cname, ty: Ty::Fmt, gone: false, drop: None });
         Ok(())
@@ -18330,7 +18442,10 @@ impl<'a> Emitter<'a> {
                 }
                 Ok(format!("(&{record})"))
             }
-            ExprKind::FuncRef(name) => Ok(format!("f_{}", cname(name))),
+            ExprKind::FuncRef(name) => {
+                self.held_funcs.insert(name.clone());
+                Ok(format!("f_{}", cname(name)))
+            }
             ExprKind::CVar(name) => Ok(format!("sg_cv_{}()", cname(name))),
             ExprKind::Constant { ty, name } => Ok(constant(ty, name)),
             // A const of a number, a `bool` or a `char` is its value; one of an array, a struct or
@@ -21297,12 +21412,23 @@ enum Kept {
 struct Field {
     ty: String,
     name: String,
+    /// Its name in the frame.
+    place: String,
     /// `[4]` for an array, otherwise empty.
     array: String,
     kept: Kept,
     /// Where the body first has it, by token: where it is declared, or, for a borrow of a
     /// `shared checked` value, which is declared before the body, where it is lent.
     first: usize,
+    /// From where to where what it holds may still be read, by token, for each declaration of it.
+    lives: Vec<(usize, usize)>,
+}
+
+impl Field {
+    /// Whether the function that comes back to a place at this token may read it afterwards.
+    fn lives_at(&self, at: usize) -> bool {
+        self.lives.iter().any(|&(from, to)| from <= at && at < to)
+    }
 }
 
 /// The body of an async function as it runs from its frame: the text, the variables it
@@ -21504,6 +21630,72 @@ fn declared(text: &str, toks: &[(CTok, usize, usize)], at: usize) -> Option<(usi
     declares.then_some((named, j))
 }
 
+/// Whether the place that starts with the name at the token `at` is an array, which C gives as its address
+/// (`x.m_key.items`): one inside the variable, and not the items of a list or a view of the type `ty`, which lie elsewhere.
+fn gives_items(text: &str, toks: &[(CTok, usize, usize)], at: usize, ty: &str) -> bool {
+    let punct = |index: usize| toks.get(index).and_then(|tok| if let CTok::Punct(byte) = tok.0 { Some(byte) } else { None });
+    let (mut j, mut members, mut last) = (at + 1, 0, "");
+    loop {
+        match punct(j) {
+            Some(b')') if members == 0 => j += 1,
+            Some(b'.') => {
+                (members, last) = (members + 1, toks.get(j + 1).map_or("", |tok| &text[tok.1..tok.2]));
+                j += 2;
+            }
+            Some(b'[') => {
+                let mut depth = 0usize;
+                while j < toks.len() {
+                    match punct(j) {
+                        Some(b'[') => depth += 1,
+                        Some(b']') => depth -= 1,
+                        _ => {}
+                    }
+                    j += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                last = "";
+            }
+            _ => break,
+        }
+    }
+    last == "items" && !(members == 1 && (ty.starts_with("sg_L_") || ty.starts_with("sg_V_")))
+}
+
+/// Whether the variable at the token `at` may be given another value there: `x = v`, `x += v`, `x++`, or what a macro
+/// is given.
+fn may_write(text: &str, toks: &[(CTok, usize, usize)], at: usize) -> bool {
+    let punct = |index: usize| toks.get(index).and_then(|tok| if let CTok::Punct(byte) = tok.0 { Some(byte) } else { None });
+    let (mut before, mut after) = (at, at + 1);
+    while before > 0 && punct(before - 1) == Some(b'(') {
+        before -= 1;
+    }
+    while punct(after) == Some(b')') {
+        after += 1;
+    }
+    let changed = match (punct(after), punct(after + 1)) {
+        (Some(b'='), next) => next != Some(b'='),
+        (Some(b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^'), Some(b'=')) => true,
+        (Some(b'<'), Some(b'<')) | (Some(b'>'), Some(b'>')) => punct(after + 2) == Some(b'='),
+        (Some(first @ (b'+' | b'-')), Some(second)) => first == second,
+        _ => false,
+    };
+    let stepped = before >= 2 && matches!((punct(before - 2), punct(before - 1)), (Some(b'+'), Some(b'+')) | (Some(b'-'), Some(b'-')));
+    // Whether it is in what a macro is given: the parentheses around it, up to the start of its statement.
+    let (mut is_macro, mut depth) = (false, 0usize);
+    for index in (0..at).rev() {
+        match toks[index].0 {
+            CTok::Punct(b')' | b']' | b'}') => depth += 1,
+            CTok::Punct(b';' | b'{') if depth == 0 => break,
+            CTok::Punct(b'(' | b'[') if depth == 0 => is_macro |= index > 0 && toks[index - 1].0 == CTok::Ident && text[toks[index - 1].1..].starts_with("SG_"),
+            CTok::Punct(b'(' | b'[' | b'{') => depth -= 1,
+            _ => {}
+        }
+    }
+    changed || stepped || is_macro
+}
+
 /// The statements of a piece of C, each from its first token to its end: a `;`, or the `}` of a
 /// block.
 fn c_statements(text: &str) -> Vec<(usize, usize)> {
@@ -21604,18 +21796,24 @@ const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "swit
 /// goes through `C`. The place the function stopped at is written into the frame only where it
 /// waits (choice 3059), with the variables, before the `return` that waits: an `await` of a call
 /// that ends at once writes nothing.
-fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<Hoisted, usize> {
+///
+/// What a panic drops (`drops`) is in the frame, which drops it: dropped by C where it stands, as in a function that does
+/// not wait, it takes more tables than it saves code.
+fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &HashSet<String>) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         Block,
         Expr,
         Paren,
     }
-    /// A declaration on a statement of its own: the token of its name, and its block.
+    /// A declaration on a statement of its own: the token of its name, its block, whether it gives the value, and what
+    /// makes it an assignment to a variable that is declared elsewhere.
     struct Decl {
         name: String,
         at: usize,
         block: usize,
+        gives: bool,
+        edits: Vec<(usize, usize, String)>,
     }
     let toks = c_tokens(body);
     let word = |index: usize| toks.get(index).map_or("", |tok| &body[tok.1..tok.2]);
@@ -21629,6 +21827,9 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
     // The places to come back to: the token of each, its edit, its number and its block.
     let mut marks: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut resumes = 0;
+    // A mark in front of the declaration that comes next, and where each label stands.
+    let mut mark: Option<(usize, usize, String)> = None;
+    let mut labels: HashMap<&str, usize> = HashMap::new();
     let mut at_start = true;
     let mut i = 0;
     while i < toks.len() {
@@ -21673,13 +21874,14 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
             CTok::Ident if word(i) == "else" => at_start = true,
             // `SG_OWNED(string) sg_string t = ...` on a statement of its own: the frame drops it.
             CTok::Ident if statement && matches!(word(i), "SG_OWNED" | "SG_OWNED_LEFT") => {
-                edits.push((start, toks[i + 3].2, String::new()));
+                mark = Some((start, toks[i + 3].2, String::new()));
                 at_start = true;
                 i += 4;
                 continue;
             }
             // A label: a statement starts after it.
             CTok::Ident if statement && kind(i + 1) == Some(CTok::Punct(b':')) => {
+                labels.insert(word(i), i);
                 at_start = true;
                 i += 2;
                 continue;
@@ -21707,31 +21909,33 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                     match fields.iter().find(|field| field.name == name) {
                         Some(field) if field.ty != ty || field.array != array => return Err(usize::MAX),
                         Some(_) => {}
-                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), array, kept: Kept::Frame, first: 0 }),
+                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), place: name.clone(), array, kept: Kept::Frame, first: 0, lives: Vec::new() }),
                     }
                     let block = stack.last().map_or(0, |(_, block)| *block);
-                    decls.push(Decl { name, at: named, block });
+                    let mut moved: Vec<(usize, usize, String)> = mark.take().into_iter().collect();
                     if assigns {
                         // `T x = v;` becomes `x = v;`, and `T x = { ... };` becomes `x = (T){ ... };`.
-                        edits.push((start, toks[named].1, String::new()));
+                        moved.push((start, toks[named].1, String::new()));
                         if named + 1 < j {
-                            edits.push((toks[named + 1].1, toks[j - 1].2, String::new()));
+                            moved.push((toks[named + 1].1, toks[j - 1].2, String::new()));
                         }
                         if kind(j + 1) == Some(CTok::Punct(b'{')) {
-                            edits.push((toks[j + 1].1, toks[j + 1].1, format!("({ty})")));
+                            moved.push((toks[j + 1].1, toks[j + 1].1, format!("({ty})")));
                         }
                         i = j;
                     } else {
                         // `T x;` goes away.
-                        edits.push((start, toks[after].2, String::new()));
+                        moved.push((start, toks[after].2, String::new()));
                         i = after + 1;
                         at_start = true;
                     }
+                    decls.push(Decl { name, at: named, block, gives: assigns, edits: moved });
                     continue;
                 }
             }
             _ => {}
         }
+        edits.extend(mark.take());
         i += 1;
     }
 
@@ -21761,6 +21965,10 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                 let member = index > 0 && (kind(index - 1) == Some(CTok::Punct(b'.')) || (kind(index - 1) == Some(CTok::Punct(b'>')) && index > 1 && kind(index - 2) == Some(CTok::Punct(b'-'))));
                 if !member {
                     uses.entry(word(index)).or_default().push(index);
+                    let ty = fields.iter().find(|field| field.name == word(index)).map(|field| field.ty.as_str());
+                    if ty.is_some_and(|ty| gives_items(body, &toks, index, ty)) {
+                        addressed.insert(word(index));
+                    }
                 }
             }
             CTok::Punct(b'&') => {
@@ -21779,20 +21987,105 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         }
     }
 
-    // Whether a token lies where a declaration of the name holds: from its name to the end of
-    // its block.
-    let within = |name: &str, at: usize| decls.iter().any(|decl| decl.name == name && decl.at <= at && at < blocks[decl.block].1);
+    let closing = |open: usize| {
+        let mut depth = 0usize;
+        for (j, tok) in toks.iter().enumerate().skip(open) {
+            match tok.0 {
+                CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+                CTok::Punct(b')' | b']' | b'}') => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(j);
+                    }
+                }
+                CTok::Punct(b';') if depth == 0 => return Some(j),
+                _ => {}
+            }
+        }
+        None
+    };
+    // The place each `return` that waits comes back to, as its place in `marks`: the last before it, in its block or in
+    // one around it. Where one does not have such a place, each place writes itself into the
+    // frame as the function goes by it, as before choice 3059.
+    let back: Vec<Option<usize>> = waits.iter().map(|&(at, _)| marks.iter().rposition(|mark| mark.0 < at).filter(|&mark| at < blocks[marks[mark].3].1)).collect();
+    let where_waits = back.iter().all(Option::is_some);
+    // What may run again once it has: each loop with a place to come back to in it, what lies between a label and a jump
+    // back to it, and what lies between a place to come back to and a `return` that comes back to it.
+    let mut rounds: Vec<(usize, usize)> = waits.iter().zip(&back).filter_map(|(wait, back)| back.map(|mark| (marks[mark].0, wait.1))).collect();
+    // The other jumps, each from its `goto` to its label.
+    let mut jumps: Vec<(usize, usize)> = Vec::new();
+    for index in 0..toks.len() {
+        if word(index) == "goto" {
+            jumps.extend(labels.get(word(index + 1)).filter(|label| **label > index).map(|label| (index, *label)));
+        }
+        let round = match word(index) {
+            "for" | "while" if kind(index + 1) == Some(CTok::Punct(b'(')) => closing(index + 1).and_then(|close| closing(close + 1)).map(|end| (index, end)),
+            "do" if kind(index + 1) == Some(CTok::Punct(b'{')) => closing(index + 1).map(|end| (index, end)),
+            "goto" => labels.get(word(index + 1)).filter(|label| **label < index).map(|label| (*label, index)),
+            _ => None,
+        };
+        rounds.extend(round.filter(|&(from, to)| marks.iter().any(|&(at, ..)| from < at && at < to)));
+    }
     for field in &mut fields {
         let name = field.name.as_str();
         let used = uses.get(name).map_or(&[][..], Vec::as_slice);
         field.first = used.get(usize::from(field.ty == "sg_guard")).or(used.first()).copied().unwrap_or(0);
+        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.name == name).collect();
+        let alone = used.iter().all(|&at| own.iter().any(|decl| decl.at <= at && at < blocks[decl.block].1));
         let number = field.array.is_empty() && NUMBER_TYPES.contains(&field.ty.as_str());
-        let alone = !addressed.contains(name) && uses.get(name).is_none_or(|used| used.iter().all(|&at| within(name, at)));
-        field.kept = match number && alone {
-            false => Kept::Frame,
-            true if marks.iter().any(|&(at, ..)| within(name, at)) => Kept::Slot,
-            true => Kept::Local,
+        let reached = addressed.contains(name) || !field.array.is_empty();
+        // From its first use to its last, and the whole of a loop that begins after its declaration and has one of them;
+        // to the end of its block, when what has its address may reach it.
+        field.lives = own
+            .iter()
+            .map(|decl| {
+                let end = blocks[decl.block].1;
+                if !where_waits {
+                    return (decl.at, end);
+                }
+                let inside = used.partition_point(|&at| at <= decl.at)..used.partition_point(|&at| at < end);
+                let first = if decl.gives { decl.at } else { used[inside.clone()].first().map_or(end, |at| *at) };
+                let last = if reached { end } else { used[inside].last().map_or(decl.at, |at| at + 1) };
+                let mut lives = (first, last.max(first));
+                loop {
+                    let was = lives;
+                    for &(from, to) in rounds.iter().filter(|round| round.0 > decl.at) {
+                        if from < lives.1 && lives.0 < to {
+                            lives = (lives.0.min(from), lives.1.max(to));
+                        }
+                    }
+                    if lives == was {
+                        return lives;
+                    }
+                }
+            })
+            .collect();
+        // A jump over its declaration to where it may be read finds no value there.
+        let entered = |(decl, lives): (&&Decl, &(usize, usize))| {
+            let scope = decl.at..blocks[decl.block].1;
+            jumps.iter().any(|&(from, to)| decl.at < to && lives.0 <= to && to < lives.1 && !scope.contains(&from))
         };
+        field.kept = match marks.iter().any(|&(at, ..)| field.lives_at(at)) || own.iter().zip(&field.lives).any(entered) {
+            _ if !alone || drops.contains(name) => Kept::Frame,
+            false => Kept::Local,
+            true if number && !reached => Kept::Slot,
+            true => Kept::Frame,
+        };
+    }
+    for decl in decls {
+        if fields.iter().any(|field| field.name == decl.name && field.kept != Kept::Local) {
+            edits.extend(decl.edits);
+        } else if decl.gives && uses.get(decl.name.as_str()).is_none_or(|used| used.len() < 2) {
+            // Dropped where the block ends, which it never does (see `held_to_no_end`).
+            edits.push((toks[decl.at].2, toks[decl.at].2, HELD.to_string()));
+        }
+    }
+    // A name of the back end's own is another one after each edit of the function: in the frame, which the frames of its
+    // callers hold, it is named by its place there.
+    let mut turn = 0;
+    for field in fields.iter_mut().filter(|field| field.kept != Kept::Local && !field.name.starts_with("v_") && ![ISLOT, NET_OP].contains(&field.name.as_str())) {
+        turn += 1;
+        field.place = format!("sg_w{turn}");
     }
     let kept_params: Vec<String> = params.iter().filter(|(ctype, cname)| NUMBER_TYPES.contains(&ctype.as_str()) && !addressed.contains(cname.as_str())).map(|(_, cname)| cname.clone()).collect();
     // One the body does not use stays in the frame: a variable of C not used is an error with
@@ -21809,22 +22102,6 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         cond: (usize, usize),
         head: usize,
     }
-    let closing = |open: usize| {
-        let mut depth = 0usize;
-        for (j, tok) in toks.iter().enumerate().skip(open) {
-            match tok.0 {
-                CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
-                CTok::Punct(b')' | b']' | b'}') => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return Some(j);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    };
     let mut loops: Vec<Loop> = Vec::new();
     for index in 0..toks.len() {
         if kind(index) != Some(CTok::Ident) || !matches!(word(index), "for" | "while") || kind(index + 1) != Some(CTok::Punct(b'(')) {
@@ -21903,39 +22180,33 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
         edits.push((brace, brace, format!(" sg_h{}:; {jump}{test}", lp.head)));
     }
 
-    // The place each `return` that waits comes back to: the last before it, in its block or in
-    // one around it. Where one does not have such a place, each place writes itself into the
-    // frame as the function goes by it, as before choice 3059.
-    let back: Vec<Option<usize>> = waits
-        .iter()
-        .map(|&(at, _)| marks.iter().rev().find(|mark| mark.0 < at).filter(|mark| at < blocks[mark.3].1).map(|mark| mark.2))
-        .collect();
-    let where_waits = back.iter().all(Option::is_some);
     // A place to come back to reads back the variables of C it lies across, and only when the
     // function jumps there: a call that ends at once goes on with them as they are. Once there,
     // the tops of the loops jump no more.
     let reset = if looped { " sg_go = 0;" } else { "" };
     for &(at, edit, n, _) in &marks {
-        let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && within(&field.name, at)).map(|field| format!(" {0} = sg_f->{0};", field.name)).collect();
+        let loads: String = fields.iter().filter(|field| field.kept == Kept::Slot && field.lives_at(at)).map(|field| format!(" {} = sg_f->{};", field.name, field.place)).collect();
         let state = if where_waits { String::new() } else { format!("sg_f->sg_state = {n}; ") };
         edits[edit].2 = match loads.is_empty() && reset.is_empty() {
             true => format!("{state}sg_r{n}:"),
             false => format!("{state}if (0) {{ sg_r{n}:;{reset}{loads} }}"),
         };
     }
-    // Each `return` that waits writes the place it will come back to, the variables, and the
-    // parameters kept: all of them are declared at the top, and the place reads back those it
-    // lies across.
-    let saved: String = fields.iter().filter(|field| field.kept == Kept::Slot).map(|field| field.name.as_str()).chain(kept_params.iter().map(String::as_str)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
-    for (&(at, end), back) in waits.iter().zip(&back) {
-        let state = match back {
-            Some(n) if where_waits => format!("sg_f->sg_state = {n}; "),
-            _ => String::new(),
-        };
-        if state.is_empty() && saved.is_empty() {
+    // Each `return` that waits writes the place it will come back to, the variables that place reads
+    // back, and the parameters that are given another value anywhere: each is declared at the top.
+    let written = |name: &String| uses.get(name.as_str()).is_some_and(|used| used.iter().any(|&at| may_write(body, &toks, at)));
+    let given: String = kept_params.iter().filter(|name| written(name)).map(|name| format!("sg_f->{name} = {name}; ")).collect();
+    for (&(at, end), back) in waits.iter().zip(back) {
+        let place = back.filter(|_| where_waits).map(|mark| marks[mark]);
+        let mut saved = place.map_or(String::new(), |(.., n, _)| format!("sg_f->sg_state = {n}; "));
+        for field in fields.iter().filter(|field| field.kept == Kept::Slot && place.is_none_or(|mark| field.lives_at(mark.0))) {
+            let _ = write!(saved, "sg_f->{} = {}; ", field.place, field.name);
+        }
+        saved.push_str(&given);
+        if saved.is_empty() {
             continue;
         }
-        edits.push((toks[at].1, toks[at].1, format!("{{ {state}{saved}")));
+        edits.push((toks[at].1, toks[at].1, format!("{{ {saved}")));
         edits.push((toks[end].2, toks[end].2, " }".to_string()));
     }
     // In the order of the text; what is put in at a place before what replaces text from there.
@@ -22099,14 +22370,14 @@ fn lets_go_of_borrow(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{far_output, hoisted, laid_open, nodebug_temps, Kept, FAR_OUTPUT};
+    use super::{FAR_OUTPUT, HashSet, Kept, c_tokens, far_output, hoisted, laid_open, may_write, nodebug_temps};
 
     /// A line more in the program leaves the functions of the language's own module in the C as they
     /// were and in the order they were (choice 4591): what is compiled apart and kept is then not
     /// compiled again. The numbers of what is counted through the whole text are left out.
     #[test]
     fn a_line_of_the_program_moves_nothing_of_std() {
-        const COUNTED: [&str; 7] = ["_lb", "_b", "sg_E", "sg_loc_", "sg_site_", "_at", "v_held"];
+        const COUNTED: [&str; 3] = ["sg_loc_", "sg_site_", "_at"];
         let of_std = |text: &str| -> Vec<(String, String)> {
             let code = crate::emit_c(text, "server.sg", false).unwrap_or_else(|found| panic!("{:?}\n{text}", found.0[0].msg));
             let mut found = Vec::new();
@@ -22230,11 +22501,11 @@ mod tests {
     return true;
 ";
         let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
-        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
         assert_eq!(
             kept,
-            [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Frame), ("v_late", Kept::Local)]
+            [("v_a", Kept::Slot), ("v_xs", Kept::Frame), ("sg_t2", Kept::Local), ("v_b", Kept::Slot), ("v_c", Kept::Frame), ("v_d", Kept::Frame), ("v_e", Kept::Local), ("v_late", Kept::Local)]
         );
         assert_eq!(made.params, ["v_n"]);
         // One that never changes is only read, and one not used stays in the frame.
@@ -22248,15 +22519,94 @@ mod tests {
         // Read back only when the `switch` jumps to the place to come back to.
         assert!(text.contains("    if (0) { sg_r1:; v_a = sg_f->v_a; v_b = sg_f->v_b; };"), "{text}");
         // Written, with the place (choice 3059), before each `return` that waits, and not before
-        // the one that ends.
-        assert!(text.contains("if (!poll(&v_xs)) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
-        assert!(text.contains("if (v_late) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; sg_f->v_n = v_n; return false; }"), "{text}");
+        // the one that ends. A parameter that is only read is as the frame has it.
+        assert!(text.contains("if (!poll(&v_xs)) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; return false; }"), "{text}");
+        assert!(text.contains("if (v_late) { sg_f->sg_state = 1; sg_f->v_a = v_a; sg_f->v_b = v_b; return false; }"), "{text}");
         assert_eq!(text.matches("sg_state").count(), 2, "{text}");
         assert!(text.ends_with("    return true;\n"), "{text}");
-        // Every declaration on a statement of its own is an assignment, or goes.
-        assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n"), "{text}");
-        for gone in ["int32_t v_", "int64_t v_", "int32_t sg_t2", "bool v_late", "double v_e"] {
+        // The declaration of what is kept is an assignment, or goes; the others are as they were.
+        assert!(text.starts_with("    v_a = 1;\n    v_xs = (sg_L_int){ 0 };\n    {\n    int32_t sg_t2 = 0;\n"), "{text}");
+        for gone in ["int32_t v_", "int64_t v_"] {
             assert!(!text.contains(gone), "`{gone}` is still declared:\n{text}");
+        }
+        assert!(text.contains("    bool v_late = v_a > 3;\n") && text.contains("    double v_e[2];\n"), "{text}");
+    }
+
+    /// Choice 4564: the frame keeps what is read after a place to come back to and was there before it, under names that
+    /// an edit elsewhere in the function leaves as they are.
+    #[test]
+    fn a_frame_holds_what_lives_across_a_wait() {
+        let body = "    sg_R4_int sg_t11 = f();
+    v_n += sg_t11.value;
+    S_Pair sg_t12 = g();
+    S_Key sg_t13 = h();
+    use(sg_t13.m_bytes.items);
+    sg_string sg_t14 = text();
+    SG_DROP_OUT(string, sg_t14);
+    {
+    SG_OWNED(string) sg_string sg_t15 = text();
+    SG_DROP_OUT(string, sg_t15);
+    }
+    sg_L_int sg_t18 = list();
+    sum(sg_t18.items, sg_t18.items[2]);
+    while (more()) {
+        int32_t sg_t19 = next();
+        SG_RESUME(1); if (!poll(sg_t12)) return false;
+        sg_R4_int sg_t20 = f();
+        S_Pair sg_t21 = g();
+        v_n += sg_t20.value + sg_t19;
+        SG_RESUME(2); if (!poll(sg_t21)) return false;
+        const char* sg_t22;
+        sg_t22 = name();
+        print(sg_t22);
+        void* sg_t26;
+        SG_RESUME(3); if (rung(sg_t26)) print(sg_t20); else { sg_t26 = ring(); return false; }
+    }
+    {
+        if (over()) goto sg_x1;
+        SG_OWNED(string) sg_string sg_t23 = text();
+        int32_t sg_t24 = f();
+        sg_x1:;
+        SG_DROP_OUT(string, sg_t23);
+        print(sg_t24);
+        int32_t sg_t25 = f();
+    }
+    return true;
+";
+        let params = [("int32_t", "v_n")].map(|(ty, name)| (ty.to_string(), name.to_string()));
+        let drops = ["sg_t14", "sg_t15", "sg_t23"].map(str::to_string).into_iter().collect();
+        let made = hoisted(body, &params, &[], &drops).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let kept: Vec<(&str, &str)> = made.fields.iter().filter(|field| field.kept != Kept::Local).map(|field| (field.name.as_str(), field.place.as_str())).collect();
+        // `sg_t12` is read in each round. The items of `sg_t13` are an address inside it. A panic drops `sg_t14`, `sg_t15`
+        // and `sg_t23`. A jump goes over the declaration of `sg_t24` to where it is read. `sg_t26` is given its value after
+        // the third place to come back to, and read once it is back there.
+        assert_eq!(kept, [("sg_t12", "sg_w1"), ("sg_t13", "sg_w2"), ("sg_t14", "sg_w3"), ("sg_t15", "sg_w4"), ("sg_t19", "sg_w5"), ("sg_t20", "sg_w6"), ("sg_t21", "sg_w7"), ("sg_t26", "sg_w8"), ("sg_t23", "sg_w9"), ("sg_t24", "sg_w10")]);
+        let text = made.text;
+        for line in [
+            "    sg_R4_int sg_t11 = f();\n",
+            "    sg_t15 = text();\n",
+            "    sg_L_int sg_t18 = list();\n",
+            "    const char* sg_t22;\n",
+            // Only what is read once it is back is written: `sg_t19` is not after the second place.
+            "if (0) { sg_r1:; sg_go = 0; sg_t19 = sg_f->sg_w5; }; if (!poll(sg_t12)) { sg_f->sg_state = 1; sg_f->sg_w5 = sg_t19; sg_f->v_n = v_n; return false; }\n",
+            "if (0) { sg_r2:; sg_go = 0; }; if (!poll(sg_t21)) { sg_f->sg_state = 2; sg_f->v_n = v_n; return false; }\n",
+        ] {
+            assert!(text.contains(line), "no `{line}` in\n{text}");
+        }
+    }
+
+    #[test]
+    fn what_may_be_given_another_value() {
+        let writes = |code: &str| {
+            let toks = c_tokens(code);
+            let at = toks.iter().position(|tok| &code[tok.1..tok.2] == "x").expect("it names `x`");
+            may_write(code, &toks, at)
+        };
+        for code in ["x = 1;", "x += 2;", "x <<= 1;", "x |= y;", "x++;", "--x;", "(x) = 3;", "++(x);", "SG_NEXT(x, 4);", "SG_NEXT((int)(x));"] {
+            assert!(writes(code), "{code}");
+        }
+        for code in ["y = x;", "if (x == 1) {}", "f(x, y);", "a[x] = 1;", "x < y;", "x <= y;", "x << 2;", "x - 1;", "SG_NEXT(y); f(x);", "x != y;", "return x;", "x ? y : z;"] {
+            assert!(!writes(code), "{code}");
         }
     }
 
@@ -22290,7 +22640,7 @@ mod tests {
     SG_RESUME(5); if (!poll(&e)) return false;
     return true;
 ";
-        let made = hoisted(body, &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.resumes, 5);
         assert_eq!(
             made.start,
@@ -22306,15 +22656,16 @@ mod tests {
             "    for (int64_t i = 0; i < n; i++) { quiet(i); }\n",
             // Once at the place, the tops of the loops jump no more.
             "        if (0) { sg_r1:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&a)) { sg_f->sg_state = 1; sg_f->v_i = v_i; return false; }\n",
-            "            if (0) { sg_r4:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&d)) { sg_f->sg_state = 4; sg_f->v_i = v_i; return false; }\n",
-            "    if (0) { sg_r5:; sg_go = 0; v_i = sg_f->v_i; }; if (!poll(&e)) { sg_f->sg_state = 5; sg_f->v_i = v_i; return false; }\n",
+            // `v_i` is read no more after its loop.
+            "            if (0) { sg_r4:; sg_go = 0; }; if (!poll(&d)) { sg_f->sg_state = 4; return false; }\n",
+            "    if (0) { sg_r5:; sg_go = 0; }; if (!poll(&e)) { sg_f->sg_state = 5; return false; }\n",
         ] {
             assert!(text.contains(line), "no `{line}` in\n{text}");
         }
         assert_eq!(text.matches("sg_state").count(), 5, "{text}");
 
         // A `return` that waits with no place before it: each place writes itself.
-        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[]).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.text, "    if (x) return false;\n    sg_f->sg_state = 1; sg_r1:; if (!poll(&a)) return false;\n    return true;\n");
     }
 

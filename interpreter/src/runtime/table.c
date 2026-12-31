@@ -85,7 +85,12 @@ static __attribute__((noinline)) void sg_widen_@N(sg_@N* m) {
 }
 /* Room for one more entry. A table with no slots yet has no room for entries either. */
 static inline void sg_room_@N(sg_@N* m) {
-    if (__builtin_expect(m->len == m->cap || m->room == 0, 0)) sg_widen_@N(m);
+    if (__builtin_expect(m->len == m->cap || m->room == 0, 0)) {
+        /* A copy is what leaves this function, so that a map which stands in a variable stays in registers. */
+        sg_@N wide = *m;
+        sg_widen_@N(&wide);
+        *m = wide;
+    }
 }
 /* A key that is known not to be there yet. */
 static inline void sg_put_@N(sg_@N* m, @K key@V{, @W value@V}) {
@@ -137,7 +142,7 @@ static void sg_drop_from_@N(sg_@N* m, int64_t from) {
     free(m->ctrl);
     free(m->index);
 }
-static inline void sg_drop_@N(sg_@N* m) { sg_drop_from_@N(m, 0); }
+static inline void sg_drop_@N(sg_@N* m) { sg_@N ended = *m; sg_drop_from_@N(&ended, 0); }
 static inline sg_@N sg_move_@N(sg_@N* m) { sg_@N out = *m; *m = (sg_@N){ 0 }; return out; }
 static void sg_clear_@N(sg_@N* m) {
     /* Empty before its entries are dropped: a `dispose` that panics leaves none of them in it. */

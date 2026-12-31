@@ -1,0 +1,7 @@
+dropped inner
+dropped early
+2
+panic: the child gives up
+  --> panic_nothing_dropped.sg:14:5
+ 14 |     panic("the child gives up")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

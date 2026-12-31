@@ -257,12 +257,15 @@ impl Drop for Work {
     }
 }
 
-/// What makes a static library of an object: `ar` on Linux and macOS; on Windows LLVM's
+/// Has the linker leave out what nothing calls of what stands in a section of its own.
+pub(crate) const LEAVES_OUT: &str = if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" };
+
+/// What makes a static library of objects: `ar` on Linux and macOS; on Windows LLVM's
 /// `llvm-lib`, from the folder of the C compiler when it is named with one, else from `PATH`.
-pub fn archive(out: &Path, object: &Path) -> std::process::Command {
+pub fn archive(out: &Path, objects: &[impl AsRef<std::ffi::OsStr>]) -> std::process::Command {
     if !cfg!(windows) {
         let mut ar = std::process::Command::new("ar");
-        ar.arg("rcs").arg(out).arg(object);
+        ar.arg("rcs").arg(out).args(objects);
         return ar;
     }
     let lib = compiler()
@@ -271,7 +274,7 @@ pub fn archive(out: &Path, object: &Path) -> std::process::Command {
         .filter(|lib| lib.exists())
         .map_or_else(|| "llvm-lib".into(), |lib| lib.into_os_string());
     let mut made = std::process::Command::new(lib);
-    made.arg("/nologo").arg(format!("/out:{}", out.display())).arg(object);
+    made.arg("/nologo").arg(format!("/out:{}", out.display())).args(objects);
     made
 }
 
@@ -309,6 +312,8 @@ pub const RELEASE: &str = "-O3";
 /// How far it optimises the C files of `std`, whatever the program around them: those of HACL\*
 /// and fiat-crypto keep the time of a secret, and less is done here to C that says so (4066).
 const RELEASE_STD_C: &str = "-O2";
+/// How the parts of the allocator are compiled that a program is seldom in: to little code.
+const SMALL: &str = "-Os";
 
 /// The arguments of a release build as the C files of `std` are compiled with them: their level in
 /// place of sg's own, and without what sg gives GCC right after its level (`release_flags`). A
@@ -327,62 +332,176 @@ fn slowed<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::
 /// How long an object of the C of `std` is kept in the cache after it was last used.
 const APART_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
+/// A file that what is linked needs and that is made while the units of the program are compiled (choice 4561).
+pub struct Ahead(Option<std::thread::JoinHandle<Result<std::path::PathBuf, String>>>);
+
+impl Ahead {
+    fn new(make: impl FnOnce() -> Result<std::path::PathBuf, String> + Send + 'static) -> Ahead {
+        Ahead(Some(std::thread::spawn(make)))
+    }
+
+    /// The file, when it is there.
+    pub fn file(mut self) -> Result<std::path::PathBuf, String> {
+        self.0.take().expect("asked once").join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}
+
+/// One nobody asks for any more has ended before another writes the same files.
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        if let Some(made) = self.0.take() {
+            let _ = made.join();
+        }
+    }
+}
+
+/// What of a program is compiled.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum What {
+    Unit,
+    StdC,
+    Allocator,
+}
+
+/// The calls of the C compiler that run beside each other in this process: no more than there are processors.
+struct Beside {
+    now: usize,
+    /// So many wait that are not of the allocator.
+    waiting: usize,
+    /// A unit was compiled, or none has to be: until then a processor is left free for the first.
+    units: bool,
+}
+static BESIDE: std::sync::Mutex<Beside> = std::sync::Mutex::new(Beside { now: 0, waiting: 0, units: false });
+static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+fn beside() -> std::sync::MutexGuard<'static, Beside> {
+    BESIDE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Runs `command`, which compiles `what`, when a processor is free for it. A program waits longest for its largest units, so the
+/// parts of the allocator, which are short, come after them.
+pub(crate) fn compiled(command: &mut std::process::Command, what: What) -> std::io::Result<std::process::Output> {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let last = what == What::Allocator;
+    let mut running = beside();
+    running.waiting += usize::from(!last);
+    while match last {
+        true => running.waiting > 0 || running.now >= (processors - usize::from(!running.units)).max(1),
+        false => running.now >= processors,
+    } {
+        running = CHANGED.wait(running).unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    running.waiting -= usize::from(!last);
+    running.units |= what == What::Unit;
+    running.now += 1;
+    drop(running);
+    CHANGED.notify_all();
+    let ran = command.stdin(std::process::Stdio::null()).output();
+    beside().now -= 1;
+    CHANGED.notify_all();
+    ran
+}
+
+/// Tells that no unit is left to be compiled.
+pub(crate) fn units_done() {
+    beside().units = true;
+    CHANGED.notify_all();
+}
+
 /// The C files of `std` that the C `code` of a program carries (those of HACL\* and fiat-crypto),
 /// compiled apart (choice 3519): `cc`, the whole command that builds the program, is given
-/// `-DSG_STD_C_APART` and an object of them, which the cache keeps for the compiler, its flags
+/// `-DSG_STD_C_APART`, and what it links besides is an object of them, which the cache keeps for the compiler, its flags
 /// and the text, so that the next program built with the same flags does not compile them
-/// again. `Ok(false)` when the program carries none. On an error `cc` is as it was, and builds
-/// them in the program, as the C has them.
-pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String> {
+/// again. None when the program carries none. Without a cache it is made in `work`.
+pub fn apart(cc: &mut std::process::Command, code: &str, work: &Path) -> Option<Ahead> {
     use crate::emit_c::{STD_C_BEGIN, STD_C_END};
-    let Some((_, after)) = code.split_once(STD_C_BEGIN) else { return Ok(false) };
-    let Some((text, _)) = after.split_once(STD_C_END) else { return Ok(false) };
-    let compiler = cc.get_program().to_owned();
+    let (text, _) = code.split_once(STD_C_BEGIN)?.1.split_once(STD_C_END)?;
+    let (compiler, work) = (cc.get_program().to_owned(), work.to_owned());
     let flags = compile_only(slowed(cc.get_args()).iter().map(|arg| arg.as_os_str()));
-    let source = format!("#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
-    let mut sum = crate::sha256::Sha256::default();
-    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())) {
-        sum.update(part.as_encoded_bytes());
-        sum.update(&[0]);
-    }
-    sum.update(identity(&compiler)?.as_bytes());
-    sum.update(&[0]);
-    sum.update(source.as_bytes());
-    let key = crate::sha256::hex(&sum.finish()[..16]);
-    let object = kept(&key, "o", &source, |c_file, made| {
-        let output = std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(made).arg(c_file).stdin(std::process::Stdio::null()).output();
-        match output {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", first_lines(&output.stderr))),
-            Err(error) => Err(format!("the C compiler could not be run: {error}")),
-        }
-    })?;
-    cc.arg("-DSG_STD_C_APART").arg(&object);
-    Ok(true)
+    // A check of theirs that fails says which file it stands in (`__FILE__`): in a program that goes to others that is no folder of
+    // whoever built it. A debugger asks for the file where it lies.
+    let named = if is_debugged(flags.iter().map(|flag| flag.to_string_lossy())) { "" } else { "#line 1 \"std.c\"\n" };
+    let source = format!("{named}#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
+    cc.arg("-DSG_STD_C_APART");
+    Some(Ahead::new(move || {
+        let mut sum = made_with(&compiler, &flags)?;
+        sum.update(source.as_bytes());
+        let key = crate::sha256::hex(&sum.finish()[..16]);
+        kept(&key, "o", &source, &work, |c_file, made| {
+            match compiled(std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(made).arg(c_file), What::StdC) {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", first_lines(&output.stderr))),
+                Err(error) => Err(format!("the C compiler could not be run: {error}")),
+            }
+        })
+    }))
+}
+
+/// Whether a build with those flags of the C compiler is one for a debugger.
+pub(crate) fn is_debugged(mut flags: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    flags.any(|flag| flag.as_ref().starts_with("-g") && flag.as_ref() != "-g0" && !flag.as_ref().starts_with("-gno"))
 }
 
 /// The start of what a C compiler wrote.
-fn first_lines(said: &[u8]) -> String {
+pub fn first_lines(said: &[u8]) -> String {
     String::from_utf8_lossy(said).lines().take(12).collect::<Vec<_>>().join("\n")
 }
 
-/// The file `key` of the cache, which `make` makes under another name from the C file `source` is
-/// written to, unless it is there already.
-fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path) -> Result<(), String>) -> Result<std::path::PathBuf, String> {
-    // An object others could write would be code of theirs in the program: the folder is the
-    // user's alone, as the cache of packages is (choice 2648).
-    let folder = crate::fetch::made_cache()?.join("c");
+/// The folder `name` of the cache, made if it is not there. An object others could write would be
+/// code of theirs in the program: the folder is the user's alone, as the cache of packages is
+/// (choice 2648).
+pub(crate) fn kept_folder(name: &str) -> Result<std::path::PathBuf, String> {
+    let folder = crate::fetch::made_cache()?.join(name);
     crate::sys::make_own(&folder).map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
-    if let Some(why) = crate::sys::not_own(&folder) {
-        return Err(format!("the folder {} {why}", folder.display()));
+    match crate::sys::not_own(&folder) {
+        Some(why) => Err(format!("the folder {} {why}", folder.display())),
+        None => Ok(folder),
     }
-    let object = folder.join(format!("{key}.{extension}"));
+}
+
+/// Whether a file can be made in a folder of the cache, which may lie on a disk that is only read.
+pub(crate) fn can_be_written(folder: &Path) -> bool {
+    let probe = folder.join(unlike("probe"));
+    let made = std::fs::File::create_new(&probe).is_ok();
+    let _ = std::fs::remove_file(&probe);
+    made
+}
+
+/// A name for what is on its way into the cache that nothing else has: the processes of two containers that share a cache may
+/// have the same number.
+pub(crate) fn unlike(key: &str) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    format!(".{key}.{:016x}", std::hash::RandomState::new().build_hasher().finish())
+}
+
+/// What is known of an object of the cache that is there. One with nothing in it, which a machine that lost its power leaves of a
+/// file written shortly before, is taken away.
+pub(crate) fn is_there(object: &Path) -> Option<std::fs::Metadata> {
+    let known = std::fs::metadata(object).ok().filter(|known| known.is_file())?;
+    if known.len() == 0 {
+        let _ = std::fs::remove_file(object);
+        return None;
+    }
+    Some(known)
+}
+
+/// Takes files away of which no program could be linked: the next build makes those of the cache again.
+pub fn forget(files: &[std::path::PathBuf]) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The file `key` of the cache, which `make` makes under another name from the C file `source` is
+/// written to, unless it is there already. Where there is no cache that can be written, it is made in `work`, for one build.
+fn kept(key: &str, extension: &str, source: &str, work: &Path, make: impl FnOnce(&Path, &Path) -> Result<(), String>) -> Result<std::path::PathBuf, String> {
     // The C beside the object, where a debugger finds the lines it names. Its time is when the
     // object was last used, which `prune` reads: the object itself is left as it was made, since
     // on macOS the linker writes its time into the map of the program's debugging information,
     // and `dsymutil` leaves out an object whose time has moved since, with a warning, as another
     // build that used it at the same time would move it.
-    let c_file = folder.join(format!("{key}.c"));
+    let named = |folder: &Path| (folder.join(format!("{key}.{extension}")), folder.join(format!("{key}.c")));
+    let written = |c_file: &Path| write_new(c_file, source.as_bytes()).map_err(|error| format!("cannot write {}: {error}", c_file.display()));
     // One build at a time makes the object of a key in this process; the tests build many
     // programs at once.
     let busy = {
@@ -390,88 +509,95 @@ fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path
         BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(key.to_string()).or_default().clone()
     };
     let _held = busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let used = object.is_file() && std::fs::File::options().write(true).open(&c_file).and_then(|file| file.set_modified(std::time::SystemTime::now())).is_ok();
-    if !used {
-        write_new(&c_file, source.as_bytes()).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
-        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let made = folder.join(format!(".{key}.{}-{}.{extension}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let built = make(&c_file, &made).and_then(|()| place(&made, &object));
-        if built.is_err() {
-            let _ = std::fs::remove_file(&made);
-        }
-        built?;
-        prune(&folder);
+    let folder = kept_folder("c").ok();
+    if let Some((object, c_file)) = folder.as_deref().map(named).filter(|(object, c_file)| is_there(object).is_some() && c_file.is_file()) {
+        let _ = std::fs::File::options().write(true).open(c_file).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+        return Ok(object);
     }
+    let Some(folder) = folder.filter(|folder| can_be_written(folder)) else {
+        let (object, c_file) = named(work);
+        written(&c_file)?;
+        return make(&c_file, &object).map(|()| object);
+    };
+    let (object, c_file) = named(&folder);
+    written(&c_file)?;
+    let made = folder.join(format!("{}.{extension}", unlike(key)));
+    let built = make(&c_file, &made).and_then(|()| place(&made, &object));
+    if built.is_err() {
+        let _ = std::fs::remove_file(&made);
+    }
+    built?;
+    prune(&folder);
     Ok(object)
 }
 
-/// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), given to `cc`, the whole command that
-/// builds a program: `-DSG_MIMALLOC` and the library, which the cache keeps for the compiler, its
-/// flags and the files, as it keeps the C of `std`. The linker takes the library in only where the
-/// program calls it, so one that takes no memory for its values is as small as it was. Without a
-/// cache it is compiled in `work`. On an error `cc` is as it was, and the program has the
-/// allocator of the system.
-pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), String> {
-    use crate::mimalloc::{FILES, FLAGS, PAGES};
-    let compiler = cc.get_program().to_owned();
-    let flags = allocator_flags(cc.get_args());
-    let mut sum = crate::sha256::Sha256::default();
-    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())) {
-        sum.update(part.as_encoded_bytes());
-        sum.update(&[0]);
-    }
-    let said = identity(&compiler)?;
-    let pages = cfg!(target_os = "linux").then_some(PAGES);
-    for part in [said.as_str()].into_iter().chain(FLAGS.iter().copied()).chain(FILES.iter().chain(&pages).flat_map(|(path, text)| [*path, *text])) {
-        sum.update(part.as_bytes());
-        sum.update(&[0]);
-    }
-    let key = crate::sha256::hex(&sum.finish()[..16]);
-    let extension = if cfg!(windows) { "o" } else { "a" };
-    let make = |made: &Path| -> Result<(), String> {
-        let top = work.join("mimalloc");
-        let write = |path: &str, text: &str| {
-            let path = top.join(path);
-            std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))
-        };
-        for (path, text) in FILES.iter().chain(&pages) {
-            write(path, text)?;
-        }
-        let object = top.join("mimalloc.o");
-        // Its own folders come first, whatever a variable of the environment adds.
-        let mut compile = std::process::Command::new(&compiler);
-        compile.args(&flags).args(FLAGS);
-        if let Some((path, _)) = pages {
-            compile.arg("-include").arg(top.join(path));
-        }
-        compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join("src").join("static.c"));
-        let run = |command: &mut std::process::Command| match command.stdin(std::process::Stdio::null()).output() {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => Err(first_lines(&output.stderr)),
-            Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
-        };
-        run(&mut compile)?;
-        match cfg!(windows) {
-            true => std::fs::copy(&object, made).map(|_| ()).map_err(|error| format!("cannot write {}: {error}", made.display())),
-            false => run(&mut archive(made, &object)),
-        }
-    };
-    let library = match kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", |_, made| make(made)) {
-        Ok(library) => library,
-        Err(_) => {
-            let made = work.join(format!("sg-mimalloc.{extension}"));
-            make(&made)?;
-            made
-        }
-    };
+/// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), for `cc`, the whole command that
+/// builds a program, which is given `-DSG_MIMALLOC`: a library, which the cache keeps for the compiler, its
+/// flags and the files, as it keeps the C of `std`. Without a cache it is made in `work`.
+pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Ahead {
+    use crate::mimalloc::{Part, FILES, FLAGS};
+    let (compiler, flags, work) = (cc.get_program().to_owned(), allocator_flags(cc.get_args()), work.to_owned());
     cc.arg("-DSG_MIMALLOC");
+    Ahead::new(move || {
+        let parts = crate::mimalloc::parts();
+        let files: Vec<(&str, &str)> = FILES.iter().copied().chain(parts.iter().map(|part| (&*part.path, &*part.text))).collect();
+        let mut sum = made_with(&compiler, &flags)?;
+        let seldom = parts.iter().filter(|part| part.seldom).map(|part| &*part.path);
+        for word in FLAGS.iter().copied().chain([SMALL]).chain(seldom).chain(files.iter().flat_map(|(path, text)| [*path, *text])) {
+            sum.update(word.as_bytes());
+            sum.update(&[0]);
+        }
+        let key = crate::sha256::hex(&sum.finish()[..16]);
+        let extension = if cfg!(windows) { "o" } else { "a" };
+        let make = |made: &Path| -> Result<(), String> {
+            let top = work.join("mimalloc");
+            for (path, text) in &files {
+                let path = top.join(path);
+                std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            }
+            let object = |part: &Part| -> Result<std::path::PathBuf, String> {
+                let object = top.join(&part.path).with_extension("o");
+                let mut compile = std::process::Command::new(&compiler);
+                compile.args(flags.iter().map(|flag| if part.seldom && flag == RELEASE_STD_C { SMALL.as_ref() } else { flag.as_os_str() })).args(FLAGS);
+                // Its own folders come first, whatever a variable of the environment adds.
+                compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join(&part.path));
+                let ran = compiled(&mut compile, What::Allocator);
+                ended_well(&compile, ran).map(|()| object)
+            };
+            let objects = std::thread::scope(|scope| {
+                let object = &object;
+                let each: Vec<_> = parts.iter().map(|part| scope.spawn(move || object(part))).collect();
+                each.into_iter().map(|part| part.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Result<Vec<_>, _>>()
+            })?;
+            if cfg!(windows) {
+                return std::fs::copy(&objects[0], made).map(|_| ()).map_err(|error| format!("cannot write {}: {error}", made.display()));
+            }
+            let mut archive = archive(made, &objects);
+            let ran = archive.stdin(std::process::Stdio::null()).output();
+            ended_well(&archive, ran)
+        };
+        kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", &work, |_, made| make(made))
+    })
+}
+
+/// Whether `command` did what it was run for, else what it said.
+fn ended_well(command: &std::process::Command, ran: std::io::Result<std::process::Output>) -> Result<(), String> {
+    match ran {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(first_lines(&output.stderr)),
+        Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
+    }
+}
+
+/// Has `cc` link the `library` of the allocator. The linker takes it in only where the
+/// program calls it, so one that takes no memory for its values is as small as it was.
+pub fn with_allocator(cc: &mut std::process::Command, library: &Path) {
     match cfg!(windows) {
         // An object between these two is taken in as one of a library is.
-        true => cc.arg("-Wl,/start-lib").arg(&library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
+        true => cc.arg("-Wl,/start-lib").arg(library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
         // What nothing calls is left out, which halves what the library adds.
-        false => cc.arg(&library).arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }),
+        false => cc.arg(library).arg(LEAVES_OUT),
     };
-    Ok(())
 }
 
 /// The flags of a command that builds a program that the allocator is compiled with too: those that
@@ -501,6 +627,24 @@ const WITH_VALUE: &[&str] = &[
     "-arch", "-target", "-Xclang", "-Xpreprocessor", "-Xassembler", "-mllvm",
 ];
 
+/// The flags of a release build as a unit of the program (`units.rs`) is compiled with them, in the place of its level (choice 4561);
+/// what the user gave after `--` comes later and counts. A unit is `calm` where nothing in it goes round a loop or is called by
+/// one: there GCC's lowest level, with what makes code smaller besides, takes half the time and gives code as quick. Clang takes
+/// as long at any level, and gets its flags as they are.
+pub(crate) fn unit_flags(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], calm: bool) -> Vec<std::ffi::OsString> {
+    let own = flags.iter().position(|flag| *flag == RELEASE).filter(|_| calm && identity(compiler).is_ok_and(|said| said.contains("Free Software Foundation")));
+    let Some(own) = own else { return flags.to_vec() };
+    flags[..own].iter().cloned().chain(GCC_CALM.iter().map(std::ffi::OsString::from)).chain(flags[own + 1..].iter().cloned()).collect()
+}
+
+/// See `unit_flags`. GCC lets the functions it writes into their callers make a program larger by two fifths at most, but a text of
+/// less than 10,000 instructions as large as it likes: units are smaller than that, and the program they make is not. Where a loop
+/// is, that is as it should be: held to the same limit, a loop over dates took three times as long.
+const GCC_CALM: &[&str] = &[
+    "-O1", "--param=large-unit-insns=1000", "-finline-functions", "-finline-small-functions", "-findirect-inlining", "-fpartial-inlining", "-ftree-vrp", "-fcrossjumping", "-foptimize-sibling-calls",
+    "-fstore-merging", "-fcode-hoisting",
+];
+
 /// `cc`, which builds the C `code` of a program with the C files of `std` in it, where they are
 /// not compiled apart: at the level those keep, if it carries any.
 pub fn together(cc: std::process::Command, code: &str) -> std::process::Command {
@@ -512,17 +656,42 @@ pub fn together(cc: std::process::Command, code: &str) -> std::process::Command 
     slow
 }
 
+/// The flags of the linker whose value is the word after them, and those with more words than one.
+const LINKERS: &[&str] = &[
+    "-o", "-Xlinker", "-l", "-L", "-z", "-u", "-T", "-e", "--entry", "-framework", "-rpath", "-install_name", "-undefined", "-weak_framework", "-weak_library", "-lazy_framework", "-lazy_library",
+    "-needed_framework", "-needed_library", "-reexport_framework", "-reexport_library", "-force_load", "-current_version", "-compatibility_version", "-exported_symbols_list",
+    "-unexported_symbols_list", "-bundle_loader", "-dylib_file", "-dylinker_install_name", "-filelist", "-image_base", "-init", "-multiply_defined", "-pagezero_size", "-read_only_relocs", "-seg1addr",
+    "-seg_addr_table", "-sub_library", "-sub_umbrella", "-umbrella", "-allowable_client", "-client_name", "-weak_reference_mismatches",
+];
+const LINKERS_MANY: &[(&str, usize)] = &[("-sectcreate", 3), ("-sectalign", 3), ("-sectorder", 3), ("-segprot", 3), ("-segcreate", 3), ("-segaddr", 2), ("-sectobjectsymbols", 2)];
+
 /// The flags of a command that builds a program that also compile a file alone: none that
 /// names the output, a file or what is only the linker's, which the C compiler would say it did
 /// not use.
-fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
-    let mut flags = Vec::new();
+pub fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+    parted(args).0
+}
+
+/// Whether a command that builds a program has a word that is neither a flag nor the value of one known here nor a file: the value
+/// of a flag nothing is known of, which only the whole command can be given.
+pub(crate) fn has_unknown_word<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> bool {
+    parted(args).1.iter().any(|word| !Path::new(word).exists())
+}
+
+/// The flags of a command that compile, and its words that are no flag.
+fn parted<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> (Vec<std::ffi::OsString>, Vec<std::ffi::OsString>) {
+    let (mut flags, mut files) = (Vec::new(), Vec::new());
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         match &*text {
-            "-o" | "-Xlinker" | "-l" | "-L" | "-z" | "-u" | "-T" | "-framework" => _ = args.next(),
-            _ if !text.starts_with('-') => {}
+            "-shared" => {}
+            word if LINKERS.contains(&word) => _ = args.next(),
+            word if LINKERS_MANY.iter().any(|(flag, _)| *flag == word) => {
+                let values = LINKERS_MANY.iter().find(|(flag, _)| *flag == word).map_or(0, |(_, values)| *values);
+                args.by_ref().take(values).for_each(drop);
+            }
+            _ if !text.starts_with('-') => files.push(arg.to_owned()),
             _ if ["-l", "-L", "-Wl,", "-fuse-ld="].iter().any(|start| text.starts_with(start)) => {}
             word if WITH_VALUE.contains(&word) => {
                 flags.push(arg.to_owned());
@@ -531,26 +700,90 @@ fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std:
             _ => flags.push(arg.to_owned()),
         }
     }
-    flags
+    (flags, files)
 }
 
-/// What the C compiler says it is (`--version`), asked once in a process.
-fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
-    static KNOWN: std::sync::Mutex<std::collections::BTreeMap<std::ffi::OsString, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// What the C compiler says it is (`--version`).
+pub(crate) fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
+    asked(compiler, &["--version".into()]).map(|(said, _)| said)
+}
+
+/// What the C compiler writes to its output and to its error when it is run with `args`, asked once in a process.
+fn asked(compiler: &std::ffi::OsStr, args: &[std::ffi::OsString]) -> Result<(String, String), String> {
+    type Said = std::collections::BTreeMap<Vec<std::ffi::OsString>, (String, String)>;
+    static KNOWN: std::sync::Mutex<Said> = std::sync::Mutex::new(Said::new());
     let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(said) = known.get(compiler) {
+    let words: Vec<std::ffi::OsString> = std::iter::once(compiler.to_owned()).chain(args.iter().cloned()).collect();
+    if let Some(said) = known.get(&words) {
         return Ok(said.clone());
     }
-    let output = std::process::Command::new(compiler).arg("--version").stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
-    let said = String::from_utf8_lossy(&output.stdout).into_owned();
-    known.insert(compiler.to_owned(), said.clone());
+    let output = std::process::Command::new(compiler).args(args).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+    let said = (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned());
+    known.insert(words, said.clone());
     Ok(said)
+}
+
+/// The start of the sum an object of the cache is named by, before its text: the compiler, what it says it is, its flags, and what
+/// these leave to the machine, to files or to the environment, since a cache may be taken from one machine to another.
+pub(crate) fn made_with(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString]) -> Result<crate::sha256::Sha256, String> {
+    let mut sum = crate::sha256::Sha256::default();
+    let mut add = |part: &[u8]| {
+        sum.update(part);
+        sum.update(&[0]);
+    };
+    add(compiler.as_encoded_bytes());
+    flags.iter().for_each(|flag| add(flag.as_encoded_bytes()));
+    let said = identity(compiler)?;
+    add(said.as_bytes());
+    // GCC does not tell there which machine it compiles for.
+    if !said.contains("Target: ") {
+        add(asked(compiler, &["-dumpmachine".into()])?.0.as_bytes());
+    }
+    // `-march=native`: the commands the compiler would run name the processor it found.
+    if flags.iter().any(|flag| flag.to_string_lossy().ends_with("=native")) {
+        let asks: Vec<std::ffi::OsString> = flags.iter().cloned().chain(["-###", "-E", "-x", "c", "-"].map(Into::into)).collect();
+        add(asked(compiler, &asks)?.1.as_bytes());
+    }
+    // What it reads besides: the script it may be, the file of flags Clang says it has, and what the flags name.
+    script(compiler).iter().for_each(|text| add(text));
+    let own = said.lines().filter_map(|line| line.strip_prefix("Configuration file: ")).map(std::path::PathBuf::from);
+    own.chain(flags.iter().map(|flag| Path::new(flag.to_string_lossy().split_once('=').map_or(&*flag.to_string_lossy(), |(_, value)| value)).to_owned())).filter_map(|path| held(&path)).for_each(|text| add(&text));
+    let folders = flags.iter().zip(flags.iter().skip(1)).filter(|(flag, _)| *flag == "-B").map(|(_, folder)| folder.to_string_lossy().into_owned());
+    for folder in folders.chain(flags.iter().filter_map(|flag| flag.to_string_lossy().strip_prefix("-B").map(str::to_owned))).filter(|folder| !folder.is_empty()) {
+        let mut files: Vec<String> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| format!("{:?} {:?}", entry.file_name(), std::fs::metadata(entry.path()).map(|known| (known.len(), known.modified().ok())).ok())).collect();
+        files.sort();
+        files.iter().for_each(|file| add(file.as_bytes()));
+    }
+    let variables = ["CCC_OVERRIDE_OPTIONS", "GCC_EXEC_PREFIX", "COMPILER_PATH"].into_iter().chain(["MACOSX_DEPLOYMENT_TARGET", "SDKROOT"].into_iter().filter(|_| cfg!(target_os = "macos")));
+    variables.for_each(|name| add(std::env::var_os(name).unwrap_or_default().as_encoded_bytes()));
+    Ok(sum)
+}
+
+/// What a file holds; of a large one, how long it is and when it was written.
+fn held(path: &Path) -> Option<Vec<u8>> {
+    let known = std::fs::metadata(path).ok().filter(|known| known.is_file())?;
+    match known.len() {
+        ..=65_536 => std::fs::read(path).ok(),
+        long => Some(format!("{long} {:?}", known.modified().ok()).into_bytes()),
+    }
+}
+
+/// The text of a script that stands for a C compiler (`CC=./cc.sh`, `musl-gcc`), which may give it flags of its own and still say
+/// it is the same: a file as small as no compiler is.
+fn script(compiler: &std::ffi::OsStr) -> Option<Vec<u8>> {
+    let name = Path::new(compiler);
+    let at = match name.components().count() {
+        1 => std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join(name)).find(|path| path.is_file())?,
+        _ => name.to_owned(),
+    };
+    std::fs::metadata(&at).ok().filter(|known| known.len() <= 65_536)?;
+    std::fs::read(at).ok()
 }
 
 /// Puts an object made under another name at `object`, unless another build, of another process,
 /// put one there first: that one is left as it is, since the same C made it and a build may be
 /// linking it.
-fn place(made: &Path, object: &Path) -> Result<(), String> {
+pub(crate) fn place(made: &Path, object: &Path) -> Result<(), String> {
     match std::fs::hard_link(made, object) {
         Ok(()) => {
             let _ = std::fs::remove_file(made);
@@ -560,7 +793,10 @@ fn place(made: &Path, object: &Path) -> Result<(), String> {
             let _ = std::fs::remove_file(made);
             Ok(())
         }
-        Err(_) => std::fs::rename(made, object).map_err(|error| format!("cannot write {}: {error}", object.display())),
+        Err(_) => match std::fs::rename(made, object) {
+            Err(error) if !object.is_file() => Err(format!("cannot write {}: {error}", object.display())),
+            _ => Ok(()),
+        },
     }
 }
 
@@ -580,6 +816,39 @@ fn prune(folder: &Path) {
     }
 }
 
+/// How long an object of a unit (`units.rs`) is kept after it was last used, and how much the units take at most.
+const UNITS_KEPT: std::time::Duration = std::time::Duration::from_secs(5 * DAY);
+const UNITS_MOST: u64 = 1 << 30;
+const DAY: u64 = 24 * 60 * 60;
+
+/// Goes over the folder of the units, once a day at most: every edit leaves an object there that no build asks for
+/// again. Takes away what was not used for `kept`, and of the rest the longest unused until they take less than `most`;
+/// never one of the last day, which a build may be about to link. When it last did, the time of the file `swept` says.
+pub(crate) fn sweep_units(folder: &Path) {
+    sweep(folder, std::time::SystemTime::now(), UNITS_KEPT, UNITS_MOST);
+}
+
+fn sweep(folder: &Path, now: std::time::SystemTime, kept: std::time::Duration, most: u64) {
+    let day = std::time::Duration::from_secs(DAY);
+    let unused = |path: &Path| std::fs::metadata(path).and_then(|meta| Ok((now.duration_since(meta.modified()?).unwrap_or_default(), meta.len()))).ok();
+    let stamp = folder.join("swept");
+    if unused(&stamp).is_some_and(|(age, _)| age < day) || std::fs::write(&stamp, "").is_err() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let mut files: Vec<(std::time::Duration, u64, std::path::PathBuf)> = entries.flatten().map(|entry| entry.path()).filter(|path| *path != stamp).filter_map(|path| unused(&path).map(|(age, size)| (age, size, path))).collect();
+    files.sort();
+    let mut size = 0;
+    for (age, bytes, path) in files {
+        size += bytes;
+        // Asked again: a build may have used it since.
+        if age >= day && (age > kept || size > most) && unused(&path).is_some_and(|(now, _)| now >= age) {
+            let _ = std::fs::remove_file(&path);
+            size -= bytes;
+        }
+    }
+}
+
 /// The file of a program: on Windows with `.exe` when the name has no extension.
 pub fn program_file(out: &str) -> String {
     if cfg!(windows) && Path::new(out).extension().is_none() {
@@ -590,7 +859,10 @@ pub fn program_file(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{allocator_flags, compile_only, debug_flags, is_clang, judge_flags, release_flags, shell_word, together, Judged, GCC_RELEASE, RELEASE};
+    use super::{
+        allocator_flags, compile_only, debug_flags, has_unknown_word, is_clang, judge_flags, made_with, release_flags, shell_word, together, Judged, Path, Work, GCC_RELEASE, LINKERS, LINKERS_MANY,
+        RELEASE,
+    };
 
     /// The C files of `std` keep their own level whether they are compiled apart or in the program,
     /// and a level given after `--` is left as it is (choice 4066).
@@ -673,6 +945,58 @@ mod tests {
         }
     }
 
+    /// What only the linker reads goes with all the words it has, and the flag after it stays. A word nothing is known of may be the
+    /// value of the flag before it.
+    #[test]
+    fn the_words_of_the_linker_go_with_their_flag() {
+        let words = |flags: Vec<std::ffi::OsString>| flags.iter().map(|flag| flag.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        for (flag, values) in LINKERS.iter().map(|flag| (*flag, 1)).chain(LINKERS_MANY.iter().copied()) {
+            let given = [&["-O2", flag][..], &["x"].repeat(values), &["-DN=1"]].concat();
+            assert_eq!(words(compile_only(given.iter().map(std::ffi::OsStr::new))), ["-O2", "-DN=1"], "{flag}");
+            assert!(!has_unknown_word(given.iter().map(std::ffi::OsStr::new)), "{flag}");
+        }
+        let work = Work::new().unwrap();
+        let object = work.path().join("more.o");
+        std::fs::write(&object, "an object").unwrap();
+        assert!(!has_unknown_word([std::ffi::OsStr::new("-lm"), object.as_os_str()].into_iter()));
+        assert!(has_unknown_word(["-unheard-of", "value", "-lm"].into_iter().map(std::ffi::OsStr::new)));
+    }
+
+    /// An object is another one where a file is that the compiler reads besides the C: one a flag names, one of the folder of
+    /// `-B`, and the script that stands for the compiler.
+    #[cfg(unix)]
+    #[test]
+    fn what_the_compiler_reads_besides_is_in_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = Work::new().unwrap();
+        let (tools, named, script) = (work.path().join("tools"), work.path().join("flags.specs"), work.path().join("cc.sh"));
+        std::fs::create_dir(&tools).unwrap();
+        let write = |path: &Path, text: &str| std::fs::write(path, text).unwrap();
+        let of_script = |flags: &str| {
+            write(&script, &format!("#!/bin/sh\necho 'cc (GCC) 13.3.0'\nexit 0\nexec gcc {flags} \"$@\"\n"));
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let key = || {
+            let flags = [format!("-specs={}", named.display()), "-B".to_string(), tools.display().to_string()].map(std::ffi::OsString::from);
+            crate::sha256::hex(&made_with(script.as_os_str(), &flags).unwrap().finish())
+        };
+        write(&named, "one");
+        write(&tools.join("as"), "one");
+        of_script("");
+        let first = key();
+        assert_eq!(first, key());
+        write(&named, "two");
+        let second = key();
+        write(&tools.join("ld"), "one");
+        let third = key();
+        of_script("-m32");
+        let fourth = key();
+        let mut keys = vec![first, second, third, fourth];
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), 4);
+    }
+
     /// Choice 3519: the C files of `std` are compiled apart with the flags of the build that
     /// compile, and without the output, the files and what only the linker reads.
     #[test]
@@ -746,6 +1070,41 @@ mod tests {
         assert_eq!(shell_word("lib$(x) y.a"), "'lib$(x) y.a'");
         let quote = if cfg!(windows) { "'it''s'" } else { r"'it'\''s'" };
         assert_eq!(shell_word("it's"), quote);
+    }
+
+    /// What no build used for days goes, the longest unused goes where all of it is too much, and what was used today stays.
+    #[test]
+    fn old_units_are_taken_away() {
+        let folder = super::Work::new().unwrap();
+        let now = std::time::SystemTime::now();
+        let days = |n: u64| std::time::Duration::from_secs(n * super::DAY);
+        // The time of `swept` is that of the disk, a little after `now`.
+        let later = |n: u64| now + days(n) + std::time::Duration::from_secs(60);
+        let file = |name: &str, used: std::time::SystemTime, bytes: usize| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, vec![0u8; bytes]).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(used).unwrap();
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(folder.path()).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).filter(|name| name != "swept").collect();
+            names.sort();
+            names
+        };
+        for (name, unused) in [("a.o", 0), ("b.o", 2), ("c.o", 4), ("d.o", 6), ("d.txt", 6), (".e.12-0.o", 6)] {
+            file(name, now - days(unused), 100);
+        }
+        super::sweep(folder.path(), now, days(5), 1000);
+        assert_eq!(left(), ["a.o", "b.o", "c.o"]);
+        // Once a day.
+        file("f.o", now - days(9), 100);
+        super::sweep(folder.path(), now, days(5), 1000);
+        assert_eq!(left(), ["a.o", "b.o", "c.o", "f.o"]);
+        super::sweep(folder.path(), later(1), days(5), 250);
+        assert_eq!(left(), ["a.o", "b.o"]);
+        // What was used today stays, however much it is.
+        file("g.o", now + days(2), 5000);
+        super::sweep(folder.path(), later(2), days(5), 250);
+        assert_eq!(left(), ["g.o"]);
     }
 
     /// Choice 2605: a link at the name is replaced by the file, and what it points at is left as it was.

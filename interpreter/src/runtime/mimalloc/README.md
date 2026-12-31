@@ -18,18 +18,22 @@ file that is not listed or a line with no file.
 
 ## How a program gets it
 
-`src/cc.rs` (`allocator`) writes the files out, compiles `src/static.c`, which takes in the others, and keeps the
+`src/cc.rs` (`allocator`) writes the files out, compiles them, and keeps the
 library in the user's cache, once for each compiler and its flags. The program is compiled with `-DSG_MIMALLOC`, by
 which `core.c` names mimalloc's functions where it would name C's, and linked with the library: the linker takes it
 in only where the program calls it.
 
-It is compiled for release (`-O2`), without its profiler, and with `MI_NO_GETENV`, so that no variable of the
-environment (`MIMALLOC_...`) changes how a program of SG takes memory. On Windows it is compiled as C++, as its own
-build does there. Microsoft's headers are told to take a clang older than the one they were tested with
+It is compiled in six parts beside each other, and beside the units of the program ([choice
+4561](../../../../design/decisions/2026-12-31.md#a-program-is-compiled-in-units-that-are-kept)): each is `src/static.c`, which takes in
+all its files of C, with the files of one folder, after the table in `src/mimalloc.rs`. The parts a program is in for each block (`alloc/`,
+`arena/`, the page map) are compiled for release (`-O2`), those it is seldom in to little code (`-Os`): when it or a thread starts and ends,
+where the system is asked for memory, what is counted. On Windows it is one part, `src/static.c` as it is, compiled as C++, as its own
+build does there. It has neither its profiler nor what reads the environment (`MI_NO_GETENV`), so that no variable of it
+(`MIMALLOC_...`) changes how a program of SG takes memory. Microsoft's headers are told to take a clang older than the one they were tested with
 (`_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`), which they refuse otherwise.
 
-On Linux `src/runtime/mimalloc_pages.h`, which is SG's own, is compiled in front of the files (`-include`), and changes which
-pages they ask the system for ([choice
+On Linux `src/runtime/mimalloc_pages.h`, which is SG's own, stands in front of the part that asks the system for memory (`prim/`),
+and changes which pages that asks for ([choice
 4436](../../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)). The first gigabyte mimalloc reserves stays
 in pages of the usual size, and a place of 2 MB in it is asked for as a huge page where the program fills it: at once where a
 block of more than 80 KB begins the place, and for the small blocks of a program once it has filled two places in a row; the
@@ -41,7 +45,8 @@ On Linux a block that grows to 256 KB goes on in the C library's memory (`sg_gro
 4079](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build-on-linux)): its `realloc` makes a
 large block longer where it lies or moves its pages, and mimalloc copies it each time. Where the C library is not glibc
 `src/runtime/musl_memory.h` has these blocks, and the functions of C for memory with them ([choice
-4595](../../../../design/decisions/2026-12-31.md#as-quick-with-musl)); it is compiled in front of the files too.
+4595](../../../../design/decisions/2026-12-31.md#as-quick-with-musl)); it stands in front of the part each program with a block has
+(`alloc/`), and of that one alone: what stands in two parts would be in the program twice.
 
 What does not go through it: `Memory.allocate` and `Memory.free`, and the C files and C libraries of a program, which
 give blocks to each other and stay with C's functions; a debug build, which counts its blocks; a program built with a
@@ -52,7 +57,7 @@ leaves the allocator to the program it goes into.
 
 Download the version by its tag, copy the files listed in `SHA256SUMS` over these (and any new one `src/static.c`
 takes in on macOS, Linux or Windows), hold each to the hash git has for it in that commit, write `SHA256SUMS` again with
-`shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`. See too that the new version still
+`shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`, where a new folder of C needs a part. See too that the new version still
 reserves memory for blocks at a multiple of 256 MB (`MI_ARENA_ALIGNMENT`), a gigabyte at first, and still takes its own pages
 in pieces of 64 KB and of 512 KB (`MI_SMALL_PAGE_SIZE`, `MI_MEDIUM_PAGE_SIZE`), all of which `mimalloc_pages.h` counts on; the
 tests `a_small_program_takes_no_huge_page` and `a_program_of_tasks_that_start_others_takes_no_huge_page` fail on Linux where

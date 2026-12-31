@@ -130,6 +130,24 @@ Tests are compiled too: `sg test main.sg --compiled` builds and runs them, each 
 A debug build carries what the debugger of its system reads, on the lines of the `.sg` files: that is
 [Debugging a program](./15-debugging.md).
 
+## What the next build takes
+
+`sg build` gives the C compiler a program in units, as many at a time as the machine has cores: the functions of
+each file of the program in units of that file, those of each module of `std` it uses in others. The object of
+every unit is kept in your cache (`SG_CACHE`, which holds the packages too), and the next build takes from there
+all that did not change. The first release build of a program is the slow one. After an edit only the units that
+the edit changed are compiled, and another program built with the same flags finds the modules of `std` ready.
+
+On a machine that builds each push, keep that folder from one run to the next, `~/.cache/sg` on Linux unless
+`SG_CACHE` names another. In a container file a cache mount does it:
+
+```dockerfile
+RUN --mount=type=cache,target=/root/.cache/sg sg build . --release -o /app
+```
+
+Nothing has to be cleared away by hand: an object that no build has taken for five days is removed, and the
+longest unused go first once all of them take more than 1 GB.
+
 ## What a program carries
 
 A compiled program carries a small runtime, written in C and compiled into it: only the parts the program uses.
@@ -147,8 +165,7 @@ exchanges keys with [the types of signatures and key exchange](../../library/sig
 HACL\* its arithmetic is, under the MIT licence of HACL\*, for P-256, P-384, RSA, Ed25519 and X25519 also the machine code of s2n-bignum, under
 its MIT-0 licence, for AES-GCM on ARM64 more of it and on x86-64 the machine code of BoringSSL, both under Apache-2.0, and one that uses P-384 on a processor that is neither ARM64 nor x86-64 the C of fiat-crypto, under its MIT licence; a program
 that does not carries none of it. That C is the same in every
-program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
-holds the packages too); the C of `sg emit-c` carries it whole and builds alone.
+program, so `sg build` compiles it once for each set of flags and keeps it in your cache; the C of `sg emit-c` carries it whole and builds alone.
 
 A release build takes the memory of its values from
 [mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker
@@ -162,18 +179,18 @@ What that comes to, built with `sg build --release` and stripped with `strip`:
 
 | Program | macOS | Linux |
 |---|---|---|
-| `puts("hello")` in C, `cc -O3` | 33.4 KB | 67.6 KB |
-| `print("hello")` | 51.8 KB | 67.9 KB |
-| `print` of the sum of two `Task.run` | 186.8 KB | 199.5 KB |
-| the first program of [Files and folders](../../library/files.md) | 186.6 KB | 199.5 KB |
-| the first program of [The network](../../library/network.md) | 203.8 KB | 199.6 KB |
-| the first program of [Programs and the system](../../library/process.md) | 221.5 KB | 265.3 KB |
+| `puts("hello")` in C, `cc -O3` | 32.6 KB | 66.0 KB |
+| `print("hello")` | 50.7 KB | 66.3 KB |
+| `print` of the sum of two `Task.run` | 183.3 KB | 194.9 KB |
+| the first program of [Files and folders](../../library/files.md) | 166.2 KB | 194.8 KB |
+| the first program of [The network](../../library/network.md) | 166.9 KB | 195.0 KB |
+| the first program of [Programs and the system](../../library/process.md) | 184.7 KB | 259.2 KB |
 
 macOS 27 on an Apple M3 Max with Apple's clang 21; Linux on arm64 with GCC 14. A program is laid out in pages:
-of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 1.6 KB of code and one page of the
+of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 2 KB of code and one page of the
 runtime's data (the buffer of the output, 64 KB, takes room in memory once written, not in the file); of 64 KB on
-Linux on arm64, where C's program is about 68 KB too. The allocator is 117 to 134 KB of each program on macOS, and two or
-three of those pages on Linux, but not of the first two, which take no memory for a value.
+Linux on arm64, where C's program is about 66 KB too. The code of the allocator is about 90 KB of each program on macOS and
+82 KB on Linux, but not of the first two, which take no memory for a value.
 
 ## Giving a program to others
 

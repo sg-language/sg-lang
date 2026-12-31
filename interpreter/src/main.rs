@@ -199,10 +199,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         Made::Program | Made::Tests => {
             cc.arg("-o").arg(os_path(&out)).arg(&c_file).args(sg::link::folder_flags(dirs, true)).args(&libs).args(&system);
         }
-        // Code that may be placed anywhere is all Windows has.
+        // Code that may be placed anywhere is all Windows has. What is hidden here is of the library's one object
+        // alone (`units::Built::joined`), so that a program may link two libraries of SG.
         Made::Static => {
             if !cfg!(windows) {
-                cc.arg("-fPIC");
+                cc.args(["-fPIC", "-fvisibility=hidden"]);
             }
             cc.args(["-c", "-o"]).arg(&object).arg(&c_file);
         }
@@ -240,29 +241,98 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     }
     // The flags after `--` last, whatever was made.
     cc.args(&machine.flags);
-    // A program's C files of `std` from the cache, compiled once for these flags (choice 3519).
-    // Where that fails they are compiled in the program, as its C has them.
-    let apart = matches!(made, Made::Program | Made::Tests) && sg::cc::apart(&mut cc, &code).is_ok();
-    if !apart {
-        cc = sg::cc::together(cc, &code);
-    }
+    // The C files of `std` are compiled once for these flags (choice 3519); where that fails they are compiled in the program, as its
+    // C has them. A static library is one object, which takes them in only where its units are joined. The linker of macOS leaves
+    // out what a debugger reads as it joins them, and names the objects of the cache instead, which nobody has who is given the library.
+    let whole = made == Made::Static;
+    let debugged = !release || machine.flags.iter().any(|flag| flag.starts_with("-g"));
+    let mut apart = made != Made::Freestanding && !(whole && (cfg!(windows) || cfg!(target_os = "macos") && debugged));
     // A release build brings an allocator, quicker than the system's (choices 4067 and 4077). A
     // sanitizer watches the system's, and a library leaves the choice to the program it goes into.
-    if release && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize")) {
-        if let Err(error) = sg::cc::allocator(&mut cc, work.path()) {
-            tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
-        }
-    }
-    // What the C compiler writes to the standard error is caught, to tell whose mistake it found
-    // (choice 2230), and written on as it is. A file the C compiler should write is looked at
-    // afterwards: one that ends with 0 and writes nothing has built nothing.
+    let mut brings = release && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize"));
+    let mut why_whole = None;
+    // A file the C compiler should write is looked at afterwards: one that ends with 0 and writes nothing has built nothing.
     let written = match made {
         Made::Static => object.clone(),
         _ => os_path(&out),
     };
     let before = std::fs::metadata(&written).and_then(|meta| meta.modified()).ok();
-    cc.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped());
-    let ran = cc.output();
+    let given = cc;
+    // What the C compiler writes to the standard error is caught, to tell whose mistake it found
+    // (choice 2230), and written on as it is.
+    let run = |cc: &mut std::process::Command| cc.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).output();
+    let (ran, ready) = loop {
+        let mut cc = std::process::Command::new(given.get_program());
+        cc.args(given.get_args());
+        // Each is from the cache, or made while the units are: those that did not change are from it too (choice 4561).
+        let std_c = if apart { sg::cc::apart(&mut cc, &code, work.path()) } else { None };
+        if !apart {
+            cc = sg::cc::together(cc, &code);
+        }
+        let allocator = brings.then(|| sg::cc::allocator(&mut cc, work.path()));
+        let units = apart.then(|| sg::units::build(&cc, &code, work.path(), release));
+        let mut besides = Vec::new();
+        match std_c.map(sg::cc::Ahead::file) {
+            Some(Ok(object)) => {
+                cc.arg(&object);
+                besides.push(object);
+            }
+            Some(Err(why)) => {
+                why_whole = Some(("compiled beside each other", why));
+                apart = false;
+                continue;
+            }
+            None => {}
+        }
+        match allocator.map(sg::cc::Ahead::file) {
+            Some(Ok(library)) => {
+                sg::cc::with_allocator(&mut cc, &library);
+                besides.push(library);
+            }
+            Some(Err(error)) => {
+                tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
+                brings = false;
+                continue;
+            }
+            None => {}
+        }
+        let built = match units {
+            Some(Ok(built)) => built,
+            Some(Err(not)) => {
+                if let sg::units::Not::Failed(why) = not {
+                    why_whole = Some(("compiled beside each other", why));
+                }
+                if !whole {
+                    break (run(&mut cc), false);
+                }
+                apart = false;
+                continue;
+            }
+            None => break (run(&mut cc), false),
+        };
+        let ran = match whole {
+            true => built.joined(&cc, &c_file, &object).map(Ok),
+            false => match run(&mut built.linked(&cc, &c_file)) {
+                Ok(output) if !output.status.success() && cannot_write(&os_path(&out)).is_none() && sg::units::may_be_at_fault(&String::from_utf8_lossy(&output.stderr), &code) => {
+                    Err(sg::cc::first_lines(&output.stderr))
+                }
+                ran => Ok(ran),
+            },
+        };
+        match ran {
+            Ok(ran) => {
+                end_if_closed(std::io::stderr().write_all(&built.said));
+                break (ran, whole);
+            }
+            // What the cache had may be broken, or of another machine: it is made again, and this program in one text, which does without.
+            Err(why) => {
+                built.forget();
+                sg::cc::forget(&besides);
+                why_whole = Some(("linked", why));
+                apart = false;
+            }
+        }
+    };
     let said = match &ran {
         Ok(output) => {
             end_if_closed(std::io::stderr().write_all(&output.stderr));
@@ -271,7 +341,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         Err(_) => String::new(),
     };
     let status = ran.map(|output| output.status);
-    let fresh = std::fs::metadata(&written).and_then(|meta| meta.modified()).is_ok_and(|after| before != Some(after));
+    let fresh = std::fs::metadata(&written).and_then(|meta| meta.modified()).is_ok_and(|after| ready || before != Some(after));
     let cc_named = std::env::var("CC").is_ok_and(|cc| !cc.is_empty());
     let what_cc = || match cc_named {
         true => format!("is `{compiler}` a C compiler? `CC` names it"),
@@ -281,12 +351,16 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         tell!("error: the C compiler `{compiler}` ended without writing {}; {}", written.display(), what_cc());
         return ExitCode::FAILURE;
     }
+    // Where the whole program was not compiled either, its own error says why.
+    if let (Some((what, why)), Ok(true)) = (why_whole, status.as_ref().map(|status| status.success())) {
+        tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be {what}: {why}");
+    }
     let status = match (made, status) {
         // The static library is the object alone, in an archive made new.
         (Made::Static, Ok(status)) if status.success() => {
             let _ = std::fs::remove_file(&out);
             let archiver = if cfg!(windows) { "llvm-lib" } else { "ar" };
-            let archived = sg::cc::archive(&os_path(&out), &object).status();
+            let archived = sg::cc::archive(&os_path(&out), &[&object]).status();
             match archived {
                 Ok(archived) if archived.success() => Ok(archived),
                 Ok(_) => {
@@ -363,6 +437,10 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             }
             ExitCode::FAILURE
         }
+        Ok(_) if cannot_write(&os_path(&out)).is_some() => {
+            tell!("error: cannot write {out}: {}", cannot_write(&os_path(&out)).expect("matched"));
+            ExitCode::FAILURE
+        }
         // A compiler that names no error, as `false` does, has not been shown the C sg writes.
         Ok(status) if !said.to_ascii_lowercase().contains("error") => {
             let ended = match status.code() {
@@ -399,6 +477,16 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             ExitCode::FAILURE
         }
     }
+}
+
+/// Why a file cannot be written where the output of a build that failed goes, if it cannot.
+fn cannot_write(out: &std::path::Path) -> Option<std::io::Error> {
+    if out.exists() {
+        // A program that runs is no hindrance: a linker puts a new file in its place.
+        return std::fs::OpenOptions::new().write(true).open(out).err().filter(|error| error.kind() != std::io::ErrorKind::ExecutableFileBusy);
+    }
+    let made = std::fs::OpenOptions::new().write(true).create_new(true).open(out);
+    made.map(|_| _ = std::fs::remove_file(out)).err()
 }
 
 /// The name `-l` finds a shared library by, from the file `-o` gave it: `score` for

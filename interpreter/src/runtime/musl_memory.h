@@ -1,5 +1,5 @@
-/* Memory where the C library is not glibc: musl, which a program with nothing outside it is linked with. Compiled in front of
-   mimalloc's files (`mimalloc.rs`), so a program has it where it has mimalloc, and only on Linux without glibc.
+/* Memory where the C library is not glibc: musl, which a program with nothing outside it is linked with. In front of the part of
+   mimalloc that takes and gives back blocks (`mimalloc.rs`), so a program has it where it has mimalloc, and only on Linux without glibc.
 
    Two things of musl are slow, and SG's lists, maps and texts stand on both (choice 4595):
 

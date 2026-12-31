@@ -55,6 +55,11 @@
 #endif
 #endif
 
+/* A function that takes far longer than the call of it and that many call: it stands once, and is
+   called. Written into its callers it would stand in each unit the program is compiled in
+   (choice 4561) once more. */
+#define SG_CALLED __attribute__((noinline))
+
 /* A program that logs (`std.log`) writes its lines through rings that a thread of the runtime
    empties (`log.c`, choices 3978 and 3979): the output and the standard error write out the lines
    made before them first (3986), a panic and a fault have them written before they speak, and a
@@ -975,7 +980,7 @@ static int sg_out_try_flush(void) {
     sg_out_unlock();
     return 0;
 }
-static void sg_out_flush(void) {
+SG_CALLED static void sg_out_flush(void) {
     SG_LOG_BEFORE();
     int code = sg_out_try_flush();
     if (__builtin_expect(code != 0, 0)) sg_out_failed(code, false);
@@ -4194,7 +4199,7 @@ static inline int64_t sg_utf8_valid(const uint8_t* b, int64_t len) {
     else {
         int64_t at = 0;
         while (at < len && b[at] < 0x80) at++;
-        return at == len ? len : sg_utf8_from(b, len, at);
+        return __builtin_expect(at == len, 1) ? len : sg_utf8_from(b, len, at);
     }
     return (w & 0x8080808080808080ULL) ? sg_utf8_rest(b, len, 0) : len;
 }
@@ -4524,7 +4529,8 @@ static inline uint32_t sg_ctrl_room(int64_t mask) {
     int64_t room = (mask + 1) / 8 * 7;
     return room > UINT32_MAX ? UINT32_MAX : (uint32_t)room;
 }
-/* A list that is full gets room for twice as many items. */
+/* A list that is full gets room for twice as many items. `cap` is a copy of the list's own: one whose address goes
+   to a function that is not written in has to stand in memory, and is read from there in every round of a loop. */
 /* Items aligned beyond what `malloc` gives are moved to a new block; the others grow in place
    when they can. */
 static void* sg_realloc(void* items, int64_t cap, int64_t room, size_t size, size_t align) {
@@ -4804,7 +4810,7 @@ static sg_string sg_format(const char* format, ...) {
 }
 /* `$"{a}/{b}".toString()` of texts alone: their bytes copied one after another into a text of
    their length, with no format to read. */
-static sg_string sg_concat(int n, const sg_str* parts) {
+SG_CALLED static sg_string sg_concat(int n, const sg_str* parts) {
     int64_t total = 0;
     for (int i = 0; i < n; i++) total += parts[i].len;
     if (total == 0) return SG_LIT("", 0);
@@ -5035,7 +5041,7 @@ static void sg_err_end(sg_file_sink* s) {
     sg_sink_end(s);
 #endif
 }
-static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
+SG_CALLED static void sg_vprint(FILE* f, bool plain, const char* format, va_list args) {
     sg_file_sink s;
     sg_plain_sink shown = { sg_sink_file, &s, true, format, format + strlen(format), false };
     sg_sink_start(&s, f);
@@ -5932,12 +5938,16 @@ static inline bool sg_chars_next(sg_iter* it, uint32_t* out) {
 static bool sg_split_next(sg_iter* it, sg_str* out) {
     if (it->done) return false;
     sg_str rest = { SG_PAST(it->s.ptr, it->at), it->s.len - it->at };
-    sg_str sep = it->sep.ptr ? it->sep : (sg_str){ it->mark, it->sep.len };
+    /* A copy of the sign it splits at: with its own address given to a search that is not written in, all of `it` would stay
+       in memory. */
+    uint8_t mark[sizeof it->mark];
+    memcpy(mark, it->mark, sizeof mark);
+    sg_str sep = it->sep.ptr ? it->sep : (sg_str){ mark, it->sep.len };
     int64_t end;
     /* Most parts are short: a separator of one byte is looked for in the next eight with no call. The
        first of the bytes `sg_ctrl_tag` names is always one, whichever byte is sought. */
     uint64_t marked = sep.len == 1 && rest.len >= 8 ? sg_ctrl_tag(sg_ctrl_at(rest.ptr), sep.ptr[0]) : 0;
-    if (marked) end = sg_ctrl_first(marked);
+    if (__builtin_expect(marked != 0, 1)) end = sg_ctrl_first(marked);
     else end = sg_find(rest, sep);
     if (end < 0) { it->done = true; *out = rest; return true; }
     *out = (sg_str){ rest.ptr, end };
@@ -5950,10 +5960,13 @@ static inline bool sg_may_be_space(uint8_t b) { return b <= ' ' || b == 0xC2 || 
 static bool sg_words_next(sg_iter* it, sg_str* out) {
     const uint8_t* p = it->s.ptr;
     int64_t at = it->at, len = it->s.len;
-    int n;
-    for (; at < len; at += n) {
-        n = 1;
-        if (p[at] != ' ' && (!sg_may_be_space(p[at]) || !sg_is_space(sg_decode(p + at, &n)))) break;
+    /* How long a character is stands in a variable of the rare way alone, where its address is given away. */
+    for (;;) {
+        while (at < len && p[at] == ' ') at++;
+        if (at >= len || !sg_may_be_space(p[at])) break;
+        int n;
+        if (!sg_is_space(sg_decode(p + at, &n))) break;
+        at += n;
     }
     int64_t start = at;
     /* Eight bytes at a time while none of them is a space, comes before it or is not ASCII. The least
@@ -5966,9 +5979,12 @@ static bool sg_words_next(sg_iter* it, sg_str* out) {
         }
         at += 8;
     }
-    for (; at < len; at += n) {
+    for (;;) {
         while (at < len && !sg_may_be_space(p[at])) at++;
-        if (at >= len || p[at] == ' ' || sg_is_space(sg_decode(p + at, &n))) break;
+        if (at >= len || p[at] == ' ') break;
+        int n;
+        if (sg_is_space(sg_decode(p + at, &n))) break;
+        at += n;
     }
     it->at = at;
     if (start == at) return false;

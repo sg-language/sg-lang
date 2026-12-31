@@ -170,6 +170,7 @@ python3 trials/memory.py                # what a service that lives long holds o
 python3 trials/service.py               # how long a service asked at a steady rate lets its users wait (--linux too)
 python3 trials/web.py --linux           # a server of HTTP: what it answers, how long it lets its clients wait, what that costs
 python3 trials/build.py                 # what it costs to build a program and to have it answer (build.md)
+python3 trials/build.py --every         # how long every program there is takes to build in the three languages, and how large it is
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room (--linux too)
 python3 trials/shop/load/load.py --linux # the shop: how long its customers wait, and whether a sale or a day loses anything

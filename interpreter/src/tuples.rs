@@ -19,10 +19,6 @@ pub(crate) type Structs = Vec<(Vec<Ty>, String)>;
 /// What the name of each struct made of a tuple starts with.
 pub const PREFIX: &str = "#tuple";
 
-/// Where the sum of FNV-1a starts, and what it is multiplied by at each byte.
-const FNV_START: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
-
 /// Declares a struct for each tuple type of the program and puts it in the place of the tuple
 /// everywhere on the tree. Its fields are written as `#tuple3#1`, which `field` reads back.
 pub(crate) fn lower(prog: &mut Program) {
@@ -38,7 +34,7 @@ pub(crate) fn lower(prog: &mut Program) {
     let mut structs: Structs = Vec::new();
     for items in &prog.tuples {
         // Named by its items, so that a tuple the program writes renames none of `std`.
-        let mut number = items.iter().fold(FNV_START, |hash, item| format!("{item:?},").bytes().fold(hash, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)));
+        let mut number = crate::emit_c::sum_of(&items.iter().map(|item| format!("{item:?},")).collect::<String>());
         while structs.iter().any(|(_, name)| name[PREFIX.len()..] == number.to_string()) {
             number = number.wrapping_add(1);
         }

@@ -651,6 +651,13 @@ def _sg_field(name):
     return re.sub(r"_\d+$", "", name[2:]) or name[2:]
 
 
+def _function(frame):
+    """The name of a frame's function in the C. In a build that optimises, one written into a function of another file has the
+    `sg.` in front that it has for the linker (choice 4561)."""
+    name = frame.name() or ""
+    return name[3:] if name.startswith("sg.") else name
+
+
 def _polled():
     """The frames of `async` functions that are running on the thread: where the `sg_f` of
     each frame of the stack points."""
@@ -663,7 +670,7 @@ def _polled():
         if frame is None:
             break
         try:
-            if (frame.name() or "").startswith("a_poll_"):
+            if _function(frame).startswith("a_poll_"):
                 found.add(int(frame.read_var("sg_f")))
         except Exception:  # noqa: BLE001
             pass
@@ -857,7 +864,7 @@ class LocalsCommand(gdb.Command):
     def invoke(self, argument, from_tty):
         try:
             frame = gdb.selected_frame()
-            if (frame.name() or "").startswith("a_poll_"):
+            if _function(frame).startswith("a_poll_"):
                 # An `async` function: its variables are the fields of its frame, and the
                 # variables of C it keeps its numbers in, which a field of the same name holds
                 # only while it waits.
@@ -1075,7 +1082,7 @@ def sg_function(name, frame):
         rest = name[2:]
         # A function whose frame is large is called through a small one of its name.
         older = frame.older()
-        if rest.endswith("_body") and older is not None and older.name() == name[:-5]:
+        if rest.endswith("_body") and older is not None and _function(older) == name[:-5]:
             rest = rest[:-5]
     elif name.startswith("a_poll_"):
         rest = name[7:]
@@ -1119,6 +1126,7 @@ try:
 
         def function(self):
             name = super(_Named, self).function()
+            name = name[3:] if isinstance(name, str) and name.startswith("sg.") else name
             try:
                 shown = sg_function(name, self.inferior_frame()) if isinstance(name, str) else None
             except Exception:  # noqa: BLE001
