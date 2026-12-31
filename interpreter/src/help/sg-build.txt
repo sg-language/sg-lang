@@ -14,6 +14,10 @@ SYNOPSIS
             a release build: optimised, overflow wraps, no checks of a debug
             build
 
+     sg build path --static
+            a program that needs no library of the system where it runs, C's
+            own in it too, on Linux and Windows
+
      sg build path --test
             the program that runs the tests, each in a process of its own;
             ./tests --only N runs test N alone
@@ -131,6 +135,23 @@ DESCRIPTION
      macOS), so the program finds them when it runs. On Windows the DLLs
      linked from those folders are copied beside the program.
 
+     --static builds a program that needs nothing of the system it runs on.
+     The usual one loads C's library when it starts, and on Linux it needs the
+     version it was built with or a later one, so a program built on a new
+     system may not start on an old one, nor on Alpine. A static program has
+     C's library in it, musl: one file that runs on every Linux of its
+     processor, and that can be all there is in the image of a container. It
+     goes with --release and with --test. The C compiler has to be one that
+     links musl: the one CC names, else cc where the system's own library is
+     musl, as on Alpine, else musl-gcc (apt install musl-tools, dnf install
+     musl-gcc). A library an extern block names has to be an archive built for
+     musl (libz.a; on Alpine the packages that end in -static), and where
+     there is none the build says which. On macOS, where every program loads
+     the system's library, the flag is refused; on Windows every program has
+     C's library in it anyway, and the flag refuses one that would load a DLL
+     of an extern block. The licence of musl is among those sg help licenses
+     prints.
+
      The flags after -- go to the C compiler on every kind of build, after
      sg's own, so the last one written wins: -O2 over -O3, -march=native,
      -flto, -g, -fsanitize=address, -l, -I, -Wl,. Most go on quietly, unknown
@@ -159,9 +180,10 @@ DESCRIPTION
      program, or the C compiler cannot be run or does not build it; 2 when the
      command line is not one of the forms (a second path, a flag given twice,
      -o, --target or --only with nothing after it, --target without
-     --freestanding, --only without --test), a path or a folder of -L or -o is
-     not there, no test has the name --only gives, the output is a folder or a
-     source, or a flag of C is refused.
+     --freestanding, --only without --test, --static with a library or
+     --freestanding), --static is given on macOS, a path or a folder of -L or
+     -o is not there, no test has the name --only gives, the output is a
+     folder or a source, or a flag of C is refused.
 
 EXAMPLES
    A debug build and a release build
@@ -225,6 +247,31 @@ EXAMPLES
      A folder is a program, with the folders under it as its modules. Built
      from the folder above, it would be named greet, which is the folder
      itself, so it is named with -o.
+
+   A program that is all there is in its image
+     The file greeting/greeting.sg:
+
+         void main() {
+             print("hello from an empty image")
+         }
+
+     The file greeting/Dockerfile:
+
+         FROM scratch
+         COPY greeting /greeting
+         ENTRYPOINT ["/greeting"]
+
+     On Linux, in the folder greeting:
+
+         sg build greeting.sg --release --static
+         docker build --tag greeting .
+         docker run --rm greeting
+
+     It prints hello from an empty image, from an image that holds one file.
+     Such an image has no certificates of the authorities of the web, no time
+     zones and no names of users either: a program that calls others over TLS
+     needs /etc/ssl/certs/ca-certificates.crt copied into it, and one that
+     shows the time of a place /usr/share/zoneinfo.
 
    The program of tests
      The file tax/tax.sg:

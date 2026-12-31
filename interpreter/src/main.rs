@@ -283,15 +283,12 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is.
     let run = |cc: &mut std::process::Command| cc.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).output();
-    // A `musl-gcc` that does not know `-static-pie` says nothing of it, and links a program that asks for musl's loader where it
-    // runs, or none at all. With `-static` the program holds musl, and stands at the same address in every run (choice 4607).
+    let holds_all = |ran: &std::io::Result<std::process::Output>| ran.as_ref().is_ok_and(|output| output.status.success()) && !sg::cc::asks_for_a_loader(&written);
     let on_linux = machine.static_program && cfg!(target_os = "linux");
-    let asks_for_more = |ran: &std::io::Result<std::process::Output>| on_linux && ran.as_ref().is_ok_and(|output| output.status.success()) && sg::cc::asks_for_a_loader(&written);
-    let mut placed_anywhere = on_linux;
     let mut without_allocator = None;
     let (ran, ready) = loop {
         let mut cc = std::process::Command::new(given.get_program());
-        cc.args(given.get_args().map(|arg| if arg == "-static-pie" && !placed_anywhere { "-static".as_ref() } else { arg }));
+        cc.args(given.get_args());
         // Each is from the cache, or made while the units are: those that did not change are from it too (choice 4561).
         let std_c = if apart { sg::cc::apart(&mut cc, &code, work.path()) } else { None };
         if !apart {
@@ -343,20 +340,30 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             }
             None => None,
         };
-        let ran = match &built {
-            None => Ok(run(&mut cc)),
-            Some(built) if whole => built.joined(&cc, &c_file, &object).map(Ok),
-            Some(built) => match run(&mut built.linked(&cc, &c_file)) {
-                Ok(output) if !output.status.success() && cannot_write(&os_path(&out)).is_none() && sg::units::may_be_at_fault(&String::from_utf8_lossy(&output.stderr), &code) => {
-                    Err(sg::cc::first_lines(&output.stderr))
-                }
-                ran => Ok(ran),
-            },
+        let link = |cc: &mut std::process::Command| match &built {
+            None => run(cc),
+            Some(built) => run(&mut built.linked(cc, &c_file)),
         };
-        if placed_anywhere && !matches!(&ran, Ok(Ok(output)) if output.status.success() && !sg::cc::asks_for_a_loader(&written)) {
-            placed_anywhere = false;
-            continue;
-        }
+        let ran = match &built {
+            Some(built) if whole => built.joined(&cc, &c_file, &object).map(Ok),
+            _ => {
+                let mut ran = link(&mut cc);
+                // The `musl-gcc` of Debian 11 does not know `-static-pie`, says nothing of it, and links a program that asks for musl's
+                // loader where it runs, or none at all. With `-static` the program holds musl, and stands at the same address in every
+                // run (choice 4607).
+                if on_linux && !holds_all(&ran) {
+                    let mut fixed = std::process::Command::new(cc.get_program());
+                    fixed.args(cc.get_args().map(|arg| if arg == "-static-pie" { "-static".as_ref() } else { arg }));
+                    ran = link(&mut fixed);
+                }
+                match ran {
+                    Ok(output) if built.is_some() && !output.status.success() && cannot_write(&os_path(&out)).is_none() && sg::units::may_be_at_fault(&String::from_utf8_lossy(&output.stderr), &code) => {
+                        Err(sg::cc::first_lines(&output.stderr))
+                    }
+                    ran => Ok(ran),
+                }
+            }
+        };
         match ran {
             Ok(ran) => {
                 built.iter().for_each(|built| end_if_closed(std::io::stderr().write_all(&built.said)));
@@ -367,11 +374,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
                 built.iter().for_each(sg::units::Built::forget);
                 sg::cc::forget(&besides);
                 why_whole = Some(("linked", why));
-                (apart, placed_anywhere) = (false, on_linux);
+                apart = false;
             }
         }
     };
-    let not_static = asks_for_more(&ran);
+    let not_static = on_linux && ran.as_ref().is_ok_and(|output| output.status.success()) && !holds_all(&ran);
     let said = match &ran {
         Ok(output) => {
             end_if_closed(std::io::stderr().write_all(&output.stderr));
