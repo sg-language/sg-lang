@@ -7,18 +7,21 @@ favours; [How it is measured](method.md) has the rules.
 
 | Cases on [the line](method.md#the-rival-and-the-yardstick), of 47 | Time | Processor | Memory |
 |---|---:|---:|---:|
-| First input: 1,000,000 items | 34 | 37 | 24 |
-| Second input: 1,000 items, not run while SG was mended | 31 | 32 | 6 |
+| Four servers with Linux, first input: 1,000,000 items | 30 to 32 | 31 to 33 | 16 or 17 |
+| Four servers with Linux, second input: 1,000 items, not run while SG was mended | 28 or 29 | 29 | 3 or 4 |
+| Mac, first input | 34 | 37 | 24 |
+| Mac, second input | 31 | 32 | 6 |
 
-A case is on the line where SG is within 5% of the best build of Go or Rust, or better. Of the 23 cases past it in memory
+A case is on the line where SG is within 5% of the best build of Go or Rust, or better. On the Mac, of the 23 cases past it in memory
 with the first input, 12 are less than 1.5 MB away; with the second, the 41 are 0.3 MB away in the median and 1.7 MB at
 most: programs of 2 MB, of which SG's allocator takes a few hundred KB more.
+
+The servers have [a part of this page](#on-servers-with-linux) of their own; what follows here is the Mac.
 
 **Taken** on 22 December 2026 on an Apple M3 Max with 48 GB, macOS 27.2.1, on mains power, an editor and an idle virtual machine
 open and nothing heavy at work: Apple clang version 21.0.0, Go 1.27.4, Rust 1.99.1, SG at `87d5ee9c`. One round to warm up and ten that count, the builds in an order drawn anew for each round;
 the median is shown. Every build printed the same, byte for byte, before anything was timed. The ten runs of SG lay
-further apart than 10% of their median in 7 cases with the first input and in 4 with the second. Linux, but for the service that
-lives long, and Windows are not measured yet: this page is taken again, there too, when every module has been through.
+further apart than 10% of their median in 7 cases with the first input and in 4 with the second. Windows is not measured yet.
 
 Each cell is **seconds · seconds of the processor · MB at most**. `Rust` is the quicker of `cargo build --release` and the
 same tuned, `Rust fast` the quicker of the two with `foldhash` and `mimalloc`; the programs of the public benchmark have no
@@ -140,6 +143,163 @@ top keep the program as it was, and both inputs were measured again beside them:
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 6,000,000 rows of CSV into HTML | 1.237 · 1.236 · 2.5 | 1.479 · 1.505 · 11.5 | 1.447 · 1.445 · 2.5 | 1.482 · 1.481 · 3.0 | 0.86 | 0.85 | 0.99 |
 | 250,000 rows of long notes into HTML | 0.744 · 0.742 · 2.6 | 0.770 · 0.785 · 11.9 | 0.772 · 0.770 · 2.7 | 0.770 · 0.768 · 3.2 | 0.97 | 0.97 | 1.01 |
+
+## On servers with Linux
+
+The same cases on four servers GitHub runs its jobs on, of 4 processors and 16 GB each, virtual and shared with others. Each cell is SG divided by the best build of Go or Rust, in **time · time of the processor · memory**; the
+best is looked for in each measure by itself. [Every number](core-numbers.md) has a page of its own.
+
+| Cases on [the line](method.md#the-rival-and-the-yardstick), of 47, the first input / the second | Time | Processor | Memory |
+|---|---:|---:|---:|
+| x86-64 1, EPYC 7763 | 30 / 28 | 31 / 29 | 16 / 3 |
+| x86-64 2, Xeon Platinum 8573C | 32 / 29 | 33 / 29 | 17 / 4 |
+| Arm 1, Neoverse N2 | 30 / 29 | 31 / 29 | 16 / 4 |
+| Arm 2, Neoverse N2 | 32 / 29 | 33 / 29 | 16 / 3 |
+
+Beside one of the two languages alone. The mean is the geometric one of SG's time over that of the best build, over all the cases; it hides what the tables show:
+
+| In time, the first input / the second | On the line beside Go, of 47 | Mean | On the line beside Rust, of 47 | Mean |
+|---|---:|---:|---:|---:|
+| x86-64 1 | 42 / 42 | 0.39 / 0.48 | 32 / 30 | 0.83 / 0.92 |
+| x86-64 2 | 43 / 43 | 0.46 / 0.46 | 33 / 30 | 0.85 / 0.91 |
+| Arm 1 | 42 / 43 | 0.44 / 0.47 | 31 / 30 | 0.84 / 0.86 |
+| Arm 2 | 42 / 43 | 0.43 / 0.47 | 33 / 30 | 0.82 / 0.86 |
+
+Of the 30 or 31 cases past the line in memory with the first input, 20 or 21 are less than 1.5 MB away; with the second, all but one of the 43 or 44, in the median 0.5 MB.
+
+**Taken** on 30 December 2026, SG at `366fd025`: Ubuntu 24.04, glibc 2.39, GCC 13.3.0, Go 1.27.4, Rust 1.99.1. One round to warm up and ten that count, the builds in an order drawn anew for each round; the median is taken. Every build was held to
+the same output before anything was timed. The ten runs of SG lay further apart than 10% of their median in 9, 9, 14 and 6 cases with the first input and in 17, 14, 4 and 3 with the second. Both inputs and all the cases of a column are from one machine.
+
+### Linux, the first input
+
+| Case | x86-64 1 | x86-64 2 | Arm 1 | Arm 2 |
+|---|---:|---:|---:|---:|
+| `list-add` | 0.52 · 0.52 · **1.10** | 0.37 · 0.37 · **1.08** | 0.73 · 0.73 · **1.09** | 0.73 · 0.73 · **1.08** |
+| `list-remove-last` | 0.87 · 0.87 · **1.09** | 0.57 · 0.57 · **1.08** | 0.97 · 0.97 · **1.08** | 0.97 · 0.97 · **1.08** |
+| `list-insert` | 1.01 · 1.01 · **1.38** | 1.01 · 1.01 · **1.33** | 1.00 · 1.00 · **1.33** | 1.00 · 1.00 · **1.32** |
+| `list-remove-at` | **1.12** · **1.09** · **1.43** | 1.01 · 1.01 · **1.34** | 1.00 · 1.00 · **1.35** | 1.00 · 1.00 · **1.33** |
+| `list-index` | 0.98 · 0.98 · **1.08** | 1.01 · 1.01 · **1.07** | **1.08** · **1.08** · **1.06** | **1.06** · **1.06** · **1.06** |
+| `list-loop` | **1.14** · **1.14** · **1.10** | 1.02 · 1.02 · **1.08** | 1.01 · 1.01 · **1.08** | 1.01 · 1.01 · **1.09** |
+| `list-index-of` | 1.01 · 1.01 · **1.10** | 1.00 · 1.00 · **1.08** | 1.05 · 1.05 · **1.08** | 1.05 · 1.05 · **1.08** |
+| `list-clone` | **1.62** · **1.62** · **1.14** | 1.00 · 1.00 · **1.13** | **1.07** · **1.07** · **1.12** | 1.05 · 1.05 · **1.12** |
+| `list-clone-texts` | **1.09** · 0.95 · **1.06** | **1.14** · 0.96 · **1.06** | **1.71** · 1.02 · **1.06** | **1.66** · 1.01 · **1.06** |
+| `sort-numbers` | **1.76** · **1.76** · **2.02** | **1.60** · **1.60** · **2.00** | **1.09** · **1.09** · **2.05** | **1.08** · **1.08** · **2.05** |
+| `sort-sorted` | **2.01** · **2.01** · **1.32** | **1.87** · **1.87** · **1.29** | 0.99 · 0.99 · **1.30** | 0.99 · 0.99 · **1.30** |
+| `sort-texts` | 0.98 · 0.98 · 0.89 | **1.16** · **1.16** · 0.88 | **1.17** · **1.17** · 0.88 | **1.16** · **1.16** · 0.88 |
+| `sort-records` | **1.52** · **1.52** · **2.04** | **1.71** · **1.71** · **2.03** | **1.30** · **1.30** · **2.05** | **1.29** · **1.29** · **2.05** |
+| `sort-nearly-sorted` | 0.78 · 0.77 · **2.04** | 0.99 · 0.99 · **2.03** | 0.69 · 0.68 · **2.04** | 0.64 · 0.64 · **2.04** |
+| `map-add` | 0.58 · 0.58 · 0.43 | 0.62 · 0.62 · 0.43 | 0.88 · 0.88 · 0.43 | 0.83 · 0.83 · 0.43 |
+| `map-find` | 0.37 · 0.37 · 0.68 | 0.97 · 0.97 · 0.68 | 0.51 · 0.51 · 0.67 | 0.42 · 0.42 · 0.66 |
+| `map-miss` | **1.06** · **1.06** · 0.68 | **1.40** · **1.40** · 0.67 | **1.16** · **1.16** · 0.67 | **1.17** · **1.17** · 0.67 |
+| `map-remove` | 0.80 · 0.80 · 0.43 | 0.92 · 0.92 · 0.43 | 0.94 · 0.94 · 0.43 | 0.88 · 0.88 · 0.43 |
+| `map-loop` | 0.15 · 0.15 · 0.68 | 0.23 · 0.23 · 0.68 | 0.13 · 0.13 · 0.67 | 0.13 · 0.13 · 0.67 |
+| `map-count` | **1.42** · **1.42** · 0.68 | **1.42** · **1.42** · 0.68 | **1.68** · **1.68** · 0.67 | **1.40** · **1.40** · 0.67 |
+| `map-add-texts` | 0.43 · 0.43 · 0.72 | 0.41 · 0.41 · 0.70 | 0.53 · 0.53 · 0.70 | 0.55 · 0.55 · 0.71 |
+| `map-find-texts` | 0.39 · 0.39 · 1.00 | 0.59 · 0.59 · 0.99 | 0.69 · 0.69 · 1.02 | 0.43 · 0.43 · 1.02 |
+| `set-add` | 0.99 · 0.99 · 0.95 | **1.11** · **1.11** · 0.94 | **1.20** · **1.20** · 0.94 | **1.21** · **1.21** · 0.94 |
+| `text-write` | 0.45 · 0.45 · **1.15** | 0.56 · 0.56 · **1.13** | 0.69 · 0.69 · **1.11** | 0.69 · 0.69 · **1.11** |
+| `text-join` | 0.30 · 0.25 · 0.93 | 0.30 · 0.29 · 0.93 | 0.33 · 0.31 · 0.93 | 0.33 · 0.31 · 0.93 |
+| `text-find` | 0.16 · 0.16 · **1.13** | 0.19 · 0.19 · **1.12** | 0.29 · 0.29 · **1.11** | 0.29 · 0.29 · **1.11** |
+| `text-split` | 0.51 · 0.49 · **1.15** | 0.61 · 0.59 · **1.12** | 0.64 · 0.63 · **1.11** | 0.63 · 0.63 · **1.10** |
+| `text-replace` | 0.76 · 0.76 · **1.16** | 0.66 · 0.63 · **1.14** | 0.84 · 0.84 · **1.14** | 0.84 · 0.84 · **1.14** |
+| `text-upper` | 0.22 · 0.22 · **1.41** | 0.21 · 0.21 · **1.39** | 0.20 · 0.20 · **1.38** | 0.20 · 0.20 · **1.39** |
+| `text-characters` | 0.97 · 0.97 · **1.15** | 0.98 · 0.98 · **1.12** | 0.88 · 0.85 · **1.11** | 0.89 · 0.85 · **1.11** |
+| `text-to-number` | 0.99 · 0.99 · 0.74 | 0.99 · 0.99 · 0.74 | 0.79 · 0.79 · 0.73 | 0.79 · 0.79 · 0.73 |
+| `text-from-number` | 0.61 · 0.61 · **1.27** | 0.54 · 0.54 · **1.20** | 0.59 · 0.59 · **1.32** | 0.59 · 0.59 · **1.33** |
+| `text-compare` | 0.75 · 0.75 · 0.98 | 0.98 · 0.98 · 0.98 | **1.06** · **1.06** · 0.98 | 1.05 · 1.05 · 0.98 |
+| `owner-new` | 0.66 · 0.66 · **1.31** | 0.69 · 0.69 · **1.21** | 0.87 · 0.87 · **1.29** | 0.87 · 0.87 · **1.28** |
+| `shared-new` | 0.80 · 0.80 · **1.29** | 0.76 · 0.76 · **1.22** | 0.80 · 0.80 · **1.31** | 0.80 · 0.80 · **1.30** |
+| `shared-share` | **2.03** · **2.02** · **1.34** | **1.75** · **1.74** · **1.27** | **1.95** · **1.95** · **1.40** | **1.95** · **1.94** · **1.41** |
+| A log of 1 GB summed up | 1.01 · 1.01 · **1.26** | 1.01 · 1.01 · **1.26** | **1.22** · **1.22** · **1.26** | **1.17** · **1.17** · **1.26** |
+| 6,000,000 rows of CSV into HTML | 0.77 · 0.77 · **1.12** | 0.80 · 0.80 · 1.00 | 0.90 · 0.90 · **1.14** | 0.91 · 0.91 · **1.13** |
+| `binarytrees` | 0.37 · 0.37 · 0.58 | 0.44 · 0.44 · 0.58 | 0.38 · 0.38 · 0.58 | 0.38 · 0.38 · 0.58 |
+| `fannkuch-redux` | **11.04** · **3.75** · **1.28** | **8.80** · **3.46** · **1.20** | **5.74** · **3.02** · **1.23** | **5.74** · **3.03** · **1.24** |
+| `fasta` | **4.68** · **4.69** · **1.22** | **4.32** · **4.33** · **1.13** | **2.75** · **2.75** · **1.46** | **2.75** · **2.75** · **1.40** |
+| `knucleotide` | **1.39** · **1.39** · 0.97 | **1.34** · **1.34** · 0.97 | **1.54** · **1.50** · 0.97 | **1.56** · **1.56** · 0.97 |
+| `lru` | **1.09** · **1.09** · **1.24** | 0.99 · 0.99 · **1.21** | 0.98 · 0.98 · **1.22** | 0.99 · 0.99 · **1.14** |
+| `mandelbrot` | **1.64** · **1.64** · **1.97** | **1.55** · **1.55** · **1.89** | **2.03** · **2.03** · **1.98** | **2.03** · **2.03** · **1.94** |
+| `nbody` | **1.30** · **1.30** · **1.59** | **1.17** · **1.17** · **1.45** | **1.10** · **1.10** · **1.63** | **1.10** · **1.10** · **1.63** |
+| `nsieve` | 0.89 · 0.88 · 1.04 | 0.90 · 0.90 · 1.04 | 0.83 · 0.82 · 1.04 | 0.78 · 0.78 · 1.04 |
+| `spectral-norm` | **1.58** · **1.58** · **1.63** | **1.52** · **1.52** · **1.51** | 1.00 · 1.00 · **1.59** | 1.00 · 1.00 · **1.65** |
+
+### Linux, the second input
+
+| Case | x86-64 1 | x86-64 2 | Arm 1 | Arm 2 |
+|---|---:|---:|---:|---:|
+| `list-add` | 0.86 · 0.86 · **1.34** | 0.80 · 0.80 · **1.21** | 0.93 · 0.93 · **1.31** | 0.94 · 0.94 · **1.30** |
+| `list-remove-last` | **1.21** · **1.21** · **1.33** | **1.10** · **1.10** · **1.21** | **1.11** · **1.11** · **1.39** | **1.11** · **1.11** · **1.40** |
+| `list-insert` | 1.00 · 1.00 · **1.26** | 1.03 · 1.03 · **1.25** | 1.03 · 1.03 · **1.38** | 1.03 · 1.03 · **1.41** |
+| `list-remove-at` | **1.10** · 1.01 · **1.34** | 0.99 · 0.99 · **1.24** | 1.01 · 1.01 · **1.40** | 1.01 · 1.01 · **1.40** |
+| `list-index` | 1.04 · 1.04 · **1.29** | 0.85 · 0.85 · **1.22** | 0.82 · 0.82 · **1.39** | 0.82 · 0.82 · **1.40** |
+| `list-loop` | 0.95 · 0.95 · **1.31** | 0.95 · 0.95 · **1.24** | 1.00 · 1.00 · **1.40** | 1.00 · 1.00 · **1.39** |
+| `list-index-of` | 1.00 · 1.00 · **1.33** | 1.03 · 1.03 · **1.21** | 1.02 · 1.02 · **1.39** | 1.02 · 1.02 · **1.40** |
+| `list-clone` | **2.95** · **2.95** · **1.27** | **5.56** · **5.56** · **1.22** | **1.39** · **1.39** · **1.30** | **1.40** · **1.40** · **1.27** |
+| `list-clone-texts` | **3.97** · **2.22** · **1.26** | **2.89** · **1.76** · **1.19** | **2.87** · **1.90** · **1.35** | **3.12** · **2.04** · **1.34** |
+| `sort-numbers` | **2.78** · **2.78** · **1.29** | **1.58** · **1.58** · **1.19** | **1.58** · **1.58** · **1.41** | **1.58** · **1.58** · **1.40** |
+| `sort-sorted` | **2.08** · **2.08** · **1.28** | **2.00** · **2.00** · **1.22** | **1.37** · **1.37** · **1.30** | **1.37** · **1.37** · **1.39** |
+| `sort-texts` | 0.67 · 0.67 · **1.30** | 0.76 · 0.76 · **1.20** | 0.84 · 0.84 · **1.37** | 0.84 · 0.84 · **1.32** |
+| `sort-records` | **1.37** · **1.37** · **1.28** | **1.45** · **1.46** · **1.22** | **1.24** · **1.24** · **1.29** | **1.24** · **1.24** · **1.30** |
+| `sort-nearly-sorted` | 0.54 · 0.54 · **1.32** | 0.58 · 0.58 · **1.25** | 0.54 · 0.54 · **1.29** | 0.54 · 0.54 · **1.29** |
+| `map-add` | 0.44 · 0.44 · **1.32** | 0.43 · 0.43 · **1.24** | 0.43 · 0.43 · **1.28** | 0.43 · 0.43 · **1.28** |
+| `map-find` | **1.29** · **1.29** · **1.28** | **1.15** · **1.15** · **1.24** | **1.14** · **1.14** · **1.29** | **1.14** · **1.14** · **1.30** |
+| `map-miss` | **1.08** · **1.08** · **1.29** | 1.03 · 1.03 · **1.21** | 1.02 · 1.02 · **1.22** | 0.99 · 0.99 · **1.28** |
+| `map-remove` | 0.93 · 0.93 · **1.28** | 0.85 · 0.85 · **1.25** | 0.91 · 0.91 · **1.25** | 0.91 · 0.91 · **1.30** |
+| `map-loop` | 0.22 · 0.22 · **1.33** | 0.21 · 0.21 · **1.23** | 0.27 · 0.27 · **1.30** | 0.27 · 0.27 · **1.30** |
+| `map-count` | **1.29** · **1.29** · **1.34** | **1.27** · **1.27** · **1.22** | **1.16** · **1.16** · **1.29** | **1.19** · **1.19** · **1.30** |
+| `map-add-texts` | 0.59 · 0.59 · **1.30** | 0.54 · 0.54 · **1.19** | 0.53 · 0.53 · **1.34** | 0.53 · 0.53 · **1.35** |
+| `map-find-texts` | 1.05 · 1.05 · **1.27** | **1.09** · **1.09** · **1.27** | **1.06** · **1.06** · **1.34** | **1.06** · **1.06** · **1.32** |
+| `set-add` | 0.89 · 0.89 · **1.25** | 0.97 · 0.97 · **1.24** | 0.82 · 0.82 · **1.29** | 0.82 · 0.82 · **1.29** |
+| `text-write` | 0.52 · 0.52 · **1.29** | 0.60 · 0.60 · **1.22** | 0.78 · 0.78 · **1.39** | 0.78 · 0.78 · **1.40** |
+| `text-join` | 0.28 · 0.27 · **1.23** | 0.25 · 0.24 · **1.12** | 0.36 · 0.34 · **1.27** | 0.36 · 0.35 · **1.31** |
+| `text-find` | 0.17 · 0.17 · **1.33** | 0.16 · 0.16 · **1.23** | 0.27 · 0.27 · **1.38** | 0.27 · 0.27 · **1.30** |
+| `text-split` | 0.76 · 0.76 · **1.32** | 1.04 · 1.04 · **1.24** | 1.03 · 1.03 · **1.39** | 1.02 · 1.02 · **1.32** |
+| `text-replace` | 0.89 · 0.89 · **1.28** | 0.85 · 0.85 · **1.22** | **1.31** · **1.31** · **1.30** | **1.30** · **1.30** · **1.28** |
+| `text-upper` | 0.13 · 0.13 · **1.35** | 0.10 · 0.10 · **1.23** | 0.11 · 0.11 · **1.30** | 0.11 · 0.11 · **1.30** |
+| `text-characters` | 0.91 · 0.91 · **1.33** | 1.01 · 1.01 · **1.22** | 0.99 · 0.98 · **1.28** | 0.99 · 0.98 · **1.40** |
+| `text-to-number` | 0.97 · 0.97 · **1.26** | 0.90 · 0.90 · **1.22** | 0.70 · 0.70 · **1.30** | 0.70 · 0.70 · **1.22** |
+| `text-from-number` | 0.83 · 0.83 · **1.29** | 0.86 · 0.86 · **1.20** | 0.66 · 0.66 · **1.27** | 0.66 · 0.66 · **1.23** |
+| `text-compare` | 0.79 · 0.79 · **1.28** | 0.87 · 0.87 · **1.22** | 0.91 · 0.91 · **1.36** | 0.91 · 0.91 · **1.37** |
+| `owner-new` | 0.65 · 0.65 · **1.28** | 0.74 · 0.74 · **1.22** | 0.85 · 0.85 · **1.29** | 0.80 · 0.79 · **1.26** |
+| `shared-new` | 0.78 · 0.78 · **1.34** | 0.81 · 0.81 · **1.21** | 0.83 · 0.83 · **1.30** | 0.81 · 0.81 · **1.30** |
+| `shared-share` | **2.25** · **2.24** · **1.31** | **1.95** · **1.94** · **1.27** | **1.89** · **1.88** · **1.41** | **1.89** · **1.88** · **1.30** |
+| A log of 1 GB with 2,000,000 long paths | 0.97 · 0.97 · 0.91 | 1.05 · 1.05 · 0.90 | **1.13** · **1.13** · 0.90 | **1.13** · **1.13** · 0.91 |
+| 250,000 rows of long notes into HTML | **1.06** · **1.06** · **1.09** | **1.13** · **1.13** · 0.99 | **1.09** · **1.09** · 1.04 | **1.10** · **1.10** · **1.07** |
+| `binarytrees` | 0.40 · 0.40 · 0.76 | 0.48 · 0.48 · 0.75 | 0.38 · 0.38 · 0.75 | 0.38 · 0.38 · 0.75 |
+| `fannkuch-redux` | **14.18** · **3.88** · **1.27** | **10.50** · **3.63** · **1.20** | **12.38** · **3.22** · **1.23** | **12.38** · **3.22** · **1.24** |
+| `fasta` | **4.68** · **4.69** · **1.22** | **4.23** · **4.25** · **1.15** | **2.65** · **2.66** · **1.41** | **2.63** · **2.65** · **1.41** |
+| `knucleotide` | **1.20** · **1.20** · 0.95 | **1.21** · **1.21** · 0.94 | **1.31** · **1.31** · 0.94 | **1.30** · **1.30** · 0.94 |
+| `lru` | **1.27** · **1.27** · **1.29** | **1.25** · **1.24** · **1.22** | 1.04 · 1.04 · **1.33** | 1.05 · 1.05 · **1.33** |
+| `mandelbrot` | **2.14** · **2.15** · **1.62** | **1.60** · **1.60** · **1.58** | **1.98** · **1.98** · **1.74** | **1.98** · **1.98** · **1.81** |
+| `nbody` | **1.33** · **1.33** · **1.56** | **1.22** · **1.22** · **1.48** | **1.11** · **1.11** · **1.77** | **1.11** · **1.11** · **1.64** |
+| `nsieve` | 1.00 · 0.98 · **1.18** | 0.97 · 0.97 · **1.17** | 0.87 · 0.86 · **1.18** | 0.88 · 0.87 · **1.18** |
+| `spectral-norm` | **1.58** · **1.58** · **1.63** | **1.52** · **1.52** · **1.46** | 1.00 · 1.00 · **1.65** | 1.00 · 1.00 · **1.65** |
+
+### What Linux shows and the Mac does not
+
+**GCC, for the programs of the public benchmark.** On Linux `sg build` compiles with the `cc` of the system, which is GCC; on macOS that is Clang, on which Rust stands too. The same C of SG compiled by Clang 18.1.3 on the same machine is as quick as
+Rust in three of the five programs that are furthest behind. Time of the processor, Rust = 1.00, on four other servers, medians of seven runs:
+
+| Program | Xeon 6975P-C, GCC / Clang | EPYC 9V74, GCC / Clang | Neoverse V3, GCC / Clang | Neoverse N2, GCC / Clang |
+|---|---:|---:|---:|---:|
+| `fannkuch-redux` | 3.63 / 1.06 | 4.01 / 1.25 | 1.88 / 1.07 | 1.98 / 0.96 |
+| `fasta` | 4.05 / 0.89 | 3.58 / 0.66 | 3.97 / 0.90 | 2.72 / 0.85 |
+| `mandelbrot` | 1.60 / 1.01 | 1.61 / 1.03 | 2.01 / 0.98 | 2.03 / 0.99 |
+| `nbody` | 1.15 / 1.14 | 1.33 / 1.34 | 1.15 / 1.09 | 1.10 / 1.03 |
+| `spectral-norm` | 1.53 / 1.54 | 1.69 / 1.66 | 0.59 / 0.48 | 0.91 / 0.91 |
+
+SG as it was on 22 December 2026, when this module began, takes the same time in all five. `CC=clang sg build --release` is the way to Clang for who has it.
+
+- **`fasta`** counts in a loop how many of a few fractions are not above another. GCC keeps the jump over the addition, which goes either way at random and which the processor guesses wrong; Clang counts with no jump.
+- **`fannkuch-redux`** moves the 16 items of an array to where another array says. Not found yet what of it GCC does worse.
+
+**A short list copied** (`list-clone` with 1,000 numbers, 1.39 to 5.56 times the best): SG copies the items one after another in a loop GCC does not make into one copy of the whole. With a million the memory takes most of the time: 1.00 to
+1.07 on three servers, 1.62 on the EPYC 7763.
+
+**`sort-sorted` on x86-64** (1.87 to 2.08): in builds of SG that differ elsewhere it took 0.52 to 0.58 of that time on an EPYC 7763, an EPYC 9V74 and a Xeon Platinum 8573C, so where its loop comes to lie in the program is a good part of it. That is
+chance, and Go and Rust have it as well.
+
+**`list-remove-at` on a Xeon 6975P-C**, a processor GitHub gives as well and none of these four: there SG and Rust take 20 times as long as Go, 2,796 and 2,793 ms where Go takes 140. Both call `memmove` of glibc, which on that processor moves a byte
+at a time where the two places lie less than 64 bytes apart and more than 8 KB are to be moved. Go has a `memmove` of its own.
 
 ## A service that lives long
 

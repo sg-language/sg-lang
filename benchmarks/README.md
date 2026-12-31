@@ -11,7 +11,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 
 | Page | What it holds |
 |---|---|
-| [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; and what a service that lives long holds of memory, on macOS and Linux |
+| [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; on four servers with Linux and on macOS; and what a service that lives long holds of memory; [every number of the servers](core-numbers.md) has a page of its own |
 | [Tasks against Go and Rust](tasks.md) | Tasks, channels, the clock and values shared between tasks, a log summed up on every core, the sieve of a public benchmark, and how long a service lets its users wait: time, time of the processor and memory, with two inputs each, on four servers with Linux and on macOS; [every number](tasks-numbers.md) has a page of its own |
 | [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
 | [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
@@ -28,22 +28,22 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 
 ## At a glance: the core against Go and Rust
 
-SG's time divided by that of the best build of Go or Rust, on macOS with a million items; below 1 SG is faster. Of 47
-cases SG is within 5% or faster in 34, and in 37 in time of the processor and 24 in memory
-([all of them, and why the others are not](core.md)).
+SG's time divided by that of the best build of Go or Rust, the lowest and the highest on four servers with Linux with a million items; below 1 SG is faster. Of 47
+cases SG is within 5% or faster in 30 to 32, by the server, in 31 to 33 in time of the processor and 16 or 17 in memory
+([all of them, the Mac's too, and why the others are not](core.md)).
 
 | Operation | Time | Processor | Memory |
 |---|---:|---:|---:|
-| A number added to a list | 0.41 | 0.41 | 0.94 |
-| Numbers sorted | 0.75 | 0.75 | 1.01 |
-| A key added to a map | 0.54 | 0.54 | 0.75 |
-| A map gone over | 0.08 | 0.08 | 0.89 |
-| How often each key is met, counted in a map | 1.46 | 1.46 | 0.89 |
-| A word searched for in a text | 0.21 | 0.21 | 1.69 |
-| A list of texts copied (Go shares the texts) | 3.17 | 1.67 | 1.10 |
-| A log of 1 GB summed up | 1.18 | 1.18 | 1.03 |
-| 6,000,000 rows of CSV written as HTML | 0.86 | 0.86 | 0.99 |
-| A service with a million sessions, three rushes with a quiet time after each (not among the 47) | 0.38 | 0.38 | 0.69 |
+| A number added to a list | 0.37 to 0.73 | 0.37 to 0.73 | 1.08 to 1.10 |
+| Numbers sorted | 1.08 to 1.76 | 1.08 to 1.76 | 2.00 to 2.05 |
+| A key added to a map | 0.58 to 0.88 | 0.58 to 0.88 | 0.43 |
+| A map gone over | 0.13 to 0.23 | 0.13 to 0.23 | 0.67 to 0.68 |
+| How often each key is met, counted in a map | 1.40 to 1.68 | 1.40 to 1.68 | 0.67 to 0.68 |
+| A word searched for in a text | 0.16 to 0.29 | 0.16 to 0.29 | 1.11 to 1.13 |
+| A list of texts copied (Go shares the texts) | 1.09 to 1.71 | 0.95 to 1.02 | 1.06 |
+| A log of 1 GB summed up | 1.01 to 1.22 | 1.01 to 1.22 | 1.26 |
+| 6,000,000 rows of CSV written as HTML | 0.77 to 0.91 | 0.77 to 0.91 | 1.00 to 1.14 |
+| A service with a million sessions, three rushes with a quiet time after each (not among the 47; Linux in a virtual machine) | 0.47 | 0.47 | 0.70 |
 
 ## At a glance: tasks against Go and Rust
 
