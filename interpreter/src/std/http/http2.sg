@@ -913,7 +913,7 @@ async void http2Serve<A>(shared HttpServerCore<A> core, HttpStream stream, HttpC
 // read and let go of for a moment, so that closing with bytes unread does not reset the connection
 // before the client reads the last frames.
 async void http2Linger(ref HttpStream stream, read CancellationToken aborted) {
-    var buffer = byte[4096]
+    var buffer = List<byte>.repeat(0, 4096)
     var started = Instant.now()
     long drained = 0
     while drained < HttpLingerBytes && started.elapsed().milliseconds() < HttpLingerMost {
