@@ -1,0 +1,77 @@
+struct Place : ICopyable {
+    double[4] at
+}
+
+long sets(long count, long rounds) {
+    var items = HashSet<long>()
+    for i in 0..count { _ = items.add(i * 7) }
+    long sum = 0
+    for _ in 0..rounds {
+        var copy = items.clone()
+        if copy.contains(0) { sum += copy.length() }
+    }
+    return sum
+}
+
+long maps(long count, long rounds) {
+    var items = HashMap<long, long>()
+    for i in 0..count { items.add(i * 7, i) }
+    long sum = 0
+    for _ in 0..rounds {
+        var copy = items.clone()
+        copy[0] = 5
+        sum += copy.length()
+    }
+    return sum
+}
+
+// What is left of a map that held sixteen times as many.
+long few(long count, long rounds) {
+    var items = HashMap<long, long>()
+    for i in 0..count * 16 { items.add(i * 7, i) }
+    for i in count..count * 16 { _ = items.remove(i * 7) }
+    long sum = 0
+    for _ in 0..rounds {
+        var copy = items.clone()
+        copy[0] = 5
+        sum += copy.length()
+    }
+    return sum
+}
+
+long places(long count, long rounds) {
+    var items = HashMap<int, Place>()
+    for i in 0..count { items.add((int)i, Place { at = double[4]((double)i) }) }
+    long sum = 0
+    for round in 0..rounds {
+        var copy = items.clone()
+        copy[0].at[1] = (double)(round % 1000)
+        sum += copy.length()
+    }
+    return sum
+}
+
+long texts(long count, long rounds) {
+    var items = HashMap<string, long>()
+    for i in 0..count { items.add($"customer {i}".toString(), i) }
+    long sum = 0
+    for _ in 0..rounds {
+        var copy = items.clone()
+        copy["customer 0"] = 5
+        sum += copy.length()
+    }
+    return sum
+}
+
+void main(List<string> args) {
+    long count = long.parse(args[1]) ?? 0
+    long rounds = long.parse(args[2]) ?? 0
+    print(match args[0] {
+        "set" => sets(count, rounds)
+        "map" => maps(count, rounds)
+        "few" => few(count, rounds)
+        "place32" => places(count, rounds)
+        "text" => texts(count, rounds)
+        _ => 0
+    })
+}
