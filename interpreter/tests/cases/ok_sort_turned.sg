@@ -1,0 +1,62 @@
+// Lists that stand the other way round are turned and not sorted, a run of them in a longer list too: items of every size, by
+// their own order and by one of the program.
+struct Wide : IComparable {
+    long id
+    long[10] rest
+
+    public int compare(read this, read Wide other) {
+        return this.id.compare(other.id)
+    }
+}
+
+struct Small {
+    byte a
+    byte b
+    byte c
+}
+
+/// `count` items that stand the other way round, after `front` that stand as they should.
+void turned(int front, int count) {
+    var wide = List<Wide>()
+    var small = List<Small>()
+    var numbers = List<ushort>()
+    var fractions = List<double>()
+    var texts = List<string>()
+    for i in 0..front + count {
+        int at = i < front ? i : 2 * front + count - 1 - i
+        var rest = long[10]
+        rest[0] = (long)i
+        rest[9] = (long)i
+        wide.add(Wide { id = (long)at, rest = rest })
+        small.add(Small { a = (byte)(at % 256), b = (byte)(i % 256), c = 7 })
+        numbers.add((ushort)at)
+        fractions.add((double)at / 4)
+        texts.add($"{1000 + at}".toString())
+    }
+    wide.sort()
+    small.sortBy((x, y) => x.a.compare(y.a))
+    numbers.sort()
+    fractions.sort()
+    texts.sort()
+    for i in 0..front + count {
+        long from = (long)(i < front ? i : 2 * front + count - 1 - i)
+        assert(wide[i].id == (long)i && wide[i].rest[0] == from && wide[i].rest[9] == from)
+        assert(numbers[i] == (ushort)i)
+        assert(fractions[i] == (double)i / 4)
+        assert(texts[i] == $"{1000 + i}".toString())
+        assert(i == 0 || small[i - 1].a <= small[i].a)
+        if (front + count <= 256) {
+            assert(small[i].a == (byte)i && small[i].b == (byte)from && small[i].c == 7)
+        }
+    }
+}
+
+void main() {
+    for count in 1..70 {
+        turned(0, count)
+    }
+    turned(0, 700)
+    turned(200, 300)
+    turned(3000, 3000)
+    print("turned")
+}

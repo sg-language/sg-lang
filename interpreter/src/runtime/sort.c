@@ -1,6 +1,8 @@
-/* `sg_sort` and its parts are written once, for items of any size and any order. A release build
-   puts them in place in the function that sorts a type, where the C compiler knows the size and
-   `before`, so each type is sorted by code of its own; a debug build calls them.
+/* `sg_sort` and its parts are written once, for items of any size and any order. The parts are what goes
+   over the items. A release build makes each of them for each order there is in the program
+   (`SG_SORT_ORDER`), where the C compiler knows the size and `before`; a debug build calls them as they
+   are here. What goes from part to part is there once for all orders (`sg_sort_many`, choice 4609): it is
+   half of the code of a sort, and asks something of two items itself for one item in ten at most.
 
    A sort asks one thing of two items, whether the first goes before the second, and `before` tells
    that alone. Of two integers it is `x < y`, one comparison; of two other items it is whether
@@ -17,6 +19,25 @@
 #define SG_SORT_PART __attribute__((unused, always_inline)) static inline
 #endif
 typedef bool (*sg_before)(const void*, const void*, const void*);
+/* One order, with the parts made for it. `plain`: what `before` runs cannot panic and is not seen, as of
+   numbers and of text. `insert` and `half` are there for items larger than `SG_SORT_IN_ONE` alone,
+   `numbers` for integers and characters, `here` for items that are `alike`. */
+typedef struct sg_sort_order sg_sort_order;
+struct sg_sort_order {
+    size_t size;
+    sg_before before;
+    bool plain;
+    void (*insert)(const uint8_t* from, int64_t done, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by);
+    void (*half)(const uint8_t* from, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by);
+    void (*small)(uint8_t* items, int64_t count, uint8_t* room, const sg_sort_order* of, const void* by);
+    int64_t (*split)(uint8_t* items, int64_t count, uint8_t* room, const uint8_t* pivot, const sg_sort_order* of, const void* by);
+    int64_t (*equal)(uint8_t* items, int64_t count, uint8_t* room, const uint8_t* pivot, const sg_sort_order* of, const void* by);
+    int64_t (*run)(const uint8_t* items, int64_t start, int64_t count, bool* down, const sg_sort_order* of, const void* by);
+    void (*merge)(const uint8_t* from, int64_t middle, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by);
+    void (*turn)(uint8_t* items, int64_t count, const sg_sort_order* of);
+    bool (*numbers)(uint8_t* items, int64_t count, uint8_t* room);
+    bool (*here)(uint8_t* items, int64_t count, int64_t end, int64_t least, int32_t limit, const sg_sort_order* of, const void* by);
+};
 /* So many items are put in order by insertion alone. */
 #define SG_SORT_FEW 20
 /* So many the quicksort leaves to `sg_sort_small`, which works in room for 40 and for 32 items. */
@@ -27,6 +48,11 @@ typedef bool (*sg_before)(const void*, const void*, const void*);
 /* The builtin and not `memcpy`: Ubuntu's GCC turns `_FORTIFY_SOURCE` on by itself, and a copy of one
    item into the room on the stack then stays a call, a fifth of the time of a sort. */
 #define SG_COPY __builtin_memcpy
+/* A part in place, or the one that was made for the order. The sort of few items is quicker by a tenth in one
+   piece where the items are as small as a number or a `Uuid`; for others the calls are nothing beside the
+   items that are moved, and the C compiler is done with them in less time. */
+#define SG_SORT_IN_ONE 16
+#define SG_PART_OF(PART, made, ...) do { if (size <= SG_SORT_IN_ONE) PART(__VA_ARGS__, size, before, by); else of->made(__VA_ARGS__, of, by); } while (0)
 typedef struct {
     uint8_t* items;
     uint8_t** from;
@@ -103,23 +129,23 @@ SG_SORT_PART void sg_sort_insert(const uint8_t* from, int64_t done, int64_t coun
     }
 }
 /* At most `SG_SORT_SMALL` items: each half put in order in `room`, and the halves merged; straight to
-   where they belong (`here`) when `compare` cannot panic and leave them half merged. */
-SG_SORT_PART void sg_sort_small(uint8_t* items, int64_t count, uint8_t* room, const bool here, size_t size, sg_before before, const void* by) {
+   where they belong where the order is `plain`, so that nothing can panic and leave them half merged. */
+SG_SORT_PART void sg_sort_small(uint8_t* items, int64_t count, uint8_t* room, const bool plain, size_t size, sg_before before, const sg_sort_order* of, const void* by) {
     if (count < 2) return;
-    uint8_t *fours = SG_AT(room, SG_SORT_SMALL), *merged = here ? items : fours;
+    uint8_t *fours = SG_AT(room, SG_SORT_SMALL), *merged = plain ? items : fours;
     int64_t half = count / 2, done = count >= 16 ? 8 : count >= 8 ? 4 : 1;
     for (int64_t start = 0; start <= half; start += half) {
         uint8_t* to = SG_AT(room, start);
         if (done == 1) SG_COPY(to, SG_AT(items, start), size);
         else for (int64_t four = 0; four < done; four += 4) sg_sort_four(SG_AT(items, start + four), SG_AT(done == 8 ? fours : to, four), size, before, by);
-        if (done == 8) sg_sort_merge_half(fours, 8, to, size, before, by);
-        sg_sort_insert(SG_AT(items, start), done, start ? count - half : half, to, size, before, by);
+        if (done == 8) SG_PART_OF(sg_sort_merge_half, half, fours, 8, to);
+        SG_PART_OF(sg_sort_insert, insert, SG_AT(items, start), done, start ? count - half : half, to);
     }
-    sg_sort_merge_half(room, count, merged, size, before, by);
-    if (!here) SG_COPY(items, merged, (size_t)count * size);
+    SG_PART_OF(sg_sort_merge_half, half, room, count, merged);
+    if (!plain) SG_COPY(items, merged, (size_t)count * size);
 }
-/* The place of the item in the middle of three, or of three such, among `count` items. */
-SG_SORT_PART int64_t sg_sort_pivot(const uint8_t* items, int64_t count, size_t size, sg_before before, const void* by) {
+/* Copies into `pivot` the item in the middle of three, or of three such, among `count` items, and gives its place. */
+SG_SORT_PART int64_t sg_sort_pivot(const uint8_t* items, int64_t count, uint8_t* pivot, size_t size, sg_before before, const void* by) {
     int64_t eighth = count / 8, found[4] = { 0, eighth * 4, eighth * 7, 0 };
     int64_t apart = eighth / 8;
     for (int round = count < 128 ? 3 : 0; round < 4; round++) {
@@ -128,6 +154,7 @@ SG_SORT_PART int64_t sg_sort_pivot(const uint8_t* items, int64_t count, size_t s
         if (x == y) a = SG_LESS(SG_AT(items, b), SG_AT(items, c)) != x ? c : b;
         found[round] = a;
     }
+    SG_COPY(pivot, SG_AT(items, found[3]), size);
     return found[3];
 }
 /* Parts the items into those before the pivot (with `equal`, those not after it) and the others, each
@@ -145,7 +172,7 @@ SG_SORT_PART int64_t sg_sort_split(uint8_t* items, int64_t count, uint8_t* room,
         first += less; \
         item += size; \
     } while (0)
-    if (size <= 16) for (const uint8_t* fours = SG_AT(items, count & ~(int64_t)3); item < fours;) { SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; }
+    if (size <= SG_SORT_IN_ONE) for (const uint8_t* fours = SG_AT(items, count & ~(int64_t)3); item < fours;) { SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; }
     while (item < end) SG_SPLIT_ONE;
 #undef SG_SPLIT_ONE
     SG_COPY(items, room, (size_t)first * size);
@@ -203,34 +230,39 @@ SG_COLD static void sg_sort_slow(uint8_t* items, int64_t count, uint8_t* room, s
         SG_COPY(items, room, (size_t)count * size);
     }
 }
-SG_SORT_PART void sg_sort_quick(uint8_t* items, int64_t start, int64_t count, uint8_t* room, uint8_t* small, uint8_t* above, sg_sort_part* parts, int32_t limit, uint8_t* pivot, size_t size, int number, sg_before before, const void* by) {
-    if (number && size <= 8 && sg_sort_numbers(SG_AT(items, start), count, room, size, number)) return;
+__attribute__((noinline)) static void sg_sort_middle(const uint8_t* items, int64_t count, uint8_t* pivot, const sg_sort_order* of, const void* by) {
+    sg_sort_pivot(items, count, pivot, of->size, of->before, by);
+}
+static void sg_sort_quick(uint8_t* items, int64_t start, int64_t count, uint8_t* room, uint8_t* small, uint8_t* above, sg_sort_part* parts, int32_t limit, const sg_sort_order* of, const void* by) {
+    const size_t size = of->size;
+    if (of->numbers && size <= 8 && of->numbers(SG_AT(items, start), count, room)) return;
     sg_sort_part now = { start, count, limit, -1 };
     int32_t depth = 0;
     for (;;) {
         uint8_t* at = SG_AT(items, now.start);
         if (now.count <= SG_SORT_SMALL || now.limit == 0) {
-            if (now.count <= SG_SORT_SMALL) sg_sort_small(at, now.count, small, false, size, before, by);
-            else sg_sort_slow(at, now.count, room, size, before, by);
+            if (now.count <= SG_SORT_SMALL) of->small(at, now.count, small, of, by);
+            else sg_sort_slow(at, now.count, room, size, of->before, by);
             if (depth == 0) return;
             now = parts[--depth];
             continue;
         }
         now.limit--;
-        SG_COPY(pivot, SG_AT(at, sg_sort_pivot(at, now.count, size, before, by)), size);
+        /* The pivots of the parts that wait lie before this place, and so does the one `now` lies above. */
+        uint8_t* pivot = SG_AT(above, depth);
+        sg_sort_middle(at, now.count, pivot, of, by);
         /* The items after an earlier pivot are none less than it: a pivot that is its equal is the
            least of them, and all its equals are in their places at once. */
         int64_t first = 0;
-        if (now.above < 0 || SG_LESS(SG_AT(above, now.above), pivot)) first = sg_sort_split(at, now.count, room, pivot, false, size, before, by);
+        if (now.above < 0 || of->before(SG_AT(above, now.above), pivot, by)) first = of->split(at, now.count, room, pivot, of, by);
         if (first == 0) {
-            first = sg_sort_split(at, now.count, room, pivot, true, size, before, by);
+            first = of->equal(at, now.count, room, pivot, of, by);
             now.start += first;
             now.count -= first;
             now.above = -1;
             continue;
         }
         parts[depth] = (sg_sort_part){ now.start, first, now.limit, now.above };
-        SG_COPY(SG_AT(above, depth), pivot, size);
         now = (sg_sort_part){ now.start + first, now.count - first, now.limit, depth++ };
     }
 }
@@ -281,16 +313,29 @@ SG_COLD static void sg_sort_heap(uint8_t* items, int64_t count, uint8_t* held, s
 }
 /* Where the run that begins at `start` ends: items none of which is less than the one before it, or
    (`down`) each of which is. */
-SG_SORT_PART int64_t sg_sort_run(const uint8_t* items, int64_t start, int64_t count, bool* down, size_t size, sg_before before, const void* by) {
+SG_SORT_PART int64_t sg_sort_run(const uint8_t* items, int64_t start, int64_t count, bool* down, const bool number, size_t size, sg_before before, const void* by) {
     const uint8_t *at = SG_AT(items, start + 1), *stop = SG_AT(items, count);
     *down = at < stop && SG_LESS(at, at - size);
     if (at < stop) at += size;
-    if (*down) while (at < stop && SG_LESS(at, at - size)) at += size;
-    else while (at < stop && !SG_LESS(at, at - size)) at += size;
+    if (*down) {
+        while (at < stop && SG_LESS(at, at - size)) at += size;
+        return (at - items) / (int64_t)size;
+    }
+    /* Numbers eight at once, after eight that are in order: in a list that is, no branch is asked for each. */
+    const uint8_t* some = number && stop - at > 16 * (int64_t)size ? SG_AT(at, 8) : stop;
+    while (at < some && !SG_LESS(at, at - size)) at += size;
+    if (at == stop || at < some) return (at - items) / (int64_t)size;
+    for (; stop - at >= 8 * (int64_t)size; at += 8 * size) {
+        bool less = false;
+        for (int64_t i = 0; i < 8; i++) less |= SG_LESS(SG_AT(at, i), SG_AT(at, i - 1));
+        if (less) break;
+    }
+    while (at < stop && !SG_LESS(at, at - size)) at += size;
     return (at - items) / (int64_t)size;
 }
-SG_SORT_PART void sg_sort_turn(uint8_t* items, int64_t start, int64_t end, uint8_t* held, size_t size) {
-    for (int64_t i = start, j = end - 1; i < j; i++, j--) {
+/* The items the other way round; `held` is room for one. */
+SG_SORT_PART void sg_sort_turn(uint8_t* items, int64_t count, uint8_t* held, size_t size) {
+    for (int64_t i = 0, j = count - 1; i < j; i++, j--) {
         SG_COPY(held, SG_AT(items, i), size);
         SG_COPY(SG_AT(items, i), SG_AT(items, j), size);
         SG_COPY(SG_AT(items, j), held, size);
@@ -298,7 +343,7 @@ SG_SORT_PART void sg_sort_turn(uint8_t* items, int64_t start, int64_t end, uint8
 }
 /* `few` is room for `SG_SORT_ROOM` items, and `end` where the first run ends. False where half of the
    items and more lie in long runs: those are merged by `sg_sort`, in a fraction of the time. */
-SG_SORT_PART bool sg_sort_here(uint8_t* items, int64_t count, int64_t end, int64_t least, int32_t limit, uint8_t* few, uint8_t* pivot, size_t size, sg_before before, const void* by) {
+SG_SORT_PART bool sg_sort_here(uint8_t* items, int64_t count, int64_t end, int64_t least, int32_t limit, uint8_t* few, uint8_t* pivot, size_t size, sg_before before, const sg_sort_order* of, const void* by) {
     bool down;
     for (int64_t start = 0, ordered = 0;;) {
         if (end - start >= least) ordered += end - start;
@@ -306,22 +351,21 @@ SG_SORT_PART bool sg_sort_here(uint8_t* items, int64_t count, int64_t end, int64
         if (ordered >= count - ordered) return false;
         if (end >= count) break;
         start = end;
-        end = sg_sort_run(items, start, count, &down, size, before, by);
+        end = sg_sort_run(items, start, count, &down, false, size, before, by);
     }
     sg_sort_part parts[128], now = { 0, count, limit, 0 };
     int32_t depth = 0;
     for (;;) {
         uint8_t* at = SG_AT(items, now.start);
         if (now.count <= SG_SORT_SMALL || now.limit == 0) {
-            if (now.count <= SG_SORT_SMALL) sg_sort_small(at, now.count, few, true, size, before, by);
+            if (now.count <= SG_SORT_SMALL) sg_sort_small(at, now.count, few, true, size, before, of, by);
             else sg_sort_heap(at, now.count, few, size, before, by);
             if (depth == 0) return true;
             now = parts[--depth];
             continue;
         }
         now.limit--;
-        uint8_t* middle = SG_AT(at, sg_sort_pivot(at, now.count, size, before, by));
-        SG_COPY(pivot, middle, size);
+        uint8_t* middle = SG_AT(at, sg_sort_pivot(at, now.count, pivot, size, before, by));
         /* Before the first of these lies an earlier pivot in its place (`above`), and none here is less
            than it: a pivot that is its equal is the least, and all its equals are in place at once. */
         bool equal = now.above && !SG_LESS(at - size, pivot);
@@ -333,19 +377,39 @@ SG_SORT_PART bool sg_sort_here(uint8_t* items, int64_t count, int64_t end, int64
         now = (sg_sort_part){ now.start + first + 1, now.count - first - 1, now.limit, 1 };
     }
 }
-/* `few` is room for `SG_SORT_KEPT` items: none where so many are too large for the stack, which `size`
-   tells. `pivot` is room for one; `number` is 0 but for the items `sg_sort_numbers` takes. */
-#define SG_SORT_LARGE 64
-#define SG_SORT_KEPT(size, alike) ((size) > SG_SORT_LARGE ? 1 : (alike) ? SG_SORT_ROOM : SG_SORT_FEW)
-SG_SORT_PART void sg_sort(void* list, int64_t count, uint8_t* few, uint8_t* pivot, size_t size, int number, const bool alike, sg_before before, const void* by) {
-    if (count < 2) return;
-    uint8_t* items = list;
-    if (count <= SG_SORT_FEW && size <= SG_SORT_LARGE) {
-        SG_COPY(few, items, size);
-        sg_sort_insert(items, 1, count, few, size, before, by);
-        SG_COPY(items, few, (size_t)count * size);
-        return;
+/* Two runs that lie side by side in `from`, the second from `middle` on, merged into `to`. */
+SG_SORT_PART void sg_sort_merge(const uint8_t* from, int64_t middle, int64_t count, uint8_t* to, size_t size, sg_before before, const void* by) {
+    /* Eight of one side at once where they all go before what is next on the other. */
+    int64_t i = 0, j = middle, k = 0;
+    while (i < middle && j < count) {
+        int64_t steps = 1;
+        if (middle - i >= 8 && count - j >= 8) {
+            if (!SG_LESS(SG_AT(from, j), SG_AT(from, i + 7))) {
+                SG_COPY(SG_AT(to, k), SG_AT(from, i), 8 * size);
+                i += 8, k += 8;
+                continue;
+            }
+            if (SG_LESS(SG_AT(from, j + 7), SG_AT(from, i))) {
+                SG_COPY(SG_AT(to, k), SG_AT(from, j), 8 * size);
+                j += 8, k += 8;
+                continue;
+            }
+            steps = 8;
+        }
+        for (; steps > 0; steps--) {
+            int64_t less = SG_LESS(SG_AT(from, j), SG_AT(from, i));
+            SG_COPY(SG_AT(to, k++), SG_AT(from, less ? j : i), size);
+            j += less;
+            i += !less;
+        }
     }
+    if (i < middle) SG_COPY(SG_AT(to, k), SG_AT(from, i), (size_t)(middle - i) * size);
+    if (j < count) SG_COPY(SG_AT(to, k), SG_AT(from, j), (size_t)(count - j) * size);
+}
+/* An item larger than this is put in order with no room on the stack. */
+#define SG_SORT_LARGE 64
+__attribute__((unused, noinline)) static void sg_sort_many(uint8_t* items, int64_t count, const sg_sort_order* of, const void* by) {
+    const size_t size = of->size;
     /* A run shorter than `least` is not kept: the square root of the count, about. */
     int32_t bits = 0;
     while (count >> bits) bits++;
@@ -359,40 +423,40 @@ SG_SORT_PART void sg_sort(void* list, int64_t count, uint8_t* few, uint8_t* pivo
 #endif
     int64_t known = 0;
     bool down;
-    if (alike) {
-        known = sg_sort_run(items, 0, count, &down, size, before, by);
+    if (of->plain) {
+        known = of->run(items, 0, count, &down, of, by);
         if (known == count) {
-            if (down) sg_sort_turn(items, 0, count, pivot, size);
+            if (down) of->turn(items, count, of);
             return;
         }
     }
-    if (alike && size <= SG_SORT_LARGE && sg_sort_here(items, count, known, least, limit, few, pivot, size, before, by)) return;
+    if (of->here && size <= SG_SORT_LARGE && of->here(items, count, known, least, limit, of, by)) return;
     /* Where 32 items from all over the list are in order but for a few, so is most of it, and what
        is merged lies side by side: then short runs are kept too. The step is odd, so that a
        pattern of 10 or 100 items is not met at the same place each time. */
     if (count > 4096) {
         int64_t ordered = 0, step = (count / 32 - 1) | 1;
-        for (int64_t at = step; at < 32 * step; at += step) ordered += !SG_LESS(SG_AT(items, at), SG_AT(items, at - step));
+        for (int64_t at = step; at < 32 * step; at += step) ordered += !of->before(SG_AT(items, at), SG_AT(items, at - step), by);
         if (ordered >= 27) least = 32;
     }
-    /* The size of an item is a multiple of its alignment. */
+    /* The size of an item is a multiple of its alignment. The quicksort has a pivot more than it goes deep. */
     size_t align = size & -size;
     if (align > 4096) align = 4096;
-    uint8_t* room = sg_alloc((size_t)(count + SG_SORT_ROOM + limit) * size, align);
+    uint8_t* room = sg_alloc((size_t)(count + SG_SORT_ROOM + limit + 1) * size, align);
     sg_sort_part* parts = malloc((size_t)limit * sizeof(sg_sort_part) + (size_t)(2 * (count / least) + 3) * sizeof(int64_t));
     if (!room || !parts) abort();
     uint8_t *from = items, *to = room, *small = SG_AT(room, count), *above = SG_AT(small, SG_SORT_ROOM);
     sg_sort_held kept __attribute__((cleanup(sg_sort_end))) = { items, &from, room, parts, count, size, align };
     if (count <= SG_SORT_FEW) {
         SG_COPY(room, items, size);
-        sg_sort_insert(items, 1, count, room, size, before, by);
+        of->insert(items, 1, count, room, of, by);
         SG_COPY(items, room, (size_t)count * size);
         return;
     }
     int64_t* bounds = (int64_t*)(parts + limit);
     int64_t runs = 0, start = 0, loose = -1;
     while (start < count) {
-        int64_t end = start || !known ? sg_sort_run(items, start, count, &down, size, before, by) : known;
+        int64_t end = start || !known ? of->run(items, start, count, &down, of, by) : known;
         if (end - start < least) {
             /* No run: what is put in order later, with what comes before it. */
             if (loose < 0) loose = start;
@@ -402,12 +466,12 @@ SG_SORT_PART void sg_sort(void* list, int64_t count, uint8_t* few, uint8_t* pivo
         }
         if (loose >= 0) {
             int64_t stop = end == start ? count : start;
-            sg_sort_quick(items, loose, stop - loose, room, small, above, parts, limit, pivot, size, number, before, by);
+            sg_sort_quick(items, loose, stop - loose, room, small, above, parts, limit, of, by);
             bounds[runs++] = loose;
             loose = -1;
             if (stop == count) break;
         }
-        if (down) sg_sort_turn(items, start, end, small, size);
+        if (down) of->turn(SG_AT(items, start), end - start, of);
         bounds[runs++] = start;
         start = end;
     }
@@ -417,42 +481,70 @@ SG_SORT_PART void sg_sort(void* list, int64_t count, uint8_t* few, uint8_t* pivo
         for (int64_t r = 0; r < runs; r += 2) {
             int64_t low = bounds[r], middle = bounds[r + 1 < runs ? r + 1 : runs], high = bounds[r + 2 < runs ? r + 2 : runs];
             bounds[merged++] = low;
-            if (middle == high || !SG_LESS(SG_AT(from, middle), SG_AT(from, middle - 1))) {
-                SG_COPY(SG_AT(to, low), SG_AT(from, low), (size_t)(high - low) * size);
-                continue;
-            }
-            /* Eight of one side at once where they all go before what is next on the other. */
-            int64_t i = low, j = middle, k = low;
-            while (i < middle && j < high) {
-                int64_t steps = 1;
-                if (middle - i >= 8 && high - j >= 8) {
-                    if (!SG_LESS(SG_AT(from, j), SG_AT(from, i + 7))) {
-                        SG_COPY(SG_AT(to, k), SG_AT(from, i), 8 * size);
-                        i += 8, k += 8;
-                        continue;
-                    }
-                    if (SG_LESS(SG_AT(from, j + 7), SG_AT(from, i))) {
-                        SG_COPY(SG_AT(to, k), SG_AT(from, j), 8 * size);
-                        j += 8, k += 8;
-                        continue;
-                    }
-                    steps = 8;
-                }
-                for (; steps > 0; steps--) {
-                    int64_t less = SG_LESS(SG_AT(from, j), SG_AT(from, i));
-                    SG_COPY(SG_AT(to, k++), SG_AT(from, less ? j : i), size);
-                    j += less;
-                    i += !less;
-                }
-            }
-            if (i < middle) SG_COPY(SG_AT(to, k), SG_AT(from, i), (size_t)(middle - i) * size);
-            if (j < high) SG_COPY(SG_AT(to, k), SG_AT(from, j), (size_t)(high - j) * size);
+            if (middle == high || !of->before(SG_AT(from, middle), SG_AT(from, middle - 1), by)) SG_COPY(SG_AT(to, low), SG_AT(from, low), (size_t)(high - low) * size);
+            else of->merge(SG_AT(from, low), middle - low, high - low, SG_AT(to, low), of, by);
         }
         bounds[merged] = count;
         runs = merged;
         uint8_t* swap = from; from = to; to = swap;
     }
 }
+/* The items in the order `of`, which `before` tells. The lists that are sorted most have few items, for which there is
+   room on the stack: `few`, for `SG_SORT_KEPT` items. */
+#define SG_SORT_KEPT(size) ((size) > SG_SORT_LARGE ? 1 : SG_SORT_FEW)
+SG_SORT_PART void sg_sort(void* items, int64_t count, uint8_t* few, size_t size, sg_before before, const sg_sort_order* of, const void* by) {
+    if (count < 2) return;
+    if (count > SG_SORT_FEW || size > SG_SORT_LARGE) {
+        sg_sort_many(items, count, of, by);
+        return;
+    }
+    SG_COPY(few, items, size);
+    SG_PART_OF(sg_sort_insert, insert, items, 1, count, few);
+    SG_COPY(items, few, (size_t)count * size);
+}
+/* `sg_order_of_BEFORE`: the order `BEFORE` tells of items of the type `ITEM`, `PLAIN` or not. `NUMBERS` is what
+   `SG_SORT_BY_DIGITS` made for it where the items are a `NUMBER`, integers (-1 with a sign, 1 without) or characters, and
+   `HERE` what `SG_SORT_IN_PLACE` made for items that are `alike`; or NULL. What is asked of a pivot is kept in registers when
+   nothing else can write where it lies, so each part that has one has it in a variable of its own (`KEEP`). */
+#define SG_SORT_ALONE __attribute__((unused, noinline)) static
+#define SG_SORT_BY_DIGITS(BEFORE, ITEM, NUMBER) \
+    SG_SORT_ALONE bool sg_numbers_of_##BEFORE(uint8_t* items, int64_t count, uint8_t* room) { return sg_sort_numbers(items, count, room, sizeof(ITEM), NUMBER); }
+#define SG_SORT_IN_PLACE(BEFORE, ITEM) \
+    SG_SORT_ALONE bool sg_here_of_##BEFORE(uint8_t* items, int64_t count, int64_t end, int64_t least, int32_t limit, const sg_sort_order* of, const void* by) { \
+        ITEM few[SG_SORT_ROOM], pivot; \
+        return sg_sort_here(items, count, end, least, limit, (uint8_t*)few, (uint8_t*)&pivot, sizeof(ITEM), BEFORE, of, by); \
+    }
+#define SG_SORT_KEEP(ITEM) ITEM kept; __builtin_memcpy(&kept, pivot, sizeof(ITEM)); pivot = (const uint8_t*)&kept;
+#define SG_SORT_PARTS(NAME, PLAIN, NUMBER, SIZE, BEFORE, KEEP) \
+    SG_SORT_ALONE void sg_insert_##NAME(const uint8_t* from, int64_t done, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by) { (void)of; sg_sort_insert(from, done, count, to, SIZE, BEFORE, by); } \
+    SG_SORT_ALONE void sg_half_##NAME(const uint8_t* from, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by) { (void)of; sg_sort_merge_half(from, count, to, SIZE, BEFORE, by); } \
+    SG_SORT_ALONE void sg_small_##NAME(uint8_t* items, int64_t count, uint8_t* room, const sg_sort_order* of, const void* by) { sg_sort_small(items, count, room, PLAIN, SIZE, BEFORE, of, by); } \
+    SG_SORT_ALONE int64_t sg_split_##NAME(uint8_t* items, int64_t count, uint8_t* room, const uint8_t* pivot, const sg_sort_order* of, const void* by) { (void)of; KEEP return sg_sort_split(items, count, room, pivot, false, SIZE, BEFORE, by); } \
+    SG_SORT_ALONE int64_t sg_equal_##NAME(uint8_t* items, int64_t count, uint8_t* room, const uint8_t* pivot, const sg_sort_order* of, const void* by) { (void)of; KEEP return sg_sort_split(items, count, room, pivot, true, SIZE, BEFORE, by); } \
+    SG_SORT_ALONE int64_t sg_run_##NAME(const uint8_t* items, int64_t start, int64_t count, bool* down, const sg_sort_order* of, const void* by) { (void)of; return sg_sort_run(items, start, count, down, NUMBER, SIZE, BEFORE, by); } \
+    SG_SORT_ALONE void sg_merge_##NAME(const uint8_t* from, int64_t middle, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by) { (void)of; sg_sort_merge(from, middle, count, to, SIZE, BEFORE, by); }
+#define SG_SORT_MADE(NAME, BEFORE, ITEM, PLAIN, NUMBERS, HERE) \
+    static const sg_sort_order sg_order_of_##BEFORE = { sizeof(ITEM), BEFORE, PLAIN, sizeof(ITEM) > SG_SORT_IN_ONE ? sg_insert_##NAME : NULL, sizeof(ITEM) > SG_SORT_IN_ONE ? sg_half_##NAME : NULL, sg_small_##NAME, sg_split_##NAME, sg_equal_##NAME, sg_run_##NAME, sg_merge_##NAME, sg_turn_##NAME, NUMBERS, HERE };
+#if SG_COUNT
+SG_SORT_PARTS(any, of->plain, of->numbers != NULL, of->size, of->before, )
+__attribute__((unused)) static void sg_turn_any(uint8_t* items, int64_t count, const sg_sort_order* of) {
+    uint8_t held[64];
+    for (uint8_t *low = items, *high = items + (count - 1) * (int64_t)of->size; low < high; high -= 2 * of->size)
+        for (size_t left = of->size, some; left; left -= some, low += some, high += some) {
+            some = left < sizeof held ? left : sizeof held;
+            SG_COPY(held, low, some);
+            SG_COPY(low, high, some);
+            SG_COPY(high, held, some);
+        }
+}
+#define SG_SORT_ORDER(BEFORE, ITEM, PLAIN, NUMBER, NUMBERS, HERE) SG_SORT_MADE(any, BEFORE, ITEM, PLAIN, NUMBERS, HERE)
+#else
+#define SG_SORT_ORDER(BEFORE, ITEM, PLAIN, NUMBER, NUMBERS, HERE) \
+    SG_SORT_PARTS(BEFORE, PLAIN, NUMBER != 0, sizeof(ITEM), BEFORE, SG_SORT_KEEP(ITEM)) \
+    SG_SORT_ALONE void sg_turn_##BEFORE(uint8_t* items, int64_t count, const sg_sort_order* of) { (void)of; ITEM held; sg_sort_turn(items, count, (uint8_t*)&held, sizeof(ITEM)); } \
+    SG_SORT_MADE(BEFORE, BEFORE, ITEM, PLAIN, NUMBERS, HERE)
+#endif
 #undef SG_AT
 #undef SG_LESS
 #undef SG_COPY
+#undef SG_PART_OF
