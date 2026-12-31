@@ -5,7 +5,8 @@
 #
 #     sh trials/server/load/tools.sh FOLDER          the programs go into FOLDER/bin
 #
-# It needs a C++ compiler, cmake, pkg-config, the headers of libev, OpenSSL and zlib, and cargo.
+# It needs a C++ compiler with `<print>` (GCC 14 or later), cmake, pkg-config, the headers of libev, OpenSSL and zlib, and cargo.
+# Ubuntu 24.04 calls GCC 13 `c++`: `g++-14`, a package of its own, is taken there.
 set -eu
 to="$1"
 mkdir -p "$to/bin"
@@ -19,6 +20,9 @@ fetch() { # URL SHA256 FILE
 }
 
 if [ ! -x "$to/bin/h2load" ]; then
+    if [ -z "${CXX:-}" ] && ! echo '#include <print>' | c++ -std=c++23 -fsyntax-only -x c++ - 2>/dev/null; then
+        export CXX=g++-14
+    fi
     fetch https://github.com/nghttp2/nghttp2/releases/download/v1.72.0/nghttp2-1.72.0.tar.xz \
         19c0d906518f5bdd83d15a682380c5feada51af719ba80060d0d8b770ee7ef6e nghttp2.tar.xz
     tar -xJf "$work/nghttp2.tar.xz" -C "$work"

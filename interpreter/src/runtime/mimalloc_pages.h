@@ -25,6 +25,13 @@
 #include <stdbool.h>
 #include <sys/mman.h>
 #include <mimalloc.h>
+/* A thread of a program with little to do gives back what it holds (`sg_pool_park` in `task.c`): the pages of its own without a block, and
+   all that lies free by then, in pieces of 64 KB. By itself mimalloc gives back whole places of 2 MB alone, so as not to part a huge page. */
+void sg_give_back(void) {
+    mi_option_set(mi_option_arena_purge_min_size, 64);
+    mi_collect(true);
+    mi_option_set(mi_option_arena_purge_min_size, 0);
+}
 #if defined(MADV_HUGEPAGE) && defined(MADV_NOHUGEPAGE)
 /* What it reserves for blocks starts at a multiple of this (`MI_ARENA_ALIGNMENT`). Where the system gives it another place it asks once more,
    for so much more, and gives back what lies before the multiple. */

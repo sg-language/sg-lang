@@ -2571,8 +2571,11 @@ fn interpreted_input_cancel() {
 /// thread (`ok_pool_queues`). Under the thread sanitizer when it is there. Then once more
 /// with the pauses of `-DSG_PAUSE_WAKES` (see `ok_wake_races`), under the thread sanitizer and
 /// under the address sanitizer: a task freed while the thread that ended its wait still wakes
-/// it is seen there. And on Linux those with a loop of the network so that any task is a long one, and so that they
-/// are now long and now not (choice 4426): the threads then sleep on all the loops together, or go from the one sleep to the other.
+/// it is seen there. In those the threads with little to do are looked for each millisecond, not
+/// each second, so that one after another is woken all the time to give back what it holds (choice
+/// 4615). And on Linux those with a loop of the network so that any task is a long one, and so that
+/// they are now long and now not (choice 4426): the threads then sleep on all the loops together, or
+/// go from the one sleep to the other.
 #[test]
 fn compiled_small_pools() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2618,7 +2621,7 @@ fn compiled_small_pools() {
             cc.arg("-DSG_BLOCKS_KEPT=1");
         }
         if paused {
-            cc.arg("-DSG_PAUSE_WAKES");
+            cc.args(["-DSG_PAUSE_WAKES", "-DSG_CALM_LOOK=1000000"]);
         }
         if let Some((_, task, sure, events)) = length {
             cc.args([format!("-DSG_LONG_TASK={task}"), format!("-DSG_LONG_SURE={sure}"), format!("-DSG_LOOP_EVENTS={events}")]);
