@@ -3372,6 +3372,45 @@ fn a_loop_that_adds_up_is_marked_for_gcc() {
     assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
 }
 
+/// The items of a list that own nothing are copied at once, behind the test that there are any, and so are those of a
+/// list a map keeps as a key (choice 4628), in a debug build too; items that own something, or whose type wrote its
+/// `clone`, are copied one by one.
+#[test]
+fn a_list_of_plain_items_is_copied_at_once() {
+    const PROGRAM: &str = "struct Reading : ICopyable {\n\
+            byte kind\n\
+            double[3] at\n\
+        }\n\
+        struct Copied : IClonable {\n\
+            int times\n\
+            Copied clone(read this) {\n\
+                return Copied { times = this.times + 1 }\n\
+            }\n\
+        }\n\
+        void main() {\n\
+            print(List<int> { 1, 2 }.clone().length())\n\
+            print(List<Reading>().clone().length())\n\
+            print(List<Copied>().clone().length())\n\
+            print(List<string>().clone().length())\n\
+            print(List<List<long>>().clone().length())\n\
+            var seen = HashMap<List<char>, int>()\n\
+            var times = seen.getOrAdd(List<char> { 'a' }, 0)\n\
+            times += 1\n\
+        }\n";
+    for checked in [false, true] {
+        let code = sg::emit_c(PROGRAM, "copies.sg", checked).unwrap();
+        let mut copies: Vec<(&str, bool)> = code
+            .lines()
+            .filter(|line| line.starts_with("static sg_L_") && line.contains(" sg_copy_") && line.ends_with('}'))
+            .map(|line| (line.split(['(', ' ']).find(|word| word.starts_with("sg_copy_")).unwrap(), line.contains("if (a->len > 0) {") && line.contains("sg_move(out.ptr, a->ptr, (size_t)a->len * sizeof *out.ptr);")))
+            .collect();
+        copies.sort_unstable();
+        assert_eq!(copies.iter().filter(|(_, whole)| *whole).count(), 3, "{copies:?}");
+        assert_eq!(copies.len(), 6, "{copies:?}");
+        assert!(code.contains("sg_move(copy.ptr, key.ptr, (size_t)key.len * sizeof *copy.ptr);"));
+    }
+}
+
 /// An `if` of a release build that only counts, in a loop that does not read the count, adds its number or 0 and leaves
 /// no branch (choice 4604). One the loop reads keeps its branch, a place that moves on above all: the next round would
 /// wait for the comparison of this one. So do a condition of two parts, whose second the branch spares, a value that is
