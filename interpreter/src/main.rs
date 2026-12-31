@@ -241,42 +241,68 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     }
     // The flags after `--` last, whatever was made.
     cc.args(&machine.flags);
-    // The C files of `std` from the cache, compiled once for these flags (choice 3519). Where that fails
-    // they are compiled in the program, as its C has them. A static library is one object, which takes them in only
-    // where its units are joined.
+    // The C files of `std` are compiled once for these flags (choice 3519); where that fails they are compiled in the program, as its
+    // C has them. A static library is one object, which takes them in only where its units are joined.
     let whole = made == Made::Static;
-    let mut one_text = std::process::Command::new(cc.get_program());
-    one_text.args(cc.get_args());
-    let apart = made != Made::Freestanding && !(whole && cfg!(windows)) && sg::cc::apart(&mut cc, &code).is_ok();
-    if !apart {
-        cc = sg::cc::together(cc, &code);
-    }
+    let mut apart = made != Made::Freestanding && !(whole && cfg!(windows));
     // A release build brings an allocator, quicker than the system's (choices 4067 and 4077). A
     // sanitizer watches the system's, and a library leaves the choice to the program it goes into.
-    if release && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize")) {
-        if let Err(error) = sg::cc::allocator(&mut cc, work.path()) {
-            tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
+    let mut brings = release && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize"));
+    let mut why_whole = None;
+    let given = cc;
+    let (mut cc, joined) = loop {
+        let mut cc = std::process::Command::new(given.get_program());
+        cc.args(given.get_args());
+        // Each is from the cache, or made while the units are: those that did not change are from it too (choice 4561).
+        let std_c = if apart { sg::cc::apart(&mut cc, &code) } else { None };
+        if !apart {
+            cc = sg::cc::together(cc, &code);
         }
-    }
-    // In units beside each other, those that did not change from the cache (choice 4561).
-    let (mut joined, mut why_whole) = (None, None);
-    if apart {
-        let built = sg::units::build(&cc, &code, work.path(), release).and_then(|built| {
-            match whole {
-                true => joined = Some(built.joined(&cc, &c_file, &object)?),
-                false => cc = built.linked(&cc, &c_file),
+        let allocator = brings.then(|| sg::cc::allocator(&mut cc, work.path()));
+        let units = apart.then(|| sg::units::build(&cc, &code, work.path(), release));
+        match std_c.map(sg::cc::Ahead::file) {
+            Some(Ok(object)) => _ = cc.arg(object),
+            Some(Err(_)) => {
+                apart = false;
+                continue;
             }
-            Ok(built.said)
+            None => {}
+        }
+        match allocator.map(sg::cc::Ahead::file) {
+            Some(Ok(library)) => sg::cc::with_allocator(&mut cc, &library),
+            Some(Err(error)) => {
+                tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
+                brings = false;
+                continue;
+            }
+            None => {}
+        }
+        let built = units.map(|units| {
+            let built = units?;
+            let joined = match whole {
+                true => Some(built.joined(&cc, &c_file, &object)?),
+                false => {
+                    cc = built.linked(&cc, &c_file);
+                    None
+                }
+            };
+            end_if_closed(std::io::stderr().write_all(&built.said));
+            Ok(joined)
         });
-        if whole && built.is_err() {
-            cc = sg::cc::together(one_text, &code);
-        }
         match built {
-            Ok(said) => end_if_closed(std::io::stderr().write_all(&said)),
-            Err(sg::units::Not::Asked) => {}
-            Err(sg::units::Not::Failed(why)) => why_whole = Some(why),
+            Some(Ok(joined)) => break (cc, joined),
+            Some(Err(not)) => {
+                if let sg::units::Not::Failed(why) = not {
+                    why_whole = Some(why);
+                }
+                if !whole {
+                    break (cc, None);
+                }
+                apart = false;
+            }
+            None => break (cc, None),
         }
-    }
+    };
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is. A file the C compiler should write is looked at
     // afterwards: one that ends with 0 and writes nothing has built nothing.
@@ -315,7 +341,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         (Made::Static, Ok(status)) if status.success() => {
             let _ = std::fs::remove_file(&out);
             let archiver = if cfg!(windows) { "llvm-lib" } else { "ar" };
-            let archived = sg::cc::archive(&os_path(&out), &object).status();
+            let archived = sg::cc::archive(&os_path(&out), &[&object]).status();
             match archived {
                 Ok(archived) if archived.success() => Ok(archived),
                 Ok(_) => {

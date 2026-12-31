@@ -2372,6 +2372,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         sum.update(&unit.text);
         unit.object(&crate::sha256::hex(&sum.finish()[..16]), &compiler, flags, folder.as_deref(), work)
     });
+    crate::cc::units_done();
     let mut objects = vec![PathBuf::new(); units.len()];
     let mut any_new = false;
     for (turn, made) in made.into_iter().enumerate() {
@@ -2456,7 +2457,7 @@ impl Unit {
         if !own_c {
             compile.arg("-w");
         }
-        let ran = compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+        let ran = crate::cc::compiled(compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file), crate::cc::What::Unit).map_err(|error| format!("the C compiler could not be run: {error}"))?;
         if !ran.status.success() {
             let _ = std::fs::remove_file(&fresh);
             return Err(if own_c { Not::Asked } else { Not::Failed(format!("the unit {}: {}", self.name, crate::cc::first_lines(&ran.stderr))) });

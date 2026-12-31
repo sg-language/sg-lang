@@ -367,7 +367,9 @@ fn built(cc: std::process::Command, code: &str) -> std::process::Output {
 /// `cc`, which builds a program of the C `code`, made ready to run: given the C files of `std`
 /// from the cache, each an object named by the hash of its C, of the compiler and of its flags.
 fn ready(mut cc: std::process::Command, code: &str) -> std::process::Command {
-    sg::cc::apart(&mut cc, code).unwrap_or_else(|error| panic!("{error}"));
+    if let Some(std_c) = sg::cc::apart(&mut cc, code) {
+        cc.arg(std_c.file().unwrap_or_else(|error| panic!("{error}")));
+    }
     cc
 }
 

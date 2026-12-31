@@ -260,12 +260,12 @@ impl Drop for Work {
 /// Has the linker leave out what nothing calls of what stands in a section of its own.
 pub(crate) const LEAVES_OUT: &str = if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" };
 
-/// What makes a static library of an object: `ar` on Linux and macOS; on Windows LLVM's
+/// What makes a static library of objects: `ar` on Linux and macOS; on Windows LLVM's
 /// `llvm-lib`, from the folder of the C compiler when it is named with one, else from `PATH`.
-pub fn archive(out: &Path, object: &Path) -> std::process::Command {
+pub fn archive(out: &Path, objects: &[impl AsRef<std::ffi::OsStr>]) -> std::process::Command {
     if !cfg!(windows) {
         let mut ar = std::process::Command::new("ar");
-        ar.arg("rcs").arg(out).arg(object);
+        ar.arg("rcs").arg(out).args(objects);
         return ar;
     }
     let lib = compiler()
@@ -274,7 +274,7 @@ pub fn archive(out: &Path, object: &Path) -> std::process::Command {
         .filter(|lib| lib.exists())
         .map_or_else(|| "llvm-lib".into(), |lib| lib.into_os_string());
     let mut made = std::process::Command::new(lib);
-    made.arg("/nologo").arg(format!("/out:{}", out.display())).arg(object);
+    made.arg("/nologo").arg(format!("/out:{}", out.display())).args(objects);
     made
 }
 
@@ -312,6 +312,8 @@ pub const RELEASE: &str = "-O3";
 /// How far it optimises the C files of `std`, whatever the program around them: those of HACL\*
 /// and fiat-crypto keep the time of a secret, and less is done here to C that says so (4066).
 const RELEASE_STD_C: &str = "-O2";
+/// How the parts of the allocator are compiled that a program is seldom in: to little code.
+const SMALL: &str = "-Os";
 
 /// The arguments of a release build as the C files of `std` are compiled with them: their level in
 /// place of sg's own, and without what sg gives GCC right after its level (`release_flags`). A
@@ -330,35 +332,100 @@ fn slowed<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::
 /// How long an object of the C of `std` is kept in the cache after it was last used.
 const APART_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
+/// A file that what is linked needs and that is made while the units of the program are compiled (choice 4561).
+pub struct Ahead(std::thread::JoinHandle<Result<std::path::PathBuf, String>>);
+
+impl Ahead {
+    fn new(make: impl FnOnce() -> Result<std::path::PathBuf, String> + Send + 'static) -> Ahead {
+        Ahead(std::thread::spawn(make))
+    }
+
+    /// The file, when it is there.
+    pub fn file(self) -> Result<std::path::PathBuf, String> {
+        self.0.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}
+
+/// What of a program is compiled.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum What {
+    Unit,
+    StdC,
+    Allocator,
+}
+
+/// The calls of the C compiler that run beside each other in this process: no more than there are processors.
+struct Beside {
+    now: usize,
+    /// So many wait that are not of the allocator.
+    waiting: usize,
+    /// A unit was compiled, or none has to be: until then a processor is left free for the first.
+    units: bool,
+}
+static BESIDE: std::sync::Mutex<Beside> = std::sync::Mutex::new(Beside { now: 0, waiting: 0, units: false });
+static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+fn beside() -> std::sync::MutexGuard<'static, Beside> {
+    BESIDE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Runs `command`, which compiles `what`, when a processor is free for it. A program waits longest for its largest units, so the
+/// parts of the allocator, which are short, come after them.
+pub(crate) fn compiled(command: &mut std::process::Command, what: What) -> std::io::Result<std::process::Output> {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let last = what == What::Allocator;
+    let mut running = beside();
+    running.waiting += usize::from(!last);
+    while match last {
+        true => running.waiting > 0 || running.now >= (processors - usize::from(!running.units)).max(1),
+        false => running.now >= processors,
+    } {
+        running = CHANGED.wait(running).unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    running.waiting -= usize::from(!last);
+    running.units |= what == What::Unit;
+    running.now += 1;
+    drop(running);
+    CHANGED.notify_all();
+    let ran = command.stdin(std::process::Stdio::null()).output();
+    beside().now -= 1;
+    CHANGED.notify_all();
+    ran
+}
+
+/// Tells that no unit is left to be compiled.
+pub(crate) fn units_done() {
+    beside().units = true;
+    CHANGED.notify_all();
+}
+
 /// The C files of `std` that the C `code` of a program carries (those of HACL\* and fiat-crypto),
 /// compiled apart (choice 3519): `cc`, the whole command that builds the program, is given
-/// `-DSG_STD_C_APART` and an object of them, which the cache keeps for the compiler, its flags
+/// `-DSG_STD_C_APART`, and what it links besides is an object of them, which the cache keeps for the compiler, its flags
 /// and the text, so that the next program built with the same flags does not compile them
-/// again. `Ok(false)` when the program carries none. On an error `cc` is as it was, and builds
-/// them in the program, as the C has them.
-pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String> {
+/// again. None when the program carries none.
+pub fn apart(cc: &mut std::process::Command, code: &str) -> Option<Ahead> {
     use crate::emit_c::{STD_C_BEGIN, STD_C_END};
-    let Some((_, after)) = code.split_once(STD_C_BEGIN) else { return Ok(false) };
-    let Some((text, _)) = after.split_once(STD_C_END) else { return Ok(false) };
+    let (text, _) = code.split_once(STD_C_BEGIN)?.1.split_once(STD_C_END)?;
     let compiler = cc.get_program().to_owned();
     let flags = compile_only(slowed(cc.get_args()).iter().map(|arg| arg.as_os_str()));
     // A check of theirs that fails says which file it stands in (`__FILE__`): in a program that goes to others that is no folder of
     // whoever built it. A debugger asks for the file where it lies.
     let named = if is_debugged(flags.iter().map(|flag| flag.to_string_lossy())) { "" } else { "#line 1 \"std.c\"\n" };
     let source = format!("{named}#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
-    let mut sum = made_with(&compiler, &flags)?;
-    sum.update(source.as_bytes());
-    let key = crate::sha256::hex(&sum.finish()[..16]);
-    let object = kept(&key, "o", &source, |c_file, made| {
-        let output = std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(made).arg(c_file).stdin(std::process::Stdio::null()).output();
-        match output {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", first_lines(&output.stderr))),
-            Err(error) => Err(format!("the C compiler could not be run: {error}")),
-        }
-    })?;
-    cc.arg("-DSG_STD_C_APART").arg(&object);
-    Ok(true)
+    cc.arg("-DSG_STD_C_APART");
+    Some(Ahead::new(move || {
+        let mut sum = made_with(&compiler, &flags)?;
+        sum.update(source.as_bytes());
+        let key = crate::sha256::hex(&sum.finish()[..16]);
+        kept(&key, "o", &source, |c_file, made| {
+            match compiled(std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(made).arg(c_file), What::StdC) {
+                Ok(output) if output.status.success() => Ok(()),
+                Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", first_lines(&output.stderr))),
+                Err(error) => Err(format!("the C compiler could not be run: {error}")),
+            }
+        })
+    }))
 }
 
 /// Whether a build with those flags of the C compiler is one for a debugger.
@@ -416,68 +483,79 @@ fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path
     Ok(object)
 }
 
-/// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), given to `cc`, the whole command that
-/// builds a program: `-DSG_MIMALLOC` and the library, which the cache keeps for the compiler, its
-/// flags and the files, as it keeps the C of `std`. The linker takes the library in only where the
-/// program calls it, so one that takes no memory for its values is as small as it was. Without a
-/// cache it is compiled in `work`. On an error `cc` is as it was, and the program has the
-/// allocator of the system.
-pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), String> {
-    use crate::mimalloc::{FILES, FLAGS, PAGES};
-    let compiler = cc.get_program().to_owned();
-    let flags = allocator_flags(cc.get_args());
-    let mut sum = made_with(&compiler, &flags)?;
-    let pages = cfg!(target_os = "linux").then_some(PAGES);
-    for part in FLAGS.iter().copied().chain(FILES.iter().chain(&pages).flat_map(|(path, text)| [*path, *text])) {
-        sum.update(part.as_bytes());
-        sum.update(&[0]);
-    }
-    let key = crate::sha256::hex(&sum.finish()[..16]);
-    let extension = if cfg!(windows) { "o" } else { "a" };
-    let make = |made: &Path| -> Result<(), String> {
-        let top = work.join("mimalloc");
-        let write = |path: &str, text: &str| {
-            let path = top.join(path);
-            std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))
-        };
-        for (path, text) in FILES.iter().chain(&pages) {
-            write(path, text)?;
-        }
-        let object = top.join("mimalloc.o");
-        // Its own folders come first, whatever a variable of the environment adds.
-        let mut compile = std::process::Command::new(&compiler);
-        compile.args(&flags).args(FLAGS);
-        if let Some((path, _)) = pages {
-            compile.arg("-include").arg(top.join(path));
-        }
-        compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join("src").join("static.c"));
-        let run = |command: &mut std::process::Command| match command.stdin(std::process::Stdio::null()).output() {
-            Ok(output) if output.status.success() => Ok(()),
-            Ok(output) => Err(first_lines(&output.stderr)),
-            Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
-        };
-        run(&mut compile)?;
-        match cfg!(windows) {
-            true => std::fs::copy(&object, made).map(|_| ()).map_err(|error| format!("cannot write {}: {error}", made.display())),
-            false => run(&mut archive(made, &object)),
-        }
-    };
-    let library = match kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", |_, made| make(made)) {
-        Ok(library) => library,
-        Err(_) => {
-            let made = work.join(format!("sg-mimalloc.{extension}"));
-            make(&made)?;
-            made
-        }
-    };
+/// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), for `cc`, the whole command that
+/// builds a program, which is given `-DSG_MIMALLOC`: a library, which the cache keeps for the compiler, its
+/// flags and the files, as it keeps the C of `std`. Without a cache it is made in `work`.
+pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Ahead {
+    use crate::mimalloc::{Part, FILES, FLAGS, PAGES};
+    let (compiler, flags, work) = (cc.get_program().to_owned(), allocator_flags(cc.get_args()), work.to_owned());
     cc.arg("-DSG_MIMALLOC");
+    Ahead::new(move || {
+        let parts = crate::mimalloc::parts();
+        let pages = cfg!(target_os = "linux").then_some(PAGES);
+        let files: Vec<(&str, &str)> = FILES.iter().copied().chain(pages).chain(parts.iter().map(|part| (&*part.path, &*part.text))).collect();
+        let mut sum = made_with(&compiler, &flags)?;
+        for word in FLAGS.iter().copied().chain([SMALL]).chain(files.iter().flat_map(|(path, text)| [*path, *text])) {
+            sum.update(word.as_bytes());
+            sum.update(&[0]);
+        }
+        let key = crate::sha256::hex(&sum.finish()[..16]);
+        let extension = if cfg!(windows) { "o" } else { "a" };
+        let make = |made: &Path| -> Result<(), String> {
+            let top = work.join("mimalloc");
+            for (path, text) in &files {
+                let path = top.join(path);
+                std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            }
+            let object = |part: &Part| -> Result<std::path::PathBuf, String> {
+                let object = top.join(&part.path).with_extension("o");
+                let mut compile = std::process::Command::new(&compiler);
+                compile.args(flags.iter().map(|flag| if part.seldom && flag == RELEASE_STD_C { SMALL.as_ref() } else { flag.as_os_str() })).args(FLAGS);
+                if let Some((path, _)) = pages {
+                    compile.arg("-include").arg(top.join(path));
+                }
+                // Its own folders come first, whatever a variable of the environment adds.
+                compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join(&part.path));
+                let ran = compiled(&mut compile, What::Allocator);
+                ended_well(&compile, ran).map(|()| object)
+            };
+            let objects = std::thread::scope(|scope| {
+                let object = &object;
+                let each: Vec<_> = parts.iter().map(|part| scope.spawn(move || object(part))).collect();
+                each.into_iter().map(|part| part.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect::<Result<Vec<_>, _>>()
+            })?;
+            if cfg!(windows) {
+                return std::fs::copy(&objects[0], made).map(|_| ()).map_err(|error| format!("cannot write {}: {error}", made.display()));
+            }
+            let mut archive = archive(made, &objects);
+            let ran = archive.stdin(std::process::Stdio::null()).output();
+            ended_well(&archive, ran)
+        };
+        kept(&key, extension, "/* mimalloc, compiled for the programs of sg */\n", |_, made| make(made)).or_else(|_| {
+            let made = work.join(format!("sg-mimalloc.{extension}"));
+            make(&made).map(|()| made)
+        })
+    })
+}
+
+/// Whether `command` did what it was run for, else what it said.
+fn ended_well(command: &std::process::Command, ran: std::io::Result<std::process::Output>) -> Result<(), String> {
+    match ran {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(first_lines(&output.stderr)),
+        Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
+    }
+}
+
+/// Has `cc` link the `library` of the allocator. The linker takes it in only where the
+/// program calls it, so one that takes no memory for its values is as small as it was.
+pub fn with_allocator(cc: &mut std::process::Command, library: &Path) {
     match cfg!(windows) {
         // An object between these two is taken in as one of a library is.
-        true => cc.arg("-Wl,/start-lib").arg(&library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
+        true => cc.arg("-Wl,/start-lib").arg(library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
         // What nothing calls is left out, which halves what the library adds.
-        false => cc.arg(&library).arg(LEAVES_OUT),
+        false => cc.arg(library).arg(LEAVES_OUT),
     };
-    Ok(())
 }
 
 /// The flags of a command that builds a program that the allocator is compiled with too: those that
