@@ -49,7 +49,7 @@ benchmarks, one or two for each part of the library, the servers and the shop. `
 | Case | What is done |
 |---|---|
 | `clean` | A release build with nothing kept from an earlier one |
-| `used` | The same on a machine that has built three other programs before: one of 30 lines, a tool of the command line and a small server. Go keeps its standard library compiled from then on, SG the units those three have as well; Cargo keeps nothing for another program |
+| `used` | The same on a machine that has built three other programs before: one of 30 lines, a tool of the command line and a small server. Go keeps each package of its library compiled from then on. SG keeps its units, but one of the library holds what one program uses of a module and hardly ever fits another program. Cargo keeps nothing for another program. The three themselves are not built so, and are in no mean of it |
 | `edit` | A text the program holds is another one, or a number where it holds none, and the release build again. The edit is one that makes the program another one, so none of the three has nothing to do |
 | `same` | The release build again with nothing changed |
 | `size` | The bytes of the program, as it is built and without the names a debugger reads |
