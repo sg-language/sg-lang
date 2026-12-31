@@ -1,0 +1,152 @@
+// `.clone()` of a map and of a set copies the table as it lies (choice 4629): the copy has the same
+// entries in the same order, finds each of them, and is a table of its own. So does the copy of one
+// of which most was taken out, whose slots are made anew, of one whose keys or values own something,
+// and of one whose keys write their own `clone`, which is filled entry by entry.
+struct Spot : ICopyable, IEquatable, IHashable {
+    int x
+    int y
+}
+
+align(64) struct Slot : ICopyable {
+    long count
+}
+
+struct Told : IEquatable, IHashable, IClonable {
+    int at
+
+    Told clone(read this) {
+        print($"a copy of {this.at}")
+        return Told { at = this.at }
+    }
+}
+
+struct Turned : IClonable {
+    int at
+
+    Turned clone(read this) {
+        return Turned { at = this.at + 100 }
+    }
+}
+
+struct Tag : IClonable {
+    string name
+    List<int> marks
+}
+
+// Every key of `map` and of its copy, held to what they were filled with.
+bool agree(read HashMap<long, long> map, long from, long to, long times) {
+    for key in from..to {
+        if map.get(key) != key * times {
+            return false
+        }
+    }
+    return map.get(from - 1) is null && map.get(to) is null && map.length() == to - from
+}
+
+void main() {
+    // Every length on the way past several growings, each copy added to and taken from.
+    var map = HashMap<long, long>()
+    var good = 0
+    for n in 0..600 {
+        var copy = map.clone()
+        if agree(copy, 0, n, 3) && copy == map {
+            good += 1
+        }
+        copy.add(n, n * 3)
+        copy.add(n + 1, n * 3 + 3)
+        if !agree(copy, 0, n + 2, 3) || !agree(map, 0, n, 3) {
+            print($"wrong at {n}")
+        }
+        _ = copy.remove(0)
+        if n > 0 && map.get(0) is null {
+            print($"taken from both at {n}")
+        }
+        map.add(n, n * 3)
+    }
+    print(good)
+
+    // Every third taken out, whose slots stay marked: the copy finds the others and none of those,
+    // lists them in the same order, and takes them back.
+    var holed = map.clone()
+    for key in 0..200 {
+        _ = holed.remove(key * 3)
+    }
+    var filled = holed.clone()
+    var order = 0
+    var there = List<long>()
+    for entry in read holed {
+        there.add(entry.key)
+    }
+    for entry in read filled {
+        if there[order] == entry.key && entry.value == entry.key * 3 {
+            order += 1
+        }
+    }
+    var gone = 0
+    for key in 0..200 {
+        if filled.get(key * 3) is null {
+            gone += 1
+        }
+        filled.add(key * 3, key * 9)
+    }
+    print($"{order} in order, {gone} gone, {holed.length()} and {filled.length()}")
+    print(agree(filled, 0, 600, 3) && filled == map && holed != map)
+
+    // Most taken out: what is left is found in the copy, and in the copy of the copy.
+    for key in 0..590 {
+        _ = map.remove(key)
+    }
+    var few = map.clone()
+    print(agree(few, 590, 600, 3) && agree(few.clone(), 590, 600, 3))
+    for key in 600..2000 {
+        few.add(key, key * 3)
+    }
+    print(agree(few, 590, 2000, 3))
+    print(agree(map, 590, 600, 3))
+
+    // Emptied: nothing in the copy, and room for more.
+    map.clear()
+    var none = map.clone()
+    print(none.length())
+    none.add(1, 3)
+    print(none)
+    print(HashMap<int, int>().clone().length())
+
+    var odd = HashSet<int> { 5, 3, 9, 1 }
+    _ = odd.remove(3)
+    var same = odd.clone()
+    _ = same.add(3)
+    _ = same.add(9)
+    print(odd)
+    print(same)
+    var spots = HashSet<Spot> { Spot { x = 1, y = 2 }, Spot { x = 2, y = 1 } }
+    print(spots.clone().contains(Spot { x = 2, y = 1 }))
+
+    var told = HashSet<Told> { Told { at = 1 }, Told { at = 2 } }.clone()
+    print($"{told.contains(Told { at = 1 })} {told.contains(Told { at = 2 })} {told.contains(Told { at = 3 })}")
+    var values = HashMap<int, Turned> { { 7, Turned { at = 7 } } }.clone()
+    print(values[7].at)
+
+    // Entries aligned beyond what `malloc` gives, few and many.
+    var slots = HashMap<int, Slot>()
+    long sum = 0
+    for number in 0..26 {
+        slots.add(number, Slot { count = slots.length() })
+        var copied = slots.clone()
+        copied[number].count += 1000
+        sum += copied[number].count - slots[number].count
+    }
+    print(sum)
+
+    // Texts as keys, and values that own: each copied, none shared.
+    var tags = HashMap<string, Tag>()
+    for i in 0..40 {
+        tags.add($"key {i}".toString(), Tag { name = $"tag {i}".toString(), marks = List<int> { i } })
+    }
+    var again = tags.clone()
+    again["key 7"].marks.add(70)
+    again["key 7"].name.write("!")
+    _ = again.remove("key 8")
+    print($"{tags["key 7"].name} {tags["key 7"].marks} {again["key 7"].name} {again["key 7"].marks}")
+    print($"{tags.length()} {again.length()} {tags.contains("key 8")} {again.contains("key 8")} {again.contains("key 39")}")
+}

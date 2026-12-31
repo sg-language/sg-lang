@@ -4533,6 +4533,23 @@ static inline uint32_t sg_ctrl_room(int64_t mask) {
     int64_t room = (mask + 1) / 8 * 7;
     return room > UINT32_MAX ? UINT32_MAX : (uint32_t)room;
 }
+/* The slots for the copy of a table whose `len` entries lie in it as they do in the table (choice 4629): copied as they
+   are, or, where they are more than twice as many as so many entries are given, room for as many as those, to be
+   filled. Whether they were copied. */
+static bool sg_slots_copied(uint8_t** ctrl, uint32_t** index, int64_t* mask, int64_t len, const uint8_t* old_ctrl, const uint32_t* old_index, int64_t old_mask) {
+    int64_t size = 8;
+    while (len * 2 > size / 8 * 7) size *= 2;
+    bool same = old_mask < size * 2;
+    if (same) size = old_mask + 1;
+    *ctrl = malloc((size_t)size + 8);
+    *index = malloc((size_t)size * sizeof(uint32_t));
+    if (!*ctrl || !*index) abort();
+    *mask = size - 1;
+    if (!same) return false;
+    memcpy(*ctrl, old_ctrl, (size_t)size + 8);
+    memcpy(*index, old_index, (size_t)size * sizeof(uint32_t));
+    return true;
+}
 /* A list that is full gets room for twice as many items. `cap` is a copy of the list's own: one whose address goes
    to a function that is not written in has to stand in memory, and is read from there in every round of a loop. */
 /* Items aligned beyond what `malloc` gives are moved to a new block; the others grow in place

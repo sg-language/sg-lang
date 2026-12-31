@@ -1,0 +1,39 @@
+guest 1 again leaves
+guest 2 again leaves
+guest 1 leaves
+guest 2 leaves
+guest 3 leaves
+guest 4 leaves
+guest 5 leaves
+passenger 1 again leaves
+passenger 2 again leaves
+passenger 1 leaves
+passenger 2 leaves
+passenger 3 leaves
+passenger 4 leaves
+passenger 5 leaves
+the end
+panic: guest 3 stays one
+  --> panic_task_group_clone_halfway.sg:13:13
+ 13 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `byText` started here:
+  --> panic_task_group_clone_halfway.sg:64:15
+ 64 |     texts.add(byText())
+    |               ^^^^^^^^
+panic: passenger 3 stays one
+  --> panic_task_group_clone_halfway.sg:13:13
+ 13 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `bySeat` started here:
+  --> panic_task_group_clone_halfway.sg:67:14
+ 67 |     both.add(bySeat())
+    |              ^^^^^^^^
+panic: there is no second seat 13
+  --> panic_task_group_clone_halfway.sg:25:13
+ 25 |             panic($"there is no second seat {this.number}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `seats` started here:
+  --> panic_task_group_clone_halfway.sg:70:15
+ 70 |     alone.add(seats())
+    |               ^^^^^^^

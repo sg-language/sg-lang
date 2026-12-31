@@ -1,0 +1,73 @@
+// A `clone` of the program that panics leaves a map or a set copied halfway (choice 4629): as the
+// task of the `TaskGroup` unwinds, what was copied by then is ended once, and nothing else is.
+struct Guest : IDisposable, IClonable {
+    string name
+    int number
+
+    void dispose(ref this) {
+        print($"{this.name} leaves")
+    }
+
+    Guest clone(read this) {
+        if this.number == 3 {
+            panic($"{this.name} stays one")
+        }
+        return Guest { name = $"{this.name} again".toString(), number = this.number }
+    }
+}
+
+struct Seat : IEquatable, IHashable, IClonable {
+    string row
+    int number
+
+    Seat clone(read this) {
+        if this.number == 13 {
+            panic($"there is no second seat {this.number}")
+        }
+        return Seat { row = $"{this.row}, across the aisle".toString(), number = this.number }
+    }
+}
+
+string row(int number) {
+    return $"the row with the number {number}".toString()
+}
+
+async void byText() {
+    var guests = HashMap<string, Guest>()
+    for number in 1..6 {
+        guests.add(row(number), Guest { name = $"guest {number}".toString(), number = number })
+    }
+    await Task.delay(1)
+    print(guests.clone().length())
+}
+
+async void bySeat() {
+    var guests = HashMap<Seat, Guest>()
+    for number in 1..6 {
+        guests.add(Seat { row = row(number), number = number }, Guest { name = $"passenger {number}".toString(), number = number })
+    }
+    await Task.delay(1)
+    print(guests.clone().length())
+}
+
+async void seats() {
+    var seats = HashSet<Seat>()
+    for number in 11..16 {
+        _ = seats.add(Seat { row = row(number), number = number })
+    }
+    await Task.delay(1)
+    print(seats.clone().length())
+}
+
+async void main() {
+    var texts = TaskGroup()
+    texts.add(byText())
+    await texts.whenAll()
+    var both = TaskGroup()
+    both.add(bySeat())
+    await both.whenAll()
+    var alone = TaskGroup()
+    alone.add(seats())
+    await alone.whenAll()
+    print("the end")
+}

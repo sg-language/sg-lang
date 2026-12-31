@@ -3411,6 +3411,39 @@ fn a_list_of_plain_items_is_copied_at_once() {
     }
 }
 
+/// The copy of a map or a set has the slots of the table as they lie, and the entries copied at once where they own nothing
+/// (choice 4629); one whose keys' type writes its own `clone` is filled entry by entry.
+#[test]
+fn a_table_is_copied_as_it_lies() {
+    const PROGRAM: &str = "struct Spot : ICopyable, IEquatable, IHashable {\n\
+            int x\n\
+        }\n\
+        struct Turned : IEquatable, IHashable, IClonable {\n\
+            int at\n\
+            Turned clone(read this) {\n\
+                return Turned { at = this.at + 1 }\n\
+            }\n\
+        }\n\
+        void main() {\n\
+            print(HashMap<long, double>().clone().length())\n\
+            print(HashMap<Spot, int?>().clone().length())\n\
+            print(HashSet<Spot>().clone().length())\n\
+            print(HashSet<Turned>().clone().length())\n\
+            print(HashMap<int, Turned>().clone().length())\n\
+            print(HashSet<string>().clone().length())\n\
+            print(HashMap<int, List<int>>().clone().length())\n\
+        }\n";
+    for checked in [false, true] {
+        let code = sg::emit_c(PROGRAM, "copies.sg", checked).unwrap();
+        let copies: Vec<&str> = code.lines().filter(|line| line.starts_with("static sg_") && line.contains(" out.sip = a->sip;") && line.ends_with('}')).collect();
+        let with = |part: &str| copies.iter().filter(|line| line.contains(part)).count();
+        assert_eq!(copies.len(), 7, "{copies:?}");
+        assert_eq!(with(" sg_put_"), 1, "{copies:?}");
+        assert_eq!(with("sg_slots_copied("), 6, "{copies:?}");
+        assert_eq!(with(" else memcpy(out.entries, a->entries, "), 3, "{copies:?}");
+    }
+}
+
 /// An `if` of a release build that only counts, in a loop that does not read the count, adds its number or 0 and leaves
 /// no branch (choice 4604). One the loop reads keeps its branch, a place that moves on above all: the next round would
 /// wait for the comparison of this one. So do a condition of two parts, whose second the branch spares, a value that is
