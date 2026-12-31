@@ -52,9 +52,11 @@ struct Http2Driver {
     int maxHeaders
     // Milliseconds a write may take before the connection is given up.
     int writeTime
-    // A block of headers coming in `CONTINUATION` frames: its stream, 0 for none.
+    // A block of headers coming in `CONTINUATION` frames: its stream, 0 for none, and how many of
+    // those came.
     uint gathering
     List<byte> gathered
+    nint gatheredFrames
     bool gatheredEnded
     // Frames to write before those of the streams.
     List<byte> control
@@ -102,7 +104,8 @@ struct Http2Driver {
                 return
             }
             this.gathered.addAll(payload)
-            if this.gathered.length() > (nint)this.maxHeadBytes + 1024 {
+            this.gatheredFrames += 1
+            if http2BlockTooLong(this.gathered.length(), this.gatheredFrames, this.maxHeadBytes) {
                 this.fail(Http2Code.EnhanceYourCalm)
                 return
             }
@@ -321,8 +324,9 @@ struct Http2Driver {
         this.gathered.addAll(payload[content.start..content.end])
         if !head.has(Http2EndHeaders) {
             this.gathering = id
+            this.gatheredFrames = 0
             this.gatheredEnded = head.has(Http2EndStream)
-            if this.gathered.length() > (nint)this.maxHeadBytes + 1024 {
+            if http2BlockTooLong(this.gathered.length(), 0, this.maxHeadBytes) {
                 this.fail(Http2Code.EnhanceYourCalm)
             }
             return
@@ -388,7 +392,7 @@ shared locked Http2Line http2Line(HttpStream io, read HttpClientConnectionOption
     var limits = Http2Options {}
     var driver = Http2Driver {
         io = io, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535, receiveWindow = limits.connectionWindow,
-        maxHeadBytes = options.maxHeadBytes, maxHeaders = options.maxHeaders, writeTime = options.idleTimeout, gathering = 0, gathered = List<byte>(),
+        maxHeadBytes = options.maxHeadBytes, maxHeaders = options.maxHeaders, writeTime = options.idleTimeout, gathering = 0, gathered = List<byte>(), gatheredFrames = 0,
         gatheredEnded = false, control = List<byte>(), failed = false, block = List<byte>.repeat(0, Http2HeadBytes + Http2LeastFrameBytes), start = 0, filled = 0,
         heard = Instant.now(), pinged = null, settled = false
     }
