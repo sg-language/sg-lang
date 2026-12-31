@@ -681,21 +681,26 @@ def _polled():
 
 def _awaited(val):
     """The frame of the function an `async` function awaits now, which lies inside its own
-    (`sg_u`), as (the name the C gives it, the frame): the one a frame of the stack runs on.
-    None when it awaits none, or one that is not running (the C does not say which of `sg_u`
-    it is then)."""
+    (`sg_u`), or, a large one, in a block whose address does (choice 4600), as (how the C
+    reaches it, the frame): the one a frame of the stack runs on. None when it
+    awaits none, or one that is not running (the C does not say which of `sg_u` it is then)."""
     if not _has_field(val, "sg_u"):
         return None
     union = val["sg_u"]
     polled = None
     for field in union.type.strip_typedefs().fields():
-        if not _name(field.type).startswith("F_"):
+        kind = field.type.strip_typedefs()
+        apart = kind.code == gdb.TYPE_CODE_PTR
+        if not _name(kind.target() if apart else field.type).startswith("F_"):
             continue
         if polled is None:
             polled = _polled()
         child = union[field]
-        if child.address is not None and int(child.address) in polled:
-            return field.name, child
+        if apart:
+            if int(child) in polled:
+                return "*sg_f->sg_u." + field.name, child.dereference()
+        elif child.address is not None and int(child.address) in polled:
+            return "sg_f->sg_u." + field.name, child
     return None
 
 
@@ -875,7 +880,7 @@ class LocalsCommand(gdb.Command):
                         gdb.write("sg_f->%s = %s\n" % (field.name, held[field].format_string()))
                 awaited = _awaited(held)
                 if awaited is not None:
-                    gdb.write("sg_f->sg_u.%s = %s\n" % (awaited[0], awaited[1].format_string()))
+                    gdb.write("%s = %s\n" % (awaited[0], awaited[1].format_string()))
                 gdb.execute("info locals -q ^v_", from_tty)
                 return
         except gdb.error as error:
