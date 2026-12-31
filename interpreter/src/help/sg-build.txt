@@ -72,12 +72,13 @@ DESCRIPTION
      release build are kept there in the same way.
 
      In one piece are compiled a build for a machine without an operating
-     system (--freestanding), a static library on Windows, and a program whose
-     flags after -- ask the C compiler for a word or a file of its own about
-     the whole of it: -v, -save-temps, -M, --coverage, -fprofile-generate,
-     -fdump-tree-all, -ftime-report, -fplugin= and the like. A program whose
-     units could not be compiled is compiled in one piece too, and a note on
-     the standard error says so.
+     system (--freestanding), a static library on Windows and a debug build of
+     one on macOS, and a program whose flags after -- ask the C compiler for a
+     word or a file of its own about the whole of it (-v, -save-temps, -M,
+     --coverage, -fprofile-generate, -fdump-tree-all, -ftime-report, -fplugin=
+     and the like) or stand in a file (@flags). A program whose units could
+     not be compiled or linked is compiled in one piece too, and a note on the
+     standard error says so.
 
      A debug build, the default, is compiled without optimisation (-O0) and
      checks what the interpreter checks: integer overflow, a cast that does
