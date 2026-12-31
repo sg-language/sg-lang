@@ -1562,6 +1562,7 @@ fn compiled() {
             let key = key_of(&code, &commands, &std::fs::read_to_string(golden_of(&golden)).unwrap_or_default(), path.with_extension("unordered").exists(), &given);
             let record = work.join("passed").join(&stem);
             if let Some(before) = std::fs::read_to_string(&record).ok().and_then(|text| Done::passed_before(&text, &key)) {
+                remove_built(&done.built_into);
                 return before;
             }
             done.record = Some((record, key));
@@ -1714,9 +1715,9 @@ fn compiled() {
     let mut passed: Vec<(Option<String>, PathBuf, String)> = Vec::new();
     // What the programs whose leaks are still to be looked at were built into, by their names.
     let mut built_into: Vec<(String, Vec<PathBuf>)> = Vec::new();
-    for done in done {
+    for mut done in done {
         if let (true, Some((name, ..))) = (done.failures.is_empty(), &done.to_look_at) {
-            built_into.push((name.clone(), done.built_into));
+            built_into.push((name.clone(), std::mem::take(&mut done.built_into)));
         }
         if let (true, Some((record, key))) = (done.failures.is_empty(), &done.record) {
             passed.push((done.to_look_at.as_ref().map(|(name, ..)| name.clone()), record.clone(), format!("{key}\n{}\n", done.outcome())));
