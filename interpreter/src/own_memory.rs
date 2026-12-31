@@ -17,9 +17,10 @@ extern "C" {
     fn mi_collect(force: bool);
 }
 
-/// From here on a block is the system's on Linux, as in a program (`SG_LARGE` in `core.c`): the `realloc` of glibc makes a block longer
-/// where it lies or moves its pages, where mimalloc copies it each time it grows. macOS keeps large blocks that were let go of.
-const LARGE: usize = if cfg!(target_os = "linux") { 1 << 18 } else { usize::MAX };
+/// From here on a block is the system's, as in a program on Linux (`SG_LARGE` in `core.c`): the `realloc` of glibc makes a block longer
+/// where it lies or moves its pages, where mimalloc copies it each time it grows. Not on macOS, whose allocator keeps the large blocks
+/// that were let go of.
+const LARGE: usize = if cfg!(target_os = "macos") { usize::MAX } else { 1 << 18 };
 
 /// Gives the memory back to the system that holds no block. mimalloc does so by itself a second after it was let go of, but only while
 /// more is asked of it, and the language server may then do nothing for an hour. glibc keeps the large blocks.
@@ -86,7 +87,7 @@ static OWN: Own = Own;
 mod tests {
     use super::*;
 
-    /// Blocks of every size and alignment there may be, on both sides of the border on Linux: each as aligned as was asked, zeroed where that was
+    /// Blocks of every size and alignment there may be, on both sides of the border: each as aligned as was asked, zeroed where that was
     /// asked, and what it held still there when it has grown or shrunk from one allocator into the other.
     #[test]
     fn a_block_keeps_what_it_holds() {
@@ -111,7 +112,7 @@ mod tests {
         give_back();
     }
 
-    /// The values of `sg` lie in mimalloc's blocks, but for the large ones on Linux.
+    /// The values of `sg` lie in mimalloc's blocks, and the large ones only on macOS.
     #[test]
     fn a_value_lies_in_it() {
         extern "C" {
@@ -120,6 +121,6 @@ mod tests {
         let (small, large) = (Box::new([1_u64; 5]), vec![1_u8; 1 << 18]);
         // SAFETY: it only looks where the address lies.
         let is_in = |block: *const c_void| unsafe { mi_is_in_heap_region(block) };
-        assert!(is_in((&raw const *small).cast()) && is_in(large.as_ptr().cast()) != cfg!(target_os = "linux"));
+        assert!(is_in((&raw const *small).cast()) && is_in(large.as_ptr().cast()) == cfg!(target_os = "macos"));
     }
 }
