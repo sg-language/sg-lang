@@ -9,7 +9,7 @@
 //! of a list, an array or a window that takes a function (choice 3023) is a call of it: the
 //! method's loop is written where the call is.
 
-use std::collections::HashSet;
+use crate::quick::HashSet;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -25,7 +25,7 @@ pub fn check(prog: &Program) -> Result<(), Diag> {
         body(&func.body, &mut params, &own)?;
     }
     for test in &prog.tests {
-        body(&test.body, &mut HashSet::new(), &own)?;
+        body(&test.body, &mut HashSet::default(), &own)?;
     }
     Ok(())
 }
@@ -78,7 +78,7 @@ fn body<'a>(block: &'a Block, params: &mut HashSet<&'a str>, own: &HashSet<&str>
         },
         &mut |_| {},
     );
-    let mut passed: HashSet<(usize, usize)> = HashSet::new();
+    let mut passed: HashSet<(usize, usize)> = HashSet::default();
     let mut error = None;
     walk_block(
         block,

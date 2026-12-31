@@ -126,12 +126,20 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         return ExitCode::SUCCESS;
     }
     let name = library_name(path);
+    let mut letting_go = None;
     let emitted = match made {
-        Made::Tests => sg::emit_c_tests(&sources, !release).map(|code| (code, None)),
-        Made::Program => sg::emit_c_sources(&sources, !release).map(|code| (code, None)),
+        Made::Tests | Made::Program => sg::emit_c_and_tree(&sources, !release, made == Made::Tests).map(|(code, tree)| {
+            match out.is_some() {
+                true => letting_go = Some(tree.let_go()),
+                // The process ends once the C is said.
+                false => std::mem::forget(tree),
+            }
+            (code, None)
+        }),
         Made::Freestanding => sg::emit_c_freestanding_for(&sources, !release, machine.target.is_some()).map(|code| (code, None)),
         Made::Static | Made::Shared => sg::emit_c_library(&sources, !release, &name).map(|(code, header)| (code, Some(header))),
     };
+    let _letting_go = letting_go;
     let (code, header) = match emitted {
         Ok(code) => code,
         Err(mut found) => {

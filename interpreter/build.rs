@@ -8,7 +8,8 @@
 //!
 //! It writes `std_names.rs` from the sources of the language's own module (`src/std/`): every
 //! name they declare at the top that starts with a capital, which no package and no folder of a
-//! program may take (choice 2636).
+//! program may take (choice 2636), and the names in each file that bring other files of it into a
+//! program (choice 4624), found with the lexer of `sg` itself.
 //!
 //! It writes `c_system_names.bin` from `src/c_system_names.txt`, the names of the system no
 //! `export` function may take (choice 2794), each with the bytes it shares with the one before
@@ -22,15 +23,58 @@
 
 #[path = "src/allocator.rs"]
 mod allocator;
+/// What `lexer.rs` and `brought.rs` name of `sg`.
+mod ast {
+    pub use crate::spec::{Letter, Spec};
+}
 #[path = "src/boring.rs"]
 mod boring;
+#[path = "src/brought.rs"]
+#[allow(dead_code)]
+mod brought;
+/// A mistake `lexer.rs` finds, of which nothing is said: `sg` checks the files of `std` itself.
+#[allow(dead_code)]
+mod diag {
+    pub use crate::span::Span;
+
+    pub struct Diag {
+        pub span: Span,
+    }
+
+    impl Diag {
+        pub fn error(span: Span, _: impl Into<String>) -> Diag {
+            Diag { span }
+        }
+        pub fn hint(self, _: impl Into<String>) -> Diag {
+            self
+        }
+        pub fn note(self, _: impl Into<String>) -> Diag {
+            self
+        }
+        pub fn fix(self, _: Span, _: impl Into<String>) -> Diag {
+            self
+        }
+        pub fn hint_fix(self, _: Span, _: impl Into<String>) -> Diag {
+            self
+        }
+    }
+}
 #[path = "src/hacl.rs"]
 mod hacl;
+#[path = "src/lexer.rs"]
+#[allow(dead_code)]
+mod lexer;
 #[path = "src/s2n.rs"]
 mod s2n;
 #[path = "src/sha256.rs"]
 #[allow(dead_code)]
 mod sha256;
+#[path = "src/span.rs"]
+#[allow(dead_code)]
+mod span;
+#[path = "src/spec.rs"]
+#[allow(dead_code)]
+mod spec;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -284,8 +328,15 @@ fn std_names(root: &str) {
     files.sort();
     let mut names = std::collections::BTreeSet::new();
     let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    for path in files {
-        for line in std::fs::read_to_string(&path).unwrap().lines() {
+    let texts: Vec<(String, String)> = files
+        .iter()
+        .map(|path| {
+            let file: Vec<_> = path.strip_prefix(&std).unwrap().iter().map(|part| part.to_str().unwrap()).collect();
+            (file.join("/"), std::fs::read_to_string(path).unwrap())
+        })
+        .collect();
+    for (_, text) in &texts {
+        for line in text.lines() {
             if !line.starts_with(|c: char| c.is_ascii_alphabetic()) {
                 continue;
             }
@@ -306,6 +357,23 @@ fn std_names(root: &str) {
     let mut code = String::from("/// The names the language's own module declares at the top that start with a capital.\npub(crate) static STD_NAMES: &[&str] = &[\n");
     for name in &names {
         code.push_str(&format!("    {name:?},\n"));
+    }
+    code.push_str("];\n");
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut brings: Vec<(&String, Vec<String>)> = texts
+        .iter()
+        .map(|(file, text)| {
+            let mut named = std::collections::HashSet::new();
+            brought::names_brought(text, 0, &mut named);
+            let mut named: Vec<String> = named.into_iter().filter(|name| brought::may_bring(name, &names)).collect();
+            named.sort();
+            (file, named)
+        })
+        .collect();
+    brings.sort();
+    code.push_str("/// The names in each file of `std` that bring other files of it (`brought.rs`), by its path from `src/std/`.\nstatic STD_BRINGS: &[(&str, &[&str])] = &[\n");
+    for (file, named) in brings {
+        code.push_str(&format!("    ({file:?}, &{named:?}),\n"));
     }
     code.push_str("];\n");
     std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("std_names.rs"), code).unwrap();

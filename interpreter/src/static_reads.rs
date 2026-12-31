@@ -6,7 +6,8 @@
 use crate::ast::*;
 use crate::diag::Span;
 use crate::unwritten::{Fields, Finder};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::quick::{HashMap, HashSet};
+use std::collections::VecDeque;
 
 /// The statics the initializer `init` reads, through the calls to the bodies `bodies` holds
 /// (each by the name a call reaches it by: `name`, `Owner.name`), each with where it is read.
@@ -16,7 +17,7 @@ pub fn statics_read(init: &Expr, bodies: &HashMap<String, &Func>, fields: &Field
     let mut statics = Vec::new();
     let mut calls = VecDeque::new();
     crate::waits::walk_expr(init, &mut |expr| look(expr, &mut statics, &mut calls, &mut finder), &mut |_| {});
-    let mut reached = HashSet::new();
+    let mut reached = HashSet::default();
     while let Some(name) = calls.pop_front() {
         if !reached.insert(name.clone()) {
             continue;

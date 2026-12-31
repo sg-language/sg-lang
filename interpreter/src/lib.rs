@@ -22,6 +22,7 @@ pub(crate) mod allocator;
 pub mod ast;
 #[cfg(test)]
 mod boring;
+mod brought;
 pub mod calls;
 pub mod cc;
 pub mod complete;
@@ -39,6 +40,7 @@ pub mod help;
 pub mod index;
 pub mod ffi;
 pub mod freestanding;
+mod front;
 #[cfg(test)]
 mod hacl;
 pub mod hardware_aes;
@@ -49,10 +51,12 @@ pub mod lexer;
 pub mod link;
 pub mod log_feed;
 pub mod log_line;
+mod macros;
 pub mod net;
 pub mod parser;
 mod place;
 pub mod plain;
+pub mod quick;
 pub mod quiet;
 pub mod raw;
 pub mod reading;
@@ -72,6 +76,8 @@ pub mod names;
 pub mod mimalloc;
 mod sorting;
 pub mod source;
+mod span;
+mod spec;
 pub mod project;
 pub mod fetch;
 pub(crate) mod git;
@@ -172,7 +178,7 @@ fn unsafe_in_packages(sources: &Sources) -> Result<(), Diag> {
 /// Finds the C file each `extern "./native.c"` block names, beside the file of SG it is
 /// written in, and keeps where it lies in every declaration of the block.
 fn c_files(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
-    let mut found: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+    let mut found: crate::quick::HashMap<usize, String> = crate::quick::HashMap::default();
     let mut find = |foreign: &mut ast::Foreign| -> Result<(), Diag> {
         let Some(written) = &foreign.file else { return Ok(()) };
         if let Some(path) = found.get(&foreign.span.start) {
@@ -261,7 +267,7 @@ pub const EMBED_TOTAL: u64 = 64 << 20;
 /// Reads each file `embed("...")` names, beside the file of SG it is written in: once each, a
 /// file named again, by any path or link, given the bytes read the first time.
 fn embeds(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
-    let mut read: std::collections::HashMap<std::path::PathBuf, std::sync::Arc<[u8]>> = std::collections::HashMap::new();
+    let mut read: crate::quick::HashMap<std::path::PathBuf, std::sync::Arc<[u8]>> = crate::quick::HashMap::default();
     let mut total: u64 = 0;
     for embed in &mut prog.embeds {
         let source = &sources.file_at(embed.span.start).path;
@@ -658,7 +664,7 @@ fn unit_at(prog: &ast::Program, at: usize) -> Option<Unit> {
     // A `const assert` has no place in the outline, nor a const of a block: one found wrong is
     // left out without the function it is written in. The const the parser made
     // for a default value goes with its parameter's function or its field.
-    let defaults: std::collections::HashSet<&str> = prog
+    let defaults: crate::quick::HashSet<&str> = prog
         .funcs
         .iter()
         .chain(prog.structs.iter().flat_map(|decl| &decl.methods))
@@ -725,7 +731,7 @@ fn leave_out(prog: &mut ast::Program, unit: Unit, hole: Option<usize>) {
     prog.consts.retain(|decl| kept(&decl.name_span) && (decl.local.is_none() || outside(&decl.name_span) || asked(decl)));
     // A flag of a `flags enum` that is left out is no longer seen by the flags below it, and one
     // with nothing written is the bit after the flags still above it.
-    let live: std::collections::HashSet<String> = prog.consts.iter().map(|decl| decl.name.clone()).collect();
+    let live: crate::quick::HashSet<String> = prog.consts.iter().map(|decl| decl.name.clone()).collect();
     // A const left out is seen by no other.
     for decl in prog.consts.iter_mut() {
         decl.visible.retain(|(_, seen)| live.contains(seen));
@@ -740,7 +746,7 @@ fn leave_out(prog: &mut ast::Program, unit: Unit, hole: Option<usize>) {
         }
     }
     prog.statics.retain(|decl| kept(&decl.name_span) && (decl.local.is_none() || outside(&decl.name_span)));
-    let live: std::collections::HashSet<String> = prog.statics.iter().map(|decl| decl.name.clone()).collect();
+    let live: crate::quick::HashSet<String> = prog.statics.iter().map(|decl| decl.name.clone()).collect();
     for decl in prog.statics.iter_mut() {
         decl.statics.retain(|(_, seen)| live.contains(seen));
     }
@@ -776,9 +782,40 @@ pub fn emit_c(src: &str, path: &str, checked: bool) -> Result<String, Diags> {
 /// The back end: parses and checks the program and writes it as C. `checked`: a debug build,
 /// where integer overflow panics; a release build wraps.
 pub fn emit_c_sources(sources: &Sources, checked: bool) -> Result<String, Diags> {
+    emit_c_and_tree(sources, checked, false).map(|(code, _)| code)
+}
+
+/// The tree of a program whose C is written, of which there is no more use: hundreds of thousands
+/// of blocks of memory. Letting go of them takes as long as reading the files did, which `sg build`
+/// has done while the C compiler runs (choice 4622).
+pub struct Tree(#[allow(dead_code)] ast::Program);
+
+/// How long the stack is on which a tree is let go of, which goes as deep as the program nests.
+const TREE_STACK: usize = STACK_BYTES / 16;
+
+/// Lets go of a tree on a thread of its own; the process does not end before it is done.
+pub struct LetGo(Option<std::thread::JoinHandle<()>>);
+
+impl Tree {
+    pub fn let_go(self) -> LetGo {
+        LetGo(std::thread::Builder::new().stack_size(TREE_STACK).spawn(move || drop(self)).ok())
+    }
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        if let Some(thread) = self.0.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The C of a program, of its `test` blocks with `tests`, and its tree.
+pub fn emit_c_and_tree(sources: &Sources, checked: bool, tests: bool) -> Result<(String, Tree), Diags> {
     on_large_stack(|| {
-        let mut prog = check_all(sources, false)?;
-        Ok(emit_c::emit(&mut prog, sources, checked, false)?)
+        let mut prog = check_all(sources, tests)?;
+        let code = emit_c::emit(&mut prog, sources, checked, tests)?;
+        Ok((code, Tree(prog)))
     })
 }
 
@@ -817,10 +854,7 @@ pub fn emit_c_freestanding_for(sources: &Sources, checked: bool, other_machine: 
 /// The back end for the test command: the program that runs the `test` blocks, each in a
 /// process of its own, and reports them as the interpreter does.
 pub fn emit_c_tests(sources: &Sources, checked: bool) -> Result<String, Diags> {
-    on_large_stack(|| {
-        let mut prog = check_all(sources, true)?;
-        Ok(emit_c::emit(&mut prog, sources, checked, true)?)
-    })
+    emit_c_and_tree(sources, checked, true).map(|(code, _)| code)
 }
 
 /// Once the C compiler could not link the program: the library it did not find, said at the

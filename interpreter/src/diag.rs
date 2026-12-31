@@ -1,22 +1,7 @@
 //! Error and panic messages. Each carries a source location, optional notes and a hint.
 
 use crate::plain;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Span {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl Span {
-    pub fn new(start: usize, end: usize) -> Span {
-        Span { start, end }
-    }
-
-    pub fn to(self, other: Span) -> Span {
-        Span { start: self.start, end: other.end.max(self.start) }
-    }
-}
+pub use crate::span::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {

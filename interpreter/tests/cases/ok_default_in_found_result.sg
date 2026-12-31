@@ -1,0 +1,34 @@
+// The lambda given to `made` is read once to find what it returns, and what that reading noted is
+// taken back. `Bag<string>` is first written there, and its default names `T` by the place of
+// `string` among the types: the place is still that of `string` when other types come after it.
+struct Bag<T> {
+    List<T> items = List<T>()
+    int limit = 3
+}
+
+struct Pair<A, B> {
+    A first
+    List<B> second = List<B>()
+
+    public nint with(read this, read List<A> more = List<A>()) {
+        return this.second.length() + more.length()
+    }
+}
+
+R made<R>(int n, read Func<int, R> make) {
+    return make(n)
+}
+
+void main() {
+    var size = made(3, n => {
+        var bag = Bag<string> {}
+        bag.items.add("one")
+        return bag.items.length() + n
+    })
+    var nested = made(1, n => made(n, m => Pair<char, long> { first = 'a' }.with() + m))
+    var pair = Pair<int, double> { first = 1 }
+    pair.second.add(1.5)
+    var again = Bag<string> {}
+    again.items.add("two")
+    print($"{size} {nested} {pair.with()} {again.items[0]} {again.limit}")
+}

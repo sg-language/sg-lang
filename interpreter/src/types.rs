@@ -1,6 +1,7 @@
 //! Types as the checker sees them.
 
 use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum IntTy {
@@ -461,7 +462,7 @@ thread_local! {
     static SCOPE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SCOPES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// Every generic struct written with types so far, by the name it has with them.
-    static INSTANCES: std::cell::RefCell<std::collections::HashMap<String, Instance>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static INSTANCES: std::cell::RefCell<crate::quick::HashMap<String, Arc<Instance>>> = std::cell::RefCell::new(crate::quick::HashMap::default());
     /// The signatures of the methods of a generic struct written with types are being made:
     /// the generic structs they name are only named (`Instance::real`).
     static NAMED_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -561,15 +562,15 @@ pub fn instance(template: &str, args: &[Ty]) -> String {
         match all.get_mut(&name) {
             Some(known) if known.scope == scope => {
                 if real && !known.real {
-                    known.real = true;
+                    Arc::make_mut(known).real = true;
                     INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
                 }
             }
             // The type parameters among its types are those seen here, which may ask for
             // other interfaces than those of the same names seen where it was last written.
-            Some(known) => *known = Instance { template: template.to_string(), args, scope, real: known.real },
+            Some(known) => *known = Arc::new(Instance { template: template.to_string(), args, scope, real: known.real }),
             None => {
-                all.insert(name.clone(), Instance { template: template.to_string(), args, scope, real });
+                all.insert(name.clone(), Arc::new(Instance { template: template.to_string(), args, scope, real }));
                 if real {
                     INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
                 }
@@ -602,7 +603,7 @@ pub fn realize(ty: &Ty) {
                 if known.real {
                     return None;
                 }
-                known.real = true;
+                Arc::make_mut(known).real = true;
                 INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
                 Some(known.args.clone())
             });
@@ -624,7 +625,7 @@ pub fn realize(ty: &Ty) {
 
 /// What the name of a generic struct written with types stands for; `None` for any other name.
 /// Type parameters among its types are those seen where this is asked.
-pub fn instance_of(name: &str) -> Option<Instance> {
+pub fn instance_of(name: &str) -> Option<Arc<Instance>> {
     if !name.ends_with('>') {
         return None;
     }
@@ -635,7 +636,7 @@ pub fn instance_of(name: &str) -> Option<Instance> {
     }
     // Written where other type parameters were seen: the names are those of the ones seen now.
     let args: Vec<Ty> = known.args.iter().map(|arg| arg.with_params(&type_param_seen)).collect();
-    let fresh = Instance { template: known.template, args, scope: now, real: known.real };
+    let fresh = Arc::new(Instance { template: known.template.clone(), args, scope: now, real: known.real });
     INSTANCES.with(|all| all.borrow_mut().insert(name.to_string(), fresh.clone()));
     Some(fresh)
 }
@@ -857,6 +858,9 @@ impl Ty {
         match self {
             Ty::Param(name, _) => given(name).unwrap_or_else(|| self.clone()),
             Ty::Struct(name) | Ty::Enum(name) => {
+                if !name.ends_with('>') {
+                    return self.clone();
+                }
                 let Some(known) = INSTANCES.with(|all| all.borrow().get(name).cloned()) else { return self.clone() };
                 let made = instance(&known.template, &all(&known.args));
                 match self {
