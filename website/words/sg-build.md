@@ -29,8 +29,8 @@ learn: ../docs/learn/book/14-building.md#debug-and-release-builds
 
 `sg build` checks the program as `sg` does, writes it as C, and has a C compiler make it. The C compiler is the
 one `CC` names, else `cc` on Linux and macOS and Clang on Windows. What the build makes on the way is in a
-folder of the temporary folder made new for it, which only its user opens, and removed at the end. `sg emit-c`
-prints that C instead.
+folder of the temporary folder made new for it, which only its user opens, and removed at the end; the folder of
+a build that was stopped is removed by a later one. `sg emit-c` prints that C instead.
 
 The C compiler is given the program in **units**, as many at a time as the machine has cores. The functions of a
 file of the program are in units of that file, and those of a module of `std` in units of that module; a function

@@ -523,6 +523,17 @@ fn program_at(work: &Path, stem: &str) -> PathBuf {
     PathBuf::from(sg::cc::program_file(&work.join(stem).to_string_lossy()))
 }
 
+/// Takes away what a program that passed was built into: a whole run makes 3 GB of it. One that
+/// failed keeps its files, to be looked at.
+fn remove_built(files: &[PathBuf]) {
+    for file in files {
+        let _ = std::fs::remove_file(file);
+        // What a debugger reads lies beside the program: a folder on macOS, a file on Windows.
+        let _ = std::fs::remove_dir_all(format!("{}.dSYM", file.display()));
+        let _ = std::fs::remove_file(file.with_extension("pdb"));
+    }
+}
+
 /// The address and the undefined-behaviour sanitizers as this machine has them: both, with
 /// their runtime, on Linux and macOS. On Windows each is tried once on a program of a few lines;
 /// what it lacks is said in the output, not passed over: the undefined-behaviour check without
@@ -1113,6 +1124,9 @@ fn needs_nothing_of_128_bits() {
                 failures.push(format!("{name} asks the C compiler's library for `{wanted}`"));
             }
         }
+        if failures.is_empty() {
+            remove_built(&[c_file, object]);
+        }
         (true, failures)
     });
     let built = done.iter().filter(|(built, _)| *built).count();
@@ -1409,6 +1423,8 @@ fn compiled() {
         to_look_at: Option<(String, PathBuf, PathBuf, Vec<String>, PathBuf)>,
         // The back end gave no C for it, as `NOT_COMPILED` says.
         not_compiled: Option<String>,
+        // What it was built into, taken away once it has passed.
+        built_into: Vec<PathBuf>,
         // Where it is recorded once it has passed, and the key it passed with (`key_of`).
         record: Option<(PathBuf, String)>,
         // It passed before as it is now, and was not built or run again (choice 3759).
@@ -1537,6 +1553,7 @@ fn compiled() {
             cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", BLOCK_SITES, "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
             ready(cc, &code)
         });
+        done.built_into = vec![c_file.clone(), binary.clone(), checked_binary.clone(), raced_binary.clone()];
         let given = given(path, &work.join("io").join(&stem));
         // A program that passed before as it is now is passed over (choice 3759); one that passes
         // now is recorded so, once its leaks too have been looked at (below).
@@ -1545,6 +1562,7 @@ fn compiled() {
             let key = key_of(&code, &commands, &std::fs::read_to_string(golden_of(&golden)).unwrap_or_default(), path.with_extension("unordered").exists(), &given);
             let record = work.join("passed").join(&stem);
             if let Some(before) = std::fs::read_to_string(&record).ok().and_then(|text| Done::passed_before(&text, &key)) {
+                remove_built(&done.built_into);
                 return before;
             }
             done.record = Some((record, key));
@@ -1682,6 +1700,9 @@ fn compiled() {
                 done.failures.push(format!("--- {name}: the C compiler rejected it under the thread sanitizer\n{}", String::from_utf8_lossy(&cc.stderr)));
             }
         }
+        if done.failures.is_empty() && done.to_look_at.is_none() {
+            remove_built(&done.built_into);
+        }
         done
     });
     let mut failures = Vec::new();
@@ -1692,7 +1713,12 @@ fn compiled() {
     // The records of the programs that passed now: the name of one whose leaks are still to be
     // looked at, where it is recorded, and what.
     let mut passed: Vec<(Option<String>, PathBuf, String)> = Vec::new();
-    for done in done {
+    // What the programs whose leaks are still to be looked at were built into, by their names.
+    let mut built_into: Vec<(String, Vec<PathBuf>)> = Vec::new();
+    for mut done in done {
+        if let (true, Some((name, ..))) = (done.failures.is_empty(), &done.to_look_at) {
+            built_into.push((name.clone(), std::mem::take(&mut done.built_into)));
+        }
         if let (true, Some((record, key))) = (done.failures.is_empty(), &done.record) {
             passed.push((done.to_look_at.as_ref().map(|(name, ..)| name.clone()), record.clone(), format!("{key}\n{}\n", done.outcome())));
         }
@@ -1735,6 +1761,9 @@ fn compiled() {
         }
     } else if !sanitizers {
         eprintln!("SG_NO_SANITIZERS is set: the compiled programs were NOT run under the sanitizers and NOT looked at for leaks");
+    }
+    for (_, files) in built_into.iter().filter(|(name, _)| !leaked.contains(name)) {
+        remove_built(files);
     }
     // What passed is recorded, also when others failed: a run after it builds and runs those.
     for (looked_at, record, outcome) in passed {

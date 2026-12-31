@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sg = process.env.SG || join(site, '..', 'interpreter', 'target', 'release', 'sg');
 const work = mkdtempSync(join(tmpdir(), 'sg-site-'));
+process.on('exit', () => rmSync(work, { recursive: true, force: true }));
 function pages(folder) {
   return readdirSync(folder).flatMap((name) => {
     const path = join(folder, name);

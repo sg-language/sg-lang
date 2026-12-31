@@ -1391,7 +1391,35 @@ pub(crate) fn signal_id(pid: i64, signal: i64) -> std::io::Result<()> {
     }
 }
 
-/// A new folder in the temporary folder that only this user can open.
+/// Takes away the folders in `base`, the temporary folder, that builds which were stopped on the
+/// way have left. Each is named after the process that made it (`private_dir`). One of a process
+/// that runs is left alone, and so is one that changed within the hour: what runs in a container
+/// that shares the temporary folder has numbers of its own, which say nothing here.
+pub(crate) fn remove_old_folders(base: &std::path::Path) {
+    use std::os::unix::fs::MetadataExt;
+    const ESRCH: i32 = 3;
+    const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+    let Ok(entries) = std::fs::read_dir(base) else { return };
+    // SAFETY: asks for a number.
+    let user = unsafe { geteuid() };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.strip_prefix("sg-ffi-")?.split_once('-')?.0.parse::<std::ffi::c_int>().ok()).filter(|pid| *pid > 0) else { continue };
+        // What is asked is the folder itself, not what a link of its name leads to.
+        let Ok(found) = entry.metadata() else { continue };
+        let old = found.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > HOUR);
+        if !old || !found.is_dir() || found.uid() != user {
+            continue;
+        }
+        // SAFETY: the signal 0 is sent to nobody: it asks whether the process is there.
+        if unsafe { kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// A new folder in the temporary folder that only this user can open, named after this process
+/// (`sg-ffi-<pid>-...`), so that `remove_old_folders` tells whose it is.
 pub(crate) fn private_dir() -> std::io::Result<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let base = std::env::temp_dir();
@@ -1705,6 +1733,35 @@ mod tests {
     /// Whether the program numbered `pid` is there.
     fn lives(pid: &str) -> bool {
         Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+    }
+
+    /// Of what builds left in the temporary folder, that of one which was stopped is taken away:
+    /// not that of a process that runs, nor one that has just changed, nor a folder of another
+    /// name, nor what a link leads to.
+    #[test]
+    fn the_folder_of_a_build_that_was_stopped_is_taken_away() {
+        let base = private_dir().unwrap();
+        let mut ended = Command::new("true").spawn().unwrap();
+        let (gone, here) = (ended.id(), std::process::id());
+        ended.wait().unwrap();
+        let made = |name: String, hours: u64| {
+            let dir = base.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("program.c"), "int main(void) { return 0; }\n").unwrap();
+            std::fs::File::open(&dir).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600)).unwrap();
+            dir
+        };
+        let stopped = made(format!("sg-ffi-{gone}-1-0"), 2);
+        let kept = [made(format!("sg-ffi-{gone}-2-0"), 0), made(format!("sg-ffi-{here}-3-0"), 2), made("sg-ffi-notes".to_string(), 2), made(format!("notes-{gone}-4-0"), 2)];
+        let link = base.join(format!("sg-ffi-{gone}-5-0"));
+        std::os::unix::fs::symlink(&kept[3], &link).unwrap();
+        remove_old_folders(&base);
+        assert!(!stopped.exists(), "the folder of a build that was stopped is still there");
+        for dir in &kept {
+            assert!(dir.join("program.c").exists(), "{} was taken away", dir.display());
+        }
+        assert!(link.symlink_metadata().is_ok(), "the link was taken away");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// A signal that comes while a program is being started, when it has no number to be ended
