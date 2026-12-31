@@ -3,6 +3,20 @@
 // opens the same file (Linux; macOS refuses such a name, Windows keeps a form of its own); a
 // link is a name, and `watchAll` does not go into what it points at, so a link back to the
 // folder makes no loop.
+
+// Makes the folder `mark` and reads until it is told; what came before it goes into `seen`.
+Result<void, IoError> readTo(ref DirectoryWatcher watcher, string mark, ref List<FileChange> seen) {
+    try Directory.create(mark)
+    var end = FileChange.Created(mark)
+    while true {
+        var change = try watcher.next()
+        if change == end {
+            return Ok()
+        }
+        seen.add(change)
+    }
+}
+
 Result<void, IoError> main() {
     var root = try Directory.createTemp()
     try Directory.create(Path.join(root, "inside"))
@@ -17,22 +31,34 @@ Result<void, IoError> main() {
     var loop = Path.join(inside, "back")
     var linked = File.createLink(root, loop) is Ok
     try File.writeText(Path.join(inside, "after.txt"), "x")
-    try Directory.create(Path.join(root, "end"))
 
+    // Each name in the folder, as it is listed, and the two in the folder in it.
+    var wanted = List<FileChange> { FileChange.Created(Path.join(inside, "after.txt")) }
+    if linked {
+        wanted.add(FileChange.Created(loop.clone()))
+    }
+    for entry in try Directory.list(root) {
+        if entry.name != "inside" {
+            wanted.add(FileChange.Created(Path.join(root, entry.name)))
+        }
+    }
+    // A busy macOS keeps no order between names (choice 2677), so the first mark may be told
+    // before them: another is made while one is still to come, for 150 s at most.
     var seen = List<FileChange>()
-    while true {
-        var change = try watcher.next()
-        if change == FileChange.Created(Path.join(root, "end")) {
+    try readTo(ref watcher, Path.join(root, "end"), ref seen)
+    for i in 0..1500 {
+        if wanted.all(change => seen.contains(change)) {
             break
         }
-        seen.add(change)
+        Task.delay(100).wait()
+        try readTo(ref watcher, Path.join(root, $"end {i}".toString()), ref seen)
     }
     print($"text: {seen.contains(FileChange.Created(Path.join(root, "çay ☕ list.txt")))}")
     // Each name as `Directory.list` gives it: Windows keeps a name that is not UTF-8 in a form of
     // its own, which both give.
     var untold = 0
     for entry in try Directory.list(root) {
-        if entry.name != "inside" && entry.name != "end" && !seen.contains(FileChange.Created(Path.join(root, entry.name))) {
+        if entry.name != "inside" && !entry.name.startsWith("end") && !seen.contains(FileChange.Created(Path.join(root, entry.name))) {
             untold += 1
         }
     }

@@ -968,7 +968,8 @@ it was given joined with the name. The same on Linux, macOS and Windows:
   they were made: a folder made after thousands of others may come before most of them, a file made before a
   folder after it (with what was written to the file gathered into its making), and the `Lost` that says some
   were dropped after all of these, a minute later or more. Wait for every name you need, or a `Lost`; one name
-  coming does not say that those made before it came.
+  coming does not say that those made before it came. Any change may come late there, now and then more than a
+  minute after it was made, so a short time with none does not say that nothing changed.
 - The same change twice in a row before it is taken is one, and at most 16,384 wait: beyond that they are dropped,
   and one `Lost` of the folder says so. `Lost` is also the system keeping no more; list that folder again. What changes after the `Lost` was taken
   is told, by itself or by a later `Lost`: a busy macOS may say it dropped some again and again, about every 20
