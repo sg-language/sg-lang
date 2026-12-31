@@ -12,6 +12,8 @@ SG is built from source for now; packages come with the preview. It runs on Linu
 - **Rust**, stable, to build the `sg` command. `sg` itself has no dependencies.
 - **A C compiler** to build programs: `sg build` compiles through C. On Linux and macOS that is `cc` (GCC or
   Clang); on Windows, LLVM's Clang (`winget install LLVM.LLVM`) with the Build Tools of Visual Studio.
+- **musl**, only on Linux and only for [a program that needs no library where it runs](./book/14-building.md#a-program-that-runs-on-every-linux---static):
+  `apt install musl-tools` or `dnf install musl-gcc`. Alpine has it.
 
 Running a program in the interpreter (`sg file.sg`) needs no C compiler, unless the program calls C.
 
@@ -27,12 +29,17 @@ The command is `target/release/sg`; put it on your `PATH`. The build uses the C 
 programs. Without one it says so and goes on, and `sg` compiles the allocator with the first program you build for release. If you build
 your programs with a compiler you name in `CC`, name it here as well.
 
+On Alpine, build it with Alpine's own Rust (`apk add cargo build-base`). The Rust that `rustup` installs makes an `sg`
+there that holds its C library itself, and such an `sg` cannot run a program with C in it in the interpreter, a server of
+`std.http` among them; `RUSTFLAGS="-C target-feature=-crt-static"` makes one that can.
+
 ## Use it
 
 ```bash
 sg hello.sg                      # runs the program in the interpreter
 sg build hello.sg -o hello       # compiles it through C: a debug build, which checks overflow
 sg build hello.sg --release      # optimised; overflow wraps
+sg build hello.sg --static       # on Linux, a program that needs no library where it runs
 sg test hello.sg                 # runs its tests; --compiled runs them compiled
 sg emit-c hello.sg               # prints the C
 sg help read                     # the page of a word, with no network

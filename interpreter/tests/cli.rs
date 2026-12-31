@@ -1844,10 +1844,119 @@ fn builds_for_a_machine_without_a_system() {
     assert!(err.starts_with("error: a program without an operating system has no `main`"), "{err}");
 }
 
+/// Whether an ELF program asks for a loader (`PT_INTERP`), and how many libraries it names
+/// (`DT_NEEDED`): of a static program neither.
+#[cfg(target_os = "linux")]
+fn loader_and_libraries(file: &Path) -> (bool, usize) {
+    let elf = std::fs::read(file).unwrap();
+    assert_eq!(&elf[..5], b"\x7fELF\x02", "a 64-bit ELF file");
+    let at = |offset: usize, width: usize| elf[offset..offset + width].iter().rev().fold(0u64, |value, &byte| value << 8 | u64::from(byte)) as usize;
+    let (table, size, count) = (at(0x20, 8), at(0x36, 2), at(0x38, 2));
+    let (mut loader, mut needed) = (false, 0);
+    for header in (0..count).map(|number| table + number * size) {
+        match at(header, 4) {
+            3 => loader = true,
+            2 => {
+                let (start, length) = (at(header + 0x08, 8), at(header + 0x20, 8));
+                needed += (start..start + length).step_by(16).take_while(|&entry| at(entry, 8) != 0).filter(|&entry| at(entry, 8) == 1).count();
+            }
+            _ => {}
+        }
+    }
+    (loader, needed)
+}
+
+/// `sg build --static` (choices 1927 to 1931 and 1942): on Linux a program that holds musl, asks
+/// for no loader, names no library and runs, in a debug and in a release build, and that of its
+/// tests; a panic under a `TaskGroup` is unwound in it. On macOS it is refused, where every program
+/// links the system's C library. On Windows it is what every program is.
+#[test]
+fn builds_a_static_program() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("builds_a_static_program");
+    write(&dir, "hello.sg", HELLO);
+    write(&dir, "checked.sg", "void main() {\n    print(\"main\")\n}\n\ntest \"adds\" {\n    assert(1 + 1 == 2)\n}\n");
+    if cfg!(target_os = "macos") {
+        let (code, out, err) = ran(&sg(&dir, &["build", "hello.sg", "--static"]));
+        assert_eq!((code, out.as_str()), (2, ""), "{err}");
+        assert!(err.starts_with("error: --static: on macOS every program links the system's C library (libSystem), which there is no archive of\n"), "{err}");
+        assert!(!dir.join("hello").exists());
+        return;
+    }
+    if let Err(why) = sg::cc::compiler_of(true) {
+        eprintln!("`sg build --static` is not tested: {why}");
+        return;
+    }
+    for (file, words, prints) in [("hello.sg", &["--static"][..], "hello\n"), ("hello.sg", &["--static", "--release"], "hello\n"), ("checked.sg", &["--static", "--test"], "1 test(s) passed\n")] {
+        let words: Vec<&str> = ["build", file, "-o", "made"].iter().chain(words).copied().collect();
+        assert_eq!(ran(&sg(&dir, &words)), (0, String::new(), String::new()), "{words:?}");
+        let (code, out, err) = ran(&Command::new(program(&dir, "made")).stdin(Stdio::null()).finished());
+        assert!(code == 0 && out.contains(prints), "{words:?}: {code} {out}{err}");
+        #[cfg(target_os = "linux")]
+        assert_eq!(loader_and_libraries(&program(&dir, "made")), (false, 0), "{words:?}");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(ran(&sg(&dir, &["build", "hello.sg", "-o", "usual"])).0, 0);
+        let (loader, needed) = loader_and_libraries(&program(&dir, "usual"));
+        assert!(loader && needed > 0, "{loader} {needed}");
+    }
+}
+
+/// What a static program cannot be built with on Linux is told, and nothing is built: a library of
+/// an `extern` block of which there is no archive, at that block (choice 1930), and a C compiler
+/// that links glibc (4608). One that does not know `-static-pie`, as the `musl-gcc` that musl
+/// itself installs, makes a static program all the same (4607).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_static_program_holds_what_it_needs() {
+    if let Err(why) = sg::cc::compiler_of(true) {
+        eprintln!("`sg build --static` is not tested: {why}");
+        return;
+    }
+    let dir = work("a_static_program_holds_what_it_needs");
+    write(&dir, "only.c", "int onlyShared(void) { return 7; }\n");
+    let shared = Command::new(sg::cc::compiler().unwrap()).args(["-shared", "-fPIC", "-o", "libonlyshared.so", "only.c"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert!(shared.status.success(), "{}", text(&shared.stderr));
+    write(&dir, "only.sg", "extern \"onlyshared\" {\n    int onlyShared()\n}\n\nvoid main() {\n    print(unsafe onlyShared())\n}\n");
+    assert_eq!(ran(&sg(&dir, &["build", "only.sg", "-L", "."])).0, 0);
+    let (code, out, err) = ran(&sg(&dir, &["build", "only.sg", "-L", ".", "--static", "-o", "made"]));
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("error: a static program holds the library `onlyshared` itself, and no archive of it (`libonlyshared.a`) that goes into one was found\n") && err.contains("--> only.sg:1:1\n"), "{err}");
+    assert!(!dir.join("made").exists());
+    // Its archive, made by the compiler of the static program.
+    let musl = sg::cc::compiler_of(true).unwrap();
+    let object = Command::new(&musl).args(["-fPIE", "-c", "-o", "only.o", "only.c"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert!(object.status.success(), "{}", text(&object.stderr));
+    assert!(sg::cc::archive(&dir.join("libonlyshared.a"), &[dir.join("only.o")]).status().unwrap().success());
+    assert_eq!(ran(&sg(&dir, &["build", "only.sg", "-L", ".", "--static", "-o", "made"])), (0, String::new(), String::new()));
+    assert_eq!(loader_and_libraries(&program(&dir, "made")), (false, 0));
+    assert_eq!(ran(&Command::new(program(&dir, "made")).stdin(Stdio::null()).finished()).1, "7\n");
+    let with = |compiler: &Path, words: &[&str]| ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).env("CC", compiler).current_dir(&dir).stdin(Stdio::null()).finished());
+    write(&dir, "hello.sg", HELLO);
+    let glibc = Command::new("cc").args(["-dM", "-E", "-include", "features.h", "-x", "c", "/dev/null"]).stdin(Stdio::null()).finished();
+    if text(&glibc.stdout).contains("#define __GLIBC__ ") {
+        let (code, out, err) = with(Path::new("cc"), &["build", "hello.sg", "--static"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.starts_with("error: --static: `CC` names `cc`, which links glibc, and a static program holds musl\n"), "{err}");
+    }
+    let older = format!("#!/bin/sh\nfor word do\n    shift\n    [ \"$word\" = -static-pie ] || set -- \"$@\" \"$word\"\ndone\nexec {musl} \"$@\"\n");
+    write(&dir, "older", &older);
+    std::fs::set_permissions(dir.join("older"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    for level in [&[][..], &["--release"]] {
+        let words: Vec<&str> = ["build", "hello.sg", "--static", "-o", "older-made"].iter().chain(level).copied().collect();
+        assert_eq!(with(&dir.join("older"), &words), (0, String::new(), String::new()), "{words:?}");
+        assert_eq!(loader_and_libraries(&program(&dir, "older-made")), (false, 0), "{words:?}");
+        assert_eq!(ran(&Command::new(program(&dir, "older-made")).stdin(Stdio::null()).finished()).1, "hello\n");
+    }
+}
+
 /// A program started by a program has only 0, 1 and 2 open, whatever was handed to the one that
 /// starts it: with glibc 2.34 the spawn closes the others; with a C library that cannot (musl,
-/// glibc before 2.34) they are marked close-on-exec first (choice 1932). Built by `sg build`, and
-/// with `musl-gcc` where it is installed, which asks the second way.
+/// glibc before 2.34) they are marked close-on-exec first (choice 1932). Built as usual, and where
+/// musl is installed as a static program, which asks the second way.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_started_program_gets_no_other_descriptor() {
@@ -1858,17 +1967,11 @@ fn a_started_program_gets_no_other_descriptor() {
     write(&dir, "fds.sg", "Result<void, ProcessError> main() {\n    var ls = Command(\"ls\")\n    ls.args(List<string> { \"/proc/self/fd\" })\n    print(try ls.output())\n    return Ok()\n}\n");
     assert_eq!(ran(&sg(&dir, &["build", "fds.sg", "-o", "glibc"])), (0, String::new(), String::new()));
     let mut programs = vec!["glibc"];
-    // The C of the program linked with musl, statically: Debian's `musl-gcc` links a program
-    // that loads musl only where libgcc asks nothing of glibc (not on 64-bit Arm).
-    let musl = std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("musl-gcc").is_file()));
-    if musl {
-        let c = sg(&dir, &["emit-c", "fds.sg"]);
-        std::fs::write(dir.join("fds.c"), &c.stdout).unwrap();
-        let built = Command::new("musl-gcc").args(["-std=c11", "-O1", "-o", "musl", "fds.c", "-lm", "-pthread", "-static"]).current_dir(&dir).stdin(Stdio::null()).finished();
-        assert!(built.status.success(), "{}", text(&built.stderr));
+    if sg::cc::compiler_of(true).is_ok() {
+        assert_eq!(ran(&sg(&dir, &["build", "fds.sg", "--static", "-o", "musl"])), (0, String::new(), String::new()));
         programs.push("musl");
     } else {
-        eprintln!("no musl-gcc: a C library without closefrom is not asked");
+        eprintln!("no C compiler that links musl: a C library without closefrom is not asked");
     }
     for program in programs {
         // Descriptor 7 is open, not close-on-exec, when the program starts.
@@ -1957,6 +2060,12 @@ fn refuses_what_is_not_a_usage() {
         &["build", "hello.sg", "other.sg", "third.sg"],
         &["build", "hello.sg", "-o", "a", "-o", "b"],
         &["build", "hello.sg", "--release", "--release"],
+        // `--static` is of a program that is built, or that of its tests (1931).
+        &["build", "hello.sg", "--static", "--static"],
+        &["build", "hello.sg", "--library", "--static"],
+        &["build", "hello.sg", "--static", "--shared"],
+        &["build", "hello.sg", "--freestanding", "--static"],
+        &["emit-c", "hello.sg", "--static"],
         &["build", "hello.sg", "--test", "--test"],
         &["build", "hello.sg", "--freestanding", "--target", "a", "--target", "b"],
         &["test", "--compiled", "--compiled"],
@@ -8332,7 +8441,7 @@ fn help_prints_the_licences() {
     assert_eq!((code, err.as_str()), (0, ""));
     let (page, texts) = out.split_once("\n== ").unwrap();
     assert!(page.starts_with("NAME\n     sg help licenses - ") && page.contains("\nSEE ALSO\n"), "{page}");
-    for words in ["Copyright (c) 2026 Selçuk GÜRAL", "Daan Leijen", "UNICODE LICENSE V3", "Jean-loup Gailly", "HACL* Contributors", "All Rights Reserved.", "END OF TERMS AND CONDITIONS", "Thomas Pornin", "Andres Erbsen"] {
+    for words in ["Copyright (c) 2026 Selçuk GÜRAL", "Daan Leijen", "Rich Felker", "Valentin Ochs", "UNICODE LICENSE V3", "Jean-loup Gailly", "HACL* Contributors", "All Rights Reserved.", "END OF TERMS AND CONDITIONS", "Thomas Pornin", "Andres Erbsen"] {
         assert!(texts.contains(words), "{words}");
     }
     for name in ["Licenses", "sg help licenses", "sg-help-licenses"] {
@@ -10205,8 +10314,9 @@ fn what_the_cache_has_that_does_not_link_is_made_again() {
         let (code, first, err) = build(words);
         assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
         assert!(broken() > 1, "{words:?}");
-        // On Windows a static library is compiled in one text, which takes nothing from the cache.
-        let whole = cfg!(windows) && words[0] == "--library";
+        // On Windows a static library is compiled in one text, which takes nothing from the cache, and so is one on macOS that a
+        // debugger is to read.
+        let whole = (cfg!(windows) || cfg!(target_os = "macos")) && words[0] == "--library";
         let (code, out, err) = build(words);
         assert!(code == 0 && out == first && (whole || err.starts_with("note: the program was compiled in one piece, which takes longer, since its parts could not be linked: ")), "{words:?}: {code} {err}");
         assert_eq!(build(words), (0, first, String::new()), "{words:?}");

@@ -87,6 +87,9 @@ those files, and says which pages they ask the system for: huge ones only where 
 `musl_memory.h` comes after it where the C library is not glibc, as in a program that musl is linked into: the functions of C for
 memory and the large blocks, which are slow in musl ([choice 4595](../../../design/decisions/2026-12-31.md#as-quick-with-musl)).
 
+The folder `musl/` holds no code: `COPYRIGHT` is the file of musl 1.2.5 under that name, and `NOTICES` those notices that stand in
+its sources alone, each once. Both are printed by `sg help licenses`, for a program that is linked with musl.
+
 Changing a file changes what every program that carries it is built from: the tests of the
 interpreter (`cargo test`) build and run programs of each kind on every system.
 `a_small_program_carries_a_small_runtime` in `tests/cli.rs` holds the smallest program to `core.c`
