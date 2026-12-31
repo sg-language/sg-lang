@@ -2517,8 +2517,17 @@ type Preprocessed = (Vec<u8>, Vec<u8>, std::collections::BTreeSet<PathBuf>);
 /// there is no cache, or something in it is not read here.
 fn preprocessed_here(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Option<Preprocessed> {
     let (front, made) = before.text.split_once(MADE).filter(|_| !before.own)?;
+    // The line the C made for the program begins in, by the last mark before it.
+    let begins = lines.then(|| front.rsplit_once("#line ")).flatten().and_then(|(_, rest)| {
+        let (mark, rest) = rest.split_once('\n')?;
+        let (number, file) = mark.split_once(' ')?;
+        Some((number.parse::<usize>().ok()? + rest.matches('\n').count(), file))
+    });
+    if lines && begins.is_none() {
+        return None;
+    }
     let front = crate::front::Front::of(compiler, flags, front, lines, work)?;
-    let made = crate::macros::taken_out(made.as_bytes(), front.macros(), lines)?;
+    let made = crate::macros::taken_out(made.as_bytes(), front.macros(), begins)?;
     let end: &[u8] = if front.text().ends_with(b"\n") { b"" } else { b"\n" };
     Some(([front.text(), end, MADE.as_bytes(), &made].concat(), Vec::new(), front.taken_in))
 }

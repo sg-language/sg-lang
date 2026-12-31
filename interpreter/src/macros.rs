@@ -21,12 +21,13 @@ const ITS_OWN: [&[u8]; 23] = [
 ];
 
 /// `text` without its macros and directives but those that go on to the C compiler, `#pragma` and the marks of lines. `macros`: those
-/// there are where it begins, as `-dM` lists them. With `lines` every token stays in its line. None where a C compiler's own
-/// preprocessor has to read it.
-pub fn taken_out(text: &[u8], macros: &[u8], lines: bool) -> Option<Vec<u8>> {
+/// there are where it begins, as `-dM` lists them. With `lines`, the number of its first line and the file that is in, every token
+/// stays in its line. None where a C compiler's own preprocessor has to read it.
+pub fn taken_out<'t>(text: &'t [u8], macros: &'t [u8], lines: Option<(usize, &'t str)>) -> Option<Vec<u8>> {
     let mut known = Known::of(macros);
     let mut out = Vec::with_capacity(text.len() + text.len() / 4);
-    Reading { bytes: text, at: 0, lines, out: &mut out, open: Vec::new(), mark: None }.all(&mut known)?;
+    let mark = lines.map_or((0, &b""[..], 0), |(number, file)| (number, file.as_bytes(), 0));
+    Reading { bytes: text, at: 0, lines: lines.is_some(), out: &mut out, open: Vec::new(), mark }.all(&mut known)?;
     Some(out)
 }
 
@@ -264,7 +265,7 @@ struct Reading<'t, 'o> {
     /// The `#if`s around, each with whether one of its parts was taken already.
     open: Vec<bool>,
     /// The last mark of lines: the number of the line after it, what it says of the file, and where that line begins.
-    mark: Option<(usize, &'t [u8], usize)>,
+    mark: (usize, &'t [u8], usize),
 }
 
 /// What the tokens of an expansion come from: what macros said, the innermost last, and then the text, or nothing.
@@ -333,7 +334,7 @@ impl<'t> Reading<'t, '_> {
                     let mut source = Source { said: vec![(vec![token].into_iter(), NO_MACRO)], around: &[], text: Some(self), left: false, ends: 0 };
                     let made = source.expanded(known)?;
                     let ends = source.ends;
-                    let marked = if self.lines && made.iter().any(Token::is_line) { self.mark_at(at)? } else { Vec::new() };
+                    let marked = if self.lines && made.iter().any(Token::is_line) { self.mark_at(at) } else { Vec::new() };
                     write(&made, self.out, &marked);
                     // What comes next must not grow together with it.
                     self.out.push(b' ');
@@ -347,10 +348,10 @@ impl<'t> Reading<'t, '_> {
     }
 
     /// A mark that gives what follows it the line there is at a place.
-    fn mark_at(&self, at: usize) -> Option<Vec<u8>> {
-        let (number, file, from) = self.mark?;
+    fn mark_at(&self, at: usize) -> Vec<u8> {
+        let (number, file, from) = self.mark;
         let line = number + self.bytes[from..at].iter().filter(|b| **b == b'\n').count();
-        Some([format!("# {line} ").as_bytes(), file, b"\n"].concat())
+        [format!("# {line} ").as_bytes(), file, b"\n"].concat()
     }
 
     /// The ends of lines that were read over, where each token stays in its line.
@@ -452,7 +453,7 @@ impl<'t> Reading<'t, '_> {
                 self.out.extend_from_slice(after);
                 self.out.push(b'\n');
                 let (number, file) = after.split_at(after.iter().take_while(|b| b.is_ascii_digit()).count());
-                self.mark = Some((std::str::from_utf8(number).ok()?.parse().ok()?, file.trim_ascii_start(), self.at));
+                self.mark = (std::str::from_utf8(number).ok()?.parse().ok()?, file.trim_ascii_start(), self.at);
             }
             b"if" | b"ifdef" | b"ifndef" => {
                 self.end_lines(ends);
@@ -902,7 +903,7 @@ mod tests {
 
     /// What comes of a text, its tokens with a blank between them.
     fn read(text: &str, macros: &str) -> Option<String> {
-        let made = taken_out(text.as_bytes(), macros.as_bytes(), false)?;
+        let made = taken_out(text.as_bytes(), macros.as_bytes(), None)?;
         Some(words(&made, false).into_iter().map(|(word, _)| word).collect::<Vec<_>>().join(" "))
     }
 
@@ -941,7 +942,7 @@ mod tests {
     /// has its name in it.
     #[test]
     fn what_a_macro_says_stands_by_itself() {
-        let text = |text: &str, macros: &str| String::from_utf8(taken_out(text.as_bytes(), macros.as_bytes(), false).unwrap()).unwrap();
+        let text = |text: &str, macros: &str| String::from_utf8(taken_out(text.as_bytes(), macros.as_bytes(), None).unwrap()).unwrap();
         assert_eq!(text("a = -minus;", "#define minus -1\n"), "a = - -1 ;");
         assert!(!text("one two+one one", "#define one +\n#define two one\n").contains("++"));
         same("#define v_n (sg_f->v_n)\nv_n = v_n + v_n1;\n#undef v_n\nv_n;\n", "(sg_f->v_n) = (sg_f->v_n) + v_n1;\nv_n;\n");
@@ -971,12 +972,10 @@ mod tests {
     /// `#pragma` that a macro says.
     #[test]
     fn every_token_stays_in_its_line() {
-        let text = "#line 7 \"a.sg\"\n#define two(a, b) a b \\\n    end\nx two(1,\n  /* a\n comment */ 2) y\n#if 0\nz\n#endif\nw UNROLL v\nu\n#line 90 \"b.sg\"\nt\n";
-        let made = taken_out(text.as_bytes(), b"#define UNROLL _Pragma(\"GCC unroll 4\")\n", true).unwrap();
-        let wanted = [("x", 9), ("1", 9), ("2", 9), ("end", 9), ("y", 11), ("w", 15), ("#pragma GCC unroll 4", 0), ("v", 15), ("u", 16), ("t", 90)];
+        let text = "UNROLL r\ns\n#line 7 \"a.sg\"\n#define two(a, b) a b \\\n    end\nx two(1,\n  /* a\n comment */ 2) y\n#if 0\nz\n#endif\nw UNROLL v\nu\n#line 90 \"b.sg\"\nt\n";
+        let made = taken_out(text.as_bytes(), b"#define UNROLL _Pragma(\"GCC unroll 4\")\n", Some((40, "\"sg.c\""))).unwrap();
+        let wanted = [("#pragma GCC unroll 4", 0), ("r", 40), ("s", 41), ("x", 9), ("1", 9), ("2", 9), ("end", 9), ("y", 11), ("w", 15), ("#pragma GCC unroll 4", 0), ("v", 15), ("u", 16), ("t", 90)];
         assert_eq!(words(&made, true), wanted.map(|(word, line)| (word.to_string(), line)));
-        // Where the line is not known, none can be given back.
-        assert_eq!(taken_out(b"UNROLL", b"#define UNROLL _Pragma(\"once\")\n", true), None);
     }
 
     /// What only the C compiler's own preprocessor can answer is left to it, also where a macro asks for it.
