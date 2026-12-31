@@ -6640,7 +6640,7 @@ fn cached(cache: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             match entry.file_type().unwrap().is_dir() && !name.starts_with("sha256-") {
-                true if folder == cache && ["units", "built"].contains(&&*name) => {}
+                true if folder == cache && ["units", "built", "front"].contains(&&*name) => {}
                 true => folders.push(path),
                 false => found.push(path),
             }

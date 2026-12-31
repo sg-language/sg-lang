@@ -2717,7 +2717,7 @@ mod tests {
     #[test]
     fn the_c_is_read_as_the_c_compiler_reads_it() {
         let Ok(compiler) = crate::cc::compiler() else { return };
-        for (program, release) in [("hello.sg", true), ("log_summary.sg", true), ("log_summary.sg", false), ("queue", true), ("sql", true), ("sql", false)] {
+        for (program, release) in [("hello.sg", true), ("log_summary.sg", true), ("log_summary.sg", false), ("queue", true), ("sql", true), ("sql", false), ("../tests/cases/ok_math_more.sg", true)] {
             let sources = crate::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(program), false).unwrap();
             let code = crate::emit_c_sources(&sources, !release).unwrap_or_else(|_| panic!("{program}"));
             let flags = if release { ["-O3", "-DNDEBUG"] } else { ["-O0", "-g"] }.map(std::ffi::OsString::from);
