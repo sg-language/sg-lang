@@ -9829,7 +9829,7 @@ impl<'a> Emitter<'a> {
                     true => {
                         apart = true;
                         let _ = write!(shared, " SG_FRAME_OF({}) {};", field.ty, field.place);
-                        let _ = writeln!(defines, "#define {} (*SG_FRAME_AT({}, {}))", field.name, field.ty, field.place);
+                        let _ = writeln!(defines, "#define {} SG_FRAME_AT({})", field.name, field.ty);
                     }
                     false => {
                         let _ = write!(shared, " {line}");

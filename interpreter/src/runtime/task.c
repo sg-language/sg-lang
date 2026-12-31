@@ -208,9 +208,6 @@ static inline void sg_iframe_give(sg_islot* room) {
    nothing. `sg_apart` tells whether there is one now, for a panic that unwinds. */
 #define SG_APART(T) (sizeof(T) > SG_FRAME_MOST)
 #define SG_FRAME_OF(T) __typeof__(*__builtin_choose_expr(SG_APART(T), (T**)0, (T*)0))
-#define SG_FRAME_AT(T, place) ((T*)(__builtin_expect(SG_APART(T), 0) ? *(void**)&sg_f->sg_u : (void*)&sg_f->sg_u.place))
-#define SG_FRAME_TAKE(T) do { if (__builtin_expect(SG_APART(T), 0)) { *(void**)&sg_f->sg_u = sg_frame_take(sizeof(T), _Alignof(T)); sg_f->sg_apart = true; } } while (0)
-#define SG_FRAME_GIVE(T) do { if (__builtin_expect(SG_APART(T), 0)) { sg_f->sg_apart = false; sg_frame_give(*(void**)&sg_f->sg_u); } } while (0)
 /* In front of the frame there is room for what a block of the stack starts with, so that the stack
    can hold it, and the last word of it is where the block starts: `malloc` aligns to 16, and a
    frame may ask for more. */
@@ -224,6 +221,21 @@ static inline void* sg_frame_take(size_t size, size_t align) {
     return at;
 }
 static inline void sg_frame_give(void* at) { free(((void**)at)[-1]); }
+/* Functions and not macros: what they do is told to the C compiler once, and not at each `await`. */
+#define SG_FRAME_AT(T) (*(T*)sg_apart_at(&sg_f->sg_u, sizeof(T)))
+#define SG_FRAME_TAKE(T) sg_apart_take(&sg_f->sg_u, &sg_f->sg_apart, sizeof(T), _Alignof(T))
+#define SG_FRAME_GIVE(T) sg_apart_give(&sg_f->sg_u, &sg_f->sg_apart, sizeof(T))
+SG_INLINE void* sg_apart_at(void* room, size_t size) { return size > SG_FRAME_MOST ? *(void**)room : room; }
+SG_INLINE void sg_apart_take(void* room, bool* apart, size_t size, size_t align) {
+    if (size <= SG_FRAME_MOST) return;
+    *(void**)room = sg_frame_take(size, align);
+    *apart = true;
+}
+SG_INLINE void sg_apart_give(void* room, bool* apart, size_t size) {
+    if (size <= SG_FRAME_MOST) return;
+    *apart = false;
+    sg_frame_give(*(void**)room);
+}
 #if SG_UNWIND
 /* The block of a call a panic went out of. The tasks that call held are waited for where they lie
    in its frame (`sg_left_put`), so the block goes below the stack of the frames, full: it is freed
