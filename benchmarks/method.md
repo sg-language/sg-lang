@@ -109,8 +109,8 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `reload.py` of the store of `trials/kv`, `web.py`, `web_files.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last six, whose servers may have more files open (524,288, and 65,536 for that of files and the four with a database) and
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `reload.py` of the store of `trials/kv`, `web.py`, `web_files.py`, `web_programs.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last seven, whose servers may have more files open (524,288 for that of `web.py`, and 65,536 for the others) and
 as many clients waiting to be taken as they ask for. That of `trouble.py` has small disks in its memory beside that, and a group of the system in which the trial makes others that hold a
 program to so much memory; `root` makes it before the trial goes on as its user, and the labels of SELinux, which keep a container from the groups of the system, are off for that container.
 
@@ -155,6 +155,9 @@ says why each case is there and whom it favours.
 
 **What a server of files answers** is measured by `trials/web_files.py` (choice 4633) in the same way. The files are read once before each case, so that no server waits for the disk, and lie on a file system of the machine's own. Of a file of 1 GB the megabytes that come in a second count, and the processor for each.
 nginx is asked the same and stands in a table beside those compared. Its [page](../trials/server/files/README.md#beside-go-and-rust) says what is asked and why, and whom each case favours.
+
+**What three whole programs on the network do** is measured by `trials/web_programs.py` (choice 4634) in the same way: a [store](../trials/server/resp/README.md) that speaks a part of Redis's protocol, a [gateway](../trials/server/gateway/README.md) before two servers of HTTP, and [rooms](../trials/server/live/README.md) where what one says
+all the others hear. The gateway has a quarter of the processors, the two servers behind it a half and what asks it a quarter. In the rooms a message is timed from when it was due to be said to when each listener has it. Each page says what is asked and why, and whom each case favours.
 
 **What a server with a database behind it answers** is measured by `trials/web_sql.py` (choice 4509) in the same way, on Linux with four processors or more: PostgreSQL has half of them, the server a quarter and what asks it a quarter. What PostgreSQL took for an answer has a row of its own, a table whose database had no time left
 says so, and PostgreSQL counts what was read and changed, to which the answers are held. Its [page](../trials/server/sql/README.md) says what is asked and why, and whom each case favours.
@@ -236,6 +239,7 @@ python3 trials/web.py --linux           # what a server of HTTP answers, how lat
 python3 trials/build.py                 # what it costs to build a program and to have it answer; --every for how long each program there is takes to build
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
 python3 trials/web_files.py --linux     # the same of a server of files
+python3 trials/web_programs.py --linux  # the same of a store, a gateway and rooms
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room; --linux for Linux
 python3 trials/shop/load/load.py --linux # how long the customers of a whole service wait
 python3 trials/shop/load/trouble.py --linux # what a whole service does when it panics, is ended, loses its database, stands still, may open no file more, has a full disk or no more memory

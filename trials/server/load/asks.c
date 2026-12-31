@@ -25,6 +25,11 @@
                       the answer holds after them, DUE in microseconds since 1970 and MS milliseconds after the
                       one before. The time of an event is from DUE to when it came. One that is due in the
                       measured time and has not come half a second after it is counted as missing
+     --tell           with --events: the events are not the server's own but what one client says to others. For
+                      each request of the list a connection more sends POST to its path, an event each MS
+                      milliseconds, the requests in turn: DUE and what the file of the answer holds after it, without
+                      the two ends of lines. It goes when it is due, whether the one before was answered or not, and
+                      is to be answered with 204 (choice 4634)
      --sources K      the connections come from 127.0.0.1 to 127.0.0.K, for more than one range of ports
 
    It writes `ready` on a line of its own when every connection has had its first answer (its first event with
@@ -45,7 +50,7 @@
 static int conns_n = 50, threads_n = 4, slow_bytes;
 static double duration = 10, warmup = 2, slow_ms;
 static int64_t events_us;
-static bool silent;
+static bool silent, tell;
 
 /* where in an answer a connection is */
 enum { HEAD, BODY, CHUNK_SIZE, CHUNK, CHUNK_END, TRAILER, TO_CLOSE };
@@ -89,7 +94,7 @@ static _Atomic int64_t from_ns = INT64_MAX, to_ns = INT64_MAX, from_us = INT64_M
 
 static void usage(const char* why) {
     fprintf(stderr, "asks: %s\nusage: asks HOST:PORT --ask REQUEST:ANSWER [--ask ...] [--conns N] [--threads T] [--duration S]\n"
-                    "  [--warmup S] [--silent] [--slow MS,BYTES] [--events MS] [--sources K]\n", why);
+                    "  [--warmup S] [--silent] [--slow MS,BYTES] [--events MS [--tell]] [--sources K]\n", why);
     exit(2);
 }
 
@@ -483,6 +488,110 @@ static void* run(void* arg) {
     return NULL;
 }
 
+/* ---- --tell: who says what the others hear */
+
+typedef struct {
+    int fd;
+    char head[300]; /* to where the length of the body goes */
+    char in[4096];  /* what came of an answer that is not whole yet */
+    size_t in_n;
+    uint64_t said, answered;
+} teller;
+
+static uint64_t tell_errors;
+
+static void tell_wrong(const teller* t, const char* why) {
+    SAY("%.*s: %s\n", (int)strcspn(t->head, "\r"), t->head, why);
+    tell_errors++;
+    atomic_fetch_add(&errors_all, 1);
+}
+
+/* The answers that are there, each a head alone. */
+static void hear(teller* t) {
+    for (;;) {
+        ssize_t n = recv(t->fd, t->in + t->in_n, sizeof t->in - 1 - t->in_n, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        if (n <= 0) {
+            tell_wrong(t, "closed by the server");
+            return;
+        }
+        t->in_n += (size_t)n;
+        t->in[t->in_n] = 0;
+        char* end;
+        while ((end = strstr(t->in, "\r\n\r\n"))) {
+            if (strncmp(t->in, "HTTP/1.1 204", 12) != 0) tell_wrong(t, "not answered with 204");
+            t->answered++;
+            t->in_n -= (size_t)(end + 4 - t->in);
+            memmove(t->in, end + 4, t->in_n + 1);
+        }
+        if (t->in_n == sizeof t->in - 1) {
+            tell_wrong(t, "an answer without an end");
+            return;
+        }
+    }
+}
+
+static void* telling(void* arg) {
+    (void)arg;
+    teller* all = calloc((size_t)asks_n, sizeof *all);
+    size_t most = 0;
+    for (int i = 0; i < asks_n; i++) most = asks[i].body_size > most ? asks[i].body_size : most;
+    char* out = malloc(sizeof all->head + 64 + most);
+    if (!all || !out) die("memory");
+    for (int i = 0; i < asks_n; i++) {
+        const char* path = strchr(asks[i].bytes, ' ');
+        size_t n = path ? strcspn(path + 1, " \r\n") : 0;
+        if (n == 0 || n > 200) usage("--tell takes the path of each request");
+        snprintf(all[i].head, sizeof all[i].head, "POST %.*s HTTP/1.1\r\nHost: localhost\r\nContent-Length: ", (int)n, path + 1);
+        all[i].fd = socket(AF_INET, SOCK_STREAM, 0);
+        int one = 1;
+        struct timeval most_wait = {.tv_sec = 5};
+        if (all[i].fd < 0 || connect(all[i].fd, (struct sockaddr*)&target, sizeof target) != 0) die("connect");
+        setsockopt(all[i].fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        setsockopt(all[i].fd, SOL_SOCKET, SO_SNDTIMEO, &most_wait, sizeof most_wait);
+    }
+    int64_t began = wall_us();
+    for (int64_t turn = 0; atomic_load(&errors_all) < MOST_ERRORS; turn++) {
+        int i = (int)(turn % asks_n);
+        teller* t = &all[i];
+        int64_t due = began + turn / asks_n * events_us + i * events_us / asks_n;
+        if (due >= atomic_load(&to_us)) break;
+        int64_t wait = due - wall_us();
+        if (wait > 0) nanosleep(&(struct timespec){wait / 1000000, wait % 1000000 * 1000}, NULL);
+        /* without the two ends of lines, which the server puts after it */
+        size_t tail = asks[i].body_size - 2;
+        char when[24];
+        int digits = snprintf(when, sizeof when, "%" PRId64, due);
+        size_t n = (size_t)sprintf(out, "%s%zu\r\n\r\n%s", t->head, (size_t)digits + tail, when);
+        memcpy(out + n, asks[i].body, tail);
+        n += tail;
+        for (size_t at = 0; at < n;) {
+            ssize_t took = send(t->fd, out + at, n - at, 0);
+            if (took > 0) {
+                at += (size_t)took;
+            } else if (errno != EINTR) {
+                tell_wrong(t, "a message not taken");
+                break;
+            }
+        }
+        t->said++;
+        hear(t);
+    }
+    for (int i = 0; i < asks_n; i++) {
+        teller* t = &all[i];
+        for (int tries = 0; t->answered < t->said && tries < 100 && atomic_load(&errors_all) < MOST_ERRORS; tries++) {
+            hear(t);
+            if (t->answered < t->said) nanosleep(&(struct timespec){0, 10000000}, NULL);
+        }
+        if (t->answered != t->said) tell_wrong(t, "messages without an answer");
+        close(t->fd);
+    }
+    free(all);
+    free(out);
+    return NULL;
+}
+
 /* ---- the start */
 
 int main(int argc, char** argv) {
@@ -492,6 +601,10 @@ int main(int argc, char** argv) {
         const char* a = argv[i];
         if (strcmp(a, "--silent") == 0) {
             silent = true;
+            continue;
+        }
+        if (strcmp(a, "--tell") == 0) {
+            tell = true;
             continue;
         }
         char* v = i + 1 < argc ? argv[++i] : NULL;
@@ -515,6 +628,10 @@ int main(int argc, char** argv) {
     if (events_us)
         for (int i = 0; i < asks_n; i++)
             if (asks[i].body_size == 0) usage("--events holds the events to the answer's body");
+    if (tell && !events_us) usage("--tell is for --events");
+    if (tell)
+        for (int i = 0; i < asks_n; i++)
+            if (asks[i].body_size < 2 || memcmp(asks[i].body + asks[i].body_size - 2, "\n\n", 2) != 0) usage("--tell takes events that end in two ends of lines");
     if (threads_n > conns_n) threads_n = conns_n;
     signal(SIGPIPE, SIG_IGN);
     allow_files(conns_n);
@@ -545,6 +662,8 @@ int main(int argc, char** argv) {
     }
     for (int t = 0; t < threads_n; t++)
         if (pthread_create(&ts[t], NULL, run, &ws[t]) != 0) die("a thread");
+    pthread_t teller_thread;
+    if (tell && pthread_create(&teller_thread, NULL, telling, NULL) != 0) die("a thread");
     worker sum = {.h = calloc(1, sizeof(histogram))};
     if (!sum.h) die("memory");
     for (int t = 0; t < threads_n; t++) {
@@ -558,6 +677,10 @@ int main(int argc, char** argv) {
         sum.bytes += w->bytes;
         sum.reopened += w->reopened;
         add_histogram(sum.h, w->h);
+    }
+    if (tell) {
+        pthread_join(teller_thread, NULL);
+        sum.errors += tell_errors;
     }
     printf("{\"answers\":%" PRIu64 ",\"seconds\":%.3f,\"per_second\":%.1f,\"wrong\":%" PRIu64 ",\"errors\":%" PRIu64 ",\"cut\":%" PRIu64
            ",\"missing\":%" PRIu64 ",\"reopened\":%" PRIu64 ",\"bytes_in\":%" PRIu64

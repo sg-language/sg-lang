@@ -1,0 +1,16 @@
+[package]
+name = "live"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# axum on `tokio`, as its examples of events and of a chat have them. The profile is that of `../../web/rust-hyper`.
+[dependencies]
+axum = "0.8"
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true
