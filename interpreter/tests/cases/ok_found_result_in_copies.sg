@@ -1,0 +1,28 @@
+// What the lambda returns names a type parameter of the function it is written in: it is found
+// anew in each copy of the function, and in the function as it is written.
+R made<R>(int n, read Func<int, R> make) {
+    return make(n)
+}
+
+T pick<T>(read T one) where T : IClonable {
+    var found = made(3, n => one.clone())
+    return found
+}
+
+List<T> twice<T>(read T one) where T : IClonable {
+    return made(2, n => made(n, m => List<T> { one.clone(), one.clone() }))
+}
+
+struct Held<T> where T : IClonable {
+    T inner
+
+    public T again(read this) {
+        return made(1, n => this.inner.clone())
+    }
+}
+
+void main() {
+    print($"{pick("two")} {pick(4)} {pick('c')}")
+    print($"{twice("a").length()} {twice(1.5)[1]}")
+    print($"{Held<string> { inner = "held" }.again()} {Held<bool> { inner = true }.again()}")
+}

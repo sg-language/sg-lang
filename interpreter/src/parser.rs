@@ -2,7 +2,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
-use crate::lexer::{lex, lex_all, Part, Tok, Token};
+use crate::lexer::{Part, Tok, Token, lex, lex_all, MAX_NESTING};
 use crate::types::{FloatTy, IntTy, Ty};
 
 /// Words of the language that are read where they stand, not names: `shared T`, `weak T`,
@@ -46,55 +46,105 @@ pub fn parse_files(src: &str, files: &[FileIn]) -> Res<Program> {
 pub fn parse_all(src: &str, files: &[FileIn]) -> (Program, Vec<Diag>) {
     let mut wrong = Vec::new();
     let mut program = Program::default();
-    for (start, end, module, map) in files {
-        let range = Span::new(*start, *end);
-        let (toks, lex_wrong) = match lex(src, range, false) {
-            Ok(toks) => (toks, Vec::new()),
-            Err(_) => lex_all(src, range, None),
-        };
-        let after = lex_wrong.first().map_or(usize::MAX, |first| first.span.start);
-        let lex_wrong = lex_wrong.into_iter().map(Some).collect();
-        let mut parser = Parser { embed_base: program.embeds.len(), recovering: true, range, after, lex_wrong, ..Parser::new(src, map.clone(), toks) };
-        let (structs, enums, funcs, aliases) = (program.structs.len(), program.enums.len(), program.funcs.len(), program.aliases.len());
-        let (cvars, blocks, consts, statics) = (program.cvars.len(), program.blocks.len(), program.consts.len(), program.statics.len());
-        let interfaces = program.interfaces.len();
-        let uses = parser.file(&mut program).unwrap_or_else(|first| {
-            parser.wrong.push(first);
-            Vec::new()
-        });
-        wrong.append(&mut parser.wrong);
-        program.embeds.append(&mut parser.embeds);
-        program.blocks[blocks..].iter_mut().for_each(|(of, _)| *of = module.clone());
-        if !module.is_empty() {
-            let full = |name: &mut String| *name = format!("{module}.{name}");
-            program.structs[structs..].iter_mut().for_each(|decl| full(&mut decl.name));
-            program.enums[enums..].iter_mut().for_each(|decl| full(&mut decl.name));
-            program.funcs[funcs..].iter_mut().for_each(|func| full(&mut func.name));
-            program.aliases[aliases..].iter_mut().for_each(|alias| full(&mut alias.name));
-            program.interfaces[interfaces..].iter_mut().for_each(|decl| full(&mut decl.name));
-            program.cvars[cvars..].iter_mut().for_each(|var| full(&mut var.name));
-            program.consts[consts..].iter_mut().for_each(|decl| full(&mut decl.name));
-            for decl in &mut program.statics[statics..] {
-                full(&mut decl.name);
-                decl.init = static_init(&decl.name);
-            }
+    for (mut read, file) in read_apart(src, files).into_iter().zip(files) {
+        // The files `embed` names are counted over the whole program.
+        if !program.embeds.is_empty() && !read.0.embeds.is_empty() {
+            read = parse_one(src, file, program.embeds.len());
         }
-        program.consts.append(&mut parser.consts_found);
-        program.extents.extend(parser.extents.drain(..));
-        // A static of a block, and the function that gives its value.
-        for (decl, init) in parser.statics_found.drain(..) {
-            program.statics.push(decl);
-            program.funcs.push(init);
-        }
-        program.files.push(FileScope { start: *start, end: *end, module: module.clone(), uses, map: map.clone() });
+        program.take_in(read.0);
+        wrong.append(&mut read.1);
     }
     wrong.sort_by_key(|diag| diag.span.start);
     (program, wrong)
 }
 
-/// How deep a program may nest blocks, expressions, the operators of a chain (`a + b + c`),
-/// the fields, calls and indexes read one after another, types and patterns.
-pub const MAX_NESTING: usize = 1000;
+/// How much text one thread reads by itself sooner than others are started for the rest.
+const TEXT_ALONE: usize = 64 * 1024;
+
+/// How long the stack of a thread that reads files is: a program nested `MAX_NESTING` deep is
+/// read to its end on it.
+const READER_STACK: usize = crate::STACK_BYTES / 4;
+
+/// Each file as it is read by itself, in the order of `files`: what one says depends on no
+/// other, so they are read on as many threads as there are processors, the longest file first
+/// (choice 4623).
+fn read_apart(src: &str, files: &[FileIn]) -> Vec<(Program, Vec<Diag>)> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let long = |index: usize| files[index].1 - files[index].0;
+    let threads = match (0..files.len()).map(long).sum::<usize>() > TEXT_ALONE {
+        true => std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len()),
+        false => 1,
+    };
+    if threads == 1 {
+        return files.iter().map(|file| parse_one(src, file, 0)).collect();
+    }
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|index| std::cmp::Reverse(long(*index)));
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut read = Vec::new();
+        while let Some(index) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+            read.push((*index, parse_one(src, &files[*index], 0)));
+        }
+        read
+    };
+    let mut read = std::thread::scope(|scope| {
+        // A thread the system does not give is done without: this one reads what is left.
+        let others: Vec<_> = (1..threads).map_while(|_| crate::interp::spawn_marked(scope, READER_STACK, work).ok()).collect();
+        let mut read = work();
+        for other in others {
+            match other.join() {
+                Ok(more) => read.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        read
+    });
+    read.sort_by_key(|(index, _)| *index);
+    read.into_iter().map(|(_, read)| read).collect()
+}
+
+/// One file of the program, as `parse_all` reads it; `embeds` files are named by `embed` before it.
+fn parse_one(src: &str, (start, end, module, map): &FileIn, embeds: usize) -> (Program, Vec<Diag>) {
+    let mut program = Program::default();
+    let range = Span::new(*start, *end);
+    let (toks, lex_wrong) = match lex(src, range, false) {
+        Ok(toks) => (toks, Vec::new()),
+        Err(_) => lex_all(src, range, None),
+    };
+    let after = lex_wrong.first().map_or(usize::MAX, |first| first.span.start);
+    let lex_wrong = lex_wrong.into_iter().map(Some).collect();
+    let mut parser = Parser { embed_base: embeds, recovering: true, range, after, lex_wrong, ..Parser::new(src, map.clone(), toks) };
+    let uses = parser.file(&mut program).unwrap_or_else(|first| {
+        parser.wrong.push(first);
+        Vec::new()
+    });
+    program.embeds = parser.embeds;
+    program.blocks.iter_mut().for_each(|(of, _)| *of = module.clone());
+    if !module.is_empty() {
+        let full = |name: &mut String| *name = format!("{module}.{name}");
+        program.structs.iter_mut().for_each(|decl| full(&mut decl.name));
+        program.enums.iter_mut().for_each(|decl| full(&mut decl.name));
+        program.funcs.iter_mut().for_each(|func| full(&mut func.name));
+        program.aliases.iter_mut().for_each(|alias| full(&mut alias.name));
+        program.interfaces.iter_mut().for_each(|decl| full(&mut decl.name));
+        program.cvars.iter_mut().for_each(|var| full(&mut var.name));
+        program.consts.iter_mut().for_each(|decl| full(&mut decl.name));
+        for decl in &mut program.statics {
+            full(&mut decl.name);
+            decl.init = static_init(&decl.name);
+        }
+    }
+    program.consts.append(&mut parser.consts_found);
+    program.extents = parser.extents.into_iter().collect();
+    // A static of a block, and the function that gives its value.
+    for (decl, init) in parser.statics_found {
+        program.statics.push(decl);
+        program.funcs.push(init);
+    }
+    program.files.push(FileScope { start: *start, end: *end, module: module.clone(), uses, map: map.clone() });
+    (program, parser.wrong)
+}
 
 /// What is written between `<` and `>` after the name of a type: the sources of what it borrows,
 /// then its type parameters.

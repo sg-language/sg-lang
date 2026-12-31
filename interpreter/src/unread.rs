@@ -9,7 +9,7 @@
 //! x.close()`. A parameter is not looked at, nor a variable of an `IDisposable` type, whose use
 //! is its end.
 
-use std::collections::HashMap;
+use crate::quick::HashMap;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -59,7 +59,7 @@ struct Pass<'p> {
 
 /// Checks one body: the first local variable in it whose value is never read is the error.
 pub fn check(body: &Block, seen: &Seen, disposes: &dyn Fn(&Ty) -> bool, src: &str) -> Res<()> {
-    let mut pass = Pass { seen, kinds: HashMap::new(), usage: HashMap::new(), texts: Vec::new() };
+    let mut pass = Pass { seen, kinds: HashMap::default(), usage: HashMap::default(), texts: Vec::new() };
     pass.block(body);
     let mut locals: Vec<&(String, Ty, Span)> = seen.locals.values().collect();
     locals.sort_by_key(|(_, _, span)| span.start);

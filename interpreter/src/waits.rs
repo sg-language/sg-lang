@@ -17,7 +17,7 @@
 //! when any function whose address the program takes, with as many parameters and the same
 //! return type, waits.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -143,7 +143,7 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     // is looked at there.
     let own = bodies.len();
     let mut lambdas: Vec<(String, &Block, usize, Ty, Given)> = Vec::new();
-    let mut in_place: HashSet<usize> = HashSet::new();
+    let mut in_place: HashSet<usize> = HashSet::default();
     // What the language calls without a call written reaches these bodies too.
     let names: HashSet<String> = bodies.iter().map(|(name, _)| name.clone()).collect();
     let mut finder = Finder::new(fields, &names);
@@ -185,7 +185,7 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
 
     // Which functions wait: those that do it themselves, then those that call them, until
     // nothing more is found.
-    let mut waits: HashMap<String, Why> = HashMap::new();
+    let mut waits: HashMap<String, Why> = HashMap::default();
     for (name, scan) in &scans {
         if let Some((span, lock)) = scan.itself {
             waits.insert(name.to_string(), Why::Itself(span, lock));
@@ -239,8 +239,8 @@ pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
     for (owner, methods) in prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods))) {
         async_bodies.extend(methods.iter().filter(|method| method.is_async).map(|method| (format!("{owner}.{}", method.name), &method.body)));
     }
-    let asyncs: std::collections::HashSet<&str> = async_bodies.iter().map(|(name, _)| name.as_str()).collect();
-    let mut holds: HashMap<String, Why> = HashMap::new();
+    let asyncs: crate::quick::HashSet<&str> = async_bodies.iter().map(|(name, _)| name.as_str()).collect();
+    let mut holds: HashMap<String, Why> = HashMap::default();
     for (name, scan) in &scans {
         if let Some((span, what)) = &scan.holds {
             holds.insert(name.to_string(), Why::Holds(*span, what.clone()));
@@ -394,7 +394,7 @@ fn scanned<'a>(name: &str, body: &'a Block, let_go: &HashMap<(usize, usize), &Le
 /// What the language's own functions read that changes while no `lock` block ends: the
 /// conditions of `when` do not call them.
 fn read_outside<'a>(bodies: &'a [(String, &Block)], scans: &HashMap<&'a str, Body>) -> HashMap<&'a str, &'static str> {
-    let mut outside: HashMap<&str, &'static str> = HashMap::new();
+    let mut outside: HashMap<&str, &'static str> = HashMap::default();
     for (name, body) in bodies.iter().filter(|(name, _)| in_std(name)) {
         let mut found = None;
         walk_block(body, &mut |expr| found = found.or_else(|| unwoken_here(expr).map(|(_, what)| what)), &mut |_| {});
@@ -429,7 +429,7 @@ fn held_in(
     finder.begin();
     // The calls a `.name`, `[i]` or `[a..b]` follows: `await` takes all of what follows it, so
     // one of them is awaited in parentheses.
-    let mut followed: HashSet<(usize, usize)> = HashSet::new();
+    let mut followed: HashSet<(usize, usize)> = HashSet::default();
     let lambdas = item_lambdas(body);
     walk_block(
         body,
@@ -978,9 +978,9 @@ fn stream_name(expr: &Expr) -> Option<&str> {
 /// Refuses an async function that awaits itself, directly or through other async functions.
 /// An await of a `read Func<..., async R>` may run any async function lent to one of its kind (choice
 /// 3041), whose frame would lie in the frame of the copy that awaits it.
-fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collections::HashSet<&str>, taken: &[(String, usize, Ty, Given)]) -> Res<()> {
+fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &crate::quick::HashSet<&str>, taken: &[(String, usize, Ty, Given)]) -> Res<()> {
     // Breadth first, with the way back to `start` for the message.
-    let mut came_from: HashMap<&str, (&str, Span)> = HashMap::new();
+    let mut came_from: HashMap<&str, (&str, Span)> = HashMap::default();
     let mut queue: Vec<&str> = vec![start];
     let mut at = 0;
     while at < queue.len() {

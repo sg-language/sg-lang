@@ -2,6 +2,7 @@
 //! indexes, implicit conversions) so the interpreter does not repeat its work.
 
 use crate::diag::Span;
+pub use crate::spec::{Letter, Spec};
 use crate::types::{FloatTy, IntTy, Ty};
 
 #[derive(Default)]
@@ -39,7 +40,7 @@ pub struct Program {
     /// is written and by the first place of `type_args` a type parameter in it stands for
     /// (`first_type_arg`), which tells the copies of one text apart. Filled in by the checker;
     /// the C back end, which reads the types as they are written, finds the struct here.
-    pub instances: std::collections::HashMap<(usize, usize, usize), String>,
+    pub instances: crate::quick::HashMap<(usize, usize, usize), String>,
     /// The types the copies of the generic functions were made with: a type written `#g3` in a
     /// copy is the fourth of these (see `Func::made_of`). Filled in by the checker.
     pub type_args: Vec<crate::types::Ty>,
@@ -65,13 +66,13 @@ pub struct Program {
     pub plain: crate::raw::PlainTypes,
     /// The same fields with each distinct type still written, as the header of a library names
     /// them (choice 2788); `plain` has the base that lays the values out.
-    pub plain_named: std::collections::HashMap<String, Vec<Ty>>,
+    pub plain_named: crate::quick::HashMap<String, Vec<Ty>>,
     /// What each function of C takes and gives, under its full name. Filled in by the checker.
-    pub foreign: std::collections::HashMap<String, (Vec<Ty>, Ty)>,
+    pub foreign: crate::quick::HashMap<String, (Vec<Ty>, Ty)>,
     /// The variables of C declared in `extern` blocks (`extern { int opterr }`).
     pub cvars: Vec<CVarDecl>,
     /// The type of each variable of C, under its full name. Filled in by the checker.
-    pub cvar_types: std::collections::HashMap<String, Ty>,
+    pub cvar_types: crate::quick::HashMap<String, Ty>,
     /// Every `extern` block, with the module it is written in, also one that declares nothing:
     /// `extern "curl" { }` names a library that the C file of its module needs.
     pub blocks: Vec<(String, Foreign)>,
@@ -101,7 +102,7 @@ pub struct Program {
     /// The structs, unions and enums that have each interface of the program's own, by the
     /// full names of the interface and of the types, a generic one once for each list of types
     /// it is written with. Written by the checker once every body is checked.
-    pub implementors: std::collections::HashMap<String, Vec<String>>,
+    pub implementors: crate::quick::HashMap<String, Vec<String>>,
     /// Each `notImplemented()` of the program, in the order they are written: where, and what
     /// it says when the program reaches it (`not implemented: Circle.area of IShape`). Written
     /// by the checker once every body is checked; a build for release refuses a program that
@@ -133,7 +134,7 @@ pub struct Program {
     pub statics: Vec<StaticDecl>,
     /// The size and the alignment of each struct and enum, at most what C gives them. Filled in
     /// by the checker.
-    pub value_layouts: std::collections::HashMap<String, (u64, u64)>,
+    pub value_layouts: crate::quick::HashMap<String, (u64, u64)>,
     /// Borrows of items of a list, an array or a window taken beside another borrow of the same
     /// place that may share an item with them (choices 2011-2015): under where each is written,
     /// the borrows it is held apart from, checked when it is taken. Filled in by the checker.
@@ -145,7 +146,37 @@ pub struct Program {
     /// Where each declaration of a type, a function, a field, a variant, an alias, a const, a
     /// static or a variable of C is written in the whole, from its first word to its last
     /// character, by where its name starts: what the language server shows as its outline.
-    pub extents: std::collections::HashMap<usize, Span>,
+    pub extents: crate::quick::HashMap<usize, Span>,
+}
+
+impl Program {
+    /// Adds what one file declares to what the files before it do. The fields a file does not
+    /// give are named too, so that a new field is put on one side or the other.
+    pub fn take_in(&mut self, file: Program) {
+        let Program {
+            labeled, structs, enums, funcs, tests, aliases, interfaces, files, cvars, blocks, consts, embeds, statics, extents,
+            // Found once every file is read.
+            tuples: _, tuple_structs: _, generics: _, generic_structs: _, generic_enums: _, instances: _, type_args: _,
+            built_in: _, templates: _, plain: _, plain_named: _, foreign: _, cvar_types: _, exported: _,
+            exported_named: _, variadic: _, library: _, freestanding: _, other_machine: _, left_out: _, implementors: _,
+            unwritten: _, lib_dirs: _, static_program: _, home: _, const_values: _, sizes: _, value_layouts: _,
+            windows: _, hints: _,
+        } = file;
+        self.labeled |= labeled;
+        self.structs.extend(structs);
+        self.enums.extend(enums);
+        self.funcs.extend(funcs);
+        self.tests.extend(tests);
+        self.aliases.extend(aliases);
+        self.interfaces.extend(interfaces);
+        self.files.extend(files);
+        self.cvars.extend(cvars);
+        self.blocks.extend(blocks);
+        self.consts.extend(consts);
+        self.embeds.extend(embeds);
+        self.statics.extend(statics);
+        self.extents.extend(extents);
+    }
 }
 
 /// A borrow that must not share an item with another, checked when the program runs: two `ref`
@@ -2802,72 +2833,6 @@ pub enum InterpPart {
     Text(String),
     /// A value, and how it is written when the text says more than "as `print` writes it".
     Expr(Expr, Option<Spec>),
-}
-
-/// What follows the value inside `{ }`: `{n,5}`, `{name,-10}`, `{b:X2}`, `{price,8:F2}`.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Spec {
-    /// Characters the value takes at least, filled with spaces: on the left (the value
-    /// stands to the right) when positive, on the right when negative. 0 when none is written.
-    pub width: i32,
-    /// The letter after `:` and the number after it.
-    pub letter: Option<(Letter, Option<u32>)>,
-    /// Where the part after the value is written, for the errors about it.
-    pub span: Span,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Letter {
-    /// `x`: an integer in hex with small letters; the number is the digits it has at least.
-    Hex,
-    /// `X`: the same with capital letters.
-    HexUpper,
-    /// `b`: an integer in binary.
-    Binary,
-    /// `D`: an integer in decimal, with at least this many digits.
-    Decimal,
-    /// `F`: a fractional number with exactly this many digits after the point.
-    Fixed,
-    /// `e`: a fractional number as C's `%e` writes it, this many digits after the point (6 when
-    /// none is written): `3.142e+00` (1892).
-    Exponent,
-    /// `E`: the same with a capital `E`.
-    ExponentUpper,
-    /// `g`: as C's `%g` writes it, this many significant digits (6 when none is written; 0 is
-    /// 1), in the shorter of the two forms, trailing zeros left out: `3.14159`, `1e+21` (1892).
-    General,
-    /// `G`: the same with a capital `E`.
-    GeneralUpper,
-}
-
-impl Letter {
-    /// As it is written after `:`.
-    pub fn name(self) -> char {
-        match self {
-            Letter::Hex => 'x',
-            Letter::HexUpper => 'X',
-            Letter::Binary => 'b',
-            Letter::Decimal => 'D',
-            Letter::Fixed => 'F',
-            Letter::Exponent => 'e',
-            Letter::ExponentUpper => 'E',
-            Letter::General => 'g',
-            Letter::GeneralUpper => 'G',
-        }
-    }
-
-    /// The digits when none follow the letter: C's 6 for `e` and `g`, the least for the rest.
-    pub fn default_digits(self) -> u32 {
-        match self {
-            Letter::Exponent | Letter::ExponentUpper | Letter::General | Letter::GeneralUpper => 6,
-            _ => 0,
-        }
-    }
-
-    /// `F`, `e`, `E`, `g` and `G`: the letters of a fractional number.
-    pub fn fractional(self) -> bool {
-        matches!(self, Letter::Fixed | Letter::Exponent | Letter::ExponentUpper | Letter::General | Letter::GeneralUpper)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq)]

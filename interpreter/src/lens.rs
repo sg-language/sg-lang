@@ -9,7 +9,7 @@
 //! in a check that found nothing wrong: one that did may have stopped a body before a name
 //! (choice 2562).
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 
 use crate::diag::Span;
 use crate::index::{Index, Origin, SymbolKind, Target};
@@ -49,7 +49,7 @@ impl Lens {
 /// How many places each symbol is written in, by its number, its declaration left out: across
 /// every file the check read.
 fn counted(index: &Index) -> HashMap<usize, usize> {
-    let mut counts = HashMap::new();
+    let mut counts = HashMap::default();
     for (file, known) in index.files.iter().enumerate() {
         for each in &known.refs {
             let Target::Symbol(id) = each.target else { continue };
