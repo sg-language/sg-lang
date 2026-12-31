@@ -7403,10 +7403,10 @@ impl<'a> Emitter<'a> {
                     body.push_str(" default: break; } return out;");
                 }
                 Ty::List(item) => {
-                    let copy = self.copy_at(item, "&a->ptr[i]", span)?;
+                    let copied = self.items_copied(item, "out.ptr", "a->ptr", "a->len", span)?;
                     let _ = write!(
                         body,
-                        "{ctype} out = {{ 0 }}; if (a->len > 0) {{ out.ptr = sg_alloc((size_t)a->len * sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); if (!out.ptr) abort(); for (int64_t i = 0; i < a->len; i++) out.ptr[i] = {copy}; out.len = out.cap = a->len; }} return out;"
+                        "{ctype} out = {{ 0 }}; if (a->len > 0) {{ out.ptr = sg_alloc((size_t)a->len * sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); if (!out.ptr) abort(); {copied} out.len = out.cap = a->len; }} return out;"
                     );
                 }
                 Ty::Array(item, length) => {
@@ -7450,6 +7450,20 @@ impl<'a> Emitter<'a> {
             return Ok(format!("(*{at})"));
         }
         Ok(format!("{}({at})", self.cloner(ty, span)?))
+    }
+
+    /// The line that copies the `len` items at `from`, of which there is at least one, into the room
+    /// at `to`: all of them at once when an item owns nothing (choice 4628), one by one when each has
+    /// a copy to make. A C compiler does not make one copy of the loop, since what it writes might be
+    /// the length it goes by. Up to 64 bytes the loop stays, which is over before a call would be.
+    fn items_copied(&mut self, item: &Ty, to: &str, from: &str, len: &str, span: Span) -> Res<String> {
+        if !self.droppable(item) && !self.clones_itself(item) {
+            return Ok(format!(
+                "if ((size_t){len} * sizeof *{to} <= 64) {{ for (int64_t i = 0; i < {len}; i++) {to}[i] = {from}[i]; }} else memcpy({to}, {from}, (size_t){len} * sizeof *{to});"
+            ));
+        }
+        let copy = self.copy_at(item, &format!("&{from}[i]"), span)?;
+        Ok(format!("for (int64_t i = 0; i < {len}; i++) {to}[i] = {copy};"))
     }
 
     /// The pointer a `shared` or a `weak` value is (or a `T?` of one, or a borrow of one), only
@@ -7986,10 +8000,10 @@ impl<'a> Emitter<'a> {
                 Ty::Str => "sg_clone(key)".to_string(),
                 // A list of its own, made of the items the window shows.
                 Ty::List(item) => {
-                    let each = self.copy_at(item, "&key.ptr[i]", span)?;
+                    let copied = self.items_copied(item, "copy.ptr", "key.ptr", "key.len", span)?;
                     format!(
                         "({{ {key_c} copy = {{ NULL, 0, 0 }}; if (key.len > 0) {{ copy.ptr = sg_reserve(copy.ptr, &copy.cap, key.len, sizeof *copy.ptr, _Alignof(__typeof__(*copy.ptr))); \
-                         for (int64_t i = 0; i < key.len; i++) copy.ptr[i] = {each}; copy.len = key.len; }} copy; }})"
+                         {copied} copy.len = key.len; }} copy; }})"
                     )
                 }
                 // Any other key is copied as an item of a list is (2990): itself when it owns
