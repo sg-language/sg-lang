@@ -1969,10 +1969,10 @@ fn compiled_long_task_leaves_its_loop() {
 #[test]
 #[cfg(target_os = "linux")]
 fn compiled_long_tasks_share_a_sleep() {
-    const LOOKS: &str = "if (rounds == w->watched && sg_pool_round(w, false) ";
+    const LOOKS: &str = "if ((rounds == w->watched || gives) && sg_pool_round(w, false) ";
     let c = sg::emit_c(LONG_TASK_HOLDS, "long-tasks-share-a-sleep.sg", true).unwrap();
     assert_eq!(c.matches(LOOKS).count(), 1, "the look of the clock's thread at a loop is not where this test leaves it out");
-    let c = format!("{ALWAYS_LONG}{}", c.replace(LOOKS, &LOOKS.replace("(rounds", "(false && rounds")));
+    let c = format!("{ALWAYS_LONG}{}", c.replace(LOOKS, &LOOKS.replace("((rounds", "(false && (rounds")));
     c_ends_on_two_threads(&c, "long-tasks-share-a-sleep", "heard 6 bytes while a task held its thread with 3\n", "no thread slept on the loop of a thread busy with one task");
 }
 
