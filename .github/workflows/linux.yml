@@ -375,6 +375,14 @@ jobs:
         run: |
           timeout 120 python3 trials/kv/reload.py --self-test
           timeout 600 python3 trials/kv/reload.py --check
+      # The server of files (choice 4633): SG's program, Go's `http.FileServer`, `ServeDir` of Rust and a server on hyper, each held to
+      # what a server of files must answer, the two written by hand to every edge of `trials/server/files/check.py` as well, and every
+      # case of both inputs gone through briefly. Four minutes, most of it the builds.
+      - name: The servers of files
+        working-directory: .
+        run: |
+          timeout 120 python3 trials/web_files.py --self-test
+          timeout 900 python3 trials/web_files.py --check
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

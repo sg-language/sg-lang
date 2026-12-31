@@ -148,7 +148,7 @@ def build(languages):
     return bins
 
 
-# nginx as it is run to serve files: a worker on each core of the server's four, each with room for
+# nginx as it is run to serve files: a worker on each core of the server's (four, or `NGINX_WORKERS`), each with room for
 # 4,096 connections (it lays out every one when it starts, so a room far past the cases' 1,000 would
 # be measured as its memory), its workers as the user of its master, which a master not run as root
 # gives them (so that the memory of each can be read: a worker of another user's hides its
@@ -160,11 +160,12 @@ def build(languages):
 NGINX_WRAPPER = r"""#!/bin/sh
 dir=$(mktemp -d)
 cat > "$dir/nginx.conf" <<EOF
-daemon off; master_process on; worker_processes 4; pid $dir/nginx.pid; error_log /dev/null crit;
+daemon off; master_process on; worker_processes ${NGINX_WORKERS:-4}; pid $dir/nginx.pid; error_log /dev/null crit;
 worker_rlimit_nofile 524288;
 events { worker_connections 4096; }
 http {
   access_log off; sendfile on; tcp_nopush on; tcp_nodelay on; etag off; server_tokens off;
+  client_body_temp_path $dir/body; proxy_temp_path $dir/proxy; fastcgi_temp_path $dir/fastcgi; uwsgi_temp_path $dir/uwsgi; scgi_temp_path $dir/scgi;
   keepalive_requests 1000000; keepalive_timeout 65; if_modified_since before;
   types { text/html html htm; text/css css; text/javascript js mjs; application/json json; text/plain txt;
     application/xml xml; image/svg+xml svg; image/png png; image/jpeg jpg jpeg; image/gif gif; image/webp webp;

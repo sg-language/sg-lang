@@ -1,0 +1,18 @@
+[package]
+name = "files-axum"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `ServeDir` of `tower-http` in axum, which is how a service of Rust serves its files: `examples/static-file-server` of axum. The allocator and
+# the profile are those of `../../sql/rust-axum`.
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+mimalloc = { version = "0.1", default-features = false }
+tokio = { version = "1.55.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"

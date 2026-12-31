@@ -17,7 +17,7 @@ asked for:
   `long`, more than one, a space, another unit, with `If-Range`), and a thousand ranges of a large
   file at random, each held to the bytes of the file;
 - `If-Modified-Since` in the three forms of RFC 9110, with the day of the week wrong, in another
-  case, a second of 60, years past what a date holds;
+  case, a second of 60, years past what a date holds, beside an `If-None-Match`;
 - HTTP/1.0 with and without `keep-alive`, requests sent together, HEAD of each;
 - a file that is cut, that grows and that is removed while it is sent to a client that reads slowly:
   the answer is never longer than it said, a cut one ends the connection, and the server goes on.
@@ -219,7 +219,7 @@ def model_get(root, method, target, headers):
         return text_answer(403, b"forbidden")
     mtime = int(info.st_mtime // 1)
     modified = http_date(mtime)
-    since = headers.get(b"if-modified-since")
+    since = headers.get(b"if-modified-since") if b"if-none-match" not in headers else None
     if since is not None:
         try:
             moment = parse_http_date(since.decode("utf-8"))
@@ -432,6 +432,8 @@ def cases(root):
         add(b"GET", b"/a.txt", [(b"If-Modified-Since", value)])
     add(b"GET", b"/a.txt", [(b"If-Modified-Since", b"Sun, 06 Nov 1994 08:49:37 GMT"), (b"Range", b"bytes=0-1")])
     add(b"GET", b"/big.bin", [(b"If-Modified-Since", b"Thu, 01 Jan 1970 00:00:00 GMT")])
+    add(b"GET", b"/a.txt", [(b"If-Modified-Since", b"Fri, 01 Jan 2100 00:00:00 GMT"), (b"If-None-Match", b"\"x\"")])
+    add(b"GET", b"/a.txt", [(b"If-None-Match", b"\"x\"")])
     add(b"GET", b"/a.txt", version=b"HTTP/1.0")
     add(b"GET", b"/a.txt", [(b"Connection", b"keep-alive")], version=b"HTTP/1.0")
     add(b"GET", b"/a.txt", [(b"Connection", b"close")])
