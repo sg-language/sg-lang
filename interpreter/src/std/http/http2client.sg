@@ -7,11 +7,13 @@
 // so that its body, its compression and its limits are read one way whatever the protocol.
 //
 // No task of its own reads the connection: a task does not outlive the one that started it. The
-// part of the connection that reads and writes (`Http2Driver`) is taken in turn by the tasks that
-// wait on it, each a turn at a time: a task whose stream has nothing to read, or whose window is
-// shut, takes it if no other task has it, sends what the streams have and reads what came, then
-// puts it back and looks again. One request alone drives its own connection, as over HTTP/1.1; an
-// idle connection is read by nobody until it is used.
+// part of the connection that reads and writes (`Http2Driver`) is held by one of the tasks that
+// wait on it: a task whose stream has nothing to read, or whose window is shut, takes it if no
+// other task has it, sends what the streams have and reads what came, turn after turn, until its
+// own stream has what it waits for. After each turn it tells the tasks whose streams have
+// something now, and those alone (choice 4618), and as it goes one that still waits, which drives
+// on. One request alone drives its own connection, as over HTTP/1.1; an idle
+// connection is read by nobody until it is used.
 
 // Milliseconds a connection may be silent while a request waits on it before it is asked with a
 // `PING`, and how long the answer may take before the connection is closed (choice 3517).
@@ -20,6 +22,10 @@ const long Http2PingAnswerTime = 10000
 
 // What a `PING` of the client carries.
 const string Http2ClientPingWords = "sg-ping?"
+
+// Milliseconds a stream whose answer came whole waits for the server to say its end, before it is
+// reset (choice 4619).
+const long Http2EndTime = 10000
 
 // The streams a client opens on a connection before the server's settings say how many it takes,
 // and when they say no bound, as Go's client.
@@ -30,11 +36,51 @@ const long Http2UnboundStreams = 1000
 struct Http2Line {
     Http2Shared s
     // The part that reads and writes, `null` while a task drives the connection.
-    Http2Driver? driver
+    Http2Driver*? driver
+    // The key of the stream whose task was told to drive the connection and has not looked yet, 0
+    // for none. While the driver is here, the others that wait rely on that task.
+    uint called
     // The key of the next pipe.
     uint nextKey
     // The most streams the server takes at once.
     long most
+
+    // Whether the task that waits so for the stream at `at` goes on: it has bytes to read, or it
+    // takes more, or it ended.
+    bool goesOn(read this, nint at, Http2Wait waits) {
+        if this.s.over {
+            return true
+        }
+        var st = read this.s.streams[at]
+        if waits == Http2Wait.Read {
+            return st.inputAt < st.input.length() || st.inputEnded || st.reset
+        }
+        return st.reset || st.data.length() - st.dataAt < Http2QueuedBytes
+    }
+
+    // The tasks to tell, which wait no more (`http2Tell`, out of the lock): those that go on, and,
+    // when the driver is here and none was called to it, one more, which takes it.
+    List<shared locked Http2Turn> due(ref this) {
+        var due = List<shared locked Http2Turn>()
+        for i in 0..this.s.streams.length() {
+            var waits = this.s.streams[i].waits
+            if waits == Http2Wait.Nothing {
+                continue
+            }
+            if !this.goesOn(i, waits) {
+                if this.driver is null || this.called != 0 {
+                    continue
+                }
+                this.called = this.s.streams[i].key
+            }
+            this.s.streams[i].waits = Http2Wait.Nothing
+            var turn = read this.s.streams[i].turn
+            if turn is not null {
+                due.add(share turn)
+            }
+        }
+        return due
+    }
 }
 
 // The part of a connection that reads and writes, held by one task at a time.
@@ -223,7 +269,9 @@ struct Http2Driver {
             return
         }
         var at = s.find(head.stream)
-        if at < 0 {
+        // A server that refused a stream may answer the frames still on their way to it with one more
+        // reset, of another code: the first one counts.
+        if at < 0 || s.streams[at].reset {
             return
         }
         if http2Uint(payload, 0) == 0 && s.streams[at].inputEnded {
@@ -390,7 +438,7 @@ struct Http2Driver {
 // A connection of HTTP/2 over `io`, its preface and settings ready to go with the first request.
 shared locked Http2Line http2Line(HttpStream io, read HttpClientConnectionOptions options) {
     var limits = Http2Options {}
-    var driver = Http2Driver {
+    var driver = new Http2Driver {
         io = io, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535, receiveWindow = limits.connectionWindow,
         maxHeadBytes = options.maxHeadBytes, maxHeaders = options.maxHeaders, writeTime = options.idleTimeout, gathering = 0, gathered = List<byte>(), gatheredFrames = 0,
         gatheredEnded = false, control = List<byte>(), failed = false, block = List<byte>.repeat(0, Http2HeadBytes + Http2LeastFrameBytes), start = 0, filled = 0,
@@ -406,7 +454,7 @@ shared locked Http2Line http2Line(HttpStream io, read HttpClientConnectionOption
         streamCreditMost = (long)limits.streamWindow / 2, answered = 0, earned = 0, client = true, nextId = 1, heads = List<byte>(), maxFrame = Http2LeastFrameBytes, refusing = false,
         peerWindow = 65535, peerStreams = Http2FirstStreams
     }
-    return new shared locked Http2Line { s = state, driver = driver, nextKey = 1, most = Http2FirstStreams }
+    return new shared locked Http2Line { s = state, driver = driver, called = 0, nextKey = 1, most = Http2FirstStreams }
 }
 
 // A stream for a request over `scheme`, its pipe's key; `null` when the connection takes no more:
@@ -416,7 +464,7 @@ uint? http2Open(read shared locked Http2Line line, read string scheme) {
     lock line as l {
         if !l.s.over && !l.s.refusing && http2Counted(l.s) < l.most {
             var driver = ref l.driver
-            if driver is not null && l.s.streams.length() == 0 {
+            if driver is not null && http2Counted(l.s) == 0 {
                 driver.heard = Instant.now()
             }
             var limits = Http2Options {}
@@ -427,7 +475,7 @@ uint? http2Open(read shared locked Http2Line line, read string scheme) {
                 chunked = false, headLeft = 0, declared = -2, received = 0, unread = 0, credit = 0, window = limits.streamWindow, answering = Http2Answering.Head,
                 left = 0, head = List<byte>(), isHead = false, blocks = List<Http2Block>(), data = List<byte>(), dataAt = 0, trailers = null,
                 sendWindow = l.s.peerWindow, taskEnded = false, endSent = false, reset = false, resetWith = null,
-                resetSent = false, refused = false
+                resetSent = false, refused = false, turn = new shared locked Http2Turn { come = false }, waits = Http2Wait.Nothing, ending = null
             })
             key = k
         }
@@ -540,35 +588,81 @@ bool http2Answer(read HpackFields fields, bool ended, bool isHead, ref List<byte
 }
 
 // The pipe of `key` is let go of: a stream whose request or answer is not whole is reset with
-// `CANCEL`, and one not yet opened forgotten.
-void http2LetGo(ref Http2Shared s, uint key) {
+// `CANCEL`, and one not yet opened forgotten. One whose answer came whole waits for the server to
+// say its end, which some servers do once they are done with the request: reset, it would be one
+// more of the resets a server counts as an attack (choice 4619). Whether the connection has
+// something to send for it.
+bool http2LetGo(ref Http2Shared s, uint key) {
     var at = s.findKey(key)
     if at < 0 {
-        return
+        return false
     }
     s.streams[at].taskEnded = true
-    if !s.streams[at].reset && s.streams[at].id != 0 && !(s.streams[at].endSent && s.streams[at].inputEnded) {
+    if http2Done(s.streams[at]) {
+        http2TakeOut(ref s, at)
+    } else if s.streams[at].reset {
+        return true
+    } else if s.streams[at].endSent && s.streams[at].came() {
+        var st = ref s.streams[at]
+        st.ending = Instant.now()
+        s.credit += st.unread
+        st.unread = 0
+        st.input.clear()
+        st.inputAt = 0
+    } else {
         s.resetAt(at, Http2Code.Cancel)
+        return true
+    }
+    if s.credit < s.creditMost {
+        return false
     }
     s.wake.cancel()
+    return true
 }
 
-// Lets go of the client's streams that ended: let go of by their pipe, and whole or reset.
+// Resets the streams that waited `Http2EndTime` for the server to say their end: the server counts
+// them against its bound. The milliseconds until the next one is due, `most` at most, and no more
+// than that time while there are streams: one may begin to wait while the connection is read.
+long http2EndLate(ref Http2Shared s, long most) {
+    long left = s.streams.length() > 0 && most > Http2EndTime ? Http2EndTime : most
+    for i in 0..s.streams.length() {
+        var since = s.streams[i].ending
+        if since is not null && !s.streams[i].reset && !s.streams[i].inputEnded {
+            long due = Http2EndTime - since.elapsed().milliseconds()
+            if due <= 0 {
+                s.resetAt(i, Http2Code.Cancel)
+            } else if due < left {
+                left = due
+            }
+        }
+    }
+    return left
+}
+
+// Whether a client's stream is over: let go of by its pipe, and whole or reset.
+bool http2Done(read Http2Stream st) {
+    return st.taskEnded && (st.id == 0 || (st.endSent && st.inputEnded) || (st.reset && (st.resetWith is null || st.resetSent)))
+}
+
+// Takes the stream at `at` out, the window of what was not read of it given back.
+void http2TakeOut(ref Http2Shared s, nint at) {
+    if !s.streams[at].reset {
+        s.credit += s.streams[at].unread
+    }
+    var last = s.streams.removeLast() ?? panic("a stream")
+    if at < s.streams.length() {
+        s.streams[at] = last
+    }
+}
+
+// Lets go of the client's streams that are over.
 void http2Forget(ref Http2Shared s) {
     nint i = 0
     while i < s.streams.length() {
-        var st = read s.streams[i]
-        bool done = st.taskEnded && (st.id == 0 || (st.endSent && st.inputEnded) || (st.reset && (st.resetWith is null || st.resetSent)))
-        if !done {
+        if http2Done(s.streams[i]) {
+            http2TakeOut(ref s, i)
+        } else {
             i += 1
-            continue
-        }
-        if !st.reset {
-            s.credit += st.unread
-        }
-        var last = s.streams.removeLast() ?? panic("a stream")
-        if i < s.streams.length() {
-            s.streams[i] = last
         }
     }
 }
@@ -595,6 +689,7 @@ async void http2Turn(read shared locked Http2Line line, ref Http2Driver d, bool 
             if pinged is not null {
                 left = Http2PingAnswerTime - pinged.elapsed().milliseconds()
             }
+            left = http2EndLate(ref l.s, left)
             l.s.wake.cancelAfter(left < 0 ? 0 : (int)left)
             wait = l.s.wake.token()
         }
@@ -665,12 +760,12 @@ async void http2Turn(read shared locked Http2Line line, ref Http2Driver d, bool 
     d.block = block
 }
 
-// The client's streams the server counts against its bound: those not yet ended both ways.
+// The streams in use: those of a call, neither ended both ways nor reset. The server may count more
+// against its bound (`openStreams`), for which the head of a new one waits.
 long http2Counted(read Http2Shared s) {
     long n = 0
     for st in read s.streams {
-        bool ended = (st.endSent && st.inputEnded) || (st.reset && (st.resetWith is null || st.resetSent))
-        if !ended {
+        if !st.taskEnded && !st.reset && !(st.endSent && st.inputEnded) {
             n += 1
         }
     }
@@ -708,15 +803,27 @@ long http2Most(read shared locked Http2Line line) {
     return most
 }
 
+// Tells the tasks that go on, out of the connection's lock.
+void http2Tell(List<shared locked Http2Turn> told) {
+    for turn in told {
+        lock turn as t {
+            t.come = true
+        }
+    }
+}
+
 // Closes a connection the pool lets go of, idle: it says `GOAWAY` and closes. One a task drives
 // is closed when the last that holds it lets it go.
 async void http2End(shared locked Http2Line line) {
-    Http2Driver? taken = null
+    Http2Driver*? taken = null
+    var told = List<shared locked Http2Turn>()
     lock line as l {
         l.s.over = true
         l.s.wake.cancel()
         taken = l.driver.take()
+        told = l.due()
     }
+    http2Tell(told)
     if taken is not null {
         var d = taken
         if !d.failed {
@@ -731,12 +838,15 @@ async void http2End(shared locked Http2Line line) {
 
 // As `http2End` where nothing can be waited for: the connection closes with no `GOAWAY`.
 void http2Drop(read shared locked Http2Line line) {
-    Http2Driver? taken = null
+    Http2Driver*? taken = null
+    var told = List<shared locked Http2Turn>()
     lock line as l {
         l.s.over = true
         l.s.wake.cancel()
         taken = l.driver.take()
+        told = l.due()
     }
+    http2Tell(told)
     _ = taken
 }
 
@@ -753,9 +863,12 @@ struct Http2Turning : IDisposable {
     void dispose(ref this) {
         var line = this.line.take()
         if line is not null {
+            var told = List<shared locked Http2Turn>()
             lock line as l {
                 http2Over(ref l.s)
+                told = l.due()
             }
+            http2Tell(told)
         }
     }
 }
@@ -769,30 +882,41 @@ void http2Over(ref Http2Shared s) {
     s.wake.cancel()
 }
 
-// Puts the driver back after a turn; a connection that broke ends: its streams are reset, and what
-// it has to say, a `GOAWAY`, is sent before it closes.
-async void http2PutBack(read shared locked Http2Line line, Http2Driver d) {
+// The driver after a turn, which goes on with the task that had it. A connection that broke ends:
+// its streams are reset, and what it has to say, a `GOAWAY`, is sent before it closes.
+async Http2Driver*? http2Whole(read shared locked Http2Line line, Http2Driver* d) {
     if !d.failed {
-        lock line as l {
-            l.driver = d
-        }
-        return
+        return d
     }
+    var told = List<shared locked Http2Turn>()
     lock line as l {
         http2Over(ref l.s)
+        told = l.due()
     }
+    http2Tell(told)
     if d.control.length() > 0 {
         var limit = CancellationSource()
         limit.cancelAfter(1000)
         _ = await d.io.writeBytesAsync(d.control[..], limit.token())
     }
     _ = await d.io.closeAsync()
+    return null
+}
+
+// A task drives the connection no more: one that waits is told to, if any does.
+void http2PutBack(read shared locked Http2Line line, Http2Driver* d) {
+    var told = List<shared locked Http2Turn>()
+    lock line as l {
+        l.driver = d
+        told = l.due()
+    }
+    http2Tell(told)
 }
 
 // A turn that only sends, when no task drives the connection: what a stream let go of, or a window
 // given back, goes without waiting for the next read.
 async void http2Flush(shared locked Http2Line line) {
-    Http2Driver? taken = null
+    Http2Driver*? taken = null
     lock line as l {
         taken = l.driver.take()
     }
@@ -801,7 +925,77 @@ async void http2Flush(shared locked Http2Line line) {
         var turning = Http2Turning { line = share line }
         await http2Turn(line, ref d, false, CancellationToken.None)
         turning.done()
-        await http2PutBack(line, d)
+        var whole = await http2Whole(line, d)
+        if whole is not null {
+            http2PutBack(line, whole)
+        }
+    }
+}
+
+// Waits until the stream of `key` has what the task waits for (`Http2Line.goesOn`), and drives the
+// connection meanwhile when no other task does. A turn of its own reads when nothing can be sent: a
+// window shut is opened only by what the server sends.
+async Result<void, IoError> http2WaitFor(read shared locked Http2Line line, uint key, Http2Wait waits, read CancellationToken token) {
+    Http2Driver*? held = null
+    while true {
+        bool ready = false
+        bool done = false
+        var told = List<shared locked Http2Turn>()
+        shared locked Http2Turn? turn = null
+        lock line as l {
+            if l.called == key {
+                l.called = 0
+            }
+            var at = l.s.findKey(key)
+            ready = at < 0 || l.goesOn(at, waits)
+            done = ready || token.isCancelled()
+            if held is not null {
+                if done {
+                    l.driver = held.take()
+                }
+                told = l.due()
+            } else if done {
+                // Told to drive, it goes on without: another is told.
+                if l.driver is not null {
+                    told = l.due()
+                }
+            } else {
+                held = l.driver.take()
+                if held is null {
+                    l.s.streams[at].waits = waits
+                    var own = read l.s.streams[at].turn
+                    turn = own is not null ? share own : null
+                }
+            }
+        }
+        http2Tell(told)
+        if done {
+            return ready ? Ok() : Error(IoError.Cancelled(Cancelled {}))
+        }
+        if turn is not null {
+            await http2Turned(line, key, turn, token)
+        } else if held is not null {
+            var d = held
+            var turning = Http2Turning { line = share line }
+            await http2Turn(line, ref d, true, token)
+            turning.done()
+            held = await http2Whole(line, d)
+        }
+    }
+}
+
+// Waits until the task of `key` is told by its `turn` to look again, or gives up. Told as it gives
+// up, it looks once more the next time it waits, for nothing.
+async void http2Turned(read shared locked Http2Line line, uint key, read shared locked Http2Turn turn, read CancellationToken token) {
+    await lock (token) turn as t when t.come {
+        t.come = false
+        return
+    } cancelled {}
+    lock line as l {
+        var at = l.s.findKey(key)
+        if at >= 0 {
+            l.s.streams[at].waits = Http2Wait.Nothing
+        }
     }
 }
 
@@ -876,18 +1070,24 @@ struct Http2ClientPipe : IStream {
     }
 
     public Result<void, IoError> close(this) {
+        bool due = false
         lock this.line as l {
-            http2LetGo(ref l.s, this.key)
+            due = http2LetGo(ref l.s, this.key)
         }
-        http2Flush(share this.line).wait()
+        if due {
+            http2Flush(share this.line).wait()
+        }
         return Ok()
     }
 
     public async Result<void, IoError> closeAsync(this) {
+        bool due = false
         lock this.line as l {
-            http2LetGo(ref l.s, this.key)
+            due = http2LetGo(ref l.s, this.key)
         }
-        await http2Flush(share this.line)
+        if due {
+            await http2Flush(share this.line)
+        }
         return Ok()
     }
 
@@ -905,18 +1105,13 @@ struct Http2ClientPipe : IStream {
 async Result<nint, IoError> http2Read(read shared locked Http2Line line, uint key, ref byte[] buffer, read CancellationToken token) {
     while true {
         Result<nint, IoError>? got = null
-        Http2Driver? taken = null
         bool due = false
-        await lock (token) line as l when l.s.readable(key) || l.driver is not null {
+        lock line as l {
             if l.s.readable(key) {
                 long credit = l.s.credit
                 got = l.s.give(key, ref buffer)
                 due = l.s.credit >= l.s.creditMost && credit < l.s.creditMost || l.s.wake.token().isCancelled()
-            } else {
-                taken = l.driver.take()
             }
-        } cancelled {
-            return Error(IoError.Cancelled(Cancelled {}))
         }
         if got is not null {
             if due {
@@ -924,56 +1119,38 @@ async Result<nint, IoError> http2Read(read shared locked Http2Line line, uint ke
             }
             return got
         }
-        if taken is not null {
-            var d = taken
-            var turning = Http2Turning { line = share line }
-            await http2Turn(line, ref d, true, token)
-            turning.done()
-            await http2PutBack(line, d)
-            if token.isCancelled() {
-                return Error(IoError.Cancelled(Cancelled {}))
-            }
-        }
+        try await http2WaitFor(line, key, Http2Wait.Read, token)
     }
 }
 
-// Sends what the stream holds, driving the connection when no other task does, until what it
-// holds is under the bound and its head went, as the server's windows let it go. A turn of its
-// own reads when nothing can be sent: a window shut is opened only by what the server sends.
+// After a write: what the stream holds is sent, by the task that drives the connection, which the
+// write told, or by this one when none does. The end of a request is left to the read of its answer,
+// which comes next. Waits while the stream holds more than the bound, as the server's windows let it
+// go.
 async Result<void, IoError> http2Room(read shared locked Http2Line line, uint key, read CancellationToken token) {
-    while true {
-        if token.isCancelled() {
-            return Error(IoError.Cancelled(Cancelled {}))
-        }
-        Http2Driver? taken = null
-        bool room = false
-        bool over = false
-        // A connection that ended has no driver, and its heads not sent are never sent.
-        await lock (token) line as l when l.s.over || l.s.writable(key) && l.s.heads.length() == 0 || l.driver is not null {
-            if l.s.over {
-                over = true
-            } else if l.s.writable(key) && l.s.heads.length() == 0 {
-                room = true
-            } else {
-                taken = l.driver.take()
-            }
-        } cancelled {
-            return Error(IoError.Cancelled(Cancelled {}))
-        }
-        if over {
-            return Error(IoError.ConnectionReset)
-        }
-        if room {
-            return Ok()
-        }
-        if taken is not null {
-            var d = taken
-            var turning = Http2Turning { line = share line }
-            await http2Turn(line, ref d, true, token)
-            turning.done()
-            await http2PutBack(line, d)
+    if token.isCancelled() {
+        return Error(IoError.Cancelled(Cancelled {}))
+    }
+    bool full = false
+    bool free = false
+    bool over = false
+    lock line as l {
+        var at = l.s.findKey(key)
+        full = !l.s.writable(key)
+        free = l.driver is not null && at >= 0 && !l.s.streams[at].whole()
+        over = l.s.over
+    }
+    if full {
+        try await http2WaitFor(line, key, Http2Wait.Write, token)
+    } else if free {
+        await http2Flush(share line)
+    }
+    if full || free {
+        lock line as l {
+            over = l.s.over
         }
     }
+    return over ? Error(IoError.ConnectionReset) : Ok()
 }
 
 // A read of the pipe of `key` that gives what it read, for a read that is not async.

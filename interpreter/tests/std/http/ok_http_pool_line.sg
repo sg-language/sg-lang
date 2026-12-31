@@ -1,0 +1,173 @@
+// Calls of `HttpClient` that wait for a connection keep a line (choice 4616). The one connection of
+// an origin goes to them in the order they asked, one that gives up leaves the line, and where the
+// server closes the connection after each answer the first of them opens the next. So it is over
+// one connection of HTTP/2 whose server takes one stream at once. Many calls over four connections
+// are all answered, and the server never sees a fifth.
+
+struct Seen {
+    List<string> targets
+    int open
+    int most
+    int made
+}
+
+async void note(read shared locked Seen seen, read string target) {
+    lock seen as s {
+        s.targets.add(target.clone())
+    }
+    if target == "/hold" {
+        await Task.delay(150)
+    }
+}
+
+async Result<void, IoError> serve(TcpStream stream, shared locked Seen seen) {
+    lock seen as s {
+        s.open += 1
+        s.made += 1
+        s.most = s.most.max(s.open)
+    }
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var target = conn.request().target().clone()
+        await note(seen, target)
+        if target.startsWith("/last") {
+            lock seen as s {
+                s.open -= 1
+            }
+            conn.closeAfterAnswer()
+        }
+        try await conn.respondAsync(200, "text/plain", target.asBytes())
+    }
+    return await conn.closeAsync()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, shared locked Seen seen, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => tasks.add(serve(stream, share seen))
+            Error(_) => break
+        }
+    }
+    _ = await Task.whenAll(tasks)
+    return Ok()
+}
+
+struct Site : IHttpApplication {
+    shared locked Seen seen
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var target = ctx.request.path().clone()
+        await note(this.seen, target)
+        return await ctx.response.respondAsync(200, "text/plain", target.asBytes())
+    }
+}
+
+async Result<void, IoError> runs(HttpServer<Site> server, CancellationToken stop) {
+    return await server.runAsync(stop)
+}
+
+async string get(shared HttpClient api, string address, CancellationToken token) {
+    var url = Url.parse(address) ?? panic("not an address")
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), token) {
+        Ok(answer) => return (await answer.readAllTextAsync(token)) ?? "the body failed"
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+void told(read shared locked Seen seen) {
+    lock seen as s {
+        var line = ""
+        for target in read s.targets {
+            line.write($" {target}")
+        }
+        print($"  the server saw{line}")
+        s.targets.clear()
+    }
+}
+
+// One call has the one connection for a while, and eight ask meanwhile, one after another; two of
+// them give up before it is free.
+async void inLine(shared HttpClient api, read string base, read string name, read shared locked Seen seen) {
+    var held = get(share api, $"{base}/hold".toString(), CancellationToken.None)
+    await Task.delay(20)
+    var calls = List<Task<string>>()
+    var sources = List<CancellationSource>()
+    for i in 1..9 {
+        sources.add(CancellationSource())
+        calls.add(get(share api, $"{base}/{name}{i}".toString(), sources[i - 1].token()))
+        await Task.delay(5)
+    }
+    sources[2].cancel()
+    sources[5].cancel()
+    print($"  {await held}")
+    for one in await Task.whenAll(calls) {
+        print($"  {one}")
+    }
+    told(seen)
+}
+
+async int many(shared HttpClient api, string base, int calls) {
+    var right = 0
+    for i in 0..calls {
+        var target = $"/many{i}".toString()
+        if await get(share api, $"{base}{target}".toString(), CancellationToken.None) == target {
+            right += 1
+        }
+    }
+    return right
+}
+
+async void overOne(read string base, read shared locked Seen seen) {
+    var one = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = 1 })
+    print("one connection:")
+    await inLine(share one, base, "call", seen)
+    print("one that is closed after each answer:")
+    await inLine(share one, base, "last", seen)
+    lock seen as s {
+        print($"  {s.made} connections made, {s.most} at once")
+        s.most = 0
+    }
+}
+
+async void overFour(read string base, read shared locked Seen seen) {
+    var four = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = 4 })
+    var tasks = List<Task<int>>()
+    for _ in 0..60 {
+        tasks.add(many(share four, base.clone(), 10))
+    }
+    var right = 0
+    for n in await Task.whenAll(tasks) {
+        right += n
+    }
+    lock seen as s {
+        print($"sixty tasks over four connections: {right} calls answered, no more than four connections: {s.most <= 4}")
+        s.targets.clear()
+    }
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = $"http://127.0.0.1:{listener.port()}".toString()
+    var seen = new shared locked Seen { targets = List<string>(), open = 0, most = 0, made = 0 }
+    var stop = CancellationSource()
+    var server = serveAll(listener, share seen, stop.token())
+    await overOne(base, seen)
+    await overFour(base, seen)
+    stop.cancel()
+    try await server
+
+    var options = HttpServerOptions { connection = HttpOptions { http2 = Http2Options { maxStreams = 1 } }, stopOnSignals = false }
+    var second = HttpServer(Site { seen = share seen }, options)
+    try second.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var at = $"http://127.0.0.1:{second.ports()[0]}".toString()
+    var ending = CancellationSource()
+    var running = runs(second, ending.token())
+    var both = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = 1, protocols = HttpProtocols.Http2 })
+    print("one stream of HTTP/2 at once:")
+    print($"  {await get(share both, $"{at}/first".toString(), CancellationToken.None)}")
+    print($"  {await get(share both, $"{at}/second".toString(), CancellationToken.None)}")
+    await inLine(share both, at, "stream", seen)
+    ending.cancel()
+    return await running
+}
