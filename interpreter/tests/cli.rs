@@ -1111,6 +1111,109 @@ async void main() {
     assert!(held < 40_000, "2,000 tasks that wait hold {held} KB");
 }
 
+/// What a busy time left behind goes back to the system once little or nothing is asked of a program on the network (choice 4615): 5,000
+/// tasks hold 100 MB at once and end, and seconds later the program holds a small part of that. Once with tasks that take no time, and
+/// once with ones so long that the threads of the pool sleep on all the loops together (choice 4426), where one takes the wake of another.
+#[test]
+#[cfg(unix)]
+fn a_program_gives_back_what_a_busy_time_left() {
+    use std::io::{BufRead, Write};
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_gives_back_what_a_busy_time_left");
+    let program = "void computes(int microseconds) {
+    var since = Instant.now()
+    while since.elapsed().microseconds() < microseconds {
+    }
+}
+
+async int holds(int microseconds, Sender<int> here, Channel<int> end) {
+    computes(microseconds)
+    var held = List<byte>.repeat(1, 20_000)
+    _ = await here.sendAsync(1)
+    _ = await end.receiveAsync()
+    computes(microseconds)
+    return held[19_999]
+}
+
+void letGo(Sender<int> sender) {}
+
+async Result<void, IoError> main(List<string> args) {
+    var microseconds = int.parse(args[0]) ?? 0
+    var listener = try TcpListener.bind(\"127.0.0.1:0\")
+    var client = try await TcpStream.connectAsync($\"127.0.0.1:{listener.port()}\".toString())
+    var conn = try await listener.acceptAsync()
+    var here = Channel<int>(1)
+    var told = here.sender()
+    var end = Channel<int>(1)
+    var ending = end.sender()
+    var tasks = List<Task<int>>()
+    for _ in 0..5000 {
+        tasks.add(holds(microseconds, told.clone(), end.clone()))
+    }
+    for _ in 0..5000 {
+        _ = await here.receiveAsync()
+    }
+    print(\"all hold\")
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = await Stdin.readLineAsync(ref line)
+    letGo(ending)
+    var sum = 0
+    for one in await Task.whenAll(tasks) {
+        sum += one
+    }
+    print(sum)
+    _ = Stdout.flush()
+    _ = await Stdin.readLineAsync(ref line)
+    try await client.writeBytesAsync(\"still here\".asBytes())
+    var buffer = byte[32](0)
+    print(try await conn.readBytesAsync(ref buffer))
+    return Ok()
+}
+";
+    write(&dir, "p.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "p.sg", "--release", "-o", "p"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    for microseconds in ["0", "100"] {
+        let mut child = Command::new(dir.join("p")).arg(microseconds).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        // What `ps` tells on macOS counts what was given back until the system has another use for it.
+        let held = |child: &std::process::Child| -> u64 {
+            let id = child.id().to_string();
+            if !cfg!(target_os = "macos") {
+                let told = Command::new("ps").args(["-o", "rss=", "-p", &id]).output().unwrap();
+                return String::from_utf8_lossy(&told.stdout).trim().parse().unwrap();
+            }
+            let told = String::from_utf8(Command::new("footprint").args(["-p", &id]).output().unwrap().stdout).unwrap();
+            let words: Vec<&str> = told.split("Footprint: ").nth(1).unwrap_or_else(|| panic!("no footprint in: {told}")).split_whitespace().take(2).collect();
+            let unit = ["KB", "MB", "GB"].iter().position(|unit| *unit == words[1]).unwrap_or_else(|| panic!("no size in: {told}"));
+            (words[0].parse::<f64>().unwrap() * 1024f64.powi(unit as i32)) as u64
+        };
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut said = String::new();
+        out.read_line(&mut said).unwrap();
+        assert_eq!(said, "all hold\n");
+        let most = held(&child);
+        child.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        said.clear();
+        out.read_line(&mut said).unwrap();
+        assert_eq!(said, "5000\n");
+        let since = std::time::Instant::now();
+        let mut left = held(&child);
+        while left > most / 4 && since.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            left = held(&child);
+        }
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        said.clear();
+        out.read_line(&mut said).unwrap();
+        assert_eq!(said, "10\n");
+        assert!(child.wait().unwrap().success());
+        assert!(most > 90_000 && left <= most / 4, "tasks of {microseconds} us: held {most} KB, and {left} KB twenty seconds after they ended");
+    }
+}
+
 /// What the C compiler refuses is told by whose mistake it is (choice 2230): a C file of the
 /// program's own, with the compiler's first error said again; a compiler that names no error, or
 /// ends with 0 and writes nothing, as one that may not be a C compiler.

@@ -1584,6 +1584,11 @@ typedef struct sg_worker {
     uint32_t ran_looked;
     int64_t used;
 #endif
+    /* It is asked to give back what it holds (`sg_pool_calm`), under `sg_pool.lock`. The rest is the clock's thread's alone: the
+       tasks it had run when they were last counted, and the most it ran in a second since it was last asked. */
+    bool tidy;
+    uint32_t ran_counted;
+    uint32_t ran_most;
 #if SG_BLOCKS_KEPT
     /* The blocks it keeps of each size, and how many: this thread's alone, away from what others read. */
     _Alignas(64) sg_kept_block* blocks[SG_BLOCK_SIZES + 1];
@@ -1600,6 +1605,8 @@ static struct {
     _Alignas(128) sg_mtx lock;
     uint64_t state;
     sg_worker* asleep;
+    /* The thread that gives back what it holds, one at a time: written under the lock, and read by the watch. */
+    sg_worker* gives;
 #if SG_POOL_REST
     /* Where the thread that rests is told of a task from outside the pool, while one does. */
     sg_nap* resting;
@@ -2138,6 +2145,38 @@ static void sg_pool_swap(sg_worker* w, sg_worker* l) {
     __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
     __atomic_store_n(&w->notified, true, __ATOMIC_RELEASE);
 }
+/* What a busy time leaves behind goes back to the system (choice 4615). The allocator gives an empty page back some seconds after it
+   was let go of, but only as it is asked for more, and the pages a thread has of each size are that thread's own to give: a server
+   that 10,000 connections had left held 134 MB for as long as few or none came, and 4 MB once each thread had given back its own. So
+   the clock's thread counts what each thread of the pool runs in a second (`sg_pool_calm`), and one that ran less than an eighth of
+   the most since it was last asked, or none, gives back what it holds before it sleeps next. They do so one at a time, since the
+   allocator passes over what a second one gives meanwhile, and one that is done wakes the next that sleeps. A hundred megabytes take
+   a thread ten milliseconds and more: it is awake for them, as in a long task, so the watch looks at its loop. In a debug build nothing
+   is given back, since the memory is the C library's. */
+#if defined(SG_MIMALLOC) && defined(__linux__)
+void sg_give_back(void);
+#elif defined(SG_MIMALLOC)
+void mi_collect(bool force);
+#define sg_give_back() mi_collect(true)
+#else
+#define sg_give_back() ((void)0)
+#endif
+/* Under the lock: a thread that was asked and sleeps is woken for it, unless one gives back what it holds now. */
+static void sg_tidy_next(void) {
+    for (int i = 0; i < sg_pool.threads && !sg_pool.gives; i++) {
+        sg_worker* w = &sg_pool.workers[i];
+        if (!w->tidy || !w->asleep || w->notified) continue;
+        if (w->driving) sg_pool_kick(i);
+        else sg_cnd_signal(&w->wake);
+        return;
+    }
+}
+/* Under the lock: thread `w`, on all the loops together, took what was to wake the thread of loop `l` for that. */
+static bool sg_tidy_other(sg_worker* w, sg_worker* l) {
+    if (l == w || !l->tidy || !l->asleep || l->notified) return false;
+    sg_pool_kick((int)(l - sg_pool.workers));
+    return true;
+}
 /* A thread with nothing to do waits on its loop of the network, or on all of them together, or sleeps on
    its condition in a program without one, until it is woken to search or a loop wakes tasks for it. It says
    whether it searches. */
@@ -2157,6 +2196,9 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
     /* Counted asleep only after that look: a task put while this thread searched woke nobody,
        and the thread that put it may be asleep by now. */
     sg_live_idle();
+    /* It passed on to another thread what was to wake that one (`sg_tidy_other`): it sleeps on its own loop, where it takes nobody
+       else's wake (`sg_pool_watch` has them sleep together again). */
+    bool alone = false;
     sg_mtx_lock(&sg_pool.lock);
     for (;;) {
         if (w->notified) {
@@ -2167,8 +2209,10 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             return true;
         }
         if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) {
+            /* Asked to give back what it holds, and the only one to do so now, it looks at its loop and does not sleep. */
+            bool tidy = w->tidy && !sg_pool.gives;
             /* What it asked its ring for is given to the kernel in a round of its own loop alone. */
-            bool together = __atomic_load_n(&sg_pool_long, __ATOMIC_ACQUIRE) && !sg_pool_owes;
+            bool together = __atomic_load_n(&sg_pool_long, __ATOMIC_ACQUIRE) && !sg_pool_owes && !alone && !tidy;
             sg_worker* l = w;
             __atomic_store_n(&w->together, together, __ATOMIC_RELAXED);
             __atomic_store_n(&w->driving, true, __ATOMIC_RELEASE);
@@ -2179,20 +2223,29 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             /* The clock's thread may be in a short round of this loop (it read the thread awake
                before it slept): it is soon done. */
             if (together) l = sg_pool_wait_any(w);
-            else while (!sg_pool_round(w, true)) sg_pause();
+            else {
+                /* A round that does not wait is made by one that is counted awake: the waits it ends let go of what they hold. */
+                if (tidy) {
+                    sg_drive_up = true;
+                    sg_live_up();
+                }
+                while (!sg_pool_round(w, !tidy)) sg_pause();
+            }
             bool up = sg_drive_up;
             sg_drive_up = false;
             sg_mtx_lock(&sg_pool.lock);
             __atomic_store_n(&w->driving, false, __ATOMIC_RELAXED);
             __atomic_store_n(&w->together, false, __ATOMIC_RELAXED);
             sg_pool_swap(w, l);
-            if (w->notified || !sg_worker_has(w)) {
+            if (sg_tidy_other(w, l)) alone = true;
+            bool has = sg_worker_has(w);
+            if (w->notified || (!has && (!w->tidy || sg_pool.gives))) {
                 /* Counted by whoever told it, or asleep again: the count the answer of the loop
                    gave is let go. */
                 if (up) sg_live_idle();
                 continue;
             }
-            /* The loop woke tasks for this thread: it is awake again, not searching. */
+            /* The loop woke tasks for this thread, or it was asked to give back what it holds: it is awake again, not searching. */
             for (sg_worker** p = &sg_pool.asleep; *p; p = &(*p)->next_asleep) {
                 if (*p == w) {
                     *p = w->next_asleep;
@@ -2202,8 +2255,19 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
             __atomic_add_fetch(&sg_pool.state, 1, __ATOMIC_SEQ_CST);
             if (!up) sg_live_up();
+            if (!has) {
+                w->tidy = false;
+                __atomic_store_n(&sg_pool.gives, w, __ATOMIC_RELAXED);
+            }
             sg_mtx_unlock(&sg_pool.lock);
             sg_watch_wake();
+            if (!has) {
+                sg_give_back();
+                sg_mtx_lock(&sg_pool.lock);
+                __atomic_store_n(&sg_pool.gives, NULL, __ATOMIC_RELAXED);
+                sg_tidy_next();
+                sg_mtx_unlock(&sg_pool.lock);
+            }
             if (sg_ring_len(w) > SG_SHARE_AT) sg_pool_notify(NULL);
             return false;
         }
@@ -2509,7 +2573,9 @@ static void sg_pool_lengths(int running, uint32_t begun) {
    more thread woken to take them; and the loop of one that is awake and has had no round since is looked at without waiting, and
    the tasks it wakes go on the shared queue, for another thread. Whether any thread was awake, or
    in a program without the network whether any held a task that waits: the clock's thread looks
-   again soon if so, later and later if not. */
+   again soon if so, later and later if not. It also counts the sockets on the loops, for `sg_pool_calm`: how many there are, and the most
+   there were at a look since the threads last gave back for them. */
+static int64_t sg_sockets_now = 0, sg_sockets_most = 0;
 static bool sg_pool_watch(void) {
     bool driven = __atomic_load_n(&sg_pool_poll, __ATOMIC_SEQ_CST) != NULL;
     int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
@@ -2520,6 +2586,7 @@ static bool sg_pool_watch(void) {
 #endif
     int running = 0, asleep = 0, together = 0;
     uint32_t begun = 0;
+    int64_t sockets = 0;
     for (int i = 0; i < n; i++) {
         sg_worker* w = &sg_pool.workers[i];
         uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED), ran_seen = __atomic_load_n(&w->ran_seen, __ATOMIC_RELAXED);
@@ -2531,20 +2598,25 @@ static bool sg_pool_watch(void) {
         __atomic_store_n(&w->ran_seen, ran, __ATOMIC_RELAXED);
         w->slept_seen = slept;
         if (!driven) continue;
+        sockets += __atomic_load_n(&w->sockets, __ATOMIC_RELAXED);
         begun += ran - ran_seen;
         uint32_t rounds = __atomic_load_n(&w->rounds, __ATOMIC_ACQUIRE);
         if (!__atomic_load_n(&w->asleep, __ATOMIC_SEQ_CST)) {
             awake = true;
-            if (__atomic_load_n(&w->polling, __ATOMIC_RELAXED) == 0) running++;
+            /* One that gives back what it holds is in no task, and nobody else looks at its loop. */
+            bool gives = __atomic_load_n(&sg_pool.gives, __ATOMIC_RELAXED) == w;
+            if (__atomic_load_n(&w->polling, __ATOMIC_RELAXED) == 0 && !gives) running++;
             /* It may have gone to sleep on all the loops meanwhile, and been woken: this round may have taken that wake,
                which is given again. */
-            if (rounds == w->watched && sg_pool_round(w, false) && __atomic_load_n(&w->together, __ATOMIC_ACQUIRE) && __atomic_load_n(&w->notified, __ATOMIC_ACQUIRE)) sg_pool_kick(i);
+            if ((rounds == w->watched || gives) && sg_pool_round(w, false) && __atomic_load_n(&w->together, __ATOMIC_ACQUIRE) && __atomic_load_n(&w->notified, __ATOMIC_ACQUIRE)) sg_pool_kick(i);
         } else {
             asleep++;
             if (__atomic_load_n(&w->together, __ATOMIC_RELAXED)) together++;
         }
         w->watched = __atomic_load_n(&w->rounds, __ATOMIC_ACQUIRE);
     }
+    sg_sockets_now = sockets;
+    if (sockets > sg_sockets_most) sg_sockets_most = sockets;
     if (driven && sg_pool_join) {
         sg_pool_lengths(running, begun);
         /* All that sleep do so on their own loops: one is woken, and goes to sleep on all of them. */
@@ -3108,10 +3180,42 @@ static void sg_tasks_watch(void) {
     __atomic_store_n(&sg_tasks_asked, true, __ATOMIC_SEQ_CST);
     sg_clock_poke();
 }
+/* On the clock's thread, in a program on the network: once a second, and as the watch stops since no thread has been awake for as long
+   (`still`), each thread that has little to do now, by what it had before, is asked to give back what that left behind (`sg_pool_park`);
+   and so is every thread once more than half of the sockets are gone, since a crowd may leave while others keep the threads as busy as
+   they were. Whether any was asked. A test gives the time. */
+#ifndef SG_CALM_LOOK
+#define SG_CALM_LOOK 1000000000
+#endif
+#define SG_CALM_LESS 8
+#define SG_CALM_GONE 64
+static bool sg_pool_calm(bool still) {
+    static int64_t next = 0;
+    int64_t now = sg_now();
+    if (!__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE) || (now < next && !still)) return false;
+    next = now + SG_CALM_LOOK;
+    bool gone = sg_sockets_most - sg_sockets_now > SG_CALM_GONE && sg_sockets_now < sg_sockets_most / 2, asked = false;
+    if (gone) sg_sockets_most = sg_sockets_now;
+    sg_mtx_lock(&sg_pool.lock);
+    for (int i = 0; i < sg_pool.threads; i++) {
+        sg_worker* w = &sg_pool.workers[i];
+        uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED), did = ran - w->ran_counted;
+        w->ran_counted = ran;
+        if (did > w->ran_most) w->ran_most = did;
+        if (!gone && (!w->ran_most || (!still && did && did >= w->ran_most / SG_CALM_LESS))) continue;
+        w->ran_most = still ? 0 : did;
+        w->tidy = asked = true;
+    }
+    sg_tidy_next();
+    sg_mtx_unlock(&sg_pool.lock);
+    return asked;
+}
 /* A look of the watch, the clock's lock held (and let go meanwhile). */
 static void sg_watch_look(void) {
     sg_mtx_unlock(&sg_clock_lock);
     bool awake = sg_pool_watch();
+    /* One that was asked is awake soon, and its loop is looked at while it gives back. */
+    if (sg_pool_calm(false)) awake = true;
     sg_mtx_lock(&sg_clock_lock);
     if (awake) {
         sg_watch_every = SG_WATCH_FIRST;
@@ -3126,6 +3230,7 @@ static void sg_watch_look(void) {
         __atomic_store_n(&sg_watch_idle, true, __ATOMIC_SEQ_CST);
         sg_mtx_unlock(&sg_clock_lock);
         awake = sg_pool_watch();
+        if (!awake) (void)sg_pool_calm(true);
         sg_mtx_lock(&sg_clock_lock);
         if (!awake) {
             sg_watch_at = -1;

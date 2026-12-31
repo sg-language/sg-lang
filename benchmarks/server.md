@@ -115,9 +115,9 @@ memory and the files the server holds are read halfway through the measured time
 | C | 5.36 ms | 11.57 ms | 44.3 MB | 10,111 | 0 |
 
 With the limit the busy connections are answered within a third of the time at p99, and the 10,000 files of
-the slow ones are given back. The memory the server holds does not fall: the buffers are freed inside the
-program, and glibc does not give the pages in the middle of its heap back to the system; new connections take
-them again. The other servers have no such limit, as most servers of their kind do not; `tokio` and hyper
+the slow ones are given back. The memory the server held did not fall when this was measured, in November: the buffers were freed inside the
+program, and glibc did not give the pages in the middle of its heap back to the system. A program gives such memory back since
+[choice 4615](../design/decisions/2026-12-31.md#what-a-busy-time-left-goes-back). The other servers have no such limit, as most servers of their kind do not; `tokio` and hyper
 would bound a request with `tokio::time::timeout`, Zig and C with a timer of their own.
 
 ## A reader that lends its block

@@ -1969,10 +1969,10 @@ fn compiled_long_task_leaves_its_loop() {
 #[test]
 #[cfg(target_os = "linux")]
 fn compiled_long_tasks_share_a_sleep() {
-    const LOOKS: &str = "if (rounds == w->watched && sg_pool_round(w, false) ";
+    const LOOKS: &str = "if ((rounds == w->watched || gives) && sg_pool_round(w, false) ";
     let c = sg::emit_c(LONG_TASK_HOLDS, "long-tasks-share-a-sleep.sg", true).unwrap();
     assert_eq!(c.matches(LOOKS).count(), 1, "the look of the clock's thread at a loop is not where this test leaves it out");
-    let c = format!("{ALWAYS_LONG}{}", c.replace(LOOKS, &LOOKS.replace("(rounds", "(false && rounds")));
+    let c = format!("{ALWAYS_LONG}{}", c.replace(LOOKS, &LOOKS.replace("((rounds", "(false && (rounds")));
     c_ends_on_two_threads(&c, "long-tasks-share-a-sleep", "heard 6 bytes while a task held its thread with 3\n", "no thread slept on the loop of a thread busy with one task");
 }
 
@@ -2571,8 +2571,11 @@ fn interpreted_input_cancel() {
 /// thread (`ok_pool_queues`). Under the thread sanitizer when it is there. Then once more
 /// with the pauses of `-DSG_PAUSE_WAKES` (see `ok_wake_races`), under the thread sanitizer and
 /// under the address sanitizer: a task freed while the thread that ended its wait still wakes
-/// it is seen there. And on Linux those with a loop of the network so that any task is a long one, and so that they
-/// are now long and now not (choice 4426): the threads then sleep on all the loops together, or go from the one sleep to the other.
+/// it is seen there. In those the threads with little to do are looked for each millisecond, not
+/// each second, so that one after another is woken all the time to give back what it holds (choice
+/// 4615). And on Linux those with a loop of the network so that any task is a long one, and so that
+/// they are now long and now not (choice 4426): the threads then sleep on all the loops together, or
+/// go from the one sleep to the other.
 #[test]
 fn compiled_small_pools() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2618,7 +2621,7 @@ fn compiled_small_pools() {
             cc.arg("-DSG_BLOCKS_KEPT=1");
         }
         if paused {
-            cc.arg("-DSG_PAUSE_WAKES");
+            cc.args(["-DSG_PAUSE_WAKES", "-DSG_CALM_LOOK=1000000"]);
         }
         if let Some((_, task, sure, events)) = length {
             cc.args([format!("-DSG_LONG_TASK={task}"), format!("-DSG_LONG_SURE={sure}"), format!("-DSG_LOOP_EVENTS={events}")]);
