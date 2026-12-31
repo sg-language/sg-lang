@@ -85,6 +85,8 @@ one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choice
 The server of files is measured beside Go's `http.FileServer` and Rust's `ServeDir` as well, by [`web_files.py`](web_files.py) (choice 4633).
 Three whole programs are measured in SG, Go and Rust by [`web_programs.py`](web_programs.py) (choice 4634): the [store](server/resp/README.md), a [gateway](server/gateway/README.md) before two servers, and
 [rooms](server/live/README.md) where what one says all the others hear.
+What the store and the servers of HTTP do when their clients break off, crawl or flood them, and what they hold after half an hour of work, is asked by [`web_trouble.py`](web_trouble.py)
+([its page](server/trouble.md), choices 4635, 4636 and 4637).
 [`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
 [`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522), and
 [what it does when something goes wrong](shop/load/trouble.md), a panic, an end where it stands, a database that is started again, a program or a table that stands still, no file left to open, a full disk, a limit of memory, a log that is rotated, two servers behind a balancer that are stopped one after the other, tried by `trouble.py` (choices 4525, 4527, 4528, 4529, 4530, 4531 and 4533).

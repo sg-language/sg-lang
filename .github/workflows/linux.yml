@@ -293,7 +293,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     services:
@@ -391,6 +391,14 @@ jobs:
         run: |
           timeout 120 python3 trials/web_programs.py --self-test
           timeout 600 python3 trials/web_programs.py --check
+      # What the store and the servers of HTTP do when their clients are not good ones (choices 4635, 4636 and 4637), in SG, Go and Rust:
+      # they break off, crawl, read nothing, send what is no request, flood HTTP/2, and ask for long. Every case of both inputs with a few
+      # clients; SG's servers must stand each. `curl` is the other client in a flood, since `oha` is not here. Five minutes.
+      - name: The servers whose clients are not good ones
+        working-directory: .
+        run: |
+          timeout 120 python3 trials/web_trouble.py --self-test
+          timeout 900 python3 trials/web_trouble.py --check
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

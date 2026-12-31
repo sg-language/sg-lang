@@ -19,7 +19,7 @@ The keys are 10,000 of 16 bytes, all of them put in before, and one command in t
 | `store-idle` | 10,000 clients that ask once and then say nothing | Each server of a service keeps a pool open. **What each costs in memory**, and what is given back once they are gone |
 | `store-hot`, `store-hot-pipeline` | The second input: values of 1 KB, half of the commands SET, 200 clients, and all of them for 100 of the 10,000 keys; then the same with 16 commands on their way each | What is asked for is never spread evenly: a sale has one product. **The locks are fought for here**, and a value is written while others want to read it |
 
-`load.c` asks. The server has one half of the processors and the load the other.
+`load.c` asks. The server has one half of the processors and the load the other. What the store does when its clients break off, crawl or read nothing, and what it holds after half an hour, has [a page of its own](../trouble.md).
 
 **How each is held to it.** `--check` gives each every command with every answer, keys and values with the ends of lines and zeros in them, a value of 1 MB, a command that comes a byte at a time, and what is no command, after which the connection must end with an error of the protocol. SG alone takes no key that is not UTF-8, and is not asked for one.
 
