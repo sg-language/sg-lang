@@ -178,7 +178,7 @@ const AT_ONCE: &[&str] = &["sg_chan_start", "sg_sel_begin"];
 
 /// A quick sum of a name, for the table of the names of one text.
 #[derive(Default, Clone, Copy)]
-struct Quick(u64);
+pub(crate) struct Quick(u64);
 
 impl Quick {
     fn add(&mut self, word: u64) {
@@ -224,7 +224,7 @@ struct Word {
 const NONE: u32 = u32::MAX;
 
 /// Whether a byte goes on a name.
-fn in_name(byte: u8) -> bool {
+pub(crate) const fn in_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
 }
 
@@ -2424,7 +2424,10 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let compiler = cc.get_program().to_owned();
     let flags = crate::cc::compile_only(cc.get_args());
     let before = before(code, lines);
-    let (source, mut said, headers) = preprocessed(&compiler, &flags, &before, lines, work)?;
+    let (source, mut said, headers) = match preprocessed_here(&compiler, &flags, &before, lines, work) {
+        Some(made) => made,
+        None => preprocessed(&compiler, &flags, &before, lines, work)?,
+    };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let clang = crate::cc::is_clang(&compiler.to_string_lossy());
     // The aliases are the assembler's, which a build that writes no machine code before it links has no use for.
@@ -2484,6 +2487,17 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
 /// The C as it comes out of the preprocessor, what that said of the program's own files of C (`#warning`), and the files it took in.
 type Preprocessed = (Vec<u8>, Vec<u8>, std::collections::BTreeSet<PathBuf>);
 
+/// What `preprocessed` gives, for less: the front of the C comes from the cache (`front.rs`), and what is made for the program is read
+/// here (`macros.rs`). None where all of it has to go through the C compiler's own preprocessor: the program has files of C of its own,
+/// there is no cache, or something in it is not read here.
+fn preprocessed_here(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Option<Preprocessed> {
+    let (front, made) = before.text.split_once(MADE).filter(|_| !before.own)?;
+    let front = crate::front::Front::of(compiler, flags, front, lines, work)?;
+    let made = crate::macros::taken_out(made.as_bytes(), front.macros(), lines)?;
+    let end: &[u8] = if front.text().ends_with(b"\n") { b"" } else { b"\n" };
+    Some(([front.text(), end, MADE.as_bytes(), &made].concat(), Vec::new(), front.taken_in))
+}
+
 /// Runs the preprocessor. The files of C of the program are taken in under their whole path; what they take in lies beside them.
 fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<Preprocessed, Not> {
     let (given, out, rule) = (work.join("units.c"), work.join("units.i"), work.join("units.d"));
@@ -2498,29 +2512,11 @@ fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before
         return Err(if before.own { Not::Asked } else { Not::Failed(crate::cc::first_lines(&ran.stderr)) });
     }
     let source = std::fs::read(&out).map_err(|error| format!("cannot read {}: {error}", out.display()))?;
-    let headers = taken_in(&std::fs::read_to_string(&rule).unwrap_or_default()).into_iter().filter(|file| *file != given).collect();
+    let headers = crate::front::taken_in(&std::fs::read_to_string(&rule).unwrap_or_default()).into_iter().filter(|file| *file != given).collect();
     Ok(match before.own {
         true => (if lines { source } else { marks_of_own(&source) }, ran.stderr, headers),
         false => (source, Vec::new(), headers),
     })
-}
-
-/// The files in a rule a C compiler wrote for `make`: `units.i: units.c /usr/include/stdio.h \` and on in the next line. In a name a
-/// space and a `#` have a backslash before them, and a `$` is written twice.
-fn taken_in(rule: &str) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut name = String::new();
-    let mut letters = rule.split_once(": ").map_or("", |(_, files)| files).chars().chain(['\n']).peekable();
-    while let Some(letter) = letters.next() {
-        match (letter, letters.peek()) {
-            ('\\', Some('\n' | '\r')) => {}
-            ('\\', Some(' ' | '#')) | ('$', Some('$')) => name.extend(letters.next()),
-            (' ' | '\n' | '\r' | '\t', _) if name.is_empty() => {}
-            (' ' | '\n' | '\r' | '\t', _) => files.push(PathBuf::from(std::mem::take(&mut name))),
-            _ => name.push(letter),
-        }
-    }
-    files
 }
 
 /// What comes out of the preprocessor with no mark of lines but those of the program's own files of C, for which it was asked
@@ -2634,15 +2630,6 @@ fn beside<S, T: Send>(threads: usize, count: usize, own: impl Fn() -> S + Sync, 
 mod tests {
     use super::*;
 
-    /// What a C compiler writes of the files it took in, read as `make` reads it.
-    #[test]
-    fn the_files_of_a_rule_are_read() {
-        let files = |rule: &str| taken_in(rule).iter().map(|file| file.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        assert_eq!(files("units.i: units.c /usr/include/stdio.h \\\n /usr/include/x86_64-linux-gnu/bits/types.h \\\n  /opt/a\\ b/c\\#1/d$$.h\n"), ["units.c", "/usr/include/stdio.h", "/usr/include/x86_64-linux-gnu/bits/types.h", "/opt/a b/c#1/d$.h"]);
-        assert_eq!(files("C:\\work\\units.i: C:\\work\\units.c \\\r\n  C:\\Program\\ Files\\ucrt\\stdio.h\r\n"), ["C:\\work\\units.c", "C:\\Program Files\\ucrt\\stdio.h"]);
-        assert!(files("").is_empty() && files("units.i:\n").is_empty());
-    }
-
     /// A long function that goes round a loop in a loop stands for itself, for GCC in a build that optimises.
     #[test]
     fn a_nest_of_loops_is_not_written_into_its_caller() {
@@ -2689,6 +2676,28 @@ mod tests {
         let named: Vec<&Unit> = units.iter().filter(|unit| unit.name.starts_with(name)).collect();
         assert_eq!(named.len(), 1, "{name}: {:?}", units.iter().map(|unit| &unit.name).collect::<Vec<_>>());
         std::str::from_utf8(&named[0].text).unwrap()
+    }
+
+    /// The C of programs comes out as the C compiler's own preprocessor has it, word for word, and each in its line for a debugger.
+    #[cfg(unix)]
+    #[test]
+    fn the_c_is_read_as_the_c_compiler_reads_it() {
+        let Ok(compiler) = crate::cc::compiler() else { return };
+        for (program, release) in [("hello.sg", true), ("log_summary.sg", true), ("log_summary.sg", false), ("queue", true), ("sql", true), ("sql", false)] {
+            let sources = crate::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(program), false).unwrap();
+            let code = crate::emit_c_sources(&sources, !release).unwrap_or_else(|_| panic!("{program}"));
+            let flags = if release { ["-O3", "-DNDEBUG"] } else { ["-O0", "-g"] }.map(std::ffi::OsString::from);
+            let before = before(&code, !release);
+            let work = crate::cc::Work::new().unwrap();
+            let Ok((whole, _, headers)) = preprocessed(compiler.as_ref(), &flags, &before, !release, work.path()) else { panic!("{program}") };
+            let (here, _, taken_in) = preprocessed_here(compiler.as_ref(), &flags, &before, !release, work.path()).expect("nothing in it is left to the C compiler");
+            let (whole, here) = (crate::macros::words(&whole, !release), crate::macros::words(&here, !release));
+            let other = whole.iter().zip(&here).position(|(one, other)| one != other).or_else(|| (whole.len() != here.len()).then_some(whole.len().min(here.len())));
+            if let Some(at) = other {
+                panic!("{program}, release {release}: {:?} and not {:?}", &here[at.saturating_sub(5)..(at + 5).min(here.len())], &whole[at.saturating_sub(5)..(at + 5).min(whole.len())]);
+            }
+            assert!(whole.len() > 10_000 && headers.iter().all(|header| taken_in.contains(header)), "{program}");
+        }
     }
 
     /// The forms a declaration of C takes in the headers of the systems, in the runtime and in what `sg` writes.
