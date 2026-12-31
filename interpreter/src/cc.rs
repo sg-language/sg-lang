@@ -303,11 +303,14 @@ pub fn link_flags(work: &Path) -> std::io::Result<Vec<String>> {
 
 /// A folder of its own for what a build makes on the way (the C, the object of a library, the
 /// manifest, the program of compiled tests): new, in the temporary folder, opened only by this
-/// user, and at a name no one could guess (choice 1333). Removed when the build is done.
+/// user, and at a name no one could guess (choice 1333). Removed when the build is done; that of a
+/// build which was stopped before, by the first that comes after (choice 4613).
 pub struct Work(std::path::PathBuf);
 
 impl Work {
     pub fn new() -> std::io::Result<Self> {
+        static LOOKED: std::sync::Once = std::sync::Once::new();
+        LOOKED.call_once(|| crate::sys::remove_old_folders(&std::env::temp_dir()));
         crate::sys::private_dir().map(Work)
     }
     pub fn path(&self) -> &Path {

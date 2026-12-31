@@ -10,7 +10,7 @@
 // every page in build/ (what a browser writes on its tab) is held to its rule: see titles below.
 // `SG` names the sg program (../../interpreter/target/release/sg by default).
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +18,16 @@ import { fileURLToPath } from 'node:url';
 const plain = dirname(fileURLToPath(import.meta.url));
 const site = join(plain, '..');
 const sg = process.env.SG || join(site, '..', 'interpreter', 'target', 'release', 'sg');
-const work = mkdtempSync(join(tmpdir(), 'sg-plain-'));
+// A folder of the check's own, taken away when it ends. `sg` marks the packages it keeps as only to be read.
+function folderOf(what) {
+  const folder = mkdtempSync(join(tmpdir(), `sg-${what}-`));
+  process.on('exit', () => {
+    execFileSync('chmod', ['-R', 'u+w', folder]);
+    rmSync(folder, { recursive: true, force: true });
+  });
+  return folder;
+}
+const work = folderOf('plain');
 function run(args) {
   try {
     return { code: 0, text: execFileSync(sg, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }) };
@@ -51,7 +60,7 @@ function check(name, file, body, kind, shown) {
 // title taking its place; a ```text block whose first line starts with `$ ` is a terminal. Each `$` line runs
 // in that folder with `sh`, `sg` being the sg program, and what it writes (out and err together) must be the
 // lines under it. `$ cd x` moves within the folder; each terminal starts at the folder's root.
-const bin = mkdtempSync(join(tmpdir(), 'sg-bin-'));
+const bin = folderOf('bin');
 symlinkSync(sg, join(bin, 'sg'));
 function terminal(name, folder, body) {
   programs += 1;
@@ -91,7 +100,7 @@ const words = join(site, 'words');
 for (const file of readdirSync(words).filter((f) => f.endsWith('.md'))) {
   const text = readFileSync(join(words, file), 'utf8');
   const blocks = [...text.matchAll(/^```(\w+)([^\n]*)\n([\s\S]*?)^```$/gm)].map((m) => ({ lang: m[1], meta: m[2].trim(), body: m[3] }));
-  const folder = mkdtempSync(join(tmpdir(), 'sg-page-'));
+  const folder = folderOf('page');
   let at = 0;
   let terminals = 0;
   blocks.forEach((block, i) => {

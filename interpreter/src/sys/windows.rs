@@ -1220,15 +1220,15 @@ pub(crate) fn temp_folder() -> String {
     crate::names::text_of_os(&std::ffi::OsString::from_wide(&buffer))
 }
 
-/// A new folder in the temporary folder that only this user can open.
-/// Removes the folders of the libraries of wrappers that interpreters which have ended left
-/// (see `crate::ffi`). Each folder is named after the process that made it (`private_dir`); one
-/// of a process that still runs is left alone, since its DLL may be about to be loaded.
-pub(crate) fn remove_old_libraries() {
+/// Takes away the folders in `base`, the temporary folder, that interpreters which have ended left,
+/// with the libraries of wrappers they had loaded (see `crate::ffi`), and builds which were
+/// stopped on the way. Each is named after the process that made it (`private_dir`); one of a
+/// process that still runs is left alone, since its DLL may be about to be loaded.
+pub(crate) fn remove_old_folders(base: &std::path::Path) {
     const QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const STILL_ACTIVE: u32 = 259;
     const ACCESS_DENIED: i32 = 5;
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    let Ok(entries) = std::fs::read_dir(base) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(pid) = name.strip_prefix("sg-ffi-").and_then(|rest| rest.split_once('-')).and_then(|(pid, _)| pid.parse::<u32>().ok()) else { continue };
@@ -1255,7 +1255,7 @@ pub(crate) fn remove_old_libraries() {
 }
 
 /// A new folder that only this user may open, named after this process (`sg-ffi-<pid>-...`),
-/// so that `remove_old_libraries` tells whose it is.
+/// so that `remove_old_folders` tells whose it is.
 pub(crate) fn private_dir() -> std::io::Result<std::path::PathBuf> {
     let template = std::env::temp_dir().join(format!("sg-ffi-{}-XXXXXX", std::process::id()));
     make_temp(&template.to_string_lossy(), false).map(std::path::PathBuf::from)

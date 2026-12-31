@@ -348,8 +348,7 @@ impl Library {
             };
             diag.note(why)
         };
-        #[cfg(windows)]
-        crate::sys::remove_old_libraries();
+        crate::sys::remove_old_folders(&std::env::temp_dir());
         let dir = private_dir().map_err(|error| failed(format!("no folder for the library could be made: {error}")))?;
         let std_c: Vec<&str> = std_files.iter().map(|file| crate::std_c::text(file).expect("a C file of `std`")).collect();
         let built = build(&dir, &text, &std_c, &libs, &prog.lib_dirs, !own_files.is_empty());
@@ -358,7 +357,7 @@ impl Library {
         let folders: Vec<PathBuf> = prog.home.iter().chain(&prog.lib_dirs).cloned().collect();
         let opened = built.and_then(|library| crate::sys::open_library(&library, &folders));
         // A DLL that is loaded cannot be deleted: on Windows its folder goes when an interpreter
-        // starts after this one has ended (`remove_old_libraries`).
+        // starts after this one has ended (`remove_old_folders`).
         if !cfg!(windows) {
             let _ = std::fs::remove_dir_all(&dir);
         }
