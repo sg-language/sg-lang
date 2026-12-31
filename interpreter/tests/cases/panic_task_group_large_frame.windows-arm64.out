@@ -1,0 +1,8 @@
+panic: broken 1
+  --> panic_task_group_large_frame.sg:15:9
+ 15 |         panic(text)
+    |         ^^^^^^^^^^^
+  in the task `around` started here:
+  --> panic_task_group_large_frame.sg:29:15
+ 29 |     group.add(around(1))
+    |               ^^^^^^^^^
