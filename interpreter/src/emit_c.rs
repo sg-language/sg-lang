@@ -350,7 +350,9 @@ const RUNTIME: &str = include_str!("runtime/core.c");
 const RAW_RUNTIME: &str = concat!("\n", include_str!("runtime/raw.c"));
 
 /// The sort of a list, an array or a slice (`sort`, `sortBy`, `sortByKey`), written once for items
-/// of any size and any order and put in place for each type (`sort_call`). Equal items keep the
+/// of any size and any order. What goes over the items is made for each order in a program
+/// (`sort_call`), so that the C compiler knows the size and the comparison there; what goes from one
+/// such part to the next is in a program once (choice 4609). Equal items keep the
 /// order they had. The runs the items already make are kept where they are long; what lies between
 /// them is put in order by a quicksort that is stable, since it parts the items into the room
 /// beside them, and hands few items to a merge sort of fours; then the runs are merged two by two.
