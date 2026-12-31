@@ -9,6 +9,13 @@ use std::path::Path;
 #[cfg(windows)]
 const LLVM_CLANG: &str = r"C:\Program Files\LLVM\bin\clang.exe";
 
+/// What gives a machine a C compiler. On Windows [`compiler`] says it, which looks for one.
+pub const INSTALL: &str = match () {
+    () if cfg!(target_os = "macos") => "`xcode-select --install` installs one",
+    () if cfg!(windows) => "install LLVM (`winget install LLVM.LLVM`)",
+    () => "`apt install gcc libc6-dev`, `dnf install gcc`, `apk add gcc musl-dev` or `pacman -S gcc` installs one",
+};
+
 /// The C compiler: the one `CC` names, as C's builds have it (1533); else `cc` on Linux and macOS,
 /// and on Windows `clang` on the `PATH`, else the one LLVM's installer puts in its folder; none of
 /// them is an error that says what to install.
@@ -28,6 +35,58 @@ pub fn compiler() -> Result<String, String> {
     }
     #[cfg(not(windows))]
     Ok("cc".to_string())
+}
+
+/// The C compiler of a program; of a static one on Linux, which holds its C library itself, one that links musl (choices 1928 and
+/// 1929), whose licence asks for no more than its own words beside the program. The licence of glibc, the LGPL, asks that whoever has
+/// the program can link it with another glibc. It is the one `CC` names; where the system's own C library is musl, as on Alpine, its
+/// `cc`; else `musl-gcc` on the `PATH`. sg carries no musl.
+pub fn compiler_of(static_program: bool) -> Result<String, String> {
+    if !static_program || !cfg!(target_os = "linux") {
+        return compiler();
+    }
+    let install = "`apt install musl-tools`, `dnf install musl-gcc` or `pacman -S musl` gives `musl-gcc`; on Alpine the system's `cc` links musl";
+    if let Some(cc) = std::env::var("CC").ok().filter(|cc| !cc.is_empty()) {
+        return match links_glibc(&cc) {
+            true => Err(format!("--static: `CC` names `{cc}`, which links glibc, and a static program holds musl\n  hint: without `CC`, sg takes `musl-gcc`: {install}")),
+            false => Ok(cc),
+        };
+    }
+    let own = asked("cc".as_ref(), &["-dumpmachine".into()]);
+    if own.is_ok_and(|(machine, _)| machine.trim_end().contains("-musl")) {
+        return Ok("cc".to_string());
+    }
+    let there = std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|folder| folder.join("musl-gcc").is_file()));
+    match there {
+        true => Ok("musl-gcc".to_string()),
+        false => Err(format!("--static: there is no C compiler that links musl, which a static program holds in place of the system's C library\n  hint: {install}")),
+    }
+}
+
+/// Whether a C compiler links glibc, whose headers say so.
+fn links_glibc(compiler: &str) -> bool {
+    let names = ["-dM", "-E", "-include", "features.h", "-x", "c", "/dev/null"].map(std::ffi::OsString::from);
+    asked(compiler.as_ref(), &names).is_ok_and(|(names, _)| names.contains("#define __GLIBC__ "))
+}
+
+/// What the C compiler is given besides for a static program on Linux: code that may be placed anywhere, so that each run finds it at
+/// another address as that of any other program, no loader, and the table in which a panic that is unwound finds the frames, which
+/// `musl-gcc` does not ask the linker for. On Windows every program holds its C library.
+pub fn static_flags(static_program: bool) -> Vec<String> {
+    match static_program && cfg!(target_os = "linux") {
+        true => ["-fPIE", "-static-pie", "-Wl,--eh-frame-hdr"].map(String::from).to_vec(),
+        false => Vec::new(),
+    }
+}
+
+/// Whether a program of Linux asks for a loader: it is then one that needs libraries where it runs.
+pub fn asks_for_a_loader(program: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(program) else { return false };
+    let number = |at: usize, long: usize| bytes.get(at..at + long).map_or(0, |found| found.iter().rev().fold(0u64, |sum, byte| sum << 8 | u64::from(*byte)));
+    // The table of the segments of a file of 64 bits: where it starts, how long an entry is and how many there are.
+    let (start, long, many) = (number(32, 8) as usize, number(54, 2) as usize, number(56, 2) as usize);
+    const INTERP: u64 = 3;
+    bytes.starts_with(b"\x7fELF") && (0..many).any(|entry| number(start.saturating_add(entry * long), 4) == INTERP)
 }
 
 /// What `sg build` makes of a flag of C given after `--` (choice 1937): most go on as they are,
@@ -75,7 +134,7 @@ pub fn judge_flags(flags: &[String]) -> Judged {
             _ if flag.starts_with("-x") => Some("the input is the C that sg writes"),
             _ if flag.starts_with("-std=") => Some("the C that sg writes is C11"),
             "-shared" => Some("a shared library is built with --shared"),
-            "-static" | "-static-pie" => Some("a program links the system's C library when it starts; a static program is not built yet"),
+            "-static" | "-static-pie" => Some("a program that holds its C library itself is built with --static"),
             "--target" | "-target" => Some("the machine is named with --target before `--`, with --freestanding"),
             _ if flag.starts_with("--target=") => Some("the machine is named with --target before `--`, with --freestanding"),
             _ if LAYOUT.contains(&flag) || flag == "-fpack-struct" || flag.starts_with("-fpack-struct=") => {
@@ -165,7 +224,12 @@ const GCC_RELEASE: &[&str] = &["-fvariable-expansion-in-unroller", "--param", "m
 
 /// The C compiler as a message names it, when it is not known which one was found.
 pub fn shown_here() -> String {
-    compiler().map_or_else(|_| if cfg!(windows) { "clang".to_string() } else { "cc".to_string() }, |compiler| shown(&compiler))
+    shown_of(false)
+}
+
+/// See `shown_here`; that of a static program.
+pub fn shown_of(static_program: bool) -> String {
+    compiler_of(static_program).map_or_else(|_| if cfg!(windows) { "clang".to_string() } else { "cc".to_string() }, |compiler| shown(&compiler))
 }
 
 /// What the C compiler is given for a program with a `TaskGroup`, which unwinds a panic under one
@@ -685,7 +749,7 @@ fn parted<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> (Vec<std::ffi:
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         match &*text {
-            "-shared" => {}
+            "-shared" | "-static" | "-static-pie" => {}
             word if LINKERS.contains(&word) => _ = args.next(),
             word if LINKERS_MANY.iter().any(|(flag, _)| *flag == word) => {
                 let values = LINKERS_MANY.iter().find(|(flag, _)| *flag == word).map_or(0, |(_, values)| *values);

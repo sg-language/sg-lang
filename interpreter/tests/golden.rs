@@ -337,11 +337,33 @@ fn c_compiler_is_gcc() -> bool {
     })
 }
 
+/// Whether the programs are built as `sg build --static` builds them, with musl in them, and run (choice 1933):
+/// `SG_TEST_STATIC=1`, on Linux. musl has no sanitizers, so `SG_NO_SANITIZERS=1` goes with it.
+fn statically() -> bool {
+    static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = cfg!(target_os = "linux") && std::env::var_os("SG_TEST_STATIC").is_some_and(|value| value == "1");
+        assert!(!asked || std::env::var_os("SG_NO_SANITIZERS").is_some(), "SG_TEST_STATIC=1 needs SG_NO_SANITIZERS=1: musl has no sanitizers");
+        asked
+    })
+}
+
+/// Whether the program that is read in `sources`, whose C is `code`, names a library of C this machine has no archive of for
+/// musl. `sg build --static` refuses it (`cli.rs`), so it is not built; that is said in the output.
+fn has_no_archive(name: &str, sources: &sg::Sources, code: &str, tests: bool) -> bool {
+    let lacks = statically() && !sg::emit_c::link_flags(code).is_empty() && sg::missing_library(sources, tests, false).is_some();
+    if lacks {
+        eprintln!("{name}: not built as a static program, there is no archive here of a library it names");
+    }
+    lacks
+}
+
 /// The C compiler of the tests: the one `sg build` uses (`cc` on Linux and macOS, Clang on
-/// Windows), with what it is given on this system before the C file.
+/// Windows, one that links musl for the programs that are built static), with what it is given on
+/// this system before the C file.
 fn c_command() -> std::process::Command {
     static COMPILER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let compiler = COMPILER.get_or_init(|| sg::cc::compiler().unwrap_or_else(|error| panic!("{error}")));
+    let compiler = COMPILER.get_or_init(|| sg::cc::compiler_of(statically()).unwrap_or_else(|error| panic!("{error}")));
     let mut command = std::process::Command::new(compiler);
     command.args(sg::cc::compile_flags(false, false));
     command
@@ -418,7 +440,7 @@ fn key_of(code: &str, commands: &[&std::process::Command], expected: &str, unord
     static FIXED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let fixed = FIXED.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let compiler = sg::cc::compiler().unwrap_or_else(|error| panic!("{error}"));
+        let compiler = sg::cc::compiler_of(statically()).unwrap_or_else(|error| panic!("{error}"));
         let version = std::process::Command::new(&compiler).arg("--version").output().map(|out| out.stdout).unwrap_or_default();
         let mut fixed = include_bytes!("golden.rs").to_vec();
         fixed.extend(compiler.as_bytes());
@@ -477,14 +499,16 @@ fn libraries_of(code: &str, binary: &Path) -> Vec<std::ffi::OsString> {
             assert!(!line.starts_with("warning"), "{line}");
         }
     }
-    let mut flags = sg::link::folder_flags(&dirs, true);
+    let mut flags = sg::link::folder_flags(&dirs, !statically());
     flags.extend(libs.into_iter().map(Into::into));
     flags
 }
 
 /// What the C compiler is given after the C file to link a program on this system.
 fn system_libs(work: &Path) -> Vec<String> {
-    sg::cc::link_flags(work).unwrap()
+    let mut flags = sg::cc::link_flags(work).unwrap();
+    flags.extend(sg::cc::static_flags(statically()));
+    flags
 }
 
 /// A program built into `work`: on Windows with `.exe`.
@@ -1453,7 +1477,7 @@ fn compiled() {
         // A program with modules is read from its folder; the folder it is in is left out of
         // the paths in its panic messages, as in the `modules` test.
         let with_modules = path.is_dir() || path.starts_with(&modules) || in_library(path);
-        let (sources, golden, within) = match with_modules {
+        let (mut sources, golden, within) = match with_modules {
             true => {
                 let golden = if path.is_dir() { path.join("main.out") } else { path.with_extension("out") };
                 let within = if in_library(path) { library_root() } else { path.parent().unwrap().to_path_buf() };
@@ -1461,6 +1485,7 @@ fn compiled() {
             }
             false => (sg::Sources::single(&std::fs::read_to_string(path).unwrap(), &name), path.with_extension("out"), String::new()),
         };
+        sources.static_program = statically();
         // A program the checker rejects, or one of `NOT_COMPILED`.
         let code = match sg::emit_c_sources(&sources, with_modules || !release) {
             Ok(code) => code,
@@ -1473,6 +1498,9 @@ fn compiled() {
             }
         };
         done.failures.extend(compiled_after_all(&name));
+        if has_no_archive(&name, &sources, &code, false) {
+            return done;
+        }
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let stem = if in_library(path) { format!("package-{stem}") } else if with_modules { format!("modules-{stem}") } else { stem };
         let (c_file, binary) = (work.join(format!("{stem}.c")), program_at(&work, &stem));
@@ -3449,10 +3477,11 @@ fn compiled_tests() {
     let done = in_parallel(&programs, |(path, golden, within)| {
         let (mut failures, mut alone) = (Vec::new(), 0);
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        let sources = match path.is_dir() {
+        let mut sources = match path.is_dir() {
             true => sg::load(path, true).unwrap(),
             false => sg::Sources::single(&std::fs::read_to_string(path).unwrap(), &name),
         };
+        sources.static_program = statically();
         // A program the checker rejects (its `.out` is that error), or one of `NOT_COMPILED`.
         let code = match sg::emit_c_tests(&sources, true) {
             Ok(code) => code,
@@ -3462,6 +3491,9 @@ fn compiled_tests() {
             }
         };
         failures.extend(compiled_after_all(&name));
+        if has_no_archive(&name, &sources, &code, true) {
+            return (failures, false, alone);
+        }
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
         let (c_file, plain, checked) = (work.join(format!("{stem}.c")), program_at(&work, &stem), program_at(&work, &format!("{stem}-san")));
         std::fs::write(&c_file, &code).unwrap();

@@ -33,6 +33,10 @@ DESCRIPTION
      mimalloc, the allocator
             MIT: a release build that takes memory for its values
 
+     musl, a library of C
+            MIT, and of some of its files MIT-like or BSD: a program built
+            with --static on Linux
+
      the tables of Unicode
             Unicode License v3: one that asks what a character is, changes the
             case of a text, or uses Regex or Unicode
@@ -72,6 +76,7 @@ EXAMPLES
          $ grep '^==' LICENSES.txt
          == SG: the runtime and the library
          == mimalloc
+         == musl
          == Unicode: the tables of characters
          == zlib
          == HACL*
@@ -85,7 +90,7 @@ EXAMPLES
      script that builds the program.
 
    One licence
-         $ sg help licenses | sed -n '/^== mimalloc/,/^== Unicode/p' | head -7
+         $ sg help licenses | sed -n '/^== mimalloc/,/^== musl/p' | head -7
          == mimalloc
 
          Copyright (c) 2018-2026, Microsoft Research, Daan Leijen

@@ -27,7 +27,7 @@ OUT = HERE / "target" / "build"
 SG = os.environ.get("SG_COMPILER") or str(ROOT / "interpreter" / "target" / "release" / "sg")
 LINUX = sys.platform.startswith("linux")
 CASES = ["clean", "edit", "dev", "run", "size", "start", "cold", "idle", "image"]
-# A base for each language as its people take one: a program of Go needs nothing beside it, one of Rust or SG the library of C.
+# A base for each language as its people take one: a program of Go needs nothing beside it, nor one of `sg build --static`; one of Rust or SG the library of C.
 IMAGES = {"go": "scratch", "rust": "gcr.io/distroless/cc-debian13", "sg": "gcr.io/distroless/cc-debian13"}
 
 
@@ -124,11 +124,14 @@ def programs(wanted, more):
     """The programs, from the smallest to the largest: {name: its builds}."""
     found = {}
     sgs = [("SG", None, (), ())] + more
+    # A server is what people put in an image alone, so `web` is built with musl in it as well (choice 1934).
+    static = [("SG --static", None, (), (), ("--static",))] if LINUX and (shutil.which("musl-gcc") or os.path.exists("/etc/alpine-release")) else []
 
     def add(program, sg, others, words=()):
         if program not in wanted:
             return
-        found[program] = [Build(program, name, "sg", sg[0], sg[1], sg[2], sg[3], compiler, variables, flags, words) for name, compiler, variables, flags in sgs]
+        builds = [(*build, ()) for build in sgs] + (static if program == "web" else [])
+        found[program] = [Build(program, name, "sg", sg[0], sg[1], sg[2], sg[3], compiler, variables, flags, [*words, *own]) for name, compiler, variables, flags, own in builds]
         found[program] += [Build(program, *rest) for rest in others]
 
     nsieve = HERE / "public" / "nsieve"
@@ -383,7 +386,8 @@ def image(build, count):
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     shutil.copy(build.made, folder / "program")
-    (folder / "Dockerfile").write_text(f"FROM {IMAGES[build.language]}\nCOPY program /program\nUSER 65532:65532\nENTRYPOINT [\"/program\"]\n")
+    base = "scratch" if "--static" in build.words else IMAGES[build.language]
+    (folder / "Dockerfile").write_text(f"FROM {base}\nCOPY program /program\nUSER 65532:65532\nENTRYPOINT [\"/program\"]\n")
     tag = f"sg-build-{build.program}-{build.folder.name}"
     subprocess.run(["docker", "build", "--quiet", "--tag", tag, folder], check=True, stdout=subprocess.DEVNULL)
     size = int(subprocess.run(["docker", "image", "inspect", "--format", "{{.Size}}", tag], capture_output=True, text=True, check=True).stdout)

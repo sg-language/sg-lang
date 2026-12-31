@@ -79,13 +79,13 @@ pub fn choose(prog: &Program, blocks: &[&Foreign]) -> Result<BTreeSet<String>, D
             [one] if c_itself(one) => continue,
             [one] => one.clone(),
             _ if prog.freestanding => foreign.libs[0].clone(),
-            names => match names.iter().find(|name| found(name, &prog.lib_dirs)) {
+            names => match names.iter().find(|name| found(name, prog)) {
                 Some(name) => name.clone(),
                 None => {
                     let listed: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
                     return Err(Diag::error(foreign.span, format!("none of the libraries this `extern` block names was found: {}", listed.join(", ")))
-                        .note(looked(names, &prog.lib_dirs))
-                        .hint("`-L folder` names a folder where the library lies"));
+                        .note(looked(names, prog))
+                        .hint(lies(prog)));
                 }
             },
         };
@@ -106,53 +106,61 @@ fn c_itself(name: &str) -> bool {
 /// `extern` block that names it. `None` if each one is there, and something else is missing.
 pub fn missing(prog: &Program, blocks: &[&Foreign]) -> Option<Diag> {
     let libs = choose(prog, blocks).ok()?;
-    let lib = libs.iter().find(|lib| !found(lib, &prog.lib_dirs))?;
+    let lib = libs.iter().find(|lib| !found(lib, prog))?;
     let foreign = blocks.iter().find(|foreign| foreign.libs.contains(lib))?;
-    Some(
-        Diag::error(foreign.span, format!("the library `{lib}` was not found"))
-            .note(looked(std::slice::from_ref(lib), &prog.lib_dirs))
-            .hint("`-L folder` names a folder where the library lies"),
-    )
+    let why = match prog.static_program {
+        true => format!("a static program holds the library `{lib}` itself, and no archive of it (`lib{lib}.a`) that goes into one was found"),
+        false => format!("the library `{lib}` was not found"),
+    };
+    Some(Diag::error(foreign.span, why).note(looked(std::slice::from_ref(lib), prog)).hint(lies(prog)))
+}
+
+/// Where a library that was not found may be, in a hint.
+fn lies(prog: &Program) -> &'static str {
+    match prog.static_program {
+        true => "the archive has to be made for musl: Alpine has those of its packages in packages of their own, as `zlib-static`; `-L folder` names a folder where one lies",
+        false => "`-L folder` names a folder where the library lies",
+    }
 }
 
 /// Where the names were looked for, in a note.
-fn looked(names: &[String], dirs: &[PathBuf]) -> String {
+fn looked(names: &[String], prog: &Program) -> String {
     let flags: Vec<String> = names.iter().map(|name| format!("`-l{name}`")).collect();
     let flags = match flags.as_slice() {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
         [] => String::new(),
     };
-    let places: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
-    let cc = crate::cc::shown_here();
+    let places: Vec<String> = prog.lib_dirs.iter().map(|dir| dir.display().to_string()).collect();
+    let cc = crate::cc::shown_of(prog.static_program);
     match places.is_empty() {
         true => format!("looked for with {flags} where the C compiler `{cc}` looks"),
         false => format!("looked for with {flags} in {}, and where the C compiler `{cc}` looks", places.join(", ")),
     }
 }
 
-/// Whether the C compiler links an empty program with library `name`. Each question is asked
-/// once in a process.
-pub fn found(name: &str, dirs: &[PathBuf]) -> bool {
+/// Whether the C compiler links an empty program with library `name`, a static one with its archive.
+/// Each question is asked once in a process.
+fn found(name: &str, prog: &Program) -> bool {
     if c_itself(name) {
         return true;
     }
-    /// The answers so far, by the name and the folders.
-    type Asked = HashMap<(String, Vec<PathBuf>), bool>;
+    /// The answers so far, by the name, the folders and whether the program is static.
+    type Asked = HashMap<(String, Vec<PathBuf>, bool), bool>;
     static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
-    let key = (name.to_string(), dirs.to_vec());
+    let key = (name.to_string(), prog.lib_dirs.clone(), prog.static_program);
     if let Some(&known) = ASKED.lock().ok().as_ref().and_then(|asked| asked.as_ref()?.get(&key)) {
         return known;
     }
-    let answer = ask(name, dirs);
+    let answer = ask(name, &prog.lib_dirs, prog.static_program);
     if let Ok(mut asked) = ASKED.lock() {
         asked.get_or_insert_with(HashMap::new).insert(key, answer);
     }
     answer
 }
 
-fn ask(name: &str, dirs: &[PathBuf]) -> bool {
-    let Ok(compiler) = crate::cc::compiler() else { return false };
+fn ask(name: &str, dirs: &[PathBuf], static_program: bool) -> bool {
+    let Ok(compiler) = crate::cc::compiler_of(static_program) else { return false };
     let Ok(dir) = crate::ffi::private_dir() else { return false };
     let source = dir.join("probe.c");
     let linked = std::fs::write(&source, "int main(void) { return 0; }\n").is_ok()
@@ -163,6 +171,7 @@ fn ask(name: &str, dirs: &[PathBuf]) -> bool {
             .arg(&source)
             .args(folder_flags(dirs, false))
             .arg(format!("-l{name}"))
+            .args(crate::cc::static_flags(static_program))
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -222,6 +231,17 @@ pub fn copy_dlls(libs: &[String], dirs: &[PathBuf], out: &Path) -> Vec<String> {
         }
     }
     said
+}
+
+/// The first library of `libs` that is a DLL in the folders `dirs`, with the name of the DLL, as its import library has it: what a
+/// static program could not hold (choice 1942). One in none of the folders is the system's.
+pub fn first_dll(libs: &[String], dirs: &[PathBuf]) -> Option<(String, String)> {
+    libs.iter().find_map(|lib| {
+        let name = lib.strip_prefix("-l").unwrap_or(lib);
+        let import = dirs.iter().map(|dir| dir.join(format!("{name}.lib"))).find(|path| path.is_file())?;
+        let dll = std::fs::read(&import).map(|bytes| dll_names(&bytes)).ok()?.into_iter().next()?;
+        Some((name.to_string(), dll))
+    })
 }
 
 /// A name of a file and nothing more: no folder (`/`, `\\`), no drive or stream (`:`), not `.`
