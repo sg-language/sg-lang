@@ -402,8 +402,8 @@ $1 = {awaits = {name = "fast", ms = 10, count = 20}}
 
 Each line of `sg-locals` is a variable under the name that reads it, `print sg_f->v_name`, `print v_count_1`;
 `total` and `first` have no value yet on these lines. In `main`, which waits for `worker`, the first line is the
-frame of `worker`, which lies inside its own: the frame of a function that is awaited is shown while that
-function runs. The frame itself, `print *sg_f`, has the parameters and the variables by their names of SG and
+frame of `worker`, which lies inside its own, or, a large one, in a block that `sg_f->sg_u` has the address of:
+the frame of a function that is awaited is shown while that function runs. The frame itself, `print *sg_f`, has the parameters and the variables by their names of SG and
 that frame as `awaits`, without what the C computes on the way. Of the numbers it has those an `await` lies
 across, as they were when the function waited: `count` in the frame of `worker`, and not `total`, nor `first` in
 the frame of `main`.

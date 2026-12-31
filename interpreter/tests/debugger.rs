@@ -1151,8 +1151,24 @@ fn the_formatters_show_the_frame_of_an_async_function() {
     if !debugger_there() {
         return;
     }
-    let dir = written_as("async", ASYNC);
-    let program = built(&dir, "prog", &[]);
+    the_frame_of_an_async_function_is_shown("async", &[]);
+}
+
+/// The same where the frame of what is awaited lies in a block of its own, as a large one does (choice 4601), and its
+/// address in the frame of the caller: here every frame does.
+#[test]
+#[cfg(not(windows))]
+fn the_formatters_show_a_frame_in_a_block_of_its_own() {
+    if !debugger_there() {
+        return;
+    }
+    the_frame_of_an_async_function_is_shown("async apart", &["--", "-DSG_FRAME_MOST=0"]);
+}
+
+#[cfg(not(windows))]
+fn the_frame_of_an_async_function_is_shown(name: &str, how: &[&str]) {
+    let dir = written_as(name, ASYNC);
+    let program = built(&dir, "prog", how);
     let lldb = cfg!(target_os = "macos");
     let frame = if lldb { "frame variable *sg_f" } else { "print *sg_f" };
     let (half, whole, stack, own, above, caller, shown, end) = (mark("half"), mark("whole"), mark("stack"), mark("own"), mark("above"), mark("caller"), mark("shown"), mark("end"));

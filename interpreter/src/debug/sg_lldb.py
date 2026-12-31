@@ -827,8 +827,9 @@ def _polled(valobj):
 
 def _awaited(frame_value):
     """The frame of the function an `async` function awaits now, which lies inside its own
-    (`sg_u`): the one a frame of the stack runs on. None when it awaits none, or one that is
-    not running (the C does not say which of `sg_u` it is then)."""
+    (`sg_u`), or, a large one, in a block whose address does (choice 4601), as (how the C
+    reaches it, the frame): the one a frame of the stack runs on. None when it awaits none, or
+    one that is not running (the C does not say which of `sg_u` it is then)."""
     union = frame_value.GetChildMemberWithName("sg_u")
     if not union.IsValid():
         return None
@@ -839,8 +840,13 @@ def _awaited(frame_value):
             continue
         if polled is None:
             polled = _polled(frame_value)
-        if child.GetLoadAddress() in polled:
-            return child
+        if child.GetType().IsPointerType():
+            # Read without the formatter of the frame, as in `_polled`.
+            child = child.GetNonSyntheticValue()
+            if child.GetValueAsUnsigned(0) in polled:
+                return "*sg_f->sg_u." + child.GetName(), child.Dereference()
+        elif child.GetLoadAddress() in polled:
+            return "sg_f->sg_u." + child.GetName(), child
     return None
 
 
@@ -866,8 +872,8 @@ class FrameProvider(_Fields):
             out.append(renamed if renamed.IsValid() else child)
         awaited = _awaited(raw)
         if awaited is not None:
-            renamed = awaited.CreateChildAtOffset("awaits", 0, awaited.GetType())
-            out.append(renamed if renamed.IsValid() else awaited)
+            renamed = awaited[1].CreateChildAtOffset("awaits", 0, awaited[1].GetType())
+            out.append(renamed if renamed.IsValid() else awaited[1])
         return out
 
 
@@ -935,7 +941,7 @@ def locals_command(debugger, command, result, internal_dict):
                     names.append("sg_f->" + field)
             awaited = _awaited(held)
             if awaited is not None:
-                names.append("sg_f->sg_u." + awaited.GetName())
+                names.append(awaited[0])
         elif name.startswith("v_") and name not in names:
             names.append(name)
     if names:

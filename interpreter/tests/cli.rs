@@ -988,12 +988,12 @@ fn what_nothing_calls_is_left_out_of_the_c() {
     }
 }
 
-/// In a program whose panics unwind, a call of an async function clears its own part of its frame and
-/// not the frames of what it may call: a buffer in one of those would be written, and its memory
-/// taken, by every call that never comes to it.
+/// In a program whose panics unwind, a call of an async function clears what a panic would drop and nothing
+/// else (choice 4602): neither the frames of what it may call nor a buffer of its own, which would be written,
+/// and its memory taken, by every call that never comes to it.
 #[test]
-fn a_call_does_not_clear_the_frames_of_what_it_may_call() {
-    let dir = work("a_call_does_not_clear_the_frames_of_what_it_may_call");
+fn a_call_clears_only_what_a_panic_drops() {
+    let dir = work("a_call_clears_only_what_a_panic_drops");
     let program = "async void main() {
     var group = TaskGroup()
     group.add(asked(1))
@@ -1012,6 +1012,9 @@ async void filled(int n) {
     await Task.delay(1)
     buffer[n] = 1
     print(buffer[n])
+    var names = List<string> { \"a\" }
+    await Task.delay(1)
+    print(names.length() + buffer[n])
 }
 ";
     write(&dir, "p.sg", program);
@@ -1021,12 +1024,91 @@ async void filled(int n) {
         let line = c.lines().find(|line| line.starts_with(&format!("static inline void a_init_{name}(")) && line.contains('{'));
         line.unwrap_or_else(|| panic!("the C has no a_init_{name}")).to_string()
     };
-    for name in ["asked", "filled"] {
-        // On Windows on Arm a panic ends the process, so no frame unwinds and none is cleared (choice 2631).
-        let own = format!("sg_zero(f, offsetof(F_{name}, sg_u));");
-        let wanted = if sg::emit_c::PANIC_ISOLATES { cleared(name).contains(&own) } else { !cleared(name).contains("sg_zero(") };
-        assert!(wanted, "{}", cleared(name));
+    assert!(!cleared("asked").contains("sg_zero("), "{}", cleared("asked"));
+    // The list, which lies behind the buffer. On Windows on Arm a panic ends the process, so no frame unwinds and
+    // nothing is cleared (choice 2631).
+    let line = cleared("filled");
+    let wanted = if sg::emit_c::PANIC_ISOLATES { line.contains("sg_zero(&f->v_names") && line.contains("offsetof(F_filled, sg_u) - offsetof(F_filled, v_names") } else { !line.contains("sg_zero(") };
+    assert!(wanted, "{line}");
+}
+
+/// A task holds the frame of a large call while that call runs, and not before or after (choice 4601), whether the call is
+/// made by the name of the function or through an interface: 2,000 tasks that had 60 KB for a moment, one after another,
+/// and then wait, would hold 120 MB.
+#[test]
+#[cfg(unix)]
+fn a_task_that_waits_holds_no_frame_of_a_call_it_made() {
+    use std::io::{BufRead, Write};
+    if !has_compiler() {
+        return;
     }
+    let dir = work("a_task_that_waits_holds_no_frame_of_a_call_it_made");
+    let program = "interface IStep {
+    async int runAsync(read this, int n)
+}
+
+struct Form : IStep {
+    int add
+
+    public async int runAsync(read this, int n) {
+        var buffer = byte[60_000](1)
+        await Task.delay(1)
+        return buffer[n] + this.add
+    }
+}
+
+void letGo(Sender<int> sender) {}
+
+async int filled(int n) {
+    var buffer = byte[60_000](1)
+    await Task.delay(1)
+    return buffer[n]
+}
+
+async int through(read IStep step, int n) {
+    return await step.runAsync(n)
+}
+
+async void client(int n, Sender<int> done, Channel<int> end) {
+    await Task.delay(n / 4)
+    var sum = await filled(n) + await through(Form { add = 1 }, n)
+    _ = await done.sendAsync(sum)
+    _ = await end.receiveAsync()
+}
+
+async void main() {
+    var done = Channel<int>(1)
+    var told = done.sender()
+    var end = Channel<int>(1)
+    var ending = end.sender()
+    var tasks = List<Task<void>>()
+    for i in 0..2000 {
+        tasks.add(client(i, told.clone(), end.clone()))
+    }
+    var sum = 0
+    for _ in 0..2000 {
+        sum += await done.receiveAsync() ?? 0
+    }
+    print(sum)
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = await Stdin.readLineAsync(ref line)
+    letGo(ending)
+    await Task.whenAll(tasks)
+}
+";
+    write(&dir, "p.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "p.sg", "--release", "-o", "p"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let mut child = Command::new(dir.join("p")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut said).unwrap();
+    let held = Command::new("ps").args(["-o", "rss=", "-p", &child.id().to_string()]).output().unwrap();
+    child.stdin.take().unwrap().write_all(b"\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(said, "6000\n");
+    let held: u64 = String::from_utf8_lossy(&held.stdout).trim().parse().unwrap();
+    assert!(held < 40_000, "2,000 tasks that wait hold {held} KB");
 }
 
 /// What the C compiler refuses is told by whose mistake it is (choice 2230): a C file of the
@@ -10156,6 +10238,60 @@ fn what_is_missing_is_linked_for_once() {
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
         let links = calls.lines().filter(|call| call.split(' ').any(|word| word == program)).count();
         assert_eq!(links, 1, "{calls}");
+    }
+}
+
+/// Choice 4605: `sg program.sg` compiles the C files of `std` once: the cache keeps them for every program that uses the same ones. An
+/// object of the cache that is broken is made again.
+#[cfg(unix)]
+#[test]
+fn the_c_of_std_is_compiled_once_for_the_interpreter() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_c_of_std_is_compiled_once_for_the_interpreter");
+    let signs = |message: &str| {
+        format!("Result<void, CryptoError> main() {{\n    var signer = PrivateKey.ed25519(byte[32])\n    var signature = try signer.sign(Signature.Ed25519, {message:?}.asBytes())\n    try signer.publicKey().verify(Signature.Ed25519, {message:?}.asBytes(), signature)\n    print(\"held\")\n    return Ok()\n}}\n")
+    };
+    write(&dir, "one.sg", &signs("one"));
+    write(&dir, "other.sg", &signs("other"));
+    let compiler = std::env::var("CC").ok().filter(|cc| !cc.is_empty()).unwrap_or_else(|| "cc".to_string());
+    write(&dir, "cc.sh", &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexec {compiler} \"$@\"\n", dir.join("calls").display()));
+    std::fs::set_permissions(dir.join("cc.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |program: &str| {
+        let _ = std::fs::remove_file(dir.join("calls"));
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).arg(program).env("SG_CACHE", dir.join("cache")).env("CC", dir.join("cc.sh")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, "held\n".to_string(), String::new()), "{program}");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        calls.lines().filter(|call| call.split(' ').any(|word| word == "-c")).count()
+    };
+    assert_eq!([run("one.sg"), run("one.sg"), run("other.sg")], [1, 0, 0]);
+    for entry in std::fs::read_dir(dir.join("cache").join("c")).unwrap().flatten().filter(|entry| entry.path().extension().is_some_and(|extension| extension == "o")) {
+        std::fs::write(entry.path(), "this is no object\n").unwrap();
+    }
+    assert_eq!([run("one.sg"), run("one.sg")], [1, 0]);
+}
+
+/// Choice 4605: what is the program's own is read at every run: a C file, what it includes, and a library it links.
+#[cfg(unix)]
+#[test]
+fn the_c_of_the_program_is_read_at_every_run() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_c_of_the_program_is_read_at_every_run");
+    write(&dir, "own.c", "#include \"own.h\"\nint own(void) { return OWN; }\n");
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int own()\n}\n\nextern \"held\" {\n    int held()\n}\n\nvoid main() {\n    print($\"{unsafe own()} {unsafe held()}\")\n}\n");
+    for (own, held) in [(1, 10), (2, 10), (2, 20)] {
+        write(&dir, "own.h", &format!("#define OWN {own}\n"));
+        write(&dir, "held.c", &format!("int held(void) {{ return {held}; }}\n"));
+        let made = Command::new(sg::cc::compiler().unwrap()).args(["-fPIC", "-c", "held.c", "-o", "held.o"]).current_dir(&dir).finished();
+        assert_eq!(ran(&made).0, 0);
+        let _ = std::fs::remove_file(dir.join("libheld.a"));
+        assert!(sg::cc::archive(&dir.join("libheld.a"), &[dir.join("held.o")]).status().unwrap().success());
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).args(["-L", ".", "main.sg"]).env("SG_CACHE", dir.join("cache")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, format!("{own} {held}\n"), String::new()));
     }
 }
 

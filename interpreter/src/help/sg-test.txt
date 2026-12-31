@@ -45,13 +45,14 @@ DESCRIPTION
      end the program: exit in a test fails that test.
 
      Without --compiled the tests run in the interpreter, which needs no C
-     compiler unless the program calls C. With it, sg test builds the program
-     of tests as a debug build, in a folder of the temporary folder made new
-     for it and removed at the end, with the C compiler CC names (cc when it
-     names none), and runs it. Each test then runs in a process of its own, so
-     a test that crashes cannot take the others with it. The report is the
-     same, except for a stack overflow, which compiled code tells without the
-     call it was making. sg build path --test keeps that program (sg build).
+     compiler unless the program calls C (see sg). With it, sg test builds the
+     program of tests as a debug build, in a folder of the temporary folder
+     made new for it and removed at the end, with the C compiler CC names (cc
+     when it names none), and runs it. Each test then runs in a process of its
+     own, so a test that crashes cannot take the others with it. The report is
+     the same, except for a stack overflow, which compiled code tells without
+     the call it was making. sg build path --test keeps that program (sg
+     build).
 
      --only "name" keeps the tests of that name and runs only them: the whole
      name, in its case, as the test writes it, and in every module whose tests
