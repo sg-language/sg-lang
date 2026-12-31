@@ -49,7 +49,7 @@ benchmarks, one or two for each part of the library, the servers and the shop. `
 | Case | What is done |
 |---|---|
 | `clean` | A release build with nothing kept from an earlier one |
-| `used` | The same on a machine that has built three other programs before: one of 30 lines, a tool of the command line and a small server. Go keeps its standard library compiled from then on, SG its allocator and the units those three have as well; Cargo keeps nothing for another program |
+| `used` | The same on a machine that has built three other programs before: one of 30 lines, a tool of the command line and a small server. Go keeps its standard library compiled from then on, SG the units those three have as well; Cargo keeps nothing for another program |
 | `edit` | A text the program holds is another one, or a number where it holds none, and the release build again. The edit is one that makes the program another one, so none of the three has nothing to do |
 | `same` | The release build again with nothing changed |
 | `size` | The bytes of the program, as it is built and without the names a debugger reads |
@@ -74,7 +74,7 @@ One round is enough for what it is to tell, how the three stand to each other ov
 - **The profile of `web` makes Rust slow to build**: whole-program LTO with one codegen unit is compiled anew after each edit. It is the profile its speed is measured with, and so is SG's.
 - **SG hands its program to a C compiler, in units it keeps** ([choice 4561](../design/decisions/2026-12-31.md#a-program-is-compiled-in-units-that-are-kept)), and what that takes depends on the C compiler. GCC is what Linux has;
   `--sg "clang=,CC=clang"` adds a build with another, and `--sg "SG one text=,,-v"` one of the program in one text, as it was before.
-- **The first build of SG on a machine compiles its allocator and the C files of its library**, which are kept for all programs from then on. `clean` has that in it, as Go's has the standard library of Go; Rust's comes compiled.
+- **The first build of SG on a machine compiles the C files of its library that the program uses**, which are kept for all programs from then on. `clean` has that in it, as Go's has the standard library of Go; Rust's comes compiled. The allocator comes compiled with `sg`, by the C compiler `sg` was built with: with another kind of compiler `clean` has it in it as well.
 - **`dev` is not the same work in all three**: Go has one kind of build, which optimises; `cargo build` and `sg build` do not optimise and check for overflow.
 - **The network is left out**: what Cargo and Go fetch before their first build (SG's library comes with `sg`), and what a registry takes to send an image.
 - **`docker run` takes most of its time itself**, the same for all of them. What is left between two programs is what `start` and `cold` show.
