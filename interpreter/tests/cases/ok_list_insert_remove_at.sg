@@ -1,6 +1,12 @@
 // `insert` and `removeAt` on lists of numbers, bytes, text, structs and borrows: the items
 // after the place move, what is taken out is the caller's, and a place equal to the length
 // puts the item last. (The compiled program runs under the sanitizers.)
+struct Spot : ICopyable {
+    long x
+    long y
+    long z
+}
+
 struct Team {
     string name
     List<string> members
@@ -69,4 +75,40 @@ void main() {
     var maybe = List<int?> { 1, null }
     maybe.insert(1, 5)
     print($"{maybe.removeAt(2) ?? -1} {maybe.removeAt(0) ?? -1}")
+
+    // Lists longer than what is moved at once: the rest is what it was, in its order, whatever the size of an item.
+    var small = List<byte>()
+    for i in 0..30000 {
+        small.add((byte)(i % 251))
+    }
+    var longs = List<long>()
+    for i in 0..5001 {
+        longs.add(i)
+    }
+    var spots = List<Spot>()
+    for i in 0..3000 {
+        spots.add(Spot { x = i, y = -i, z = i * 7 })
+    }
+    long wrong = 0
+    for i in 0..600 {
+        if small.removeAt(0) != (byte)(i % 251) || longs.removeAt(0) != i || spots.removeAt(0).z != i * 7 {
+            wrong += 1
+        }
+    }
+    for i in 0..small.length() {
+        if small[i] != (byte)((i + 600) % 251) {
+            wrong += 1
+        }
+    }
+    for i in 0..longs.length() {
+        if longs[i] != i + 600 {
+            wrong += 1
+        }
+    }
+    for i in 0..spots.length() {
+        if spots[i].x != i + 600 || spots[i].y != -i - 600 || spots[i].z != (i + 600) * 7 {
+            wrong += 1
+        }
+    }
+    print($"{small.length()} {longs.length()} {spots.length()}, {wrong} wrong")
 }

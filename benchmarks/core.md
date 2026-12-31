@@ -298,8 +298,8 @@ SG as it was on 22 December 2026, when this module began, takes the same time in
 **`sort-sorted` on x86-64** (1.87 to 2.08): in builds of SG that differ elsewhere it took 0.52 to 0.58 of that time on an EPYC 7763, an EPYC 9V74 and a Xeon Platinum 8573C, so where its loop comes to lie in the program is a good part of it. That is
 chance, and Go and Rust have it as well.
 
-**`list-remove-at` on a Xeon 6975P-C**, a processor GitHub gives as well and none of these four: there SG and Rust take 20 times as long as Go, 2,796 and 2,793 ms where Go takes 140. Both call `memmove` of glibc, which on that processor moves a byte
-at a time where the two places lie less than 64 bytes apart and more than 8 KB are to be moved. Go has a `memmove` of its own.
+**`list-remove-at` on a Xeon 6975P-C**, a processor GitHub gives as well and none of these four: there Rust takes 20 times as long as Go, 2,793 ms where Go takes 140. It calls `memmove` of glibc, which on that processor moves a byte at a time
+where the two places lie less than 64 bytes apart and more than 8 KB are to be moved. SG calls it as well, and took as long; there it now moves in pieces of 8,000 bytes and takes 129 ms ([4598](../design/decisions/2026-12-31.md#the-rest-of-a-list-moved-in-pieces)). Go has a `memmove` of its own.
 
 ## A service that lives long
 
