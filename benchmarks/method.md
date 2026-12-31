@@ -109,8 +109,8 @@ was run).
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 **On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
-container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `reload.py` of the store of `trials/kv`, `web.py`, `web_files.py`, `web_programs.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
-`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last seven, whose servers may have more files open (524,288 for that of `web.py`, and 65,536 for the others) and
+container (choice 4126). `--linux` runs `measure.py`, `memory.py`, `service.py`, `reload.py` of the store of `trials/kv`, `web.py`, `web_files.py`, `web_programs.py`, `web_trouble.py`, `web_sql.py`, `outage.py`, and `load.py` and `trouble.py` of the shop, in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are, but for the last eight, whose servers may have more files open (524,288 for those of `web.py` and `web_trouble.py`, and 65,536 for the others) and
 as many clients waiting to be taken as they ask for. That of `trouble.py` has small disks in its memory beside that, and a group of the system in which the trial makes others that hold a
 program to so much memory; `root` makes it before the trial goes on as its user, and the labels of SELinux, which keep a container from the groups of the system, are off for that container.
 
@@ -158,6 +158,10 @@ nginx is asked the same and stands in a table beside those compared. Its [page](
 
 **What three whole programs on the network do** is measured by `trials/web_programs.py` (choice 4634) in the same way: a [store](../trials/server/resp/README.md) that speaks a part of Redis's protocol, a [gateway](../trials/server/gateway/README.md) before two servers of HTTP, and [rooms](../trials/server/live/README.md) where what one says
 all the others hear. The gateway has a quarter of the processors, the two servers behind it a half and what asks it a quarter. In the rooms a message is timed from when it was due to be said to when each listener has it. Each page says what is asked and why, and whom each case favours.
+
+**What servers do when their clients are not good ones** is tried by `trials/web_trouble.py`, on Linux alone, with the store and the five servers of `web.py`. Clients reset, close half, crawl, read nothing, send what is no request or outnumber the files a server may have open, a million times where that can be had (choice 4635); the table says whether
+the server stood, and why not. A client of HTTP/2 floods the server with requests it takes back or with headers that never end, on a quarter of the processors, while 100 others ask at a steady rate on another quarter: how long those wait before the flood, in it and after it is what counts, and a request that was due and not answered is counted (choice 4636).
+And, when it is named, a server is asked for half an hour, and what it holds and how late it is at the end stands beside minutes 5 to 10 (choice 4637). A server that falls ends its own case and no other. Its [page](../trials/server/trouble.md) says what each case is for, and whom it favours.
 
 **What a server with a database behind it answers** is measured by `trials/web_sql.py` (choice 4509) in the same way, on Linux with four processors or more: PostgreSQL has half of them, the server a quarter and what asks it a quarter. What PostgreSQL took for an answer has a row of its own, a table whose database had no time left
 says so, and PostgreSQL counts what was read and changed, to which the answers are held. Its [page](../trials/server/sql/README.md) says what is asked and why, and whom each case favours.

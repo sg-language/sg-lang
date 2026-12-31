@@ -92,7 +92,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
    memory then, and the size of its file.
 
 8. **Under attack, while it answers others:** the clients of [robustness](../../../benchmarks/robustness.md), and
-   the attacks of [`http2.md`](http2.md#what-an-attacker-sends): the rate and the times of the others must hold.
+   the attacks of [`http2.md`](http2.md#what-an-attacker-sends): the rate and the times of the others must hold
+   ([`trials/web_trouble.py`](../../../trials/server/trouble.md), [choice 4636](../../decisions/2026-12-31.md#servers-whose-clients-are-not-good-ones)).
 
 ## The rules
 
