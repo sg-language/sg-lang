@@ -1163,8 +1163,6 @@ struct Sizes {
     way: u32,
     /// Up to how much a function called in no loop is given to another unit with its body.
     tiny: u32,
-    /// Up to how much one whose address is used is.
-    addressed: u32,
     /// How far from a loop a function still counts as one the loop calls, and how much one on the way there counts for at most: a
     /// long one is gone through in each round as well, and so is what it calls.
     hot: (u32, u32),
@@ -1182,7 +1180,7 @@ impl Sizes {
     /// As measured; without bodies of others where the build does not optimise (`lent`), which has no use for them.
     fn measured(lent: bool) -> Self {
         let weight = |most: u32| if lent { most } else { 0 };
-        Sizes { own_way: weight(400), way: weight(100), tiny: weight(6), addressed: weight(10), hot: (150, 80), near: 20_000, beside: 500, own: (8_000, 60_000), std: (200_000, 400_000) }
+        Sizes { own_way: weight(400), way: weight(100), tiny: weight(6), hot: (150, 80), near: 20_000, beside: 500, own: (8_000, 60_000), std: (200_000, 400_000) }
     }
 }
 
@@ -1345,6 +1343,8 @@ struct Plan<'t> {
     together: Vec<u32>,
     /// The functions the files of the program have.
     of_file: Vec<bool>,
+    /// The functions that go round a loop that waits for nothing (`Plan::loops`).
+    loops: Vec<bool>,
     /// The functions a loop that waits for nothing calls, itself or by way of others near it.
     hot: Vec<bool>,
     /// The functions reached from those.
@@ -1447,12 +1447,14 @@ impl<'t> Plan<'t> {
             first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX),
             together: Vec::new(),
             of_file: text.items.iter().map(|item| item.kind == Kind::Function && text.given(item).first().is_some_and(|name| before.file_of(text.name(*name)).is_some_and(|file| !file.starts_with(BUILT_IN)))).collect(),
+            loops: Vec::new(),
             hot: Vec::new(),
             warm: Vec::new(),
             ways: Vec::new(),
             quick: Vec::new(),
         };
         let reached = plan.reached();
+        plan.loops = plan.loops();
         plan.hot = plan.ways(|number| reached[number], sizes.hot.0, sizes.hot.1).into_iter().map(|way| way != NONE).collect();
         plan.ways = plan.ways(|number| reached[number] && plan.of_file[number], sizes.own_way, u32::MAX);
         plan.warm = plan.warm();
@@ -1543,6 +1545,29 @@ impl<'t> Plan<'t> {
         ways
     }
 
+    /// The functions that go round a loop that waits for nothing, themselves or in what is always written into them.
+    fn loops(&self) -> Vec<bool> {
+        let text = self.text;
+        let mut loops: Vec<bool> = text.items.iter().map(|item| item.loops).collect();
+        // By its name, whether what is always written into its caller goes round one.
+        let mut lent = vec![false; text.names.len()];
+        let always: Vec<usize> = (0..text.items.len()).filter(|number| text.items[*number].always).collect();
+        let mut more = true;
+        while std::mem::take(&mut more) {
+            for &number in &always {
+                let item = &text.items[number];
+                loops[number] |= text.calls(item).iter().any(|name| lent[*name as usize]);
+                if loops[number] {
+                    text.given(item).iter().for_each(|name| more |= !std::mem::replace(&mut lent[*name as usize], true));
+                }
+            }
+        }
+        for (number, item) in text.items.iter().enumerate() {
+            loops[number] |= text.calls(item).iter().any(|name| lent[*name as usize]);
+        }
+        loops
+    }
+
     /// The functions reached from those.
     fn warm(&self) -> Vec<bool> {
         let text = self.text;
@@ -1563,7 +1588,7 @@ impl<'t> Plan<'t> {
     /// into its caller wins nothing, and what it keeps in registers is kept in memory where the caller is a large one.
     fn is_apart(&self, number: usize) -> bool {
         let item = &self.text.items[number];
-        item.kind == Kind::Function && item.loops && !self.warm[number]
+        item.kind == Kind::Function && self.loops[number] && !self.warm[number]
     }
 
     /// The functions worth all the optimisation there is: one that goes round a loop of its own, that a loop calls, or that
@@ -1571,7 +1596,7 @@ impl<'t> Plan<'t> {
     /// any other does.
     fn quick(&self) -> Vec<bool> {
         let text = self.text;
-        let quick = |number: usize, item: &Item| self.hot[number] || item.loops || item.waits || text.given(item).iter().any(|name| text.calls(item).contains(name));
+        let quick = |number: usize, item: &Item| self.hot[number] || self.loops[number] || item.waits || text.given(item).iter().any(|name| text.calls(item).contains(name));
         text.items.iter().enumerate().map(|(number, item)| item.kind == Kind::Function && quick(number, item)).collect()
     }
 
@@ -1831,7 +1856,7 @@ impl<'t> Plan<'t> {
                     // The small functions one that is lent goes on with were counted with it.
                     let counted = everywhere || (next.inline && self.unit[number as usize] != unit && self.unit[number as usize] != NONE);
                     let weight = if counted { 0 } else { self.together[*other as usize] };
-                    if weight > most || (!everywhere && !self.lent(*other, if self.has_address(*other) { sizes.addressed } else { u32::MAX })) {
+                    if weight > most || (!everywhere && !self.lent(*other, u32::MAX)) {
                         continue;
                     }
                     let after = most - weight;
@@ -2940,6 +2965,23 @@ mod tests {
         let quick: Vec<(&str, bool)> = waiting.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
         assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-main.sg.0", false)]);
         assert!(!text_of(&waiting, "own-a.sg").contains("b_8"));
+        // A loop in what is always written into a function is one of that function.
+        const ROUND: &str = "__attribute__((always_inline)) static inline long f_round(long a) { while (a > 9) { a /= 2; } return a; }\n";
+        let round = parted(&format!("{ROUND}{}", THREE_FILES.replace("return a + b_1", "return f_round(a) + b_1")));
+        let quick: Vec<(&str, bool)> = round.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
+        assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg-quick.0", true), ("own-main.sg.0", false)]);
+    }
+
+    /// What is given to a loop that is always written into its caller is called there, as the comparison of a sort is: its body goes
+    /// with it, however else its address is used.
+    #[test]
+    fn what_is_given_to_a_loop_goes_with_it() {
+        const SORT: &str = "__attribute__((always_inline)) static inline long f_sort(long a, long (*by)(long)) { while (by(a) > 9) { a /= 2; } return a; }\n";
+        let kept = "static long (*const f_kept[])(long) = { f_large };\n#line 1 \"/x/main.sg\"";
+        let given = THREE_FILES.replace("#line 1 \"/x/main.sg\"", kept).replace("    for (long i = 0; i < a; i++) { a += f_two(i); }", "    a = f_sort(a, f_large);").replace("f_large(5)", "f_kept[a_1](5)").replace("b_8", "b_8 + b_9 + b_10 + b_11 + b_12");
+        let one = parted(&format!("{SORT}{given}"));
+        let one = text_of(&one, "own-a.sg-quick");
+        assert!(one.contains("extern __inline__ __attribute__((gnu_inline))  long f_large(long a) {"), "{one}");
     }
 
     /// A function whose address is used is one and the same everywhere: a body another unit has is only to be written into its callers.
