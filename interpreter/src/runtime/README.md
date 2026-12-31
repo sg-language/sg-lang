@@ -84,6 +84,8 @@ Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release 
 byte too, and compiled on their own by `src/cc.rs`. `mimalloc_pages.h` is SG's part of it: on Linux it is compiled in front of
 those files, and says which pages they ask the system for: huge ones only where a program fills them ([choice
 4436](../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)).
+`musl_memory.h` comes after it where the C library is not glibc, as in a program that musl is linked into: the functions of C for
+memory and the large blocks, which are slow in musl ([choice 4595](../../../design/decisions/2026-12-31.md#as-quick-with-musl)).
 
 Changing a file changes what every program that carries it is built from: the tests of the
 interpreter (`cargo test`) build and run programs of each kind on every system.

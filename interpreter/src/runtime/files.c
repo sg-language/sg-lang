@@ -674,6 +674,9 @@ static int sg_fs_delete(sg_str path) {
     free(name);
     return code;
 }
+#if defined(__linux__) && !defined(__GLIBC__)
+#include <sys/syscall.h>
+#endif
 /* A rename. Without `replace` a target that is there is EEXIST, told in the same step of the
    system as the rename. */
 static int sg_fs_move(sg_str from, sg_str to, bool replace) {
@@ -687,8 +690,11 @@ static int sg_fs_move(sg_str from, sg_str to, bool replace) {
     else if (sg_fs_same(a, b)) { failed = -1; errno = EEXIST; }
 #ifdef __APPLE__
     else failed = renamex_np(a, b, RENAME_EXCL);
-#else
+#elif defined(__GLIBC__)
     else failed = renameat2(AT_FDCWD, a, AT_FDCWD, b, RENAME_NOREPLACE);
+#else
+    /* musl has the function since 1.2.5 only, and the name of its flag too. */
+    else failed = (int)syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, 1u);
 #endif
     code = failed ? errno : 0;
     free(a);

@@ -39,7 +39,9 @@ without the file.
 
 On Linux a block that grows to 256 KB goes on in the C library's memory (`sg_grown` in `core.c`, [choice
 4079](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build-on-linux)): its `realloc` makes a
-large block longer where it lies or moves its pages, and mimalloc copies it each time.
+large block longer where it lies or moves its pages, and mimalloc copies it each time. Where the C library is not glibc
+`src/runtime/musl_memory.h` has these blocks, and the functions of C for memory with them ([choice
+4595](../../../../design/decisions/2026-12-31.md#as-quick-with-musl)); it is compiled in front of the files too.
 
 What does not go through it: `Memory.allocate` and `Memory.free`, and the C files and C libraries of a program, which
 give blocks to each other and stay with C's functions; a debug build, which counts its blocks; a program built with a

@@ -11,8 +11,12 @@ include!(concat!(env!("OUT_DIR"), "/mimalloc_files.rs"));
 /// The licence of the files (MIT), which `sg help licenses` prints.
 pub const LICENSE: &str = include_str!("runtime/mimalloc/LICENSE");
 
-/// Compiled in front of the files on Linux: which pages it asks the system for (choice 4436).
-pub(crate) const PAGES: (&str, &str) = ("mimalloc_pages.h", include_str!("runtime/mimalloc_pages.h"));
+/// Compiled in front of the files on Linux: which pages it asks the system for (choice 4436), and with a C library
+/// that is not glibc the functions for memory and the large blocks (choice 4595).
+pub(crate) const PAGES: (&str, &str) = (
+    "mimalloc_pages.h",
+    concat!(include_str!("runtime/mimalloc_pages.h"), "#include <features.h>\n#ifndef __GLIBC__\n", include_str!("runtime/musl_memory.h"), "#endif\n"),
+);
 
 /// How it is compiled: as its own build for release does, without its profiler, and reading no
 /// variable of the environment, since the memory of a program of SG is not for who starts it to
