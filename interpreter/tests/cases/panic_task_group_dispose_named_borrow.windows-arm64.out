@@ -1,0 +1,12 @@
+clears
+  11 leaves
+  2 leaves
+  13 leaves
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `clears` started here:
+  --> panic_task_group_dispose_named_borrow.sg:80:15
+ 80 |     group.add(clears())
+    |               ^^^^^^^^

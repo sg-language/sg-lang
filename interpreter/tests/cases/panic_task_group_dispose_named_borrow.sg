@@ -1,0 +1,99 @@
+// A `dispose` that panics where an owner lets go of a value that a name still looks at (choice 4632):
+// the value ends once, in its turn, and what is left ends after it, as if no name had looked at it.
+struct Guest : IDisposable {
+    int number
+
+    void dispose(ref this) {
+        print($"  {this.number} leaves")
+        if this.number % 10 == 3 {
+            panic($"{this.number} stays")
+        }
+    }
+}
+
+struct Pair {
+    Guest left
+    Guest right
+}
+
+Guest guest(int number) {
+    return Guest { number = number }
+}
+
+List<Guest> guests() {
+    return List<Guest> { guest(1), guest(2), guest(3), guest(4), guest(5) }
+}
+
+async void clears() {
+    var list = guests()
+    var older = guest(7)
+    var one = ref list[0]
+    one.number = 11
+    var third = ref list[2]
+    third.number = 13
+    await Task.delay(1)
+    list.clear()
+    print("  not here")
+}
+
+async void assigns() {
+    var list = guests()
+    var third = ref list[2]
+    third.number = 13
+    await Task.delay(1)
+    list = List<Guest> { guest(21) }
+    print("  not here")
+}
+
+async void takesOut() {
+    var list = guests()
+    var third = ref list[2]
+    third.number = 13
+    await Task.delay(1)
+    list.removeAll(each => each.number > 1)
+    print("  not here")
+}
+
+async void ofMap() {
+    var map = HashMap<int, Pair> { { 1, Pair { left = guest(1), right = guest(3) } }, { 2, Pair { left = guest(2), right = guest(4) } } }
+    var right = ref map.getOrAdd(1, Pair { left = guest(8), right = guest(9) }).right
+    right.number = 13
+    await Task.delay(1)
+    _ = map.remove(1)
+    print("  not here")
+}
+
+async void ends() {
+    var list = guests()
+    var third = ref list[2]
+    third.number = 13
+    if list.length() > 2 {
+        var other = list
+        print($"  {other.length()}")
+    }
+    print("  not here")
+}
+
+async void main() {
+    print("clears")
+    var group = TaskGroup()
+    group.add(clears())
+    await group.whenAll()
+    print("assigns")
+    group = TaskGroup()
+    group.add(assigns())
+    await group.whenAll()
+    print("takesOut")
+    group = TaskGroup()
+    group.add(takesOut())
+    await group.whenAll()
+    print("ofMap")
+    group = TaskGroup()
+    group.add(ofMap())
+    await group.whenAll()
+    print("ends")
+    group = TaskGroup()
+    group.add(ends())
+    await group.whenAll()
+    print("the end")
+}

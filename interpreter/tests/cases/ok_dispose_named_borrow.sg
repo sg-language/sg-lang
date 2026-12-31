@@ -1,0 +1,806 @@
+// A name that borrows holds nothing alive: what it looked at ends where its owner lets it go, also
+// while the name is still in its block and no line uses it any more (choice 4632).
+struct Room : IDisposable {
+    int number
+
+    void dispose(ref this) {
+        print($"  end room {this.number}")
+    }
+
+    void grow(ref this) {
+        this.number += 1
+    }
+}
+
+struct Plain {
+    Room room
+    int size
+}
+
+struct House : IDisposable {
+    Room room
+
+    void dispose(ref this) {
+        print("  end house")
+    }
+}
+
+union Place {
+    Empty
+    Full(Room room)
+}
+
+struct View<from source> {
+    read Room room
+}
+
+struct Rooms<from source> {
+    read Room[] all
+}
+
+struct Node {
+    Room room
+    Node*? next
+}
+
+struct Pair {
+    Room left
+    Room right
+}
+
+struct Tx : IDisposable {
+    int number
+
+    async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"  {this.number} is over")
+    }
+}
+
+// What it looks at is there until it has ended, also where the two end together.
+struct Watch<from source> : IDisposable {
+    read Room room
+
+    void dispose(ref this) {
+        print($"  end of the watch at {this.room.number}")
+    }
+}
+
+union Tree {
+    Leaf(Room room)
+    Two(Room left, Room right)
+}
+
+Room room(int number) {
+    return Room { number = number }
+}
+
+ref Room firstOf(ref List<Room> list) {
+    return ref list[0]
+}
+
+void give(List<Room> list) {
+    print($"  given {list.length()}")
+}
+
+yield read Room each(read List<Room> list) {
+    for one in read list {
+        yield one
+    }
+}
+
+void listClear() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    list.clear()
+    print("  after")
+}
+
+void listGet() {
+    var list = List<Room> { room(1), room(2) }
+    var first = list.first()
+    print($"  see {first is not null}")
+    list.clear()
+    print("  after")
+}
+
+void listRemoveLast() {
+    var list = List<Room> { room(1), room(2) }
+    var last = ref list[1]
+    last.grow()
+    _ = list.removeLast()
+    print("  after")
+}
+
+void listRemoveAtKept() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    if list.length() > 0 {
+        var out = list.removeAt(0)
+        print($"  out {out.number}")
+    }
+    print("  after")
+}
+
+void listRemoveAll() {
+    var list = List<Room> { room(1), room(2), room(3) }
+    var first = ref list[0]
+    first.grow()
+    list.removeAll(one => one.number != 3)
+    print("  after")
+}
+
+void listItemSet() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    list[0] = room(7)
+    print("  after")
+}
+
+void listSet() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    list = List<Room> { room(7) }
+    print("  after")
+}
+
+void listGiven() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    give(list)
+    print("  after")
+}
+
+void listByCall() {
+    var list = List<Room> { room(1), room(2) }
+    var first = firstOf(ref list)
+    first.grow()
+    list.clear()
+    print("  after")
+}
+
+void mapRemove() {
+    var map = HashMap<int, Room> { {1, room(1)}, {2, room(2)} }
+    var one = map.getOrAdd(1, room(9))
+    one.grow()
+    _ = map.remove(1)
+    print("  after")
+}
+
+void mapClear() {
+    var map = HashMap<int, Room> { {1, room(1)}, {2, room(2)} }
+    var one = map.getOrAdd(1, room(9))
+    one.grow()
+    map.clear()
+    print("  after")
+}
+
+void mapSet() {
+    var map = HashMap<int, Room> { {1, room(1)}, {2, room(2)} }
+    var one = map.getOrAdd(1, room(9))
+    one.grow()
+    map[1] = room(7)
+    print("  after")
+}
+
+void mapRemoveAll() {
+    var map = HashMap<int, Room> { {1, room(1)}, {2, room(2)} }
+    var one = map.getOrAdd(1, room(9))
+    one.grow()
+    map.removeAll(entry => entry.key == 1)
+    print("  after")
+}
+
+void mapWhole() {
+    var map = HashMap<int, Room> { {1, room(1)}, {2, room(2)} }
+    var one = map.getOrAdd(1, room(9))
+    one.grow()
+    map = HashMap<int, Room>()
+    print("  after")
+}
+
+void fieldSet() {
+    var plain = Plain { room = room(1), size = 3 }
+    var inside = ref plain.room
+    inside.grow()
+    plain = Plain { room = room(7), size = 4 }
+    print($"  after {plain.size}")
+}
+
+void fieldOfList() {
+    var list = List<Plain> { Plain { room = room(1), size = 3 } }
+    var inside = ref list[0].room
+    inside.grow()
+    list.clear()
+    print("  after")
+}
+
+void fieldNumber() {
+    var list = List<Room> { room(1) }
+    var number = ref list[0].number
+    number += 4
+    list.clear()
+    print("  after")
+}
+
+void insideDisposed() {
+    var list = List<House> { House { room = room(1) } }
+    var inside = ref list[0].room
+    inside.grow()
+    list.clear()
+    print("  after")
+}
+
+void optionalSet() {
+    var list = List<Room?> { room(1), null }
+    var first = ref list[0]
+    print($"  see {first is not null}")
+    list[0] = null
+    print("  after")
+}
+
+void enumSet() {
+    var place = Place.Full(room(1))
+    if ref place is Full(inside) {
+        inside.grow()
+        place = Place.Empty
+        print("  after")
+    }
+}
+
+void enumMatch() {
+    var place = Place.Full(room(1))
+    match ref place {
+        Full(inside) => {
+            inside.grow()
+            place = Place.Empty
+            print("  after")
+        }
+        Empty => print("  empty")
+    }
+}
+
+void pointer() {
+    Room* one = new Room { number = 1 }
+    var inside = ref one.number
+    inside += 1
+    one = new Room { number = 7 }
+    print("  after")
+}
+
+void arraySet() {
+    Room[2] rooms = Room[2] { room(1), room(2) }
+    var first = ref rooms[0]
+    first.grow()
+    rooms = Room[2] { room(7), room(8) }
+    print("  after")
+}
+
+void sliceOfList() {
+    var list = List<Room> { room(1), room(2) }
+    var window = list[0..1]
+    print($"  see {window[0].number}")
+    list.clear()
+    print("  after")
+}
+
+void sliceOfListSet() {
+    var list = List<Room> { room(1), room(2) }
+    var window = list[0..1]
+    print($"  see {window[0].number}")
+    list = List<Room>()
+    print("  after")
+}
+
+void sliceOfArray() {
+    Room[2] rooms = Room[2] { room(1), room(2) }
+    var window = rooms[..]
+    print($"  see {window[0].number}")
+    rooms = Room[2] { room(7), room(8) }
+    print("  after")
+}
+
+void nested() {
+    var outer = List<Room> { room(1) }
+    var best = read outer[0]
+    if outer.length() > 0 {
+        var inner = List<Room> { room(2) }
+        best = read inner[0]
+        print($"  see {best.number}")
+    }
+    print("  after")
+}
+
+void looks() {
+    var list = List<Room> { room(1), room(2) }
+    var some = List<read Room>()
+    some.add(list[0])
+    print($"  see {some[0].number}")
+    list.clear()
+    print("  after")
+}
+
+void shares() {
+    var list = List<shared Room> { new shared Room { number = 1 } }
+    var look = weak list[0]
+    var first = ref list[0]
+    print($"  see {first.number}")
+    list.clear()
+    print($"  gone {(share look) is null}")
+}
+
+void sharedInside() {
+    var one = new shared Plain { room = room(1), size = 1 }
+    var inside = read one.room
+    print($"  see {inside.number}")
+    one = new shared Plain { room = room(7), size = 1 }
+    print("  after")
+}
+
+void rounds() {
+    var list = List<Room> { room(1), room(2) }
+    for one in ref list {
+        one.grow()
+    }
+    list.clear()
+    print("  after")
+}
+
+void items() {
+    var items = Items()
+    items.set("a", room(1))
+    var one = items.get<Room>("a")
+    print($"  see {one is not null}")
+    items.set("a", room(2))
+    print("  after")
+}
+
+void moved() {
+    var list = List<Room> { room(1), room(2) }
+    var first = ref list[0]
+    first.grow()
+    if list.length() > 0 {
+        var other = list
+        print($"  has {other.length()}")
+    }
+    print("  after")
+}
+
+void pointerWhole() {
+    Room* one = new Room { number = 1 }
+    var whole = read one
+    print($"  see {whole.number}")
+    one = new Room { number = 7 }
+    print("  after")
+}
+
+void pointerInside() {
+    Plain* one = new Plain { room = room(1), size = 1 }
+    var inside = ref one.room
+    inside.grow()
+    one = new Plain { room = room(7), size = 1 }
+    print("  after")
+}
+
+void chain() {
+    var head = new Node { room = room(1), next = new Node { room = room(2), next = null } }
+    var next = ref head.next
+    if next is not null {
+        var second = ref next.room
+        second.grow()
+        head.next = null
+        print("  after")
+    }
+}
+
+void arrayAsWindow() {
+    Room[2] rooms = Room[2] { room(1), room(2) }
+    var all = rooms[..]
+    print($"  see {all.length()}")
+    rooms = Room[2] { room(7), room(8) }
+    print("  after")
+}
+
+void carried() {
+    var list = List<Room> { room(1), room(2) }
+    var view = View { room = list[0] }
+    print($"  see {view.room.number}")
+    list.clear()
+    print("  after")
+}
+
+void carriedWindow() {
+    Room[2] rooms = Room[2] { room(1), room(2) }
+    var view = Rooms { all = rooms }
+    print($"  see {view.all.length()}")
+    rooms = Room[2] { room(7), room(8) }
+    print("  after")
+}
+
+void looksOfLiteral() {
+    var list = List<Room> { room(1), room(2) }
+    var some = List<read Room> { list[0], list[1] }
+    print($"  see {some.length()}")
+    list.clear()
+    print("  after")
+}
+
+void chosen(bool first) {
+    var a = List<Room> { room(1) }
+    var b = List<Room> { room(2) }
+    var one = first ? read a[0] : read b[0]
+    print($"  see {one.number}")
+    a.clear()
+    print("  after")
+    b.clear()
+    print("  after both")
+}
+
+void mapGet() {
+    var map = HashMap<string, Room> { {"a", room(1)} }
+    var one = map.get("a")
+    if one is not null {
+        print($"  see {one.number}")
+        map.clear()
+        print("  after")
+    }
+}
+
+void twoOut() {
+    var tree = Tree.Two(room(1), room(2))
+    if ref tree is Two(left, right) {
+        left.grow()
+        right.grow()
+        tree = Tree.Leaf(room(5))
+        print("  after")
+    }
+}
+
+void isChain() {
+    var tree = Tree.Leaf(room(1))
+    if ref tree is Leaf(one) && one.number == 1 {
+        tree = Tree.Leaf(room(5))
+        print("  after")
+    }
+    print("  out")
+}
+
+void replaced() {
+    var plain = Plain { room = room(1), size = 1 }
+    var inside = ref plain.room
+    inside.grow()
+    var old = plain.room.replace(room(7))
+    print($"  old {old.number}")
+}
+
+void withNew() {
+    var pair = Pair { left = room(1), right = room(2) }
+    var left = ref pair.left
+    left.grow()
+    var other = pair with { right = room(7) }
+    print($"  other {other.left.number} {other.right.number}")
+}
+
+void discarded() {
+    var map = HashMap<int, Plain> { { 1, Plain { room = room(1), size = 1 } } }
+    var inside = ref map.getOrAdd(1, Plain { room = room(9), size = 1 }).room
+    inside.grow()
+    _ = map.remove(1)
+    print("  after")
+}
+
+void lambda() {
+    var list = List<Room> { room(1), room(2), room(3) }
+    var limit = ref list[1]
+    limit.grow()
+    var least = limit.number
+    print($"  {list.count(one => one.number >= least)}")
+    list.removeAll(one => one.number >= least)
+    print($"  after {list.length()} {least}")
+}
+
+void inLock() {
+    var rooms = new shared locked Plain { room = room(1), size = 1 }
+    lock rooms as held {
+        var inside = ref held.room
+        inside.grow()
+        held.room = room(7)
+        print($"  after {held.size}")
+    }
+    print("  out")
+}
+
+void checkedOne() {
+    var list = new shared checked Pair { left = room(1), right = room(2) }
+    ref list as pair {
+        var left = ref pair.left
+        left.grow()
+        pair.left = room(7)
+        print("  after")
+    }
+    print("  out")
+}
+
+void looped() {
+    var list = List<Room>()
+    list.add(room(0))
+    for at in 1..4 {
+        var last = read list[0]
+        print($"  see {last.number}")
+        list.clear()
+        list.add(room(at * 10))
+        print($"  after {at}")
+    }
+}
+
+void nestedLists() {
+    var list = List<List<Room>> { List<Room> { room(1), room(2) } }
+    var inner = ref list[0]
+    var one = ref inner[0]
+    one.grow()
+    list.clear()
+    print("  after")
+}
+
+void insertMoves() {
+    var list = List<Room> { room(1), room(2) }
+    var one = ref list[0]
+    one.grow()
+    list.insert(0, room(5))
+    print($"  {list[0].number} {list[1].number} {list[2].number}")
+    list.reverse()
+    print($"  {list[0].number} {list[1].number} {list[2].number}")
+    list.sortByKey(each => each.number)
+    print($"  {list[0].number} {list[1].number} {list[2].number}")
+}
+
+void given(Plain plain) {
+    var inside = ref plain.room
+    inside.grow()
+    var again = plain
+    print($"  again {again.room.number}")
+}
+
+async int waits() {
+    var list = List<Room> { room(1), room(2) }
+    var one = ref list[0]
+    one.grow()
+    await Task.delay(1)
+    list.clear()
+    print("  after")
+    await Task.delay(1)
+    return 1
+}
+
+void iterated() {
+    var list = List<Room> { room(1), room(2) }
+    var first = read list[0]
+    for one in each(list) {
+        first = one
+        break
+    }
+    print($"  see {first.number}")
+    list.clear()
+    print("  after")
+}
+
+void taken() {
+    var items = Items()
+    items.set("a", room(1))
+    var one = items.get<Room>("a")
+    print($"  see {one is not null}")
+    if true {
+        var out = items.take<Room>("a")
+        print($"  out {out is not null}")
+    }
+    print("  after")
+}
+
+void weakOne() {
+    var one = new shared Plain { room = room(1), size = 1 }
+    var look = weak one
+    var holder = List<shared Plain> { one }
+    var inside = read holder[0].room
+    print($"  see {inside.number}")
+    holder.clear()
+    print($"  gone {(share look) is null}")
+}
+
+void unnamed() {
+    var length = List<Room> { room(1), room(2) }.length()
+    print($"  after {length}")
+    print($"  {List<Room> { room(3) }[0].number}")
+    print("  after")
+}
+
+async void thatWait() {
+    var list = List<Tx> { Tx { number = 1 }, Tx { number = 2 } }
+    var one = ref list[0]
+    one.number = 11
+    list.clear()
+    print("  after")
+    list.add(Tx { number = 3 })
+    var third = ref list[0]
+    third.number = 13
+    list = List<Tx>()
+    print("  after")
+}
+
+async void channel() {
+    var ends = List<Sender<int>>()
+    var numbers = Channel<int>(4)
+    ends.add(numbers.sender())
+    var one = ref ends[0]
+    _ = await one.sendAsync(4)
+    ends.clear()
+    var sum = 0
+    while true {
+        var number = await numbers.receiveAsync()
+        if number is null {
+            break
+        }
+        sum += number
+    }
+    print($"  {sum}")
+}
+
+int watched(bool early) {
+    var alone = room(1)
+    var list = List<Room> { room(2), room(3) }
+    var first = Watch { room = alone }
+    var second = Watch { room = list[1] }
+    var number = read list[0].number
+    if early {
+        return number + second.room.number
+    }
+    print($"  see {first.room.number}")
+    return number
+}
+
+void watchesInList() {
+    var list = List<Room> { room(1), room(2) }
+    var watches = List<Watch> { Watch { room = list[0] }, Watch { room = list[1] } }
+    var one = read watches[0]
+    print($"  see {one.room.number}")
+    watches.clear()
+    list.clear()
+    print("  after")
+}
+
+async void main() {
+    print("listClear")
+    listClear()
+    print("listGet")
+    listGet()
+    print("listRemoveLast")
+    listRemoveLast()
+    print("listRemoveAtKept")
+    listRemoveAtKept()
+    print("listRemoveAll")
+    listRemoveAll()
+    print("listItemSet")
+    listItemSet()
+    print("listSet")
+    listSet()
+    print("listGiven")
+    listGiven()
+    print("listByCall")
+    listByCall()
+    print("mapRemove")
+    mapRemove()
+    print("mapClear")
+    mapClear()
+    print("mapSet")
+    mapSet()
+    print("mapRemoveAll")
+    mapRemoveAll()
+    print("mapWhole")
+    mapWhole()
+    print("fieldSet")
+    fieldSet()
+    print("fieldOfList")
+    fieldOfList()
+    print("fieldNumber")
+    fieldNumber()
+    print("insideDisposed")
+    insideDisposed()
+    print("optionalSet")
+    optionalSet()
+    print("enumSet")
+    enumSet()
+    print("enumMatch")
+    enumMatch()
+    print("pointer")
+    pointer()
+    print("arraySet")
+    arraySet()
+    print("sliceOfList")
+    sliceOfList()
+    print("sliceOfListSet")
+    sliceOfListSet()
+    print("sliceOfArray")
+    sliceOfArray()
+    print("nested")
+    nested()
+    print("looks")
+    looks()
+    print("shares")
+    shares()
+    print("sharedInside")
+    sharedInside()
+    print("rounds")
+    rounds()
+    print("items")
+    items()
+    print("moved")
+    moved()
+    print("pointerWhole")
+    pointerWhole()
+    print("pointerInside")
+    pointerInside()
+    print("chain")
+    chain()
+    print("arrayAsWindow")
+    arrayAsWindow()
+    print("carried")
+    carried()
+    print("carriedWindow")
+    carriedWindow()
+    print("looksOfLiteral")
+    looksOfLiteral()
+    print("chosen, the first")
+    chosen(true)
+    print("chosen, the other")
+    chosen(false)
+    print("mapGet")
+    mapGet()
+    print("twoOut")
+    twoOut()
+    print("isChain")
+    isChain()
+    print("replaced")
+    replaced()
+    print("withNew")
+    withNew()
+    print("discarded")
+    discarded()
+    print("lambda")
+    lambda()
+    print("inLock")
+    inLock()
+    print("checkedOne")
+    checkedOne()
+    print("looped")
+    looped()
+    print("nestedLists")
+    nestedLists()
+    print("insertMoves")
+    insertMoves()
+    print("given")
+    given(Plain { room = room(1), size = 1 })
+    print("waits")
+    _ = await waits()
+    print("iterated")
+    iterated()
+    print("taken")
+    taken()
+    print("weakOne")
+    weakOne()
+    print("unnamed")
+    unnamed()
+    print("thatWait")
+    await thatWait()
+    print("channel")
+    await channel()
+    print("watched")
+    print($"  {watched(false)}")
+    print("watched, left early")
+    print($"  {watched(true)}")
+    print("watchesInList")
+    watchesInList()
+}

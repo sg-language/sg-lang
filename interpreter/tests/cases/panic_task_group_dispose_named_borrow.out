@@ -1,0 +1,75 @@
+clears
+  11 leaves
+  2 leaves
+  13 leaves
+  4 leaves
+  5 leaves
+  7 leaves
+assigns
+  1 leaves
+  2 leaves
+  13 leaves
+  4 leaves
+  5 leaves
+  21 leaves
+takesOut
+  2 leaves
+  13 leaves
+  4 leaves
+  5 leaves
+  1 leaves
+ofMap
+  8 leaves
+  9 leaves
+  1 leaves
+  13 leaves
+  2 leaves
+  4 leaves
+ends
+  5
+  1 leaves
+  2 leaves
+  13 leaves
+  4 leaves
+  5 leaves
+the end
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `clears` started here:
+  --> panic_task_group_dispose_named_borrow.sg:80:15
+ 80 |     group.add(clears())
+    |               ^^^^^^^^
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `assigns` started here:
+  --> panic_task_group_dispose_named_borrow.sg:84:15
+ 84 |     group.add(assigns())
+    |               ^^^^^^^^^
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `takesOut` started here:
+  --> panic_task_group_dispose_named_borrow.sg:88:15
+ 88 |     group.add(takesOut())
+    |               ^^^^^^^^^^
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ofMap` started here:
+  --> panic_task_group_dispose_named_borrow.sg:92:15
+ 92 |     group.add(ofMap())
+    |               ^^^^^^^
+panic: 13 stays
+  --> panic_task_group_dispose_named_borrow.sg:9:13
+ 9 |             panic($"{this.number} stays")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ends` started here:
+  --> panic_task_group_dispose_named_borrow.sg:96:15
+ 96 |     group.add(ends())
+    |               ^^^^^^
