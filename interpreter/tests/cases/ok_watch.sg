@@ -5,7 +5,10 @@
 //
 // A file made and written may come as made and changed (Linux, Windows) or only as made (macOS,
 // where FSEvents gathers what happens to a file), so a phase does not show a change of a name
-// it shows made. Each phase ends with a folder made, which is never changed.
+// it shows made. Each phase makes a folder at its end, which is never changed, and reads until
+// that and as many changes as it is to show were told: a busy macOS keeps no order between names
+// (choice 2677), so the folder may be told first, and has told a change 85 s after it was made. One
+// that has not come after 150 s is a line of the output.
 // The change with the folder written `ROOT` and `/` between names, the same on every system.
 string shown(read FileChange change, read string root) {
     match change {
@@ -17,32 +20,34 @@ string shown(read FileChange change, read string root) {
     }
 }
 
-async Result<void, IoError> phase(ref DirectoryWatcher watcher, read string root, read string title, read string sentinel) {
+async Result<void, IoError> phase(ref DirectoryWatcher watcher, read string root, read string title, read string sentinel, nint wanted) {
     try await Directory.createAsync(Path.join(root, sentinel))
     var end = FileChange.Created(Path.join(root, sentinel))
+    var ended = false
     var seen = List<FileChange>()
-    var soon = CancellationSource.after(10000)
-    while true {
+    var soon = CancellationSource.after(150000)
+    while !ended || seen.length() < wanted {
         match await watcher.nextAsync(soon.token()) {
             Ok(change) => {
                 if change == end {
-                    break
+                    ended = true
+                    continue
+                }
+                if change is Changed(path) && seen.contains(FileChange.Created(path.clone())) {
+                    continue
                 }
                 if !seen.contains(change) {
                     seen.add(change)
                 }
             }
             Error(cause) => {
-                print($"-- {title}: {cause} before the end")
-                return Ok()
+                print($"-- {title}: {cause}, the end told: {ended}")
+                break
             }
         }
     }
     var lines = List<string>()
     for change in read seen {
-        if change is Changed(path) && seen.contains(FileChange.Created(path.clone())) {
-            continue
-        }
         lines.add(shown(change, root))
     }
     lines.sort()
@@ -67,31 +72,31 @@ async Result<void, IoError> main() {
 
     var watcher = try await Directory.watchAllAsync(root)
     // What was there and what changed before is not told.
-    try await phase(ref watcher, root, "nothing yet", "s0")
+    try await phase(ref watcher, root, "nothing yet", "s0", 0)
 
     try await File.appendTextAsync(Path.join(root, "w.txt"), "more")
     try await File.appendTextAsync(Path.join(root, "renamed before.txt"), "more")
-    try await phase(ref watcher, root, "written", "s1")
+    try await phase(ref watcher, root, "written", "s1", 2)
 
     try await File.writeTextAsync(Path.join(root, "old/new.txt"), "x")
     try await File.deleteAsync(Path.join(root, "old/kept.txt"))
-    try await phase(ref watcher, root, "made and deleted deep", "s2")
+    try await phase(ref watcher, root, "made and deleted deep", "s2", 2)
 
     try await File.moveAsync(Path.join(root, "w.txt"), Path.join(root, "old/w2.txt"))
-    try await phase(ref watcher, root, "renamed", "s3")
+    try await phase(ref watcher, root, "renamed", "s3", 2)
 
     try await File.moveAsync(Path.join(outside, "moved"), Path.join(root, "moved"))
-    try await phase(ref watcher, root, "a folder moved in", "s4")
+    try await phase(ref watcher, root, "a folder moved in", "s4", 4)
 
     try await File.writeTextAsync(Path.join(root, "moved/deep/y.txt"), "x")
-    try await phase(ref watcher, root, "written in the folder moved in", "s5")
+    try await phase(ref watcher, root, "written in the folder moved in", "s5", 1)
 
     try await File.moveAsync(Path.join(root, "moved"), Path.join(outside, "back"))
     try await File.writeTextAsync(Path.join(outside, "back/after.txt"), "x")
-    try await phase(ref watcher, root, "the folder moved away", "s6")
+    try await phase(ref watcher, root, "the folder moved away", "s6", 1)
 
     try await File.setPermissionsAsync(Path.join(root, "old"), 0o700)
-    try await phase(ref watcher, root, "a folder is never changed", "s7")
+    try await phase(ref watcher, root, "a folder is never changed", "s7", 0)
 
     // A cancel ends the wait, and the change that comes later stays.
     var soon = CancellationSource.after(50)
@@ -106,13 +111,13 @@ async Result<void, IoError> main() {
         Ok(change) => print($"unexpected {shown(change, root)}")
         Error(cause) => print($"cancelled before: {cause}")
     }
-    try await phase(ref watcher, root, "the change stays", "s8")
+    try await phase(ref watcher, root, "the change stays", "s8", 1)
 
     // `watch` watches what is in the folder, not what is in the folders in it.
     var flat = try await Directory.watchAsync(root)
     try await File.writeTextAsync(Path.join(root, "old/deep.txt"), "x")
     try await File.writeTextAsync(Path.join(root, "top.txt"), "x")
-    try await phase(ref flat, root, "flat", "f0")
+    try await phase(ref flat, root, "flat", "f0", 1)
 
     match await Directory.watchAsync(Path.join(root, "top.txt")) {
         Ok(_) => print("a file watched")
@@ -125,7 +130,7 @@ async Result<void, IoError> main() {
 
     // The folder itself gone: what came before, then `NotFound` for ever.
     try await Directory.deleteAllAsync(root)
-    var soon2 = CancellationSource.after(10000)
+    var soon2 = CancellationSource.after(150000)
     while true {
         match await watcher.nextAsync(soon2.token()) {
             Ok(_) => {}
