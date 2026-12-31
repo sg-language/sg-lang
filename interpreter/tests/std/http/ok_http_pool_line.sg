@@ -9,14 +9,17 @@ struct Seen {
     int open
     int most
     int made
+    // The server has `/hold`, and answers it once this is `false` again.
+    bool held
 }
 
 async void note(read shared locked Seen seen, read string target) {
     lock seen as s {
         s.targets.add(target.clone())
+        s.held = target == "/hold" || s.held
     }
     if target == "/hold" {
-        await Task.delay(150)
+        await lock seen as s when !s.held {}
     }
 }
 
@@ -86,11 +89,11 @@ void told(read shared locked Seen seen) {
     }
 }
 
-// One call has the one connection for a while, and eight ask meanwhile, one after another; two of
-// them give up before it is free.
+// One call has the one connection until eight others have asked, one after another, and two of those
+// gave up.
 async void inLine(shared HttpClient api, read string base, read string name, read shared locked Seen seen) {
     var held = get(share api, $"{base}/hold".toString(), CancellationToken.None)
-    await Task.delay(20)
+    await lock seen as s when s.held {}
     var calls = List<Task<string>>()
     var sources = List<CancellationSource>()
     for i in 1..9 {
@@ -100,6 +103,9 @@ async void inLine(shared HttpClient api, read string base, read string name, rea
     }
     sources[2].cancel()
     sources[5].cancel()
+    lock seen as s {
+        s.held = false
+    }
     print($"  {await held}")
     for one in await Task.whenAll(calls) {
         print($"  {one}")
@@ -149,7 +155,7 @@ async void overFour(read string base, read shared locked Seen seen) {
 async Result<void, IoError> main() {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var base = $"http://127.0.0.1:{listener.port()}".toString()
-    var seen = new shared locked Seen { targets = List<string>(), open = 0, most = 0, made = 0 }
+    var seen = new shared locked Seen { targets = List<string>(), open = 0, most = 0, made = 0, held = false }
     var stop = CancellationSource()
     var server = serveAll(listener, share seen, stop.token())
     await overOne(base, seen)
