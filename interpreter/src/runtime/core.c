@@ -4590,7 +4590,7 @@ static inline void sg_room(sg_string* out, int64_t count) {
    quick (ERMS), and that takes a byte at a time where both places lie as near as this. glibc knows of it only on a processor
    with quick short moves too (FSRM): on a Xeon 6975P-C without that sign 32 KB took 8.2 us in place of 0.16. A build that is
    not optimised always goes by pieces, so that the tests do. */
-#if defined(__GLIBC__) && defined(__x86_64__)
+#if defined(__GLIBC__) && defined(__x86_64__) && !SG_FREESTANDING
 #include <cpuid.h>
 #define SG_MOVED_WHOLE 8000
 static bool sg_near_is_slow(void) {
