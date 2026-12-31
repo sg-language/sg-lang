@@ -21,18 +21,32 @@ extern "C" {
 /// or moves its pages, where mimalloc copies it each time it grows.
 const LARGE: usize = 1 << 18;
 
-/// Gives the pages back to the system that hold no block. mimalloc does so by itself a second after they were let go of, but only while
-/// more is asked of it, and the language server may then do nothing for an hour.
+/// Gives the memory back to the system that holds no block. mimalloc does so by itself a second after it was let go of, but only while
+/// more is asked of it, and the language server may then do nothing for an hour. The system's own allocator keeps the large blocks.
 pub fn give_back() {
-    // SAFETY: it may be called on any thread, whatever the others do.
-    unsafe { mi_collect(true) }
+    #[cfg(target_os = "macos")]
+    extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut c_void, bytes: usize) -> usize;
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    extern "C" {
+        fn malloc_trim(kept: usize) -> i32;
+    }
+    // SAFETY: each may be called on any thread, whatever the others do; null is every zone, and 0 bytes all there is.
+    unsafe {
+        mi_collect(true);
+        #[cfg(target_os = "macos")]
+        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        malloc_trim(0);
+    }
 }
 
 struct Own;
 
 /// Whether a block is mimalloc's. That follows from what was asked for, which Rust says again when it gives the block back.
 fn is_own(layout: Layout) -> bool {
-    layout.size() < LARGE && (layout.align() <= 8 || layout.align() == 16 && layout.size() % 16 == 0)
+    layout.size() < LARGE && (layout.align() <= 8 || layout.align() == 16 && layout.size().is_multiple_of(16))
 }
 
 // SAFETY: a block is taken, grown and given back by one of the two allocators, which `is_own` tells from its layout alone, and each
@@ -91,10 +105,10 @@ mod tests {
                     let zeroed = OWN.alloc_zeroed(layout);
                     assert!((0..size).all(|at| *zeroed.add(at) == 0), "{size} bytes at {align}");
                     let block = OWN.alloc(layout);
-                    assert!(block as usize % align == 0 && zeroed as usize % align == 0, "{size} bytes at {align}");
+                    assert!((block as usize | zeroed as usize).is_multiple_of(align), "{size} bytes at {align}");
                     (0..size).for_each(|at| block.add(at).write(at as u8));
                     let moved = OWN.realloc(block, layout, to);
-                    assert!(moved as usize % align == 0 && (0..size.min(to)).all(|at| *moved.add(at) == at as u8), "{size} bytes at {align} to {to}");
+                    assert!((moved as usize).is_multiple_of(align) && (0..size.min(to)).all(|at| *moved.add(at) == at as u8), "{size} bytes at {align} to {to}");
                     OWN.dealloc(moved, Layout::from_size_align(to, align).unwrap());
                     OWN.dealloc(zeroed, layout);
                 }
