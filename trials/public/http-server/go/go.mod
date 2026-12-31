@@ -2,7 +2,7 @@ module trials/public/http-server
 
 go 1.27
 
-require github.com/valyala/fasthttp v1.84.0
+require github.com/valyala/fasthttp v1.85.0
 
 require (
 	github.com/klauspost/compress v1.21.0 // indirect
