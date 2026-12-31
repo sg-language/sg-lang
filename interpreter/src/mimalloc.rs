@@ -47,9 +47,63 @@ pub(crate) const FLAGS: &[&str] = &[
     "-fdata-sections",
 ];
 
+/// A part of it that is compiled beside the others.
+pub(crate) struct Part {
+    /// The file that is compiled, and its C.
+    pub path: String,
+    pub text: String,
+    /// A program is seldom in it: when it starts, when a thread begins or ends, when the system is asked for memory.
+    pub seldom: bool,
+}
+
+/// The parts by what the paths of their files begin with, the one that takes longest first, and whether a program is seldom in what is
+/// there. The functions of a folder call each other most. The page map is asked for each block that is given back (`mi_is_in_heap_region`).
+const PARTS: [(&str, &[&str], bool); 6] = [
+    ("alloc", &["alloc/", "heap/page-map.c"], false),
+    ("arena", &["arena/"], false),
+    ("util", &["util/"], true),
+    ("heap", &["heap/"], true),
+    ("prim", &["prim/"], true),
+    ("profile", &["profile/"], true),
+];
+
+/// The parts it is compiled in: `src/static.c`, which takes in all of its C, with the files of one each. On Windows, where a
+/// program is given one object of it, the whole.
+pub(crate) fn parts() -> Vec<Part> {
+    let whole = FILES.iter().find(|(path, _)| *path == "src/static.c").map_or("", |(_, text)| text);
+    if cfg!(windows) {
+        return vec![Part { path: "src/static.c".to_string(), text: whole.to_string(), seldom: false }];
+    }
+    let text = |one: &str| whole.lines().filter(|line| part_of(line).is_none_or(|part| part == one)).flat_map(|line| [line, "\n"]).collect();
+    PARTS.iter().map(|(name, _, seldom)| Part { path: format!("src/part-{name}.c"), text: text(name), seldom: *seldom }).collect()
+}
+
+/// The part of the file of C that a line of `src/static.c` takes in.
+fn part_of(line: &str) -> Option<&'static str> {
+    let file = line.strip_prefix("#include \"")?;
+    PARTS.iter().find(|(_, starts, _)| starts.iter().any(|start| file.starts_with(start))).map(|(name, _, _)| *name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each file of C that `src/static.c` takes in is in one part, and all else of it in each.
+    #[test]
+    #[cfg(not(windows))]
+    fn the_parts_are_the_whole() {
+        let whole = FILES.iter().find(|(path, _)| *path == "src/static.c").unwrap().1;
+        let parts = parts();
+        for line in whole.lines() {
+            let times = |text: &str| text.lines().filter(|other| *other == line).count();
+            let found: usize = parts.iter().map(|part| times(&part.text)).sum();
+            let each = if line.contains(".c\"") { 1 } else { parts.len() };
+            assert_eq!(found, times(whole) * each, "{line}");
+        }
+        for part in &parts {
+            assert!(part.text.lines().any(|line| part_of(line).is_some()), "nothing in {}", part.path);
+        }
+    }
 
     /// Every file is the one `SHA256SUMS` names, byte for byte, and it names no other: a file of
     /// mimalloc changes only with its line there (choice 4067).

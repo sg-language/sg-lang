@@ -989,11 +989,14 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
     item.used = (reading.used as u32, used_before as u32, text.used.len() as u32);
     item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
     item.called = (reading.called as u32, text.called.len() as u32);
-    let mut looped = reading.looped.clone();
-    looped.sort_unstable();
-    looped.dedup();
-    item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
-    text.looped.extend(looped);
+    // What `main` gives to another function is the program, which runs once.
+    if found.name != MAIN || reading.round {
+        let mut looped = reading.looped.clone();
+        looped.sort_unstable();
+        looped.dedup();
+        item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
+        text.looped.extend(looped);
+    }
     item.loops = reading.round;
     item.weight = reading.weight;
     item.line = reading.line;
@@ -2369,6 +2372,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         sum.update(&unit.text);
         unit.object(&crate::sha256::hex(&sum.finish()[..16]), &compiler, flags, folder.as_deref(), work)
     });
+    crate::cc::units_done();
     let mut objects = vec![PathBuf::new(); units.len()];
     let mut any_new = false;
     for (turn, made) in made.into_iter().enumerate() {
@@ -2453,7 +2457,7 @@ impl Unit {
         if !own_c {
             compile.arg("-w");
         }
-        let ran = compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+        let ran = crate::cc::compiled(compile.arg("-c").arg("-o").arg(&fresh).arg(&c_file), crate::cc::What::Unit).map_err(|error| format!("the C compiler could not be run: {error}"))?;
         if !ran.status.success() {
             let _ = std::fs::remove_file(&fresh);
             return Err(if own_c { Not::Asked } else { Not::Failed(format!("the unit {}: {}", self.name, crate::cc::first_lines(&ran.stderr))) });
@@ -2649,6 +2653,10 @@ mod tests {
                 assert_eq!(sorted(text.calls(item)), words(called), "called by: {body}");
                 assert_eq!(item.loops, loops, "{body}");
             });
+        }
+        // `main` of C gives the program to what runs it once, and may have a loop of its own.
+        for (body, in_loops) in [("return on_stack(start, 1);", ""), ("while (a()) b(); return on_stack(start, 1);", "a b start")] {
+            function(&format!("int main(void) {{ {body} }}"), "main", |text, item| assert_eq!(said(text, text.calls_in_loops(item)), in_loops, "{body}"));
         }
     }
 
