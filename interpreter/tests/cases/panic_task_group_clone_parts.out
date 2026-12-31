@@ -1,0 +1,154 @@
+guest 1 again leaves
+guest 2 again leaves
+guest 1 leaves
+guest 2 leaves
+guest 3 leaves
+guest 4 leaves
+guest 5 leaves
+--- array
+child 1 again leaves
+child 2 again leaves
+child 1 leaves
+child 2 leaves
+child 3 leaves
+child 4 leaves
+--- struct
+dancer 2 again leaves
+dancer 2 leaves
+dancer 3 leaves
+--- variant
+singer 1 again leaves
+singer 1 leaves
+singer 3 leaves
+--- in a list
+player 2 again leaves
+player 0 again leaves
+player 1 again leaves
+player 0 leaves
+player 1 leaves
+player 2 leaves
+player 3 leaves
+player 4 leaves
+player 5 leaves
+--- in a struct
+waiter 2 again leaves
+friend 4 again leaves
+friend 5 again leaves
+host 1 again leaves
+host 1 leaves
+friend 4 leaves
+friend 5 leaves
+waiter 2 leaves
+waiter 3 leaves
+--- in all
+reader 2 again leaves
+reader 4 again leaves
+reader 5 again leaves
+walker 2 again leaves
+opener 1 again leaves
+opener 1 leaves
+walker 2 leaves
+reader 4 leaves
+reader 5 leaves
+reader 2 leaves
+reader 3 leaves
+last 6 leaves
+last 7 leaves
+--- the last
+last 2 again leaves
+opener 1 again leaves
+opener 1 leaves
+last 2 leaves
+last 3 leaves
+--- whole
+false
+opener 1 again leaves
+walker 2 again leaves
+dreamer 4 again leaves
+dreamer 5 again leaves
+dreamer 6 again leaves
+dreamer 7 again leaves
+last 8 again leaves
+last 9 again leaves
+child 8 again
+child 5 again leaves
+child 6 again leaves
+child 7 again leaves
+child 8 again leaves
+child 5 leaves
+child 6 leaves
+child 7 leaves
+child 8 leaves
+opener 1 leaves
+walker 2 leaves
+dreamer 4 leaves
+dreamer 5 leaves
+dreamer 6 leaves
+dreamer 7 leaves
+last 8 leaves
+last 9 leaves
+the end
+panic: guest 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `list` started here:
+  --> panic_task_group_clone_parts.sg:131:15
+ 131 |     group.add(list())
+     |               ^^^^^^
+panic: child 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `array` started here:
+  --> panic_task_group_clone_parts.sg:135:15
+ 135 |     group.add(array())
+     |               ^^^^^^^
+panic: dancer 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fields` started here:
+  --> panic_task_group_clone_parts.sg:139:15
+ 139 |     group.add(fields())
+     |               ^^^^^^^^
+panic: singer 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `variant` started here:
+  --> panic_task_group_clone_parts.sg:143:15
+ 143 |     group.add(variant())
+     |               ^^^^^^^^^
+panic: player 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inList` started here:
+  --> panic_task_group_clone_parts.sg:147:15
+ 147 |     group.add(inList())
+     |               ^^^^^^^^
+panic: waiter 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inStruct` started here:
+  --> panic_task_group_clone_parts.sg:151:15
+ 151 |     group.add(inStruct())
+     |               ^^^^^^^^^^
+panic: reader 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inAll` started here:
+  --> panic_task_group_clone_parts.sg:155:15
+ 155 |     group.add(inAll())
+     |               ^^^^^^^
+panic: last 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `lastOfAll` started here:
+  --> panic_task_group_clone_parts.sg:159:15
+ 159 |     group.add(lastOfAll())
+     |               ^^^^^^^^^^^
