@@ -3,6 +3,6 @@ panic: the application broke
  10 |             panic("the application broke")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `httpServe<Fragile>` started here:
-  --> <built-in>/std/http/http2.sg:1119:17
- 1119 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, Http2Pipe { conn = share state, id = id }, Random.fromSeed(seed)))
+  --> <built-in>/std/http/http2.sg:1125:17
+ 1125 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, Http2Pipe { conn = share state, id = id }, Random.fromSeed(seed)))
       |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

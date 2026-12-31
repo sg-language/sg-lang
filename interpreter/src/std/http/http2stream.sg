@@ -38,6 +38,19 @@ struct Http2Block {
     bool final
 }
 
+// What the call of a stream of the client waits for: bytes to read, or room for what it writes.
+enum Http2Wait : IEquatable, ICopyable {
+    Nothing
+    Read
+    Write
+}
+
+// What the call of a stream of the client is told by to look at the connection again: a value of
+// its own, so that what comes for one stream wakes its call alone, however many wait (choice 4618).
+struct Http2Turn {
+    bool come
+}
+
 struct Http2Stream {
     // How the stream's pipe finds it, and its number on the wire: the same on the server; on the
     // client the number is given when the head of its request is whole, 0 before, so that streams
@@ -90,10 +103,27 @@ struct Http2Stream {
     // its `GOAWAY` names. Its request was not served, and may be sent again (RFC 9113 section
     // 8.7).
     bool refused
+    // The client's: what its call is told by, and what that call waits for now (choice 4618).
+    shared locked Http2Turn? turn
+    Http2Wait waits
+    // The client's: since when it waits for the server to say its end, its call gone with a whole
+    // answer (choice 4619).
+    Instant? ending
 
     // Whether the answer is whole: read to its end, with or without trailers.
     bool whole(read this) {
         return this.answering == Http2Answering.Done || (this.answering == Http2Answering.Trailers && this.head.length() == 0)
+    }
+
+    // Whether all of the answer was sent but its end, which goes when the task ends.
+    bool sent(read this) {
+        return this.whole() && this.blocks.length() == 0 && this.data.length() == 0 && this.trailers is null
+    }
+
+    // The client's: whether all of the answer came by the length its head gave, or by having no
+    // body, whether or not the server said its end.
+    bool came(read this) {
+        return this.declared != -2 && !this.chunked && (this.declared < 0 || this.received == this.declared)
     }
 
     // Takes what the stream's task wrote of its answer, as `HttpWriting` writes it; `false` for

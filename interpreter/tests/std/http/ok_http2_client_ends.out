@@ -1,0 +1,5 @@
+two hundred calls, one after the other: 1 connection, 0 cut
+sixty at once: 60 answered
+cancelled: false, false
+a call while the server is still busy with them: true
+connections ended for abuse: 0

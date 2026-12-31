@@ -88,7 +88,7 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
    | Attack | Bound |
    |---|---|
    | Streams at once | 100 |
-   | Streams opened and reset at once (Rapid Reset) | A reset stream counts against the 100 until its endpoint has ended; more resets than 2 for each stream ended, over a window, ends the connection with `ENHANCE_YOUR_CALM` |
+   | Streams opened and reset at once (Rapid Reset) | A reset stream counts against the 100 until its endpoint has ended; more resets than 2 for each stream ended, over a window, ends the connection with `ENHANCE_YOUR_CALM`; one reset once its whole answer went counts as ended ([choice 4619](../../decisions/2026-12-31.md#a-stream-whose-answer-came-whole-is-not-reset)) |
    | Headers continued without end (`CONTINUATION`) | The bound of headers checked at each frame, not when the last comes |
    | Frames that make work and no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in a window of 10 s, with fewer requests than that, ends the connection; a client that reads long answers may send more ([choice 4501](../../decisions/2026-12-27.md#a-client-of-http2-that-reads-much)) |
    | A window that never opens | The time of an answer, as proposal 4 |

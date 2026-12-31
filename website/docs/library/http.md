@@ -340,7 +340,7 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 | Attack | Bound |
 |---|---|
 | Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), and a stream reset counts until its request ends |
-| Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole |
+| Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole; a stream reset once its whole answer went counts as answered |
 | Headers continued without end (`CONTINUATION`) | `maxHeadBytes` and 1 KB, checked at each frame; the headers decoded are held to `maxHeadBytes` and `maxHeaders` |
 | Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in 10 s, and more than the requests, the KB of bodies sent, and 3 for each frame of a body that the client's windows did not cut short |
 
@@ -1486,11 +1486,11 @@ machine with its credentials) and the others RFC 6890 reserves, in v4, v6 and v4
 for a client of a program's own services. The policy is checked on each address a name gives, after it is looked up,
 so a name that points elsewhere the second time gains nothing, and `hosts` narrows either to a list of names.
 
-Each origin has 100 connections at most, and a call waits for one when all are busy. A connection idle for 90 s is
-closed, and one 5 minutes old when it is next idle, so a change of DNS reaches the client. A connection of the pool
-that fails before the first byte of its answer, as one the remote closed while it was idle does, is tried once more
-on a new connection when the request may be repeated: `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`, and a `POST` that
-carries `idempotency-key`. A host is reached by Happy Eyeballs (RFC 8305): its addresses of v6 and v4 in turn, v6
+Each origin has 100 connections at most; the calls that find all of them busy are given one in the order they asked.
+A connection idle for 90 s is closed, and one 5 minutes old when it is next idle, so a change of DNS reaches the
+client. A connection of the pool that fails before the first byte of its answer, as one the remote closed while it
+was idle does, is tried once more on a new connection when the request may be repeated: `GET`, `HEAD`, `OPTIONS`,
+`PUT`, `DELETE`, and a `POST` that carries `idempotency-key`. A host is reached by Happy Eyeballs (RFC 8305): its addresses of v6 and v4 in turn, v6
 first, each tried 250 ms after the one before or as soon as it fails, within `connectTimeout`. An address that says
 nothing for a second is tried once more, beside the first try and from another port, and the first of the two to
 connect is taken: a packet can be lost, and Windows may leave a connection without an answer when it comes from the
@@ -1508,11 +1508,12 @@ Over `https` the client speaks HTTP/2 when the server chooses `h2`, and HTTP/1.1
 HTTP/2 has one connection for its requests, which go on it at once as streams, up to the streams its server takes;
 another is made when it is full. The first request to such an origin makes the connection, and those that come
 while it is made wait for it rather than each making one. A stream the server did not take (`REFUSED_STREAM`, or
-above the last a `GOAWAY` names) is sent again on another, whatever its method, up to five times, unless a body that
-is a stream was read; a connection that ended, that the server stopped, or that is idle or old as above, is left for
-a new one. An answer let go of before its end resets its stream instead of reading on. A connection silent for 60 s
-while a request waits on it is asked with a `PING`, and closed if no answer comes in 10 s. The rest, the request and
-its body, the answer, compression, the limits and the errors, is as over HTTP/1.1.
+above the last a `GOAWAY` names) is sent again on another, whatever its method, up to five times, at once and then
+after 20 ms, twice as long each time, unless a body that is a stream was read; a connection that ended, that the
+server stopped, or that is idle or old as above, is left for a new one. An answer let go of before all of it came
+resets its stream instead of reading on. A connection silent for 60 s while a request waits on it is asked with a
+`PING`, and closed if no answer comes in 10 s. The rest, the request and its body, the answer, compression, the
+limits and the errors, is as over HTTP/1.1.
 
 ```sg nocheck
 async Result<string, HttpClientError> status(Roots ours, CancellationToken token) {

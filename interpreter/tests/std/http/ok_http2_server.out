@@ -12,6 +12,7 @@ within the window: 65535 bytes, then nothing
 once the window opened: 100000 bytes, ended true
 windows opened each 4 KB: 3000000 bytes, more than 1,000 frames for them: true
 a PING and two windows for each small frame: 500 of 500
+let go of after their whole answer: 300 of 300
 rapid reset: GOAWAY ENHANCE_YOUR_CALM, then closed
 CONTINUATION without end: GOAWAY ENHANCE_YOUR_CALM, then closed
 PING after PING: GOAWAY ENHANCE_YOUR_CALM, then closed

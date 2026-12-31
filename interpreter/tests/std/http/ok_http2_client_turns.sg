@@ -1,0 +1,191 @@
+// Calls over one connection of HTTP/2, which one of them drives for all (choice 4618). Forty-eight
+// tasks send twelve requests each, small ones, with answers larger than the windows, calls
+// cancelled while they wait or drive, and answers let go of at their first bytes; then a body each
+// that is larger than a window. Each call is answered with what is its own, and none waits for
+// good. A stream the server refuses, for one cancelled still runs there, goes once more. Calls that
+// wait on a connection the server closes all fail.
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/echo" {
+            var body = List<byte>()
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                body.addAll(buffer[0..n])
+            }
+            if body.length() == Body {
+                return await ctx.response.respondAsync(200, "text/plain", $"{Body} of {(char)body[0]}: {all(body, Body, body[0])}".toString().asBytes())
+            }
+            return await ctx.response.respondAsync(200, "text/plain", body[..])
+        }
+        if path == "/big" {
+            var big = List<byte>.repeat('b', Big)
+            return await ctx.response.respondAsync(200, "text/plain", big[..])
+        }
+        if path == "/slow" {
+            await Task.delay(40)
+        }
+        return await ctx.response.respondAsync(200, "text/plain", path.asBytes())
+    }
+}
+
+// More than a stream's window, and more than a quarter of the connection's.
+const nint Big = 900000
+// The same for what a client sends.
+const nint Body = 300000
+
+struct Counts {
+    int texts
+    int bigs
+    int echoes
+    int cut
+    int slow
+    int wrong
+}
+
+async Result<List<byte>, HttpClientError> call(read HttpClient api, HttpRequestMessage request, read CancellationToken token) {
+    var answer = try await api.sendAsync(request, token)
+    return await answer.readAllBytesAsync(token)
+}
+
+bool all(read List<byte> bytes, nint length, byte item) {
+    return bytes[..] == List<byte>.repeat(item, length)[..]
+}
+
+HttpRequestMessage to(read string base, read string path) {
+    return HttpRequestMessage(HttpMethod.Get, Url.parse($"{base}{path}".toString()) ?? panic("not an address"))
+}
+
+HttpRequestMessage sending(read string base, byte item, nint length) {
+    var request = HttpRequestMessage(HttpMethod.Post, Url.parse($"{base}/echo".toString()) ?? panic("not an address"))
+    request.body = HttpBody.Bytes(List<byte>.repeat(item, length))
+    return request
+}
+
+async void works(shared HttpClient api, string base, int number, shared locked Counts counts) {
+    for round in 0..12 {
+        var kind = (number * 7 + round * 5) % 12
+        var right = true
+        if kind == 0 {
+            var bytes = (await call(api, to(base, "/big"), CancellationToken.None)) ?? List<byte>()
+            right = all(bytes, Big, 'b')
+        } else if kind == 1 {
+            var item = (byte)('a' + number % 26)
+            var bytes = (await call(api, sending(base, item, 1000), CancellationToken.None)) ?? List<byte>()
+            right = all(bytes, 1000, item)
+        } else if kind == 2 {
+            match await api.sendAsync(to(base, "/big"), CancellationToken.None) {
+                Ok(answer) => {
+                    var some = byte[100](0)
+                    right = await answer.readBytesAsync(ref some[..], CancellationToken.None) is Ok(_)
+                    _ = await answer.closeAsync()
+                }
+                Error(_) => right = false
+            }
+        } else if kind < 6 {
+            var source = CancellationSource()
+            source.cancelAfter((number + round) % 8)
+            match await call(api, to(base, "/slow"), source.token()) {
+                Ok(bytes) => right = bytes[..] == "/slow".asBytes()
+                Error(Cancelled) => {}
+                Error(_) => right = false
+            }
+        } else {
+            var path = $"/text/{number}/{round}".toString()
+            var bytes = (await call(api, to(base, path), CancellationToken.None)) ?? List<byte>()
+            right = bytes[..] == path.asBytes()
+        }
+        lock counts as c {
+            if !right {
+                c.wrong += 1
+            } else if kind == 0 {
+                c.bigs += 1
+            } else if kind == 1 {
+                c.echoes += 1
+            } else if kind == 2 {
+                c.cut += 1
+            } else if kind < 6 {
+                c.slow += 1
+            } else {
+                c.texts += 1
+            }
+        }
+    }
+}
+
+async bool sends(shared HttpClient api, string base, int number) {
+    var item = (byte)('a' + number % 26)
+    var bytes = (await call(api, sending(base, item, Body), CancellationToken.None)) ?? List<byte>()
+    return bytes[..] == $"{Body} of {(char)item}: true".toString().asBytes()
+}
+
+async void talk(string base, CancellationSource stop) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1 })
+    var counts = new shared locked Counts { texts = 0, bigs = 0, echoes = 0, cut = 0, slow = 0, wrong = 0 }
+    var tasks = List<Task<void>>()
+    for i in 0..48 {
+        tasks.add(works(share api, base.clone(), i, share counts))
+    }
+    await Task.whenAll(tasks)
+    lock counts as c {
+        print($"{c.texts} texts, {c.bigs} answers larger than a window, {c.echoes} bodies, {c.cut} let go of, {c.slow} cancelled or slow, {c.wrong} wrong")
+    }
+    var bodies = List<Task<bool>>()
+    for i in 0..48 {
+        bodies.add(sends(share api, base.clone(), i))
+    }
+    var whole = 0
+    for one in await Task.whenAll(bodies) {
+        whole += one ? 1 : 0
+    }
+    print($"{whole} of 48 bodies larger than a window came whole")
+    stop.cancel()
+}
+
+// Takes what is sent on two connections for a while, answers nothing, and closes them.
+async Result<void, IoError> closes(TcpListener listener) {
+    for _ in 0..2 {
+        var stream = try await listener.acceptAsync()
+        var buffer = byte[4096](0)
+        var source = CancellationSource()
+        source.cancelAfter(60)
+        while ((await stream.readBytesAsync(ref buffer[..], source.token())) ?? 0) > 0 {
+        }
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Site {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = talk($"http://127.0.0.1:{server.ports()[0]}".toString(), stop)
+    try await server.runAsync(token)
+    await asking
+
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = $"http://127.0.0.1:{listener.port()}".toString()
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1 })
+    var closing = closes(listener)
+    var calls = List<Task<bool>>()
+    for _ in 0..30 {
+        calls.add(fails(share api, base.clone()))
+    }
+    var failed = 0
+    for one in await Task.whenAll(calls) {
+        failed += one ? 1 : 0
+    }
+    print($"{failed} of 30 calls fail on a connection the server closes")
+    return await closing
+}
+
+async bool fails(shared HttpClient api, string base) {
+    return await call(api, to(base, "/x"), CancellationToken.None) is Error(Io(_))
+}

@@ -1,0 +1,110 @@
+// How the client of HTTP/2 ends its streams, and what it does with a server that takes few at once
+// (choice 4619). An answer that came whole does not reset its stream, though the server says the
+// stream's end only once it is done with the request: two hundred calls to a server that goes on a
+// little after each answer stay on one connection, none of its requests is cut, and none counts as
+// an attack. Sixty calls at once to a server that takes two streams are all answered. A server
+// still busy with calls that were cancelled refuses the next, which goes again a little later.
+
+struct Seen {
+    // The requests cut by their client while the server went on with them.
+    int cut
+}
+
+struct Site : IHttpApplication {
+    shared locked Seen seen
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/busy" {
+            // Works on, whoever still waits for it.
+            await Task.delay(120)
+            return await ctx.response.respondAsync(200, "text/plain", "busy".asBytes())
+        }
+        _ = ctx.response.headers.set("x-connection", $"{ctx.connection.id()}".toString())
+        var answered = await ctx.response.respondAsync(200, "text/plain", "whole".asBytes())
+        _ = await Task.delay(3, ctx.aborted)
+        if ctx.aborted.isCancelled() {
+            lock this.seen as s {
+                s.cut += 1
+            }
+        }
+        return answered
+    }
+}
+
+HttpClient client() {
+    return HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+}
+
+HttpRequestMessage to(read string base, read string path) {
+    return HttpRequestMessage(HttpMethod.Get, Url.parse($"{base}{path}".toString()) ?? panic("not an address"))
+}
+
+async bool answered(shared HttpClient api, string base, string path, CancellationToken token) {
+    match await api.sendAsync(to(base, path), token) {
+        Ok(answer) => return await answer.readAllTextAsync(token) is Ok(_)
+        Error(_) => return false
+    }
+}
+
+async Result<void, HttpClientError> talk(string base, shared locked Seen seen) {
+    var api = new shared client()
+    var connections = HashSet<string>()
+    for _ in 0..200 {
+        var answer = try await api.sendAsync(to(base, "/"), CancellationToken.None)
+        _ = connections.add((answer.headers().get("x-connection") ?? "?").clone())
+        _ = try await answer.readAllTextAsync(CancellationToken.None)
+    }
+    var cut = 0
+    lock seen as s {
+        cut = s.cut
+    }
+    print($"two hundred calls, one after the other: {connections.length()} connection, {cut} cut")
+
+    var many = new shared client()
+    var calls = List<Task<bool>>()
+    for _ in 0..60 {
+        calls.add(answered(share many, base.clone(), "/", CancellationToken.None))
+    }
+    var whole = 0
+    for one in await Task.whenAll(calls) {
+        whole += one ? 1 : 0
+    }
+    print($"sixty at once: {whole} answered")
+
+    // One connection alone, its two streams taken by calls that were cancelled. It answered enough
+    // before that a server does not take the refusals for an attack.
+    var narrow = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1 })
+    for _ in 0..20 {
+        _ = await answered(share narrow, base.clone(), "/", CancellationToken.None)
+    }
+    var source = CancellationSource()
+    var one = answered(share narrow, base.clone(), "/busy", source.token())
+    var two = answered(share narrow, base.clone(), "/busy", source.token())
+    await Task.delay(30)
+    source.cancel()
+    print($"cancelled: {await one}, {await two}")
+    print($"a call while the server is still busy with them: {await answered(share narrow, base.clone(), "/", CancellationToken.None)}")
+    return Ok()
+}
+
+async void talks(string base, shared locked Seen seen, CancellationSource stop) {
+    match await talk(base, seen) {
+        Ok() => {}
+        Error(e) => print($"failed: {e}")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var seen = new shared locked Seen { cut = 0 }
+    var server = HttpServer(Site { seen = share seen }, HttpServerOptions { connection = HttpOptions { http2 = Http2Options { maxStreams = 2 } }, stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = talks($"http://127.0.0.1:{server.ports()[0]}".toString(), share seen, stop)
+    try await server.runAsync(token)
+    await asking
+    print($"connections ended for abuse: {server.abusiveConnections()}")
+    return Ok()
+}

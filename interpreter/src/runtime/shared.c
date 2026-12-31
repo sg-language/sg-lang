@@ -76,10 +76,12 @@ static inline uintptr_t sg_when_hold(sg_mutex* mx) {
 }
 static inline void sg_when_let(sg_mutex* mx, uintptr_t list) { __atomic_store_n(&mx->waiters, list, __ATOMIC_RELEASE); }
 /* Each waiter of the list looks at its condition again. Done while the list is held: a waiter
-   takes it off the other lists it is in only after this, and only then lets its link go. */
+   takes it off the other lists it is in only after this, and only then lets its link go. A link taken out is
+   its own next one, by which its waiter knows it (choice 4616). */
 static void sg_when_wake(sg_when_link* l) {
     while (l) {
         sg_when_link* next = l->next;
+        l->next = l;
         if (l->job) sg_wake(l->job);
         else sg_sleeper_tell(l->thread);
         l = next;
@@ -408,13 +410,18 @@ static void sg_when_on(sg_when_link* links, void** values, int count, sg_sleeper
     if (alone) sg_when_alone(what, hint, loc);
 }
 /* After a wait, with the values locked again: the links still in a list are taken out (a wake
-   takes out the whole list it wakes). A link never put in one is not found. */
+   takes out the whole list it wakes, and marks each link: with many that wait, a look for each one would be as long as the
+   list of those that came back to it). A link never put in one is not found. */
 static void sg_when_off(sg_when_link* links, void** values, int count) {
     for (int i = 0; i < count; i++) {
         sg_mutex* mx = sg_mutex_of(values[i]);
         /* Nobody is in the list, and whoever took this one out is done with it. */
         if (__atomic_load_n(&mx->waiters, __ATOMIC_ACQUIRE) == 0) continue;
         uintptr_t list = sg_when_hold(mx);
+        if (links[i].next == &links[i]) {
+            sg_when_let(mx, list);
+            continue;
+        }
         sg_when_link* first = sg_when_first(list);
         sg_when_link** at = &first;
         while (*at && *at != &links[i]) at = &(*at)->next;
