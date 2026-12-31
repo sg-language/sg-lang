@@ -26,7 +26,8 @@ cargo build --release
 ```
 
 The command is `target/release/sg`; put it on your `PATH`. The build uses the C compiler too, for the allocator that sg adds to
-programs. Without one it says so and goes on, and `sg` compiles the allocator with the first program you build for release. If you build
+programs and uses itself. Without one it says so and goes on: `sg` is then slower, by about a fifth, and compiles the allocator with the
+first program you build for release. If you build
 your programs with a compiler you name in `CC`, name it here as well.
 
 On Alpine, build it with Alpine's own Rust (`apk add cargo build-base`). The Rust that `rustup` installs makes an `sg`
