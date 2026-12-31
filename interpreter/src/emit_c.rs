@@ -9920,7 +9920,7 @@ impl<'a> Emitter<'a> {
         // A task polls its machine with its frame alone.
         assert!(!(task && polled.env.is_some()), "a lambda's machine is no task");
         let drops: HashSet<String> = self.frame_drops.borrow().iter().map(|(cname, _)| cname.clone()).collect();
-        let hoisted = hoisted(&text, params, &polled.fixed, &drops).map_err(|at| match awaits.get(at) {
+        let hoisted = hoisted(&text, params, &polled.fixed, &drops, self.debug).map_err(|at| match awaits.get(at) {
             Some(span) if at > 0 => not_yet(*span, "`await` in this part of a statement").hint("give the value a name first: `var x = await ...`"),
             Some(_) => not_yet(span, "an async function that leaves from inside an expression while a task it started is not awaited").hint("await the task first"),
             None => not_yet(span, "this async function"),
@@ -9959,14 +9959,21 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(defines, "#define {cname} (sg_f->{cname})");
             let _ = writeln!(undefines, "#undef {cname}");
         }
+        // A place that several variables have is declared once.
+        let mut placed: HashSet<&str> = HashSet::default();
         for field in hoisted.fields.iter().filter(|field| field.kept != Kept::Local) {
+            if !placed.insert(&field.place) {
+                let _ = writeln!(defines, "#define {} (sg_f->{})", field.name, field.place);
+                let _ = writeln!(undefines, "#undef {}", field.name);
+                continue;
+            }
             let line = format!("{} {}{};", field.ty, field.place, field.array);
             if field.kept == Kept::Slot {
                 let _ = writeln!(locals, "    {} {} = 0;", field.ty, field.name);
                 let _ = writeln!(fields, "    {line}");
                 continue;
             }
-            if field.ty.starts_with("F_") || field.ty.starts_with("sg_io_") || field.ty == "sg_delay" {
+            if in_turn(&field.ty) {
                 if let Some(held) = field.ty.strip_prefix("F_") {
                     deps.push(held.to_string());
                 }
@@ -10069,8 +10076,9 @@ impl<'a> Emitter<'a> {
                 let end = if shared.is_empty() { "sizeof *f".to_string() } else { format!("offsetof({frame}, sg_u)") };
                 let _ = write!(empty, " sg_zero(&f->{first}, {end} - offsetof({frame}, {first}));");
             }
+            let mut emptied: HashSet<&str> = HashSet::default();
             for (cname, ty) in self.frame_drops.borrow().iter() {
-                let unset = kept(cname).filter(|_| !params.iter().any(|(_, param)| param == cname));
+                let unset = kept(cname).filter(|field| !params.iter().any(|(_, param)| param == cname) && emptied.insert(&field.place));
                 if let Some(field) = unset.filter(|_| *ty != Ty::Void && !holds_tasks(ty)) {
                     let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{}", field.place)));
                 }
@@ -10145,16 +10153,21 @@ impl<'a> Emitter<'a> {
         }
         // What it was given first, and then its variables as the body has them. One declared inside
         // an expression is none of its own: C drops it (`owned`).
-        let mut held: Vec<(usize, &(String, Ty))> = Vec::new();
+        // A place that several of them have is dropped once, where the newest of them is (`hoisted`).
+        let mut held: Vec<(usize, &str, &(String, Ty))> = Vec::new();
         for drop in &drops {
             match fields.iter().find(|field| field.name == drop.0 && field.kept == Kept::Frame) {
-                _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, drop)),
-                Some(field) => held.push((field.first + 1, drop)),
+                _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, &drop.0, drop)),
+                Some(field) => held.push((field.first + 1, &field.place, drop)),
                 None => {}
             }
         }
-        held.sort_by_key(|(first, _)| *first);
-        for (_, (cname, ty)) in held.into_iter().rev() {
+        held.sort_by_key(|(first, ..)| *first);
+        let mut dropped: HashSet<&str> = HashSet::default();
+        for (_, place, (cname, ty)) in held.into_iter().rev() {
+            if !dropped.insert(place) {
+                continue;
+            }
             // A borrow of a `shared checked` value (see `new_guard`).
             if *ty == Ty::Void {
                 let _ = writeln!(text, "    sg_unlend(&{cname});");
@@ -13956,9 +13969,14 @@ impl<'a> Emitter<'a> {
         ends.extend(pending.unwrap_or_default().iter().cloned());
         let loses = self.loses(&ret, !ends.is_empty());
         ends.extend(self.dropped(self.floor()));
-        // One that may wait for a task gives its value first, as a `try` does: what is done after
-        // the task reaches no variable of the expression it left.
-        let first = self.may_wait(&ends) || (pending.is_some() && ends.iter().any(|line| line.contains("SG_RESUME(0)")));
+        // An async function gives its value before what ends, as a `try` does. A variable that held it meanwhile would
+        // be of the frame, which drops it as a panic unwinds: as large as what the function gives, for each such
+        // `return` (choice 4617). And what is done after a task that is waited for reaches no variable of the
+        // expression it left.
+        let first = match self.body_fns.is_empty() {
+            true => self.awaits.is_some() && !ends.is_empty(),
+            false => self.may_wait(&ends) || (pending.is_some() && ends.iter().any(|line| line.contains("SG_RESUME(0)"))),
+        };
         let leaves = match value {
             Some(value) if first => {
                 let (given, leaves) = self.gives_first(&value, loses);
@@ -22018,7 +22036,10 @@ const NOT_TYPES: &[&str] = &["return", "if", "else", "while", "for", "do", "swit
 ///
 /// What a panic drops (`drops`) is in the frame, which drops it: dropped by C where it stands, as in a function that does
 /// not wait, it takes more tables than it saves code.
-fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &HashSet<String>) -> Result<Hoisted, usize> {
+///
+/// Variables of one type whose blocks do not meet have one place in the frame (choice 4617), as the C compiler gives them
+/// one on its stack. `named`: but for the variables of the program, which a debugger shows by their places.
+fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &HashSet<String>, named: bool) -> Result<Hoisted, usize> {
     #[derive(Clone, Copy, PartialEq)]
     enum Ctx {
         Block,
@@ -22245,6 +22266,9 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
         };
         rounds.extend(round.filter(|&(from, to)| marks.iter().any(|&(at, ..)| from < at && at < to)));
     }
+    // Where each variable of the frame that may share its place is there: from each declaration of it to the end of the
+    // block that is in, and nowhere else.
+    let mut rooms: Vec<Vec<(usize, usize)>> = Vec::with_capacity(fields.len());
     for field in &mut fields {
         let name = field.name.as_str();
         let used = uses.get(name).map_or(&[][..], Vec::as_slice);
@@ -22284,12 +22308,15 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
             let scope = decl.at..blocks[decl.block].1;
             jumps.iter().any(|&(from, to)| decl.at < to && lives.0 <= to && to < lives.1 && !scope.contains(&from))
         };
-        field.kept = match marks.iter().any(|&(at, ..)| field.lives_at(at)) || own.iter().zip(&field.lives).any(entered) {
+        let entered = own.iter().zip(&field.lives).any(entered);
+        field.kept = match marks.iter().any(|&(at, ..)| field.lives_at(at)) || entered {
             _ if !alone || drops.contains(name) => Kept::Frame,
             false => Kept::Local,
             true if number && !reached => Kept::Slot,
             true => Kept::Frame,
         };
+        let apart = field.kept == Kept::Frame && alone && !entered && !in_turn(&field.ty) && ![ISLOT, NET_OP].contains(&name) && !(named && name.starts_with("v_"));
+        rooms.push(if apart { own.iter().map(|decl| (decl.at, blocks[decl.block].1)).collect() } else { Vec::new() });
     }
     for decl in decls {
         if fields.iter().any(|field| field.name == decl.name && field.kept != Kept::Local) {
@@ -22306,6 +22333,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
         turn += 1;
         field.place = format!("sg_w{turn}");
     }
+    share_places(&mut fields, &rooms, drops, turn);
     let kept_params: Vec<String> = params.iter().filter(|(ctype, cname)| NUMBER_TYPES.contains(&ctype.as_str()) && !addressed.contains(cname.as_str())).map(|(_, cname)| cname.clone()).collect();
     // One the body does not use stays in the frame: a variable of C not used is an error with
     // the warnings of a debug build.
@@ -22439,6 +22467,50 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     }
     text.push_str(&body[from..]);
     Ok(Hoisted { text, start, fields, resumes, params: kept_params, fixed })
+}
+
+/// Whether a variable of this C type is the frame of a call, or what a wait for a file or for a time is kept in: they are used
+/// one at a time, and share their room (`sg_u`).
+fn in_turn(ty: &str) -> bool {
+    ty.starts_with("F_") || ty.starts_with("sg_io_") || ty == "sg_delay"
+}
+
+/// Gives the variables of the frame that are of one type and never there at the same time one place. `rooms`: from where to
+/// where each is there, by token; none for one that keeps its own. `turn`: the number of the last place named by one.
+///
+/// What a panic drops ends newest first, and the frame drops a place where the newest variable of it stands. So a place
+/// takes no other variable once something else that is dropped came while one of its variables was there: that would end
+/// after the older one.
+fn share_places(fields: &mut [Field], rooms: &[Vec<(usize, usize)>], drops: &HashSet<String>, mut turn: usize) {
+    let meet = |one: &[(usize, usize)], other: &[(usize, usize)]| one.iter().any(|a| other.iter().any(|b| a.0 < b.1 && b.0 < a.1));
+    // Where each variable that a panic drops first comes.
+    let mut comes: Vec<usize> = fields.iter().filter(|field| field.kept == Kept::Frame && drops.contains(&field.name)).map(|field| field.first).collect();
+    comes.sort_unstable();
+    let followed = |index: usize| {
+        let next = comes.get(comes.partition_point(|&at| at <= fields[index].first));
+        next.is_some_and(|&next| rooms[index].iter().any(|&(_, end)| next < end))
+    };
+    // The places by what they hold, each with its variables.
+    let mut places: HashMap<(&str, &str, bool), Vec<Vec<usize>>> = HashMap::default();
+    let mut order: Vec<usize> = (0..fields.len()).filter(|&index| !rooms[index].is_empty()).collect();
+    order.sort_by_key(|&index| fields[index].first);
+    for index in order {
+        let field = &fields[index];
+        let dropped = drops.contains(&field.name);
+        let alike = places.entry((&field.ty, &field.array, dropped)).or_default();
+        match alike.iter_mut().find(|place| place.iter().all(|&other| !meet(&rooms[other], &rooms[index]) && !(dropped && followed(other)))) {
+            Some(place) => place.push(index),
+            None => alike.push(vec![index]),
+        }
+    }
+    let mut several: Vec<Vec<usize>> = places.into_values().flatten().filter(|place| place.len() > 1).collect();
+    several.sort_unstable();
+    for place in several {
+        turn += 1;
+        for index in place {
+            fields[index].place = format!("sg_w{turn}");
+        }
+    }
 }
 
 /// The type of the end of a channel a method is called on, behind any pointers to it, which
@@ -22720,7 +22792,7 @@ mod tests {
     return true;
 ";
         let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
-        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::default(), true).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
         assert_eq!(
             kept,
@@ -22794,7 +22866,7 @@ mod tests {
 ";
         let params = [("int32_t", "v_n")].map(|(ty, name)| (ty.to_string(), name.to_string()));
         let drops = ["sg_t14", "sg_t15", "sg_t23"].map(str::to_string).into_iter().collect();
-        let made = hoisted(body, &params, &[], &drops).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &[], &drops, true).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, &str)> = made.fields.iter().filter(|field| field.kept != Kept::Local).map(|field| (field.name.as_str(), field.place.as_str())).collect();
         // `sg_t12` is read in each round. The items of `sg_t13` are an address inside it. A panic drops `sg_t14`, `sg_t15`
         // and `sg_t23`. A jump goes over the declaration of `sg_t24` to where it is read. `sg_t26` is given its value after
@@ -22812,6 +22884,56 @@ mod tests {
         ] {
             assert!(text.contains(line), "no `{line}` in\n{text}");
         }
+    }
+
+    /// Choice 4617: variables of one type whose blocks do not meet have one place. One that a panic drops lets nobody in once
+    /// something newer that it drops was there too, and in a debug build the variables of the program keep their own.
+    #[test]
+    fn variables_that_are_never_there_at_once_have_one_place() {
+        let body = "    sg_string v_all_1 = text();
+    if (one()) {
+        sg_string v_one_1 = text();
+        SG_DROP_OUT(string, v_one_1);
+    } else {
+        sg_string v_two_1 = text();
+        S_Key v_key_1 = key();
+        SG_DROP_OUT(S_Key, v_key_1);
+        SG_DROP_OUT(string, v_two_1);
+    }
+    for (;;) {
+        sg_string sg_t5 = text();
+        uint8_t v_block_1[64];
+        SG_RESUME(1); if (!poll(v_block_1)) return false;
+        SG_DROP_OUT(string, sg_t5);
+    }
+    {
+        S_Key sg_t6 = key();
+        SG_DROP_OUT(S_Key, sg_t6);
+        sg_string* v_seen_1 = &v_all_1;
+        uint8_t v_block_2[64];
+        SG_RESUME(2); if (!poll(v_block_2, v_seen_1)) return false;
+    }
+    {
+        sg_string sg_t7 = text();
+        SG_DROP_OUT(string, sg_t7);
+        uint8_t v_block_3[32];
+        SG_RESUME(3); if (!poll(v_block_3)) return false;
+        sg_string v_late_1 = text();
+        SG_DROP_OUT(string, v_late_1);
+    }
+    SG_DROP_OUT(string, v_all_1);
+    return true;
+";
+        let drops: HashSet<String> = ["v_all_1", "v_one_1", "v_two_1", "v_key_1", "sg_t5", "sg_t6", "sg_t7", "v_late_1"].map(str::to_string).into_iter().collect();
+        let places = |named: bool| -> Vec<(String, String)> {
+            let made = hoisted(body, &[], &[], &drops, named).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+            made.fields.into_iter().filter(|field| field.kept != Kept::Local && field.name != field.place).map(|field| (field.name, field.place)).collect()
+        };
+        let told = |given: &[(&str, &str)]| -> Vec<(String, String)> { given.iter().map(|(name, place)| (name.to_string(), place.to_string())).collect() };
+        // `v_key_1` came while `v_two_1` was there, and ends before it: were `sg_t5` in the place of `v_two_1`, the frame
+        // would drop that first. `v_late_1` comes while `sg_t7` is still there.
+        assert_eq!(places(false), told(&[("v_one_1", "sg_w4"), ("v_two_1", "sg_w4"), ("v_key_1", "sg_w5"), ("sg_t5", "sg_w6"), ("v_block_1", "sg_w7"), ("sg_t6", "sg_w5"), ("v_block_2", "sg_w7"), ("sg_t7", "sg_w6")]));
+        assert_eq!(places(true), told(&[("sg_t5", "sg_w4"), ("sg_t6", "sg_w2"), ("sg_t7", "sg_w4")]));
     }
 
     #[test]
@@ -22859,7 +22981,7 @@ mod tests {
     SG_RESUME(5); if (!poll(&e)) return false;
     return true;
 ";
-        let made = hoisted(body, &[], &[], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &[], &[], &HashSet::default(), true).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.resumes, 5);
         assert_eq!(
             made.start,
@@ -22884,7 +23006,7 @@ mod tests {
         assert_eq!(text.matches("sg_state").count(), 5, "{text}");
 
         // A `return` that waits with no place before it: each place writes itself.
-        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::default(), true).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.text, "    if (x) return false;\n    sg_f->sg_state = 1; sg_r1:; if (!poll(&a)) return false;\n    return true;\n");
     }
 

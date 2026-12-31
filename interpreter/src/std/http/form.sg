@@ -446,35 +446,30 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
     }
 
     // Where the next delimiter starts in the block; -1 when it holds none whole, and then `scanned`
-    // is where one may start that the bytes to come end. Each byte is looked at once, but for
-    // those of a delimiter cut at the end of the block: a delimiter holds a single CR, so the bytes
-    // that match its start up to one CR are passed whole.
+    // is where one may start that the bytes to come end.
     nint find(ref this) {
-        var dl = this.delimiter.length()
         var p = this.scanned
         if p < this.at {
             p = this.at
         }
-        while p < this.filled {
-            if this.block[p] == '\r' {
-                var q = 1
-                while q < dl && p + q < this.filled && this.block[p + q] == this.delimiter[q] {
-                    q += 1
-                }
-                if q == dl {
-                    this.scanned = p
-                    return p
-                }
-                if p + q == this.filled {
-                    this.scanned = p
-                    return -1
-                }
-                p += q
-            } else {
-                p += 1
-            }
+        var found = this.block[p..this.filled].indexOf(this.delimiter[..]) ?? -1
+        if found >= 0 {
+            this.scanned = p + found
+            return p + found
         }
-        this.scanned = this.filled
+        // One that the end of the block cuts starts at a CR in its last bytes, fewer than a delimiter has.
+        nint last = this.filled - this.delimiter.length() + 1
+        if p < last {
+            p = last
+        }
+        while p < this.filled {
+            p += this.block[p..this.filled].indexOf('\r') ?? this.filled - p
+            if this.block[p..this.filled] == this.delimiter[..this.filled - p] {
+                break
+            }
+            p += 1
+        }
+        this.scanned = p
         return -1
     }
 

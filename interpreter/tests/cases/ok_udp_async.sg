@@ -72,16 +72,22 @@ async Result<void, IoError> main() {
         Error(cause) => print($"lookup: {cause}")
     }
     // A port nobody listens on: the system says so to the connected socket. The socket that is
-    // connected is made before the port is let go, so the system cannot give that port to it.
+    // connected is made before the port is let go, so the system cannot give that port to it. What
+    // the system says is a datagram too, and macOS leaves some out when it has many to send: the
+    // port is asked again until it is heard.
     var lone = try UdpSocket.bind("127.0.0.1:0")
     var gap = other.localAddress()
     other = try UdpSocket.bind("127.0.0.1:0")
     try lone.connect(gap)
-    try await lone.sendAsync("anyone?".asBytes())
-    var later = CancellationSource.after(10000)
-    match await lone.receiveAsync(ref buffer, later.token()) {
-        Ok(n) => print($"received {n}")
-        Error(cause) => print($"receive: {cause}")
+    for _ in 0..50 {
+        _ = await lone.sendAsync("anyone?".asBytes())
+        var later = CancellationSource.after(200)
+        match await lone.receiveAsync(ref buffer, later.token()) {
+            Ok(n) => print($"received {n}")
+            Error(Cancelled(_)) => continue
+            Error(cause) => print($"receive: {cause}")
+        }
+        break
     }
     _ = other
     return Ok()
