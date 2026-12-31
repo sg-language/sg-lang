@@ -18,9 +18,11 @@ union Step {
 struct Calls {
     int made
     int cancelled
-    // Milliseconds from the first call for an address to the last.
+    // Milliseconds from before the client was called to the last time its first address was asked
+    // for. Not from the first time: the client counts its second from before that, and on a busy
+    // machine it is late.
     long between
-    Instant first
+    Instant began
     // The addresses asked for, in their order.
     List<SocketAddress> addresses
 }
@@ -36,10 +38,8 @@ struct Planned : IConnector {
         nint number = 0
         lock this.calls as c {
             number = c.made
-            if number == 0 {
-                c.first = Instant.now()
-            } else if to == c.addresses[0] {
-                c.between = c.first.elapsed().milliseconds()
+            if number > 0 && to == c.addresses[0] {
+                c.between = c.began.elapsed().milliseconds()
             }
             c.addresses.add(to)
             c.made += 1
@@ -111,7 +111,7 @@ async void serveAll(TcpListener listener, shared locked Served served, Cancellat
 // One call of a client whose connector takes `steps`: what the call gave, and what was asked of
 // the connector. The token of the call is cancelled after `cancelAfter`, never when it is 0.
 async string call(string name, string server, Url base, List<Step> steps, int connectTimeout, int cancelAfter) {
-    var calls = new shared locked Calls { made = 0, cancelled = 0, between = 0, first = Instant.now(), addresses = List<SocketAddress>() }
+    var calls = new shared locked Calls { made = 0, cancelled = 0, between = 0, began = Instant.now(), addresses = List<SocketAddress>() }
     var options = HttpClientOptions { base = base, addresses = AddressPolicy.Any, connectTimeout = connectTimeout }
     options.connector = new Planned { server = server, steps = steps, calls = share calls }
     var api = new shared HttpClient(options)
