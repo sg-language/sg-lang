@@ -31,6 +31,10 @@
                       without the files being read here (choice 1869)
      --size BYTES     files: the size of each (4096)
      --range BYTES    files: a range of so many bytes at a place drawn at random, `Range: bytes=A-B`
+     --in-order       files, with --range: only the first place of each connection is drawn, and each range
+                      begins where the last ended, from the start of the file again after its end, as a
+                      player of a film asks (choice 4633)
+     --deep           files: file F lies eight folders deep, /f/a/b/c/d/e/F%10/F/10%10/ (choice 4633)
      --since          files: `If-Modified-Since` in 2100, answered 304
      --missing        files: a file that is not there, answered 404
      --report S       also a line of JSON for each S seconds of the measured time, after the end
@@ -101,7 +105,7 @@ static double ramp_from = 0, ramp_step = 0, ramp_seconds = 0, think_ms = 20, dea
 static int ramp_stages = 100;
 static int files_count = 1000;
 static int64_t file_size = 4096, range_len = 0;
-static bool since_mode, missing_mode;
+static bool since_mode, missing_mode, in_order, deep;
 #define MOST_STAGES 400
 
 /* ---- connections */
@@ -145,6 +149,7 @@ typedef struct conn {
     int heap_at; /* where it is in the heap of the thread, -1 when not there */
     uint64_t served; /* answers on this connection, for --reconnect */
     uint32_t rand;
+    int64_t next_at;   /* --in-order: where the next range begins, -1 before the first */
     bool active;       /* --ramp: in use from its stage on */
     int64_t reopen_at; /* --ramp: when a connection the server refused or closed is opened again */
 } conn;
@@ -160,6 +165,7 @@ typedef struct {
     histogram** intervals; /* --report: one for each interval, made when first used */
     int interval_n;
     uint64_t answers, errors, wrong, late, cut;
+    uint64_t came, all_came; /* files: the bytes of bodies that came in the measured time, and in all: those of answers not whole too */
     int64_t trickle_next;
     int64_t start, measure_from, measure_to;
     int idle_ready;
@@ -408,8 +414,10 @@ static size_t make_request(worker* w, uint8_t op, int key, int64_t at) {
         return (size_t)n + (size_t)value_size + 2;
     }
     case OP_FILE: {
-        int n = sprintf(s, "GET /%s/%06d.bin HTTP/1.1\r\nHost: localhost\r\n%s", missing_mode ? "none" : "f", key,
-                        close_each ? "Connection: close\r\n" : "");
+        char folder[40] = "f";
+        if (missing_mode) strcpy(folder, "none");
+        else if (deep) snprintf(folder, sizeof folder, "f/a/b/c/d/e/%d/%d", key % 10, key / 10 % 10);
+        int n = sprintf(s, "GET /%s/%06d.bin HTTP/1.1\r\nHost: localhost\r\n%s", folder, key, close_each ? "Connection: close\r\n" : "");
         if (range_len) n += sprintf(s + n, "Range: bytes=%lld-%lld\r\n", (long long)at, (long long)(at + range_len - 1));
         if (since_mode) n += sprintf(s + n, "If-Modified-Since: Fri, 01 Jan 2100 00:00:00 GMT\r\n");
         memcpy(s + n, "\r\n", 2);
@@ -486,6 +494,12 @@ static void next_request(worker* w, conn* c, int64_t due) {
         if (range_len) {
             uint64_t r = (uint64_t)next_rand(&c->rand) << 32 | next_rand(&c->rand);
             at = (int64_t)(r % (uint64_t)(file_size - range_len + 1));
+            if (in_order) {
+                /* the first place too is one a player that began at the start would come to */
+                if (c->next_at < 0) c->next_at = at / range_len * range_len;
+                at = c->next_at;
+                c->next_at = at + 2 * range_len <= file_size ? at + range_len : 0;
+            }
         }
     } else if (fill) {
         static atomic_int next_key;
@@ -676,6 +690,11 @@ static void take(worker* w, conn* c, const char* p, const char* end) {
                 } else if (answer_size == 4 && c->body_at + n <= 4 && memcmp(p, &"pong"[c->body_at], (size_t)n) != 0) {
                     c->status = -1;
                 }
+            }
+            if (protocol == FILES) {
+                int64_t t = now_ns();
+                if (t >= w->measure_from && t < w->measure_to) w->came += (uint64_t)n;
+                w->all_came += (uint64_t)n;
             }
             c->body_at += n;
             c->left -= n;
@@ -1084,6 +1103,8 @@ int main(int argc, char** argv) {
         else if (TAKES("--range")) range_len = (int64_t)number(v, a);
         else if (strcmp(a, "--since") == 0) since_mode = true;
         else if (strcmp(a, "--missing") == 0) missing_mode = true;
+        else if (strcmp(a, "--in-order") == 0) in_order = true;
+        else if (strcmp(a, "--deep") == 0) deep = true;
         else if (strcmp(a, "--close") == 0) close_each = true;
         else if (strcmp(a, "--fill") == 0) fill = true;
         else if (strcmp(a, "--check") == 0) check = true;
@@ -1097,7 +1118,8 @@ int main(int argc, char** argv) {
     if (close_each && (protocol == RESP || pipeline != 1 || rate > 0)) usage("--close is for HTTP, one request at a time, closed loop");
     if (protocol == FILES && (files_count < 1 || file_size < 1 || range_len < 0 || range_len > file_size || (since_mode + missing_mode + (range_len > 0)) > 1))
         usage("files: --files and --size above 0, --range no more than --size, and one of --range, --since, --missing");
-    if (protocol != FILES && (range_len || since_mode || missing_mode)) usage("--range, --since and --missing are for files");
+    if (protocol != FILES && (range_len || since_mode || missing_mode || deep)) usage("--range, --since, --missing and --deep are for files");
+    if (in_order && !range_len) usage("--in-order is for --range");
     for (int i = 0; i < (int)sizeof pattern; i++) pattern[i] = (uint8_t)(i % 251);
     if (rate > 0 && pipeline != 1) usage("--rate sends one request at a time on each connection");
     if (fill && protocol != RESP) usage("--fill is for RESP");
@@ -1148,6 +1170,7 @@ int main(int argc, char** argv) {
         c->is_idle = i < idle;
         c->index = c->is_idle ? i : i - idle;
         c->rand = 0x9e3779b9u * (uint32_t)(i + 1);
+        c->next_at = -1;
         worker* w = &ws[i % threads];
         w->all[w->n++] = c;
     }
@@ -1171,9 +1194,11 @@ int main(int argc, char** argv) {
     int64_t ended = now_ns();
 
     histogram* all = calloc(1, sizeof(histogram));
-    uint64_t answers = 0, errors = 0, wrong = 0, late = 0, cut = 0;
+    uint64_t answers = 0, errors = 0, wrong = 0, late = 0, cut = 0, came = 0, all_came = 0;
     for (int t = 0; t < threads; t++) {
         add_histogram(all, ws[t].h);
+        came += ws[t].came;
+        all_came += ws[t].all_came;
         answers += ws[t].answers;
         errors += ws[t].errors;
         wrong += ws[t].wrong;
@@ -1191,11 +1216,9 @@ int main(int argc, char** argv) {
         }
     }
     double seconds = fill ? (double)(ended - began) / 1e9 : duration;
-    char extra[64] = "";
-    if (protocol == FILES) {
-        int64_t length = missing_mode ? 9 : since_mode ? 0 : range_len ? range_len : file_size;
-        snprintf(extra, sizeof extra, ",\"body_mb_per_second\":%.1f", (double)answers * (double)length / seconds / 1e6);
-    }
+    char extra[96] = "";
+    /* counted as it came: of a file of 1 GB few answers are whole when the time is up */
+    if (protocol == FILES) snprintf(extra, sizeof extra, ",\"body_mb_per_second\":%.1f,\"body_bytes\":%" PRIu64, (double)came / seconds / 1e6, all_came);
     printf("{\"protocol\":\"%s\",\"conns\":%d,\"idle\":%d,\"pipeline\":%d,\"rate\":%.0f,\"answers\":%" PRIu64
            ",\"seconds\":%.3f,\"per_second\":%.0f,\"p50_us\":%.1f,\"p90_us\":%.1f,\"p99_us\":%.1f,\"p999_us\":%.1f"
            ",\"max_us\":%.1f,\"mean_us\":%.1f,\"late\":%" PRIu64 ",\"errors\":%" PRIu64 ",\"wrong\":%" PRIu64 ",\"cut\":%" PRIu64 "%s}\n",

@@ -3426,13 +3426,13 @@ def go_builds(trial):
             for name, flags in [("Go", GO_PLAIN.get(trial, [])), *GO_FLAGS.get(trial, [])]]
 
 
-def on_linux(script, argv, programs, results, settings=(), files=None, share=None, disks=(), groups=None):
+def on_linux(script, argv, programs, results, settings=(), files=None, share=None, disks=(), groups=None, volumes=()):
     """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
     repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
     same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
     `trials/target`, the folder of its source and its flags. `settings` are those of the network of the container (`--sysctl`), `files` how many a program may have open, and `share`
     the part of the memory of the machine it may take: past it a program of ours is ended, and no other container's. `disks` are small disks in
-    its memory, each the folder it is found at and its megabytes, for a trial that fills one. `groups` is a script of the shell for a trial that
+    its memory, each the folder it is found at and its megabytes, for a trial that fills one. `volumes` are kept from one run to the next, each NAME:FOLDER. `groups` is a script of the shell for a trial that
     holds a program to some memory: the container is started as `root`, which may write to the groups of the system there (cgroup v2; the labels of
     SELinux, which forbid that to a container, are off for it), `root` runs the script with the number of the user `sg` and that of its own process,
     and the trial is started from that process as `sg`, as ever."""
@@ -3451,6 +3451,7 @@ def on_linux(script, argv, programs, results, settings=(), files=None, share=Non
              f"cp trials/target/{results}/*.json trials/target/{results}/*.html /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
     network = [word for one in settings for word in ("--sysctl", one)] + (["--ulimit", f"nofile={files}:{files}"] if files else [])
     network += [word for folder, megabytes in disks for word in ("--tmpfs", f"{folder}:rw,size={megabytes}m,mode=1777")]
+    network += [word for volume in volumes for word in ("-v", volume)]
     if share:
         there = int(subprocess.run(["podman", "info", "--format", "{{.Host.MemTotal}}"], capture_output=True, text=True, check=True).stdout)
         network += ["--memory", str(int(there * share)), "--memory-swap", str(int(there * share))]

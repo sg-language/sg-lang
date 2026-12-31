@@ -302,7 +302,7 @@ fn answer(io: Io, root: []const u8, request: *http.Server.Request, keep: bool) !
     const mtime: i64 = @intCast(@divFloor(info.mtime.toNanoseconds(), std.time.ns_per_s));
     var modified: [29]u8 = undefined;
     httpDate(&modified, mtime);
-    if (header(request, "if-modified-since")) |value| {
+    if (if (header(request, "if-none-match") == null) header(request, "if-modified-since") else null) |value| {
         if (parseHttpDate(value)) |since| if (mtime <= since) {
             return request.respond("", .{ .status = .not_modified, .keep_alive = keep, .extra_headers = &.{.{ .name = "last-modified", .value = &modified }} });
         };

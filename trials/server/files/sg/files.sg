@@ -29,7 +29,7 @@ struct Asked {
     string path
     // The path as the client wrote it, without its query: where a folder is sent with a `/`.
     string written
-    // `If-Modified-Since`, in seconds since 1970, when it is there and a date.
+    // `If-Modified-Since`, in seconds since 1970, when it is there and a date, and no `If-None-Match` beside it.
     long? since
     // The range of `Range`: none (0), from `first` to `last` (1), the last `last` bytes (2).
     int range
@@ -209,7 +209,7 @@ int take(read HttpRequest<TcpStream> req, ref Asked asked, ref List<byte> decode
     asked.written.clear()
     asked.written.write(written)
     asked.since = null
-    if req.header("if-modified-since") is not null {
+    if req.header("if-modified-since") is not null && req.header("if-none-match") is null {
         var value = req.header("if-modified-since") ?? "".asBytes()
         if string.fromUtf8(value) is Ok(text) && DateTime.parseHttpDate(text) is Ok(moment) {
             asked.since = moment.unixSeconds()

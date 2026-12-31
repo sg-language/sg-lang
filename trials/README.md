@@ -82,6 +82,7 @@ C, under one load written in C, on Linux, with their tables in
 [Servers against Rust, Zig and C](../benchmarks/server.md). Beside them, [`server/web`](server/web/README.md) is a server of HTTP/1.1 and HTTP/2 as services use
 one, in SG, Go and Rust, asked by known tools through [`web.py`](web.py) (choices 4409, 4500), and
 [`server/sql`](server/sql/README.md) one with PostgreSQL behind it, asked through [`web_sql.py`](web_sql.py) (choice 4509).
+The server of files is measured beside Go's `http.FileServer` and Rust's `ServeDir` as well, by [`web_files.py`](web_files.py) (choice 4633).
 [`server/outage`](server/outage/README.md) is what a service does when that PostgreSQL falls, hangs or has no room, tried by [`outage.py`](outage.py) (choice 4511).
 [`shop/load`](shop/load/README.md) is a whole service under the load of its customers, the [shop](shop), asked by k6 through `load.py` (choice 4522), and
 [what it does when something goes wrong](shop/load/trouble.md), a panic, an end where it stands, a database that is started again, a program or a table that stands still, no file left to open, a full disk, a limit of memory, a log that is rotated, two servers behind a balancer that are stopped one after the other, tried by `trouble.py` (choices 4525, 4527, 4528, 4529, 4530, 4531 and 4533).
@@ -172,6 +173,7 @@ python3 trials/web.py --linux           # a server of HTTP: what it answers, how
 python3 trials/build.py                 # what it costs to build a program and to have it answer (build.md)
 python3 trials/build.py --every         # how long every program there is takes to build in the three languages, and how large it is
 python3 trials/web_sql.py --linux       # the same of a server with PostgreSQL behind it
+python3 trials/web_files.py --linux     # the same of a server of files
 python3 trials/outage.py                # what a service does when PostgreSQL falls, hangs or has no room (--linux too)
 python3 trials/shop/load/load.py --linux # the shop: how long its customers wait, and whether a sale or a day loses anything
 python3 trials/shop/load/trouble.py --linux # the shop when it panics, is ended, loses its database, stands still, may open no file more, has a full disk or no more memory
