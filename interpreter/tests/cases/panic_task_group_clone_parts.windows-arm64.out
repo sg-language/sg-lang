@@ -1,0 +1,8 @@
+panic: guest 3 stays one
+  --> panic_task_group_clone_parts.sg:14:13
+ 14 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `list` started here:
+  --> panic_task_group_clone_parts.sg:131:15
+ 131 |     group.add(list())
+     |               ^^^^^^

@@ -3444,6 +3444,62 @@ fn a_table_is_copied_as_it_lies() {
     }
 }
 
+/// A copy that calls a `clone` of the program is held while it is made, where a `TaskGroup` unwinds the panic of one
+/// (choice 4630); any other is written as in a program without a group, and in such a program each is.
+#[test]
+fn a_copy_that_may_panic_is_held() {
+    let program = |main: &str| {
+        format!(
+            "struct Guest : IClonable {{\n\
+                string name\n\
+                Guest clone(read this) {{\n\
+                    return Guest {{ name = this.name.clone() }}\n\
+                }}\n\
+            }}\n\
+            struct Pair : IClonable {{\n\
+                string first\n\
+                Guest second\n\
+            }}\n\
+            struct Texts : IClonable {{\n\
+                string first\n\
+                string second\n\
+            }}\n\
+            union Party : IClonable {{\n\
+                One(Guest guest)\n\
+                Two(Guest first, Guest second)\n\
+            }}\n\
+            struct Room : IClonable {{\n\
+                Guest[2] guests\n\
+                string[2] names\n\
+            }}\n\
+            void copies() {{\n\
+                print(List<Guest>().clone().length())\n\
+                print(List<Pair>().clone().length())\n\
+                print(List<Texts>().clone().length())\n\
+                print(List<Party>().clone().length())\n\
+                print(List<Room>().clone().length())\n\
+                print(List<string>().clone().length())\n\
+            }}\n\
+            {main}"
+        )
+    };
+    let copies = |main: &str, checked: bool| -> Vec<String> {
+        let code = sg::emit_c(&program(main), "held.sg", checked).unwrap();
+        code.lines().filter(|line| line.starts_with("static ") && line.contains(" sg_copy_") && line.ends_with('}')).map(str::to_string).collect()
+    };
+    let held = |line: &String| line.contains("SG_OWNED(") || line.contains("SG_REST(");
+    for checked in [false, true] {
+        let alone = copies("void main() {\n copies()\n }\n", checked);
+        assert!(!alone.iter().any(held), "{alone:?}");
+        let grouped = copies("async void main() {\n copies()\n var group = TaskGroup()\n await group.whenAll()\n }\n", checked);
+        assert_eq!(alone.len(), grouped.len());
+        // The lists of guests, pairs, parties and rooms, the pair, the party of two, and the guests of a room.
+        let count = if sg::emit_c::PANIC_ISOLATES { 7 } else { 0 };
+        assert_eq!(grouped.iter().filter(|line| held(line)).count(), count, "{grouped:?}");
+        assert_eq!(grouped.iter().filter(|line| !alone.contains(line)).count(), count, "{grouped:?}");
+    }
+}
+
 /// An `if` of a release build that only counts, in a loop that does not read the count, adds its number or 0 and leaves
 /// no branch (choice 4604). One the loop reads keeps its branch, a place that moves on above all: the next round would
 /// wait for the comparison of this one. So do a condition of two parts, whose second the branch spares, a value that is

@@ -2645,6 +2645,27 @@ struct Copying {
     made: Vec<Cell>,
 }
 
+/// The values `Interp::cloned` is making, each a part of the one before it. When a `clone` of the program panics, what
+/// was copied by then ends, the newest value first: the parts of a struct and of a variant as those of a literal, the
+/// newest first, and those of a collection in their order, as the collection would end them.
+struct Making(Vec<Copying>);
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        while let Some(mut copying) = self.0.pop() {
+            let newest_first = match copying.kind {
+                CopyOf::Struct(_) | CopyOf::Enum(..) => copying.made.len(),
+                // A key whose value is not made.
+                CopyOf::Map(_) => copying.made.len() % 2,
+                _ => 0,
+            };
+            for part in copying.made.split_off(copying.made.len() - newest_first).into_iter().rev().chain(copying.made) {
+                let_go(taken(part));
+            }
+        }
+    }
+}
+
 enum CopyOf {
     Struct(Rc<str>),
     Enum(Rc<str>, usize),
@@ -10924,14 +10945,14 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// taken out of its place when its turn comes, and a type's own `clone` is called in the
     /// order the recursion called it.
     fn cloned(&mut self, value: &Value, span: Span) -> Res<Value> {
-        let mut making: Vec<Copying> = Vec::new();
+        let mut making = Making(Vec::new());
         let mut next = value.clone();
         loop {
             let mut made = match self.copy_start(next, span)? {
                 Ok(made) => made,
                 Err(copying) => match copying.from.part(0) {
                     Some(part) => {
-                        making.push(copying);
+                        making.0.push(copying);
                         next = part;
                         continue;
                     }
@@ -10941,13 +10962,13 @@ impl<'a, 'e> Interp<'a, 'e> {
             // A copy made is given to the value it is part of, whose next part is copied next;
             // when it has no more, it is made and given to its own.
             loop {
-                let Some(top) = making.last_mut() else { return Ok(made) };
+                let Some(top) = making.0.last_mut() else { return Ok(made) };
                 top.made.push(cell(made));
                 if let Some(part) = top.from.part(top.made.len()) {
                     next = part;
                     break;
                 }
-                made = making.pop().expect("the top").finish();
+                made = making.0.pop().expect("the top").finish();
             }
         }
     }

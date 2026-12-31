@@ -7382,32 +7382,31 @@ impl<'a> Emitter<'a> {
                 }
                 Ty::Struct(owner) => {
                     let decl: &'a StructDecl = self.structs[owner.as_str()];
-                    let _ = write!(body, "{ctype} out = *a; ");
-                    for field in &decl.fields {
-                        let field_ty = self.written(&field.ty)?;
-                        if self.droppable(&field_ty) || self.clones_itself(&field_ty) {
-                            let copy = self.copy_at(&field_ty, &format!("&a->m_{}", field.name), span)?;
-                            let _ = write!(body, "out.m_{} = {copy}; ", field.name);
-                        }
-                    }
-                    body.push_str("return out;");
+                    let fields = decl.fields.iter().map(|field| Ok((format!("m_{}", field.name), self.written(&field.ty)?))).collect::<Res<Vec<_>>>()?;
+                    let copied = self.fields_copied(&fields, span)?;
+                    let _ = write!(body, "{ctype} out = *a;{copied} return out;");
                 }
                 Ty::Enum(_) | Ty::Result(..) => {
                     let variants = self.variants(ty, span)?.expect("an enum or a `Result`");
                     let _ = write!(body, "{ctype} out = *a; switch (a->tag) {{");
                     for (index, fields) in variants.iter().enumerate() {
-                        let mut case = String::new();
-                        for (field, field_ty, _) in fields {
-                            if self.droppable(field_ty) || self.clones_itself(field_ty) {
-                                let copy = self.copy_at(field_ty, &format!("&a->u.v{index}.m_{field}"), span)?;
-                                let _ = write!(case, " out.u.v{index}.m_{field} = {copy};");
-                            }
-                        }
-                        if !case.is_empty() {
+                        let fields: Vec<(String, Ty)> = fields.iter().map(|(field, field_ty, _)| (format!("u.v{index}.m_{field}"), field_ty.clone())).collect();
+                        let case = self.fields_copied(&fields, span)?;
+                        if case.contains("SG_OWNED(") {
+                            let _ = write!(body, " case {index}: {{{case} break; }}");
+                        } else if !case.is_empty() {
                             let _ = write!(body, " case {index}:{case} break;");
                         }
                     }
                     body.push_str(" default: break; } return out;");
+                }
+                // As in a table, `out` has as many items as were copied to the end when a `clone` of the program panics.
+                Ty::List(item) if !self.half_made(ty).0.is_empty() => {
+                    let ((owned, given), copy) = (self.half_made(ty), self.copy_at(item, "&a->ptr[out.len]", span)?);
+                    let _ = write!(
+                        body,
+                        "{owned}{ctype} out = {{ 0 }}; if (a->len > 0) {{ out.ptr = sg_alloc((size_t)a->len * sizeof(*out.ptr), _Alignof(__typeof__(*out.ptr))); if (!out.ptr) abort(); out.cap = a->len; for (; out.len < a->len; out.len++) out.ptr[out.len] = {copy}; }} return {given};"
+                    );
                 }
                 Ty::List(item) => {
                     let copied = self.items_copied(item, "out.ptr", "a->ptr", "a->len", span)?;
@@ -7417,8 +7416,15 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 Ty::Array(item, length) => {
+                    // The items that are copied when one panics are ended as a run: the others are still those of `a`.
+                    let (mut made, mut counted, mut whole) = (String::new(), "i++", "");
+                    if !self.half_made(ty).0.is_empty() {
+                        let held = self.ctype(item, span)?;
+                        made = format!("SG_REST({}) made = {{ out.items, 0, 0, 0 }}; ", self.run_glue(item, &held));
+                        (counted, whole) = ("made.end = ++i", "made.end = 0; ");
+                    }
                     let copy = self.copy_at(item, "&a->items[i]", span)?;
-                    let _ = write!(body, "{ctype} out = *a; for (int64_t i = 0; i < {length}; i++) out.items[i] = {copy}; return out;");
+                    let _ = write!(body, "{ctype} out = *a; {made}for (int64_t i = 0; i < {length}; {counted}) out.items[i] = {copy}; {whole}return out;");
                 }
                 // The entries that are copied when a `clone` of the program panics are dropped as the panic unwinds: `out`
                 // has as many as were copied to the end.
@@ -7472,19 +7478,43 @@ impl<'a> Emitter<'a> {
         Ok(helper)
     }
 
-    /// Whether a copy of a value of this type calls a `clone` the program wrote: its own, or one of
-    /// what it holds.
-    fn clones_itself(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "clone") => true,
-            Ty::Struct(owner) => self.once("clones", owner, || {
-                let decl: &'a StructDecl = self.structs[owner.as_str()];
-                decl.fields.iter().any(|field| self.written(&field.ty).is_ok_and(|field_ty| self.clones_itself(&field_ty)))
-            }),
-            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => self.clones_itself(inner),
-            Ty::Map(key, value) => self.clones_itself(key) || self.clones_itself(value),
-            _ => false,
+    /// The lines that copy the fields of a struct or of a variant, each of the place it has in `out` and in `a`, but those
+    /// that own nothing. One that owns something, with a later one whose copy may panic, is kept under a name until all
+    /// are made: a panic then ends the copies there are, the newest first, as those of the values of a literal.
+    fn fields_copied(&mut self, fields: &[(String, Ty)], span: Span) -> Res<String> {
+        let last = fields.iter().rposition(|(_, ty)| self.clones_itself(ty)).unwrap_or(0);
+        let (mut lines, mut given) = (String::new(), String::new());
+        for (at, (place, ty)) in fields.iter().enumerate() {
+            if !self.droppable(ty) && !self.clones_itself(ty) {
+                continue;
+            }
+            let (copy, mark) = (self.copy_at(ty, &format!("&a->{place}"), span)?, self.lost_mark(ty));
+            if at < last && !mark.is_empty() {
+                let _ = write!(lines, " {mark}{} part{at} = {copy};", self.ctype(ty, span)?);
+                let _ = write!(given, " out.{place} = {};", self.move_of(ty, &format!("part{at}")));
+            } else {
+                let _ = write!(lines, " out.{place} = {copy};");
+            }
         }
+        Ok(lines + &given)
+    }
+
+    /// Whether a copy of a value of this type calls a `clone` the program wrote: its own, or one of
+    /// what it holds. What a `shared` or a `weak` value looks at is not copied.
+    fn clones_itself(&self, ty: &Ty) -> bool {
+        let Some(name) = mangle(unpointed(ty)) else { return false };
+        self.once("clones", &name, || {
+            let (mut seen, mut left) = (HashSet::default(), vec![ty.clone()]);
+            while let Some(ty) = left.pop() {
+                match &ty {
+                    Ty::Struct(owner) | Ty::Enum(owner) if self.own_method(owner, "clone") => return true,
+                    Ty::Shared(..) | Ty::Weak(..) => {}
+                    _ if mangle(&ty).is_some_and(|name| seen.insert(name)) => left.extend(self.owned_parts(&ty)),
+                    _ => {}
+                }
+            }
+            false
+        })
     }
 
     /// The mark of a copy (`out`) that is made part by part, and how it is given back: one that calls a
