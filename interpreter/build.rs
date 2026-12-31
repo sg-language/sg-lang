@@ -16,14 +16,23 @@
 //!
 //! It writes the C files of `std` out whole, with what `src/hacl.rs`, `src/s2n.rs` and `src/boring.rs`
 //! do, which are part of this program and not of `sg` (choice 4590).
+//!
+//! It compiles the allocator a program built for release brings, with the C compiler that is here (`src/allocator.rs`), so that
+//! the first program `sg` builds does not wait for it (choice 4620).
 
+#[path = "src/allocator.rs"]
+mod allocator;
 #[path = "src/boring.rs"]
 mod boring;
 #[path = "src/hacl.rs"]
 mod hacl;
 #[path = "src/s2n.rs"]
 mod s2n;
+#[path = "src/sha256.rs"]
+#[allow(dead_code)]
+mod sha256;
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 fn main() {
@@ -86,7 +95,68 @@ fn mimalloc_files(root: &str) {
         code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
     }
     code.push_str("];\n");
-    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("mimalloc_files.rs"), code).unwrap();
+    let texts: Vec<(&str, String)> = files.iter().map(|(name, path)| (&**name, std::fs::read_to_string(path).unwrap())).collect();
+    let texts: Vec<(&str, &str)> = texts.iter().map(|(name, text)| (*name, &**text)).collect();
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let made = match std::env::var("HOST") == std::env::var("TARGET") {
+        true => ready(&texts, &out),
+        false => Err("`sg` is built for another machine than this one".to_string()),
+    };
+    code.push_str("/// The library of them that the C compiler made that was there when `sg` was built.\npub(crate) static READY: &[Ready] = &[\n");
+    match made {
+        Ok((place, sum, library)) => code.push_str(&format!("    Ready {{ place: {place:?}, sum: {sum:?}, library: include_bytes!({library:?}) }},\n")),
+        Err(why) => println!("cargo:warning=`sg` brings no allocator that is ready, so the first program it builds waits a second for one: {}", why.lines().collect::<Vec<_>>().join(" | ")),
+    }
+    code.push_str("];\n");
+    std::fs::write(out.join("mimalloc_files.rs"), code).unwrap();
+}
+
+/// The allocator of a program, made of the C `files` of mimalloc by the C compiler `CC` names, else by the system's (`src/cc.rs`
+/// looks for one in the same way): where it goes, its sum and its file. It is kept in `out` for as long as nothing of it changes,
+/// since this program runs again for every change of `std`.
+fn ready(files: &[(&str, &str)], out: &Path) -> Result<(String, String, PathBuf), String> {
+    println!("cargo:rerun-if-env-changed=CC");
+    let on_windows = || match std::process::Command::new("clang").arg("--version").output() {
+        Ok(_) => "clang".into(),
+        Err(_) => r"C:\Program Files\LLVM\bin\clang.exe".into(),
+    };
+    let compiler: OsString = std::env::var_os("CC").filter(|cc| !cc.is_empty()).unwrap_or_else(|| if cfg!(windows) { on_windows() } else { "cc".into() });
+    let run = |command: &mut std::process::Command| match command.stdin(std::process::Stdio::null()).output() {
+        Ok(output) if output.status.success() => Ok(output.stdout),
+        Ok(output) => Err(String::from_utf8_lossy(&output.stderr).lines().take(12).collect::<Vec<_>>().join("\n")),
+        Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
+    };
+    let ask = |words: &[&str]| run(std::process::Command::new(&compiler).args(words)).map(|said| String::from_utf8_lossy(&said).into_owned());
+    let place = allocator::place(&ask(&[allocator::OWN, allocator::NAMES].concat())?).ok_or("the C compiler does not say for which machine it compiles")?;
+    let oldest = format!("-mmacosx-version-min={}.{}", allocator::OLDEST_MACOS / 10_000, allocator::OLDEST_MACOS / 100 % 100);
+    let flags: Vec<OsString> = allocator::OWN.iter().copied().chain(cfg!(target_os = "macos").then_some(&*oldest)).map(OsString::from).collect();
+    let parts = allocator::parts(files.iter().find(|(path, _)| *path == "src/static.c").map_or("", |(_, text)| text), cfg!(target_os = "linux"));
+    let said = ask(&["--version"])?;
+    let of = [compiler.as_os_str(), OsStr::new(&said), OsStr::new(&place)];
+    let of = sum(of.into_iter().chain(flags.iter().map(OsString::as_os_str)).map(OsStr::as_encoded_bytes).chain(allocator::made_of(files, &parts).map(str::as_bytes)));
+    let library = out.join(format!("allocator-{of}.a"));
+    if !library.is_file() {
+        for old in std::fs::read_dir(out).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("allocator-")) {
+            let _ = std::fs::remove_file(old.path());
+        }
+        let top = out.join("mimalloc");
+        let new = out.join("allocator.new");
+        let _ = std::fs::remove_file(&new);
+        allocator::make(&compiler, &flags, files, &parts, &top, &new, |command| run(command).map(|_| ()))?;
+        std::fs::remove_dir_all(&top).and_then(|()| std::fs::rename(&new, &library)).map_err(|error| format!("cannot write {}: {error}", library.display()))?;
+    }
+    let bytes = std::fs::read(&library).map_err(|error| format!("cannot read {}: {error}", library.display()))?;
+    Ok((place, sum([of.as_bytes(), &*bytes].into_iter()), library))
+}
+
+/// The start of the SHA-256 of `words`, each with a byte after it that ends it.
+fn sum<'a>(words: impl Iterator<Item = &'a [u8]>) -> String {
+    let mut sum = sha256::Sha256::default();
+    for word in words {
+        sum.update(word);
+        sum.update(&[0]);
+    }
+    sha256::hex(&sum.finish()[..16])
 }
 
 /// The C files of `std` (choice 3314), each written out whole by `src/hacl.rs` and kept beside the table

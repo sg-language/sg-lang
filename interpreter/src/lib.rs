@@ -18,6 +18,7 @@ macro_rules! tell_line {
     };
 }
 
+pub(crate) mod allocator;
 pub mod ast;
 #[cfg(test)]
 mod boring;

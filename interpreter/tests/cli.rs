@@ -10216,6 +10216,59 @@ fn what_the_cache_has_that_does_not_link_is_made_again() {
     }
 }
 
+/// Choice 4620: `sg` brings the allocator ready, so the first program built for release compiles none of it. It is compiled for a
+/// program whose flags would reach it, for a compiler that is a script, which may give flags of its own, and where a program could
+/// not be linked.
+#[cfg(unix)]
+#[test]
+fn the_allocator_comes_ready() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_allocator_comes_ready");
+    write(&dir, "main.sg", "void main() {\n    var names = List<string> { \"b\", \"a\" }\n    names.sort()\n    print(names[0])\n}\n");
+    write(&dir, "group.sg", "async void one() {\n    print(\"one\")\n}\n\nasync void main() {\n    var group = TaskGroup()\n    group.add(one())\n    await group.whenAll()\n}\n");
+    let compiler = sg::cc::compiler().unwrap();
+    let calls = dir.join("calls");
+    // Two compilers that write down what they are asked: a program, as every C compiler is, and a script.
+    let program = format!(
+        "#include <stdio.h>\n#include <unistd.h>\nint main(int count, char **words) {{\n    FILE *calls = fopen(\"{}\", \"a\");\n    for (int i = 1; i < count; i++) fprintf(calls, \"%s \", words[i]);\n    fputs(\"\\n\", calls);\n    fclose(calls);\n    words[0] = \"{compiler}\";\n    execvp(words[0], words);\n    return 127;\n}}\n",
+        calls.display()
+    );
+    write(&dir, "told.c", &program);
+    assert!(Command::new(&compiler).args(["told.c", "-o", "told"]).current_dir(&dir).finished().status.success());
+    write(&dir, "told.sh", &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexec {compiler} \"$@\"\n", calls.display()));
+    std::fs::set_permissions(dir.join("told.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // How many files of the allocator were compiled for a build, and how often the compiler was asked for its place.
+    let build = |cc: &str, words: &[&str]| {
+        let _ = std::fs::remove_file(&calls);
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "-o", "built", "--release"]).args(words).env("SG_CACHE", dir.join("cache")).env("CC", dir.join(cc)).current_dir(&dir).stdin(Stdio::null()).finished();
+        let (code, _, err) = ran(&built);
+        assert_eq!(code, 0, "{words:?}: {err}");
+        assert_eq!(ran(&Command::new(dir.join("built")).finished()).0, 0, "{words:?}");
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        let of = |word: &str| calls.lines().filter(|call| call.contains(word)).count();
+        (of("/mimalloc/src/part-"), of(" -dM "), err)
+    };
+    let quiet = String::new();
+    assert_eq!(build("told", &["main.sg"]), (0, 1, quiet.clone()));
+    // The cache has it from then on, for a program that unwinds a panic too.
+    assert_eq!(build("told", &["main.sg"]), (0, 0, quiet.clone()));
+    assert_eq!(build("told", &["group.sg"]), (0, 0, quiet.clone()));
+    // A flag that it was made with changes nothing of it; any other may.
+    assert_eq!(build("told", &["main.sg", "--", "-O2"]).0, 0);
+    assert_eq!(build("told", &["main.sg", "--", "-fno-strict-aliasing"]), (6, 0, quiet.clone()));
+    assert_eq!(build("told.sh", &["main.sg"]), (6, 0, quiet));
+    for entry in std::fs::read_dir(dir.join("cache").join("c")).unwrap().flatten() {
+        if entry.path().extension().is_some_and(|extension| extension == "a") {
+            std::fs::write(entry.path(), "this is no object\n").unwrap();
+        }
+    }
+    let (compiled, _, err) = build("told", &["main.sg"]);
+    assert!(compiled == 6 && err.contains("could not be linked"), "{compiled} {err}");
+}
+
 /// Choice 4561: where the machine has not what the program names, that is told after one link: it would be missing in one text too.
 #[cfg(unix)]
 #[test]

@@ -23,7 +23,9 @@ cd sg-lang/interpreter
 cargo build --release
 ```
 
-The command is `target/release/sg`; put it on your `PATH`.
+The command is `target/release/sg`; put it on your `PATH`. The build uses the C compiler too, for the allocator that sg adds to
+programs. Without one it says so and goes on, and `sg` compiles the allocator with the first program you build for release. If you build
+your programs with a compiler you name in `CC`, name it here as well.
 
 ## Use it
 
