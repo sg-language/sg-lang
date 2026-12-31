@@ -1,0 +1,8 @@
+panic: guest 3 stays one
+  --> panic_task_group_clone_halfway.sg:13:13
+ 13 |             panic($"{this.name} stays one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `byText` started here:
+  --> panic_task_group_clone_halfway.sg:64:15
+ 64 |     texts.add(byText())
+    |               ^^^^^^^^

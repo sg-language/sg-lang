@@ -1942,6 +1942,13 @@ fn moved_names(code: &str) -> Vec<&str> {
     names
 }
 
+/// The line that copies the `len` items at `from`, which own nothing and of which there is at least one, into the room at
+/// `to`: all of them at once, but up to 64 bytes in a loop, which is over before a call would be (choice 4628). A C
+/// compiler does not make one copy of the loop, since what it writes might be the length it goes by.
+fn copied_at_once(to: &str, from: &str, len: &str) -> String {
+    format!("if ((size_t){len} * sizeof *{to} <= 64) {{ for (int64_t i = 0; i < {len}; i++) {to}[i] = {from}[i]; }} else memcpy({to}, {from}, (size_t){len} * sizeof *{to});")
+}
+
 /// Whether the C code names `name` as a whole word.
 fn mentions(code: &str, name: &str) -> bool {
     first_mention(code, name).is_some()
@@ -7413,14 +7420,50 @@ impl<'a> Emitter<'a> {
                     let copy = self.copy_at(item, "&a->items[i]", span)?;
                     let _ = write!(body, "{ctype} out = *a; for (int64_t i = 0; i < {length}; i++) out.items[i] = {copy}; return out;");
                 }
-                Ty::Map(key, value) => {
-                    let key_copy = self.copy_at(key, "&a->entries[i].m_key", span)?;
-                    let value_copy = self.copy_at(value, "&a->entries[i].m_value", span)?;
-                    let _ = write!(body, "{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}, {value_copy}); return out;");
+                // The entries that are copied when a `clone` of the program panics are dropped as the panic unwinds: `out`
+                // has as many as were copied to the end.
+                //
+                // A key whose type writes its `clone` may be another key in the copy, so its table is filled anew.
+                Ty::Map(key, _) | Ty::Set(key) if self.clones_itself(key) => {
+                    let (key_c, key_copy) = (self.ctype(key, span)?, self.copy_at(key, "&a->entries[i].m_key", span)?);
+                    let (mut held, mut put, mut value_copied) = (String::new(), "key".to_string(), String::new());
+                    if let Ty::Map(_, value) = ty {
+                        if self.clones_itself(value) && !self.lost_mark(key).is_empty() {
+                            (held, put) = (self.lost_mark(key), self.move_of(key, "key"));
+                        }
+                        value_copied = format!("{} value = {}; ", self.ctype(value, span)?, self.copy_at(value, "&a->entries[i].m_value", span)?);
+                        put.push_str(", value");
+                    }
+                    let (owned, given) = self.half_made(ty);
+                    let _ = write!(
+                        body,
+                        "{owned}{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) {{ {held}{key_c} key = {key_copy}; {value_copied}sg_put_{name}(&out, {put}); }} return {given};"
+                    );
                 }
-                Ty::Set(key) => {
-                    let key_copy = self.copy_at(key, "&a->entries[i].m_key", span)?;
-                    let _ = write!(body, "{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}); return out;");
+                // Any other key hashes in the copy as it did, so the slots are copied as they lie; made anew where they
+                // are many more than the entries need, as in a table of which most was taken out (choice 4629). The value
+                // is copied first: no copy of the key panics.
+                Ty::Map(key, _) | Ty::Set(key) => {
+                    let mut parts = vec![("m_key", &**key)];
+                    if let Ty::Map(_, value) = ty {
+                        parts.insert(0, ("m_value", &**value));
+                    }
+                    let copied = if parts.iter().any(|(_, part)| self.droppable(part) || self.clones_itself(part)) {
+                        let mut each = String::new();
+                        for (field, part) in parts {
+                            let _ = write!(each, " out.entries[out.len].{field} = {};", self.copy_at(part, &format!("&a->entries[out.len].{field}"), span)?);
+                        }
+                        format!("for (; out.len < a->len; out.len++) {{{each} }}")
+                    } else {
+                        copied_at_once("out.entries", "a->entries", "a->len") + " out.len = a->len;"
+                    };
+                    let (owned, given) = self.half_made(ty);
+                    let _ = write!(
+                        body,
+                        "{owned}{ctype} out = {{ 0 }}; out.sip = a->sip; if (a->len == 0) return {given}; \
+                         out.entries = sg_alloc((size_t)a->len * sizeof *out.entries, _Alignof(sg_E_{name})); if (!out.entries) abort(); out.cap = a->len; {copied} \
+                         if (sg_slots_copied(&out.ctrl, &out.index, &out.mask, a->len, a->ctrl, a->index, a->mask)) out.room = a->room; else sg_fill_{name}(&out); return {given};"
+                    );
                 }
                 other => return Err(not_yet(span, &format!("`clone` of `{other}`"))),
             }
@@ -7444,6 +7487,15 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The mark of a copy (`out`) that is made part by part, and how it is given back: one that calls a
+    /// `clone` of the program is dropped as far as it was made when that panics and is unwound.
+    fn half_made(&self, ty: &Ty) -> (String, String) {
+        match self.clones_itself(ty) && !self.lost_mark(ty).is_empty() {
+            true => (self.lost_mark(ty), self.move_of(ty, "out")),
+            false => (String::new(), "out".to_string()),
+        }
+    }
+
     /// A copy of the value at the pointer `at`, of the type `ty`: the value itself when it owns nothing.
     fn copy_at(&mut self, ty: &Ty, at: &str, span: Span) -> Res<String> {
         if !self.droppable(ty) && !self.clones_itself(ty) {
@@ -7453,14 +7505,10 @@ impl<'a> Emitter<'a> {
     }
 
     /// The line that copies the `len` items at `from`, of which there is at least one, into the room
-    /// at `to`: all of them at once when an item owns nothing (choice 4628), one by one when each has
-    /// a copy to make. A C compiler does not make one copy of the loop, since what it writes might be
-    /// the length it goes by. Up to 64 bytes the loop stays, which is over before a call would be.
+    /// at `to`: all of them at once when an item owns nothing, one by one when each has a copy to make.
     fn items_copied(&mut self, item: &Ty, to: &str, from: &str, len: &str, span: Span) -> Res<String> {
         if !self.droppable(item) && !self.clones_itself(item) {
-            return Ok(format!(
-                "if ((size_t){len} * sizeof *{to} <= 64) {{ for (int64_t i = 0; i < {len}; i++) {to}[i] = {from}[i]; }} else memcpy({to}, {from}, (size_t){len} * sizeof *{to});"
-            ));
+            return Ok(copied_at_once(to, from, len));
         }
         let copy = self.copy_at(item, &format!("&{from}[i]"), span)?;
         Ok(format!("for (int64_t i = 0; i < {len}; i++) {to}[i] = {copy};"))
