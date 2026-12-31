@@ -15,6 +15,7 @@ learn: ../docs/learn/book/01-getting-started.md#running-and-building
 | `sg file.sg word...` | the words after the program are its own: `void main(List<string> args)` gets them |
 | `sg -L folder file.sg`, `sg -Lfolder file.sg` | looks for the libraries of `extern` blocks in that folder first; written before the program, once for each folder |
 | `sg --help`, `sg -h` | prints this page |
+| `sg --version` | prints the version of `sg`, as `sg 0.1.0` |
 | `sg` | with nothing after it, writes how `sg` is used and ends with code 2 |
 
 ## What it means
@@ -31,10 +32,10 @@ A file is a program with the folders beside it as its modules, brought in with `
 whose root is every `.sg` file directly in it; one of them has `main`. Either way, when that folder has an
 `sg.project`, the packages it names come in too, as `sg.lock` says (see `sg add`). The first word after the
 folders of `-L` is the program, and every word after it is the program's own, even one `sg` would read itself (`-L`,
-`--help`, `--`). A word comes in as the system gave it; a byte in it that is not UTF-8 becomes a character from
-U+10FF80 to U+10FFFF, and goes back to the system as it came. The words `test`, `build`, `emit-c`, `lsp`,
-`help`, `add`, `update`, `remove` and `lock` in the first place are commands, so a folder with one of those names
-is run as `sg ./test`.
+`--help`, `--version`, `--`). A word comes in as the system gave it; a byte in it that is not UTF-8 becomes a
+character from U+10FF80 to U+10FFFF, and goes back to the system as it came. The words `test`, `build`, `emit-c`,
+`lsp`, `fmt`, `help`, `add`, `update`, `remove` and `lock` in the first place are commands, so a folder with one of
+those names is run as `sg ./test`.
 
 The program's input is the input of `sg`, which `Stdin` reads. `print` and `Stdout` write to the output;
 `printError`, `Stderr`, a panic, an error of the checker and what `sg` itself has to say go to the standard
