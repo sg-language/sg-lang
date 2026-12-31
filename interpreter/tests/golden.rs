@@ -3372,9 +3372,9 @@ fn a_loop_that_adds_up_is_marked_for_gcc() {
     assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
 }
 
-/// The items of a list that own nothing are copied at once, behind the test that there are any, and so are those of a
-/// list a map keeps as a key (choice 4628), in a debug build too; items that own something, or whose type wrote its
-/// `clone`, are copied one by one.
+/// The items of a list that own nothing are copied at once where they are more than a few bytes, behind the test that
+/// there are any, and so are those of a list a map keeps as a key (choice 4628), in a debug build too; items that own
+/// something, or whose type wrote its `clone`, are copied one by one.
 #[test]
 fn a_list_of_plain_items_is_copied_at_once() {
     const PROGRAM: &str = "struct Reading : ICopyable {\n\
@@ -3402,12 +3402,12 @@ fn a_list_of_plain_items_is_copied_at_once() {
         let mut copies: Vec<(&str, bool)> = code
             .lines()
             .filter(|line| line.starts_with("static sg_L_") && line.contains(" sg_copy_") && line.ends_with('}'))
-            .map(|line| (line.split(['(', ' ']).find(|word| word.starts_with("sg_copy_")).unwrap(), line.contains("if (a->len > 0) {") && line.contains("sg_move(out.ptr, a->ptr, (size_t)a->len * sizeof *out.ptr);")))
+            .map(|line| (line.split(['(', ' ']).find(|word| word.starts_with("sg_copy_")).unwrap(), line.contains("if (a->len > 0) {") && line.contains(" else memcpy(out.ptr, a->ptr, (size_t)a->len * sizeof *out.ptr);")))
             .collect();
         copies.sort_unstable();
         assert_eq!(copies.iter().filter(|(_, whole)| *whole).count(), 3, "{copies:?}");
         assert_eq!(copies.len(), 6, "{copies:?}");
-        assert!(code.contains("sg_move(copy.ptr, key.ptr, (size_t)key.len * sizeof *copy.ptr);"));
+        assert!(code.contains(" else memcpy(copy.ptr, key.ptr, (size_t)key.len * sizeof *copy.ptr);"));
     }
 }
 

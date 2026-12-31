@@ -7453,12 +7453,14 @@ impl<'a> Emitter<'a> {
     }
 
     /// The line that copies the `len` items at `from`, of which there is at least one, into the room
-    /// at `to`: all of them at once when an item owns nothing (choice 4628), a few with no call; one
-    /// by one when each has a copy to make. A C compiler does not make one copy of the loop, since
-    /// what it writes might be the length it goes by.
+    /// at `to`: all of them at once when an item owns nothing (choice 4628), one by one when each has
+    /// a copy to make. A C compiler does not make one copy of the loop, since what it writes might be
+    /// the length it goes by. Up to 64 bytes the loop stays, which is over before a call would be.
     fn items_copied(&mut self, item: &Ty, to: &str, from: &str, len: &str, span: Span) -> Res<String> {
         if !self.droppable(item) && !self.clones_itself(item) {
-            return Ok(format!("sg_move({to}, {from}, (size_t){len} * sizeof *{to});"));
+            return Ok(format!(
+                "if ((size_t){len} * sizeof *{to} <= 64) {{ for (int64_t i = 0; i < {len}; i++) {to}[i] = {from}[i]; }} else memcpy({to}, {from}, (size_t){len} * sizeof *{to});"
+            ));
         }
         let copy = self.copy_at(item, &format!("&{from}[i]"), span)?;
         Ok(format!("for (int64_t i = 0; i < {len}; i++) {to}[i] = {copy};"))

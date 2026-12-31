@@ -1,5 +1,5 @@
 // `.clone()` of a list whose items own nothing copies them all at once (choice 4628). The copy is a
-// list of its own, whatever the items are: numbers, structs with an array in them, tuples, `T?`,
+// list of its own, few items or many, whatever they are: numbers, structs with an array in them, tuples, `T?`,
 // items aligned beyond what `malloc` gives. An item that owns something, or whose type wrote its
 // `clone`, is still copied by itself.
 struct Reading : ICopyable {
@@ -54,6 +54,21 @@ void main() {
     var tight = roomy.clone()
     tight.add(8)
     print(tight)
+
+    // A few bytes are copied in a loop and more at once: every length on both sides of that.
+    var grown = List<int>()
+    var bytes = List<byte>()
+    var good = 0
+    for n in 0..100 {
+        var copy = grown.clone()
+        var text = bytes.clone()
+        if copy == grown && text == bytes && copy.length() == n && text.length() == n {
+            good += 1
+        }
+        grown.add(n * 1000)
+        bytes.add((byte)n)
+    }
+    print(good)
 
     var readings = List<Reading>()
     for i in 0..5 {
@@ -111,5 +126,10 @@ void main() {
     }
     numbers[0] = 100
     print(seen)
+    var long = grown.clone()
+    var place = seen.getOrAdd(long, 50)
+    place += 1
+    long[99] = 0
+    print(seen[grown])
     print(seen.length())
 }
