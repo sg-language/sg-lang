@@ -50,6 +50,10 @@
 #include <shellapi.h>
 #include <io.h>
 #include <fcntl.h>
+/* Microsoft's `signbit` asks for the width of a number by a word of its own compiler, which `sg`
+   does not read (choice 4612), and calls a function for the answer. */
+#undef signbit
+#define signbit(x) __builtin_signbit(x)
 #elif !(defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__))
 #include <sys/random.h>
 #endif

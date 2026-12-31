@@ -22,9 +22,14 @@ const VARIABLES: [&str; 18] = [
     "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET", "INCLUDE", "LIB", "LIBPATH",
 ];
 
+/// Gives `add` what each of them says.
+pub(crate) fn environment(mut add: impl FnMut(&[u8])) {
+    VARIABLES.iter().for_each(|name| add(std::env::var_os(name).unwrap_or_default().as_encoded_bytes()));
+}
+
 /// How long a file must have stood as it is when a build begins for its time to tell it: one written while the build read it may
 /// have the time of what was read, where the disk keeps times in whole seconds.
-const SETTLED: Duration = Duration::from_secs(2);
+pub(crate) const SETTLED: Duration = Duration::from_secs(2);
 
 /// Who the C compiler of a program is, asked while the sources are read.
 pub struct Asked(std::thread::JoinHandle<Option<(String, Sha256)>>);
@@ -73,7 +78,7 @@ impl Build {
         add(std::env::current_dir().ok()?.as_os_str().as_encoded_bytes());
         add(out.as_os_str().as_encoded_bytes());
         how.iter().for_each(|word| add(word.as_bytes()));
-        VARIABLES.iter().for_each(|name| add(std::env::var_os(name).unwrap_or_default().as_encoded_bytes()));
+        environment(&mut add);
         sources.told(&mut add);
         let folder = crate::cc::kept_folder("built").ok()?;
         let mut name = Sha256::default();
@@ -163,10 +168,10 @@ impl Build {
 /// How a line of a note begins that says that there is no such file.
 const ABSENT: &str = "no file ";
 
-/// What a note says of a file: its size, when it was written, in nanoseconds since 1970, and who may run it, before its name. None
-/// for one that is not there or whose name is no text.
-fn line(path: &Path) -> Option<String> {
-    let known = std::fs::metadata(path).ok().filter(|known| known.is_file())?;
+/// What a note says of a file, or of a folder of headers: its size, when it was written, in nanoseconds since 1970, and who may run
+/// it, before its name. None for one that is not there or whose name is no text.
+pub(crate) fn line(path: &Path) -> Option<String> {
+    let known = std::fs::metadata(path).ok().filter(|known| known.is_file() || known.is_dir())?;
     #[cfg(unix)]
     let mode = std::os::unix::fs::PermissionsExt::mode(&known.permissions());
     #[cfg(not(unix))]

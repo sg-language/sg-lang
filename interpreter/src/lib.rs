@@ -40,6 +40,7 @@ pub mod help;
 pub mod index;
 pub mod ffi;
 pub mod freestanding;
+mod front;
 #[cfg(test)]
 mod hacl;
 pub mod hardware_aes;
@@ -50,6 +51,7 @@ pub mod lexer;
 pub mod link;
 pub mod log_feed;
 pub mod log_line;
+mod macros;
 pub mod net;
 pub mod parser;
 mod place;

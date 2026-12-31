@@ -6656,7 +6656,7 @@ fn cached(cache: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             match entry.file_type().unwrap().is_dir() && !name.starts_with("sha256-") {
-                true if folder == cache && ["units", "built"].contains(&&*name) => {}
+                true if folder == cache && ["units", "built", "front"].contains(&&*name) => {}
                 true => folders.push(path),
                 false => found.push(path),
             }
@@ -10425,6 +10425,53 @@ fn a_build_sees_that_the_c_of_a_program_changed() {
     }
 }
 
+/// Choice 4612: the runtime and the headers of the system go through the preprocessor once, and a build after an edit asks for the
+/// objects of its units and nothing else. A header that is another by now is seen.
+#[cfg(unix)]
+#[test]
+fn the_runtime_goes_through_the_preprocessor_once() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_runtime_goes_through_the_preprocessor_once");
+    let (calls, headers) = (dir.join("calls"), dir.join("headers"));
+    write(&dir, "told.sh", &format!("#!/bin/sh\necho \"$* \" >> '{}'\nexec {} \"$@\"\n", calls.display(), sg::cc::compiler().unwrap()));
+    std::fs::set_permissions(dir.join("told.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(&headers).unwrap();
+    let header = |more: &str, seconds: u64| {
+        write(&headers, "stdio.h", &format!("#include_next <stdio.h>\n{more}"));
+        for path in [&headers.join("stdio.h"), &headers] {
+            std::fs::File::open(path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(seconds)).unwrap();
+        }
+    };
+    let mut turn = 0;
+    // How often the preprocessor ran for a build of another program each time, and how many units were compiled.
+    let mut build = |words: &[&str]| {
+        turn += 1;
+        write(&dir, "main.sg", &format!("void main() {{\n    var names = List<string> {{ \"b\", \"{turn}\" }}\n    names.sort()\n    print(names[0])\n}}\n"));
+        let _ = std::fs::remove_file(&calls);
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg", "-o", "built"]).args(words).env("SG_CACHE", dir.join("cache")).env("CC", dir.join("told.sh")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&built), (0, String::new(), String::new()), "{words:?}");
+        assert_eq!(ran(&Command::new(dir.join("built")).finished()), (0, format!("{turn}\n"), String::new()), "{words:?}");
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        let of = |what: &str| calls.lines().filter(|call| call.contains(what)).count();
+        (of("front.c "), of(" -E ") - of("-dM -E -include features.h") - of("front.c "), of("units.c "))
+    };
+    header("", 60);
+    // The text and the macros at its end; the flags of a debug build make another.
+    for words in [&["--release", "--", "-Iheaders"][..], &["--", "-Iheaders"]] {
+        assert_eq!(build(words).0, 2, "{words:?}");
+        assert_eq!(build(words), (0, 0, 0), "{words:?}");
+    }
+    header("#define SG_TEST_SAYS_MORE 1\n", 50);
+    assert_eq!(build(&["--", "-Iheaders"]).0, 2);
+    assert_eq!(build(&["--", "-Iheaders"]).0, 0);
+    // One that a runtime may have asked for in vain.
+    write(&headers, "sg_test_more.h", "");
+    assert_eq!(build(&["--", "-Iheaders"]).0, 2);
+}
+
 /// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.
 #[cfg(unix)]
 #[test]
@@ -10518,7 +10565,8 @@ fn the_allocator_comes_ready() {
         assert_eq!(code, 0, "{words:?}: {err}");
         assert_eq!(ran(&Command::new(dir.join("built")).finished()).0, 0, "{words:?}");
         let calls = std::fs::read_to_string(&calls).unwrap();
-        let of = |word: &str| calls.lines().filter(|call| call.contains(word)).count();
+        // The preprocessor is asked for the macros of the runtime as well (choice 4612), which it writes to a file.
+        let of = |word: &str| calls.lines().filter(|call| call.contains(word) && !call.contains("macros.txt")).count();
         (of("/mimalloc/src/part-"), of(" -dM "), err)
     };
     let quiet = String::new();
