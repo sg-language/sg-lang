@@ -1,0 +1,9 @@
+case 0
+panic: boom
+  --> panic_task_group_passed_on.sg:19:9
+ 19 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_passed_on.sg:67:19
+ 67 |         group.add(run(at))
+    |                   ^^^^^^^

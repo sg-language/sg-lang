@@ -32,6 +32,11 @@ no name up, so it never waits and has no async version; a name, or a text that i
 `HostNotFound`. `[::]:8080` takes the connections of v4 too, on every system, and gives such a peer as
 `127.0.0.1:port`.
 
+The connections that nobody has taken yet wait in a queue of the system, which is as long as the system lets it
+be: 4,096 on Linux unless `net.core.somaxconn` says another number, 128 on macOS (`kern.ipc.somaxconn`). Linux
+lets go of one past the end without a word, and its client asks again a second later. A server that thousands of
+clients may call in the same moment needs a larger number there; nothing is set in the program.
+
 ## `TcpStream`
 
 | Signature | What it does |

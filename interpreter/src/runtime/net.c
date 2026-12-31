@@ -171,6 +171,11 @@ static inline void sg_net_every_v6(int fd, const sg_sockaddr* at) {
     int zero = 0;
     setsockopt(SG_SOCK(fd), IPPROTO_IPV6, IPV6_V6ONLY, (const char*)&zero, sizeof zero);
 }
+/* The connections the system keeps for a listener until it takes them: as many as its own limit allows
+   (`net.core.somaxconn` on Linux), which it cuts a larger number to, as Go asks (choice 4644). The
+   `SOMAXCONN` of the header is the 4,096 of a system nobody set; one past the queue is let go of
+   unsaid on Linux, and its client asks again a second later. */
+#define SG_BACKLOG 0x7fffffff
 /* `TcpListener.bind(address)`: the host is a number, `localhost`, or nothing for every address
    of the machine (v4); it is not looked up, so binding never waits. */
 static int sg_net_bind(sg_str address, sg_listener* out) {
@@ -207,7 +212,7 @@ static int sg_net_bind(sg_str address, sg_listener* out) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 #endif
     sg_net_every_v6(fd, &at);
-    if (bind(SG_SOCK(fd), (struct sockaddr*)&at, len) != 0 || listen(SG_SOCK(fd), SOMAXCONN) != 0) {
+    if (bind(SG_SOCK(fd), (struct sockaddr*)&at, len) != 0 || listen(SG_SOCK(fd), SG_BACKLOG) != 0) {
         int code = sg_net_error();
         sg_net_close(fd);
         return code;
@@ -635,7 +640,7 @@ static int sg_net_unix_bind(sg_str path, sg_unix_listener* out) {
     if (code) return code;
     int fd = sg_net_socket(AF_UNIX, false);
     if (fd < 0) return sg_net_error();
-    if (bind(SG_SOCK(fd), (struct sockaddr*)&at, len) != 0 || listen(SG_SOCK(fd), SOMAXCONN) != 0) {
+    if (bind(SG_SOCK(fd), (struct sockaddr*)&at, len) != 0 || listen(SG_SOCK(fd), SG_BACKLOG) != 0) {
         code = sg_net_error();
         sg_net_close(fd);
         return code;

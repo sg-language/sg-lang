@@ -251,6 +251,49 @@ fn both_ways(dir: &Path, programs: &[(&str, &str)]) -> Vec<(Command, String)> {
     ways
 }
 
+/// Choice 4644: a listener has the system keep as many connections as its own limit allows until they
+/// are taken, interpreted and compiled. `TCP_INFO` of a socket that listens gives that number in the
+/// field that counts segments of a connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listener_has_the_longest_queue_of_the_system() {
+    let limit = std::fs::read_to_string("/proc/sys/net/core/somaxconn").unwrap();
+    let dir = work("a_listener_has_the_longest_queue_of_the_system");
+    let program = "extern {
+    int getsockopt(int socket, int level, int name, raw byte value, ref uint length)
+}
+
+// The queue of the one socket of the program that listens.
+uint queue() {
+    for socket in 3..64 {
+        var info = byte[256](0)
+        uint length = 256
+        // `SOL_SOCKET` and `SO_ACCEPTCONN`, then `IPPROTO_TCP` and `TCP_INFO`.
+        if unsafe getsockopt(socket, 1, 30, info.pointer(), ref length) == 0 && info[0] == 1 {
+            length = 256
+            if unsafe getsockopt(socket, 6, 11, info.pointer(), ref length) == 0 {
+                return (uint)info[28] | (uint)info[29] << 8 | (uint)info[30] << 16 | (uint)info[31] << 24
+            }
+        }
+    }
+    return 0
+}
+
+Result<void, IoError> main() {
+    for address in (List<string> { \"127.0.0.1:0\", \"[::]:0\" }) {
+        var listener = try TcpListener.bind(address)
+        print(queue())
+        _ = listener
+    }
+    return Ok()
+}
+";
+    for (mut command, way) in both_ways(&dir, &[("queue", program)]) {
+        let out = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{0}\n{0}\n", limit.trim()), "{way}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 /// An output that cannot be written, as a full disk (`/dev/full`), ends the program with a
 /// message and 1, interpreted and compiled (1547): at `print`, before `printError`, and at the
 /// end, where what is shorter than the block of the output is written first, after `exit` too.
