@@ -3,7 +3,7 @@
 What a server does while its clients break off, crawl, send what is no request or keep it busy for nothing, and what it holds after half an hour of work, in SG, Go and Rust (choices 4635, 4636 and 4637). [`web_trouble.py`](../web_trouble.py) starts the servers, does it to them and makes the tables. How anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057). `stand-` was tried on SG, Rust, Zig and C in November 2026 with a fiftieth of the clients ([What the servers stand](../../benchmarks/robustness.md)), so what SG and Rust
+**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057), but for `flood-empty`, against which it was ([below](#whom-it-favours-and-what-to-know)). `stand-` was tried on SG, Rust, Zig and C in November 2026 with a fiftieth of the clients ([What the servers stand](../../benchmarks/robustness.md)), so what SG and Rust
 do then has been known since.
 
 The servers are those the other trials measure: the store of [`resp`](resp/README.md) in SG, Go and Rust, and the five servers of HTTP of [`web`](web/README.md), SG's `HttpServer`, Go's `net/http` and `fasthttp`, Rust's hyper and actix-web. None is told of a limit it does not have by itself.
@@ -58,6 +58,7 @@ they are named and never else.
 - **SG has limits on a slow client that the others have only when they are told**, 30 seconds for the head of a request and a least rate for what it takes. They are left as they come. Here they are for SG in `noread` and could be against it in `trickle`, where a client that is cut has no answer.
 - **`half` is against hyper**, whose `half_close` is off by default: it takes a client that says it will send no more for one that is gone. A close with no answer is stood, an answer that is cut is not.
 - **Go's and hyper's limits against floods are theirs, as they ship today**, and so are SG's ([what it does](../../website/docs/library/http.md)). They were made after 2023, and each has mended this in its own way.
+- **`flood-empty` is for SG**, whose server never ended such a flood until 1 January 2027 ([GHSA-cqv5-cw65-3q78](https://github.com/sg-language/sg-lang/security/advisories/GHSA-cqv5-cw65-3q78)): the check of this trial showed it, and it was mended before anything was measured. The others are as they ship.
 - **What asks may be what falls behind.** `stand.c` has one thread; it judges and does not race, so its seconds say how long a server was tried and not how fast it is.
 - Everything is on one machine, over the loopback: a packet is never lost here, and a flood is as wide as memory.
 
