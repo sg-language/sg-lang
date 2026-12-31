@@ -16,6 +16,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
 | [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
 | [Files and the system against Go and Rust](system.md) | Files and folders, paths, the environment, the command line and other programs, 27 operations each alone, and two programs that use them together, one that keeps a folder the same as another and one that runs the jobs of a build: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](system-numbers.md) has a page of its own |
+| [Building a program against Go and Rust](build.md) | How long a build takes from nothing, on a machine that has built other programs, after an edit and with nothing changed, how large the program is and how soon a server answers: 57 programs, four of them more closely, and one of 146,000 lines, on servers with Linux |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -136,6 +137,24 @@ second input, which nothing was mended for, it is so in 17 or 18 in time, 18 to 
 | A program run and its output taken | 1.01 to 1.03 | 1.02 to 1.04 | 0.95 to 1.20 |
 | A folder of 49,500 files kept the same as another | 0.97 to 0.99 | 0.96 to 0.99 | 0.98 |
 | 2,000 jobs of a build, eight at once | 0.97 to 1.01 | 0.93 to 0.99 | 0.86 to 1.03 |
+
+## At a glance: building a program against Go and Rust
+
+SG's number divided by that of Go and by that of Rust, the middle of 57 programs (the geometric mean) on a server with x86-64 / on one with Arm, both with Linux and four processors; below 1 SG is quicker or smaller
+([all of them, four programs more closely, and why SG is behind where it is](build.md)).
+
+| What | Against Go | Against Rust |
+|---|---:|---:|
+| A release build from nothing | 0.61 / 0.59 | 0.83 / 0.63 |
+| the time of all its processors | 0.72 / 0.72 | 1.23 / 0.99 |
+| the memory it took | 0.93 / 0.94 | 0.41 / 0.46 |
+| The same on a machine that has built other programs | 4.38 / 4.16 | 0.44 / 0.36 |
+| After an edit | 1.45 / 1.65 | 0.48 / 0.44 |
+| With nothing changed | 2.61 / 2.93 | 7.46 / 7.61 |
+| The size of the program | 0.17 / 0.18 | 0.50 / 0.52 |
+| A program of 146,000 lines from nothing (not among the 57) | 28.4 / 23.6 | 2.33 / 2.11 |
+| the same after an edit | 12.3 / 12.7 | 0.04 / 0.05 |
+| A server started until its first answer, against `net/http` and hyper (not among the 57) | 0.74 / 0.76 | 1.18 / 1.00 |
 
 ## At a glance: against C
 
