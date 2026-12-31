@@ -10241,6 +10241,60 @@ fn what_is_missing_is_linked_for_once() {
     }
 }
 
+/// Choice 4605: `sg program.sg` compiles the C files of `std` once: the cache keeps them for every program that uses the same ones. An
+/// object of the cache that is broken is made again.
+#[cfg(unix)]
+#[test]
+fn the_c_of_std_is_compiled_once_for_the_interpreter() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_c_of_std_is_compiled_once_for_the_interpreter");
+    let signs = |message: &str| {
+        format!("Result<void, CryptoError> main() {{\n    var signer = PrivateKey.ed25519(byte[32])\n    var signature = try signer.sign(Signature.Ed25519, {message:?}.asBytes())\n    try signer.publicKey().verify(Signature.Ed25519, {message:?}.asBytes(), signature)\n    print(\"held\")\n    return Ok()\n}}\n")
+    };
+    write(&dir, "one.sg", &signs("one"));
+    write(&dir, "other.sg", &signs("other"));
+    let compiler = std::env::var("CC").ok().filter(|cc| !cc.is_empty()).unwrap_or_else(|| "cc".to_string());
+    write(&dir, "cc.sh", &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexec {compiler} \"$@\"\n", dir.join("calls").display()));
+    std::fs::set_permissions(dir.join("cc.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |program: &str| {
+        let _ = std::fs::remove_file(dir.join("calls"));
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).arg(program).env("SG_CACHE", dir.join("cache")).env("CC", dir.join("cc.sh")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, "held\n".to_string(), String::new()), "{program}");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        calls.lines().filter(|call| call.split(' ').any(|word| word == "-c")).count()
+    };
+    assert_eq!([run("one.sg"), run("one.sg"), run("other.sg")], [1, 0, 0]);
+    for entry in std::fs::read_dir(dir.join("cache").join("c")).unwrap().flatten().filter(|entry| entry.path().extension().is_some_and(|extension| extension == "o")) {
+        std::fs::write(entry.path(), "this is no object\n").unwrap();
+    }
+    assert_eq!([run("one.sg"), run("one.sg")], [1, 0]);
+}
+
+/// Choice 4605: what is the program's own is read at every run: a C file, what it includes, and a library it links.
+#[cfg(unix)]
+#[test]
+fn the_c_of_the_program_is_read_at_every_run() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_c_of_the_program_is_read_at_every_run");
+    write(&dir, "own.c", "#include \"own.h\"\nint own(void) { return OWN; }\n");
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int own()\n}\n\nextern \"held\" {\n    int held()\n}\n\nvoid main() {\n    print($\"{unsafe own()} {unsafe held()}\")\n}\n");
+    for (own, held) in [(1, 10), (2, 10), (2, 20)] {
+        write(&dir, "own.h", &format!("#define OWN {own}\n"));
+        write(&dir, "held.c", &format!("int held(void) {{ return {held}; }}\n"));
+        let made = Command::new(sg::cc::compiler().unwrap()).args(["-fPIC", "-c", "held.c", "-o", "held.o"]).current_dir(&dir).finished();
+        assert_eq!(ran(&made).0, 0);
+        let _ = std::fs::remove_file(dir.join("libheld.a"));
+        assert!(sg::cc::archive(&dir.join("libheld.a"), &[dir.join("held.o")]).status().unwrap().success());
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).args(["-L", ".", "main.sg"]).env("SG_CACHE", dir.join("cache")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&out), (0, format!("{own} {held}\n"), String::new()));
+    }
+}
+
 /// Choice 4561: a file the assembler puts into the program (`.incbin`) is read at every build, as no word of the C changes with it.
 #[test]
 fn a_file_taken_in_by_the_assembler_is_read_at_every_build() {

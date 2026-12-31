@@ -33,7 +33,7 @@ stopped it: a false `assert` with both sides, a panic with its place, the error 
 `shared` values the test left alive. Raw memory a test keeps is its own business and is not counted. Integer
 overflow is checked, as in a debug build. A test cannot end the program: `exit` in a test fails that test.
 
-Without `--compiled` the tests run in the interpreter, which needs no C compiler unless the program calls C.
+Without `--compiled` the tests run in the interpreter, which needs no C compiler unless the program calls C (see `sg`).
 With it, `sg test` builds the program of tests as a debug build, in a folder of the temporary folder made new
 for it and removed at the end, with the C compiler `CC` names (`cc` when it names none), and runs it. Each test
 then runs in a process of its own, so a test that crashes cannot take the others with it. The report is the
