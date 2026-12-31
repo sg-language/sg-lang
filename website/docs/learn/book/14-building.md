@@ -171,8 +171,9 @@ program, so `sg build` compiles it once for each set of flags and keeps it in yo
 
 A release build takes the memory of its values from
 [mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker
-than the system's in most of what programs do. sg carries it, compiles it once as it does
-the C above, and adds it only to a program that takes memory for its values. On Linux a list or a text that grows past
+than the system's in most of what programs do. sg brings it compiled, by the C compiler that was there when sg was built, and
+adds it only to a program that takes memory for its values. For another kind of C compiler, or with flags after `--` that change what
+it makes, sg compiles the allocator once, as it does the C above. On Linux a list or a text that grows past
 256 KB goes on in the memory of the C library, which makes it longer without a copy. The allocator of the C library is also that of a debug build, one with `-- -fsanitize=...`, a library, the C of `sg emit-c`, and raw memory (`Memory.allocate`).
 The parts, one file of C each, are listed in
 [`interpreter/src/runtime/`](https://github.com/sg-language/sg-lang/blob/main/interpreter/src/runtime/README.md).
