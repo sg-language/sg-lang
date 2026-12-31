@@ -667,8 +667,8 @@ public struct NextHandler {
 
 // The times a request goes again on a stream when the server refuses the one before: at once the
 // first time, since the client may not have known how many it takes, then after so many
-// milliseconds, twice as long each time.
-const int HttpRefusedTries = 5
+// milliseconds, twice as long each time, 2.5 s in all.
+const int HttpRefusedTries = 8
 const int HttpRefusedWait = 20
 
 // Milliseconds between the tries of Happy Eyeballs.

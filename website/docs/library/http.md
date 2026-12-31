@@ -1508,7 +1508,7 @@ Over `https` the client speaks HTTP/2 when the server chooses `h2`, and HTTP/1.1
 HTTP/2 has one connection for its requests, which go on it at once as streams, up to the streams its server takes;
 another is made when it is full. The first request to such an origin makes the connection, and those that come
 while it is made wait for it rather than each making one. A stream the server did not take (`REFUSED_STREAM`, or
-above the last a `GOAWAY` names) is sent again on another, whatever its method, up to five times, at once and then
+above the last a `GOAWAY` names) is sent again on another, whatever its method, up to eight times, at once and then
 after 20 ms, twice as long each time, unless a body that is a stream was read; a connection that ended, that the
 server stopped, or that is idle or old as above, is left for a new one. An answer let go of before all of it came
 resets its stream instead of reading on. A connection silent for 60 s while a request waits on it is asked with a
