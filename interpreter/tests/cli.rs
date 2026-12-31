@@ -8551,6 +8551,24 @@ fn help_prints_the_licences() {
     }
 }
 
+/// `sg --version` says which `sg` this is (choice 4614), where `--help` of `sg` itself may stand: after a program the
+/// word is the program's own, and a command has no version of its own.
+#[test]
+fn sg_says_its_version() {
+    let dir = work("sg_says_its_version");
+    let said = (0, format!("sg {}\n", env!("CARGO_PKG_VERSION")), String::new());
+    for words in [&["--version"][..], &["-L", ".", "--version"][..], &["-L.", "--version"][..]] {
+        assert_eq!(ran(&sg(&dir, words)), said, "{words:?}");
+    }
+    std::fs::write(dir.join("main.sg"), "void main(List<string> args) {\n    print(args)\n}\n").unwrap();
+    assert_eq!(ran(&sg(&dir, &["main.sg", "--version"])), (0, "[\"--version\"]\n".into(), String::new()));
+    for words in [&["build", "main.sg", "--version"][..], &["test", "--version"][..]] {
+        let (code, out, err) = ran(&sg(&dir, words));
+        assert_eq!((code, out.as_str()), (2, ""), "{words:?}");
+        assert!(err.contains("\n       sg --version  "), "{words:?}: {err}");
+    }
+}
+
 /// `sg --help` and `sg <command> --help` (or `-h`) print the page of the command (choice 2088), as `sg help` does;
 /// `--help` after `--` is the C compiler's, and after a program the program's own.
 #[test]
