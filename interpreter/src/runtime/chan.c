@@ -213,7 +213,7 @@ SG_CHAN_PART bool sg_chan_take(sg_chan* c, void* item) {
 /* A send or a receive the channel lets go on at once, as it does most of them, is done here, before anything is
    made to wait by (choice 4130): whether it was. If not, the mutex stays held. The one that asks has an
    end of the channel, which is there until after the unlock. */
-static bool sg_chan_now(sg_chan* c, bool sends, void* item) {
+static inline bool sg_chan_now(sg_chan* c, bool sends, void* item) {
     sg_mtx_lock(&c->m);
     if (!(sends ? c->receivers != 0 && sg_chan_put(c, item) : sg_chan_take(c, item))) return false;
     sg_mtx_unlock_kept(&c->m);
