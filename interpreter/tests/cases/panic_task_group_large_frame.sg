@@ -1,4 +1,4 @@
-// A panic goes out of calls whose frames lie in blocks of their own (choice 4600): what each holds is dropped, the task a call
+// A panic goes out of calls whose frames lie in blocks of their own (choice 4601): what each holds is dropped, the task a call
 // had started is waited for where it lies in the frame, before the block goes, and nothing is left behind.
 
 async int reads(string text) {

@@ -681,7 +681,7 @@ def _polled():
 
 def _awaited(val):
     """The frame of the function an `async` function awaits now, which lies inside its own
-    (`sg_u`), or, a large one, in a block whose address does (choice 4600), as (how the C
+    (`sg_u`), or, a large one, in a block whose address does (choice 4601), as (how the C
     reaches it, the frame): the one a frame of the stack runs on. None when it
     awaits none, or one that is not running (the C does not say which of `sg_u` it is then)."""
     if not _has_field(val, "sg_u"):

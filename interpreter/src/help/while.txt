@@ -46,7 +46,9 @@ DESCRIPTION
      when the test fails; a break inside the loop turns that off.
 
      What the block moves, it moves in every round: a value given away inside
-     a loop is an error, since the next round would use it again.
+     a loop is an error, since the next round would use it again. The
+     condition runs before every round, so the same holds for what it gives
+     away.
 
 EXAMPLES
    Counting down

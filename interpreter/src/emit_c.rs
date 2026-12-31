@@ -9781,7 +9781,7 @@ impl<'a> Emitter<'a> {
 
         // The frame. The frames of awaited calls and the delays awaited in place are used one
         // at a time, so they share their room. The C compiler, which knows how large a frame is,
-        // puts a large one in a block of its own (`SG_FRAME_OF`, choice 4600).
+        // puts a large one in a block of its own (`SG_FRAME_OF`, choice 4601).
         let frame = format!("F_{name}");
         let (mut fields, mut shared, mut deps) = (String::from("    int sg_state;\n"), String::new(), Vec::new());
         let mut apart = false;

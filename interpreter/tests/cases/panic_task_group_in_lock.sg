@@ -1,20 +1,25 @@
 // A panic in a `lock` block ends the program, also in a task of a `TaskGroup` (choice 2622): what
-// is locked may be half changed, and the other tasks would see it. The times are far apart, so
-// that compiled code, on a real clock, prints the same lines.
+// is locked may be half changed, and the other tasks would see it. Each worker waits until the one
+// before it has put its item and said so, so the lines come in one order however slow the machine is.
 
-void put(shared locked List<int> numbers, int item) {
+bool put(shared locked List<int> numbers, int item) {
     lock numbers as list {
+        if list.length() < item - 1 {
+            return false
+        }
         list.add(item)
         if item == 3 {
             print($"{list[10]}")
         }
+        print($"worker {item} put its item")
+        return true
     }
 }
 
 async void worker(shared locked List<int> numbers, int item) {
-    await Task.delay(100 * item)
-    put(numbers, item)
-    print($"worker {item} put its item")
+    while !put(share numbers, item) {
+        await Task.delay(1)
+    }
 }
 
 async void main() {

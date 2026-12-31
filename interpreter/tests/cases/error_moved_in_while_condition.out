@@ -1,0 +1,29 @@
+error: `numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:32:17
+ 32 |     while !full(numbers, item) {
+    |                 ^^^^^^^
+
+error: `numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:39:23
+ 39 |     while !fullShared(numbers, item) {
+    |                       ^^^^^^^
+
+error: `holder.numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:46:17
+ 46 |     while !full(holder.numbers, holder.turns) {
+    |                 ^^^^^^^^^^^^^^
+
+error: `numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:54:17
+ 54 |     while after(numbers, item) is Next(next) {
+    |                 ^^^^^^^
+
+error: `numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:62:17
+ 62 |     while !full(numbers, item) {
+    |                 ^^^^^^^
+
+error: `numbers` is moved inside a loop, so the next iteration cannot use it
+  --> error_moved_in_while_condition.sg:73:35
+ 73 |     while item > 3 || !fullShared(numbers, item) {
+    |                                   ^^^^^^^

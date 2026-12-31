@@ -495,7 +495,7 @@ fn program_at(work: &Path, stem: &str) -> PathBuf {
 /// what it lacks is said in the output, not passed over: the undefined-behaviour check without
 /// its runtime stops the program at the fault (`-fsanitize-trap`).
 ///
-/// Built so, the frame of every awaited call has a block of its own, as otherwise only a large one has (choice 4600): each
+/// Built so, the frame of every awaited call has a block of its own, as otherwise only a large one has (choice 4601): each
 /// program that awaits runs both ways, and one that touches the frame of a call that has ended is seen.
 fn sanitizer_flags(work: &Path) -> Vec<String> {
     static FLAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();

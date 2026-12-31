@@ -989,7 +989,7 @@ fn what_nothing_calls_is_left_out_of_the_c() {
 }
 
 /// In a program whose panics unwind, a call of an async function clears what a panic would drop and nothing
-/// else (choice 4601): neither the frames of what it may call nor a buffer of its own, which would be written,
+/// else (choice 4602): neither the frames of what it may call nor a buffer of its own, which would be written,
 /// and its memory taken, by every call that never comes to it.
 #[test]
 fn a_call_clears_only_what_a_panic_drops() {
@@ -1032,7 +1032,7 @@ async void filled(int n) {
     assert!(wanted, "{line}");
 }
 
-/// A task holds the frame of a large call while that call runs, and not before or after (choice 4600), whether the call is
+/// A task holds the frame of a large call while that call runs, and not before or after (choice 4601), whether the call is
 /// made by the name of the function or through an interface: 2,000 tasks that had 60 KB for a moment, one after another,
 /// and then wait, would hold 120 MB.
 #[test]

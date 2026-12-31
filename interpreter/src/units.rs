@@ -168,6 +168,9 @@ const IF: u32 = 53;
 const DO: u32 = 54;
 /// What says how a question is answered nearly always.
 const EXPECT: u32 = 55;
+/// The functions an `await` of a channel starts with, names as any other: most of what is sent and received goes on at once, so
+/// that a round of a loop with one of them takes no longer than its calls. They are numbered after the words above.
+const AT_ONCE: &[&str] = &["sg_chan_start", "sg_sel_begin"];
 
 /// A quick sum of a name, for the table of the names of one text.
 #[derive(Default, Clone, Copy)]
@@ -343,6 +346,8 @@ struct Loop {
     asked: usize,
     /// It has an `await` in it: a round of it takes as long as what it waits for.
     waits: bool,
+    /// One of them is of a channel (`AT_ONCE`).
+    at_once: bool,
     /// What is called in it, and in no loop inside it.
     calls: Vec<u32>,
 }
@@ -404,7 +409,7 @@ impl Reading {
         }
         match self.loops.last_mut() {
             Some(last) if word == WHILE && last.at == LoopAt::Until => (last.at, last.asked) = (LoopAt::Asked, to),
-            _ if word == DO => self.loops.push(Loop { depth, at: LoopAt::Next, does: true, asked: 0, waits: false, calls: Vec::new() }),
+            _ if word == DO => self.loops.push(Loop { depth, at: LoopAt::Next, does: true, asked: 0, waits: false, at_once: false, calls: Vec::new() }),
             _ => self.loop_begins = true,
         }
     }
@@ -414,7 +419,7 @@ impl Reading {
             last.at = if sign == b'{' { LoopAt::Block } else { LoopAt::Statement };
         }
         if std::mem::take(&mut self.loop_begins) && sign == b'(' {
-            self.loops.push(Loop { depth, at: LoopAt::Asked, does: false, asked: 0, waits: false, calls: Vec::new() });
+            self.loops.push(Loop { depth, at: LoopAt::Asked, does: false, asked: 0, waits: false, at_once: false, calls: Vec::new() });
             return;
         }
         // `if (a) { ... } else b();` is one statement.
@@ -469,7 +474,7 @@ impl Reading {
     }
     /// The loop it is in ends: by now it is known whether that waits.
     fn loop_ends(&mut self) {
-        if let Some(ended) = self.loops.pop().filter(|ended| !ended.waits) {
+        if let Some(ended) = self.loops.pop().filter(|ended| !ended.waits || ended.at_once) {
             self.looped.extend(ended.calls);
             self.round = true;
         }
@@ -577,7 +582,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     // The words asked for stand in front of the text, so that every name lies in one place.
     let mut bytes: Vec<u8> = Vec::with_capacity(source.len() + 1024);
     let mut names = Vec::with_capacity(1 << 15);
-    for word in KNOWN {
+    for word in KNOWN.iter().chain(AT_ONCE) {
         names.push((bytes.len() as u32, word.len() as u32));
         bytes.extend_from_slice(word.as_bytes());
         bytes.push(b'\n');
@@ -713,6 +718,8 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                     reading.loop_at(id, reading.depth, to);
                 } else if id == GOES_ON {
                     reading.loops.iter_mut().for_each(|one| one.waits = true);
+                } else if (id as usize).checked_sub(KNOWN.len()).is_some_and(|after| after < AT_ONCE.len()) {
+                    reading.loops.iter_mut().for_each(|one| one.at_once = true);
                 } else if let Some(last) = reading.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
                     last.at = LoopAt::Statement;
                 }
@@ -1763,7 +1770,7 @@ impl<'t> Plan<'t> {
     /// is on the way from the loop is not more than a limit, since only then may all of it be written into the loop. A loop
     /// of the program's own has a wide one; from any other the way is counted from the unit on, and from the function it is in where
     /// that is lent itself: what is lent is to be as quick as where it stands. A function of the runtime that would have to call
-    /// what it has beside it there is not lent: one call of it costs less than a copy with several in it.
+    /// what it has beside it there is not lent, unless it is `inline`: one call of it costs less than a copy with several in it.
     fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
         let (text, sizes, held) = (self.text, self.sizes, &self.units[unit as usize]);
         // How much more may be on the way from each: the most by any way that leads to it.
@@ -1813,8 +1820,8 @@ impl<'t> Plan<'t> {
             }
         }
         let mut wanted: std::collections::HashSet<u32> = found.into_keys().filter(|number| self.unit[*number as usize] != NONE).collect();
-        let of_runtime = |number: u32| self.units[self.unit[number as usize] as usize].name.starts_with(RUNTIME);
-        let beside: Vec<(u32, Vec<u32>)> = wanted.iter().filter(|number| of_runtime(**number)).map(|number| (*number, self.called_beside(*number))).collect();
+        let whole = |number: u32| !text.items[number as usize].inline && self.units[self.unit[number as usize] as usize].name.starts_with(RUNTIME);
+        let beside: Vec<(u32, Vec<u32>)> = wanted.iter().filter(|number| whole(**number)).map(|number| (*number, self.called_beside(*number))).collect();
         loop {
             let before = wanted.len();
             for (number, called) in &beside {
@@ -1876,9 +1883,10 @@ impl<'t> Plan<'t> {
             if role != Role::Seen {
                 needs.push(Need { at: number, role, item: number });
             }
+            // Of what is only seen the body is not there, nor what it uses.
             let own = if role == Role::Seen { text.head_uses(item) } else { text.uses(item) };
             let first = &text.items[self.seen_at[number as usize] as usize];
-            for name in own.iter().chain(text.uses(first)) {
+            for name in own.iter().chain(if first.kind == Kind::Function { text.head_uses(first) } else { text.uses(first) }) {
                 for other in self.givers(*name) {
                     if seen[*other as usize] == unit {
                         continue;
@@ -2619,6 +2627,9 @@ mod tests {
             // A loop that awaits takes as long as what it waits for; one in it that does not is one all the same.
             ("while (a()) { sg_go: b(); }", "", "a b", false),
             ("while (a()) { sg_go: b(); while (c()) d(); }", "c d", "a b c d", true),
+            // A channel lets most of what waits for it go on at once.
+            ("while (a()) { sg_chan_start(); sg_go: b(); }", "a b sg_chan_start", "a b sg_chan_start", true),
+            ("while (a()) { sg_go: b(); while (c()) { sg_go: sg_sel_begin(); } }", "a b c sg_sel_begin", "a b c sg_sel_begin", true),
             // A function given to another may be called in a loop there.
             ("sort(list, less);", "less list", "list sort less", false),
             ("x = y; __attribute__((cleanup(gone))) int z;", "", "cleanup", false),
@@ -2724,12 +2735,12 @@ mod tests {
     }
 
     /// A copy of a function of the runtime that would have to call what it has beside it there is not made: a loop has the bodies of
-    /// both or of none. Any other function is lent as far as the way goes.
+    /// both or of none. Any other function, and one of the runtime that is `inline`, is lent as far as the way goes.
     #[test]
     fn a_body_of_the_runtime_is_lent_with_what_it_calls_or_not_at_all() {
         let reads = |much: u32| {
             format!(
-                "static long NAME_digits(long a) {{\n    return a{};\n}}\nstatic long NAME_reader(long a) {{\n    return NAME_digits(a) * NAME_digits(a + 1){};\n}}\n",
+                "static long NAME_digits(long a) {{\n    return a{};\n}}\nHOW long NAME_reader(long a) {{\n    return NAME_digits(a) * NAME_digits(a + 1){};\n}}\n",
                 sum(0, much),
                 sum(500, 510)
             )
@@ -2737,11 +2748,16 @@ mod tests {
         let rest = "#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    for (long i = 0; i < a; i++) { a += NAME_reader(i); }\n    return a;\n}\n\
              #line 1 \"/x/main.sg\"\nstatic long f_plain(long a) {\n    return NAME_reader(a) + NAME_digits(a);\n}\n\
              int main(void) {\n    return (int)(f_one(3) + f_plain(4));\n}\n";
-        for (much, name, file, lent) in [(20, "sg", "", (true, true)), (390, "sg", "", (false, false)), (390, "f", "#line 1 \"/x/b.sg\"\n", (true, false))] {
-            let units = parted(&format!("{file}{}{rest}", reads(much)).replace("NAME", name));
+        for (much, how, name, file, lent) in [
+            (20, "static", "sg", "", (true, true)),
+            (390, "static", "sg", "", (false, false)),
+            (390, "static inline", "sg", "", (true, false)),
+            (390, "static", "f", "#line 1 \"/x/b.sg\"\n", (true, false)),
+        ] {
+            let units = parted(&format!("{file}{}{rest}", reads(much)).replace("NAME", name).replace("HOW", how));
             let one = text_of(&units, "own-a.sg");
             let has = |what: &str| one.contains(&format!("long {name}_{what}(long a) {{"));
-            assert_eq!((has("reader"), has("digits")), lent, "{much} {name}: {one}");
+            assert_eq!((has("reader"), has("digits")), lent, "{much} {how} {name}: {one}");
         }
     }
 
@@ -2760,6 +2776,23 @@ mod tests {
         ));
         let one = text_of(&units, "own-a.sg");
         assert!(one.contains("long f_reader(long a) {") && one.contains("long f_same(long a) {"), "{one}");
+    }
+
+    /// Of a function it only calls a unit has the declaration and nothing its body names, also where the body is all that declares it:
+    /// what the body calls is then known to be called there alone.
+    #[test]
+    fn a_unit_has_nothing_of_a_body_it_does_not_have() {
+        let units = parted(&format!(
+            "#line 1 \"/x/b.sg\"\nstatic long f_inner(long a) {{\n    return a{};\n}}\n\
+             static long f_large(long a) {{\n    return f_inner(a) + f_inner(a + 1){};\n}}\n\
+             #line 1 \"/x/c.sg\"\nstatic long f_other(long a) {{\n    return a ? f_large(a) : f_other(a + 1);\n}}\n\
+             #line 1 \"/x/main.sg\"\nint main(void) {{\n    return (int)(f_large(3) + f_other(4));\n}}\n",
+            sum(0, 20),
+            sum(30, 60)
+        ));
+        let (large, main) = (text_of(&units, "own-b.sg"), text_of(&units, "own-main.sg"));
+        assert!(main.contains("__asm__(\"sg.f_large\")") && !main.contains("f_inner"), "{main}");
+        assert!(large.contains("static long f_inner(long a) {") && !large.contains("sg.f_inner"), "{large}");
     }
 
     /// What a loop calls is gone through in each of its rounds however long it is, and so is what that calls; what is further away

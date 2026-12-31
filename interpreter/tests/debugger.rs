@@ -1154,7 +1154,7 @@ fn the_formatters_show_the_frame_of_an_async_function() {
     the_frame_of_an_async_function_is_shown("async", &[]);
 }
 
-/// The same where the frame of what is awaited lies in a block of its own, as a large one does (choice 4600), and its
+/// The same where the frame of what is awaited lies in a block of its own, as a large one does (choice 4601), and its
 /// address in the frame of the caller: here every frame does.
 #[test]
 #[cfg(not(windows))]

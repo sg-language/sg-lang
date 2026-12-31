@@ -1,4 +1,4 @@
-// The frame of a large call lies in a block of its own while the call runs (choice 4600): one that ends at once, one that
+// The frame of a large call lies in a block of its own while the call runs (choice 4601): one that ends at once, one that
 // waits, one inside another, a loop whose body waits, a method through an interface and one let go as it waits. Each leaves
 // nothing behind.
 

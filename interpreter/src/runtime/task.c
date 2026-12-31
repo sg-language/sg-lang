@@ -97,7 +97,7 @@ static _Thread_local sg_task* sg_job_now = NULL;
    them, however deep one is inside another. The blocks are freed when the task ends
    (`sg_job_run`), and one of more than `SG_FRAME_MOST` bytes once nothing lies in it. A frame never moves: what it lends stays where it is. */
 #ifndef SG_FRAME_MOST
-#define SG_FRAME_MOST 16384 /* bytes a task may hold for a call it does not make now (choice 4600) */
+#define SG_FRAME_MOST 16384 /* bytes a task may hold for a call it does not make now (choice 4601) */
 #endif
 typedef struct sg_ichunk {
     struct sg_ichunk* below;
@@ -179,7 +179,7 @@ static inline void* sg_iframe_take(sg_islot* room, size_t size, size_t align) {
     return room->at;
 }
 /* A large block that holds nothing any more is given back, with those above it, which hold nothing
-   either: a task that waits long would keep it for a call it made once (choice 4600). */
+   either: a task that waits long would keep it for a call it made once (choice 4601). */
 SG_COLD static void sg_iframe_less(sg_islot* room) {
     sg_ichunk* c = room->chunk;
     *room->stack = c->below;
@@ -204,7 +204,7 @@ static inline void sg_iframe_give(sg_islot* room) {
    largest way through the program from its first step to its end, so a connection that waits for a
    request would hold the buffers of every handler. So a frame above `SG_FRAME_MOST` bytes has a
    block of its own, from its call to its end, and its address lies where the frame would
-   (choice 4600). The C compiler knows which one that is as it compiles: the other way costs
+   (choice 4601). The C compiler knows which one that is as it compiles: the other way costs
    nothing. `sg_apart` tells whether there is one now, for a panic that unwinds. */
 #define SG_APART(T) (sizeof(T) > SG_FRAME_MOST)
 #define SG_FRAME_OF(T) __typeof__(*__builtin_choose_expr(SG_APART(T), (T**)0, (T*)0))
