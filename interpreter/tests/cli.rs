@@ -1714,6 +1714,27 @@ fn builds_a_library() {
             assert!(built.status.success(), "{level:?}: {}", text(&built.stderr));
             assert_eq!(ran(&Command::new(dir.join("both")).finished()).1, "16 8\n", "{level:?}");
         }
+        // A panic in a group of tasks unwinds in the second as in the first.
+        for name in ["first", "second"] {
+            let library = "struct Held : IDisposable {\n    string name\n\n    void dispose(ref this) {\n        print($\"{this.name} is let go\")\n    }\n}\n\n\
+                 async void falls() {\n    var held = Held { name = \"NAME\".clone() }\n    await Task.delay(1)\n    var numbers = List<int> { 1 }\n    print(numbers[held.name.length()])\n}\n\n\
+                 async void group() {\n    var group = TaskGroup()\n    group.add(falls())\n    await group.whenAll()\n}\n\n\
+                 export int NAME(int count) {\n    var task = group()\n    task.wait()\n    return count\n}\n";
+            write(&dir, &format!("{name}.sg"), &library.replace("NAME", name));
+        }
+        for level in [&[][..], &["--release"]] {
+            for source in ["first.sg", "second.sg"] {
+                let (code, _, err) = ran(&sg(&dir, &[&["build", source, "--library"], level].concat()));
+                assert_eq!((code, err.as_str()), (0, ""));
+            }
+            let built = Command::new(sg::cc::compiler().unwrap()).args(["both.c", "-o", "both", "libfirst.a", "libsecond.a", "-lm", "-pthread"]).current_dir(&dir).finished();
+            assert!(built.status.success(), "{level:?}: {}", text(&built.stderr));
+            // `printf` of C has its line for the end, and SG's own come out as they are written, or then too.
+            let (_, out, err) = ran(&Command::new(dir.join("both")).finished());
+            let mut lines: Vec<&str> = out.lines().collect();
+            lines.sort_unstable();
+            assert_eq!(lines, ["5 5", "first is let go", "second is let go"], "{level:?}: {err}");
+        }
     }
     // A library has no `main`.
     let (code, _, err) = ran(&sg(&dir, &["build", "hello.sg", "--library"]));
@@ -10041,8 +10062,18 @@ fn a_program_built_twice_is_the_same_file() {
     }
     let signs = build("first", "one", &["--release"]);
     assert!(signs == build("second", "two", &["--release"]), "with the C of `std` two caches gave two programs");
-    let caches = dir.to_string_lossy().into_owned();
-    assert!(!signs.windows(caches.len()).any(|part| part == caches.as_bytes()), "a program names the folder of the cache");
+    let cached = |file: &[u8]| {
+        let cache = dir.join("one").to_string_lossy().into_owned();
+        file.windows(cache.len()).any(|part| part == cache.as_bytes())
+    };
+    assert!(!cached(&signs), "a program names the folder of the cache");
+    // A library goes to others, who have not this cache: what a debugger reads of it is in it.
+    write(&dir, "kit.sg", "export int twice(int n) {\n    return n * 2\n}\n");
+    for words in [&[][..], &["--release"], &["--release", "--", "-g"]] {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "--library", "kit.sg", "-o", "libkit.a"]).args(words).env("SG_CACHE", dir.join("one")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        assert!(!cached(&std::fs::read(dir.join("libkit.a")).unwrap()), "{words:?}: a library names the folder of the cache");
+    }
 }
 
 /// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.
@@ -10062,6 +10093,142 @@ fn units_are_not_taken_from_a_cache_others_can_write() {
     assert_eq!(ran(&built), (0, String::new(), String::new()));
     assert_eq!(ran(&Command::new(program(&dir, "hello")).finished()).0, 0);
     assert_eq!(units_in(&cache), Vec::new());
+}
+
+/// Choice 4561: objects of the cache that no program can be linked of, since the machine lost its power as they were written or they
+/// are another machine's, cost one build that takes longer, and are made again by the next.
+#[test]
+fn what_the_cache_has_that_does_not_link_is_made_again() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("what_the_cache_has_that_does_not_link_is_made_again");
+    write(&dir, "main.sg", "void main() {\n    var names = List<string> { \"b\", \"a\" }\n    names.sort()\n    print(names[0])\n}\n");
+    write(&dir, "kit.sg", "export int twice(int n) {\n    return n * 2\n}\n");
+    let cache = dir.join("cache");
+    let build = |words: &[&str]| ran(&Command::new(env!("CARGO_BIN_EXE_sg")).arg("build").args(words).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished());
+    let broken = || {
+        let mut count = 0;
+        for folder in ["units", "c"] {
+            for entry in std::fs::read_dir(cache.join(folder)).into_iter().flatten().flatten() {
+                if entry.path().extension().is_some_and(|extension| extension == "o" || extension == "a") {
+                    std::fs::write(entry.path(), "this is no object\n").unwrap();
+                    count += 1;
+                }
+            }
+        }
+        count
+    };
+    for words in [&["main.sg", "-o", "built"][..], &["main.sg", "-o", "built", "--release"], &["--library", "kit.sg", "-o", "libkit.a"]] {
+        let (code, first, err) = build(words);
+        assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
+        assert!(broken() > 1, "{words:?}");
+        // On Windows a static library is compiled in one text, which takes nothing from the cache.
+        let whole = cfg!(windows) && words[0] == "--library";
+        let (code, out, err) = build(words);
+        assert!(code == 0 && out == first && (whole || err.starts_with("note: the program was compiled in one piece, which takes longer, since its parts could not be linked: ")), "{words:?}: {code} {err}");
+        assert_eq!(build(words), (0, first, String::new()), "{words:?}");
+        if words[0] == "main.sg" {
+            assert_eq!(ran(&Command::new(program(&dir, "built")).finished()), (0, "a\n".to_string(), String::new()), "{words:?}");
+        }
+    }
+}
+
+/// Choice 4561: where the machine has not what the program names, that is told after one link: it would be missing in one text too.
+#[cfg(unix)]
+#[test]
+fn what_is_missing_is_linked_for_once() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("what_is_missing_is_linked_for_once");
+    write(&dir, "library.sg", "extern \"nowhere_to_be_found\" {\n    int gone(int n)\n}\n\nvoid main() {\n    print(unsafe gone(1))\n}\n");
+    write(&dir, "function.sg", "extern \"c\" {\n    int gone_from_c(int n)\n}\n\nvoid main() {\n    print(unsafe gone_from_c(1))\n}\n");
+    let compiler = std::env::var("CC").ok().filter(|cc| !cc.is_empty()).unwrap_or_else(|| "cc".to_string());
+    write(&dir, "cc.sh", &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexec {compiler} \"$@\"\n", dir.join("calls").display()));
+    std::fs::set_permissions(dir.join("cc.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (program, missing) in [("library", "nowhere_to_be_found"), ("function", "gone_from_c")] {
+        let _ = std::fs::remove_file(dir.join("calls"));
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", &format!("{program}.sg")]).env("SG_CACHE", dir.join("cache")).env("CC", dir.join("cc.sh")).current_dir(&dir).stdin(Stdio::null()).finished();
+        let (code, _, err) = ran(&built);
+        assert!(code == 1 && err.contains(missing) && !err.contains("one piece"), "{code} {err}");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let links = calls.lines().filter(|call| call.split(' ').any(|word| word == program)).count();
+        assert_eq!(links, 1, "{calls}");
+    }
+}
+
+/// Choice 4561: a file the assembler puts into the program (`.incbin`) is read at every build, as no word of the C changes with it.
+#[test]
+fn a_file_taken_in_by_the_assembler_is_read_at_every_build() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_file_taken_in_by_the_assembler_is_read_at_every_build");
+    write(
+        &dir,
+        "own.c",
+        "#define SAID(x) #x\n#define TEXT(x) SAID(x)\n#define NAME TEXT(__USER_LABEL_PREFIX__) \"picture\"\n\
+         __asm__(\".data\\n.globl \" NAME \"\\n\" NAME \":\\n.incbin \\\"picture.txt\\\"\\n.byte 0\\n.text\\n\");\n\
+         extern const char picture[];\nint first(void) { return picture[0]; }\n",
+    );
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int first()\n}\n\nvoid main() {\n    print(unsafe first())\n}\n");
+    for (held, shown) in [("a", "97\n"), ("b", "98\n")] {
+        write(&dir, "picture.txt", held);
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg"]).env("SG_CACHE", dir.join("cache")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&built), (0, String::new(), String::new()));
+        assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, shown.to_string(), String::new()));
+    }
+}
+
+/// Choice 4561: a cache that can only be read, as one of an image is, gives what it has, and what it has not is compiled for the build
+/// alone.
+#[cfg(unix)]
+#[test]
+fn a_cache_that_is_only_read_gives_what_it_has() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_cache_that_is_only_read_gives_what_it_has");
+    write(&dir, "main.sg", "void main() {\n    print(\"one\")\n}\n");
+    let cache = dir.join("cache");
+    let allowed = |mode: u32| ["units", "c"].iter().for_each(|folder| std::fs::set_permissions(cache.join(folder), std::fs::Permissions::from_mode(mode)).unwrap());
+    let build = || ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg", "--release"]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished());
+    let quiet = (0, String::new(), String::new());
+    assert_eq!(build(), quiet);
+    let kept = units_in(&cache);
+    allowed(0o500);
+    // The user who may do everything writes there all the same.
+    let writes = std::fs::write(cache.join("units").join("probe"), "").is_ok();
+    let again = build();
+    write(&dir, "main.sg", "void main() {\n    print(\"two\")\n}\n");
+    let edited = build();
+    allowed(0o700);
+    assert_eq!((again, edited), (quiet.clone(), quiet));
+    assert!(writes || units_in(&cache) == kept);
+    assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "two\n".to_string(), String::new()));
+}
+
+/// Choice 4561: the program's own C keeps its names, whatever they end in, and gets every flag that is given, also those of a file.
+#[test]
+fn a_file_of_c_keeps_its_names_and_its_flags() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_file_of_c_keeps_its_names_and_its_flags");
+    // On Windows the headers have the bodies of some functions of mathematics, which are `inline` there.
+    write(&dir, "own.c", "#include <math.h>\nint value_at2(int n) { return n + THREE; }\nint side(int n) { return (int)hypotf((float)n, 4.0f) + (int)ldexpf(1.0f, n) + (int)sqrtl(16.0L); }\n");
+    write(&dir, "flags.txt", "-DTHREE=3\n");
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int value_at2(int n)\n    int side(int n)\n}\n\nvoid main() {\n    print(unsafe value_at2(4))\n    print(unsafe side(3))\n}\n");
+    for flag in ["-DTHREE=3", "@flags.txt"] {
+        for words in [&[][..], &["--release"]] {
+            let _ = std::fs::remove_file(program(&dir, "main"));
+            assert_eq!(ran(&sg(&dir, &[&["build", "main.sg"], words, &["--", flag]].concat())), (0, String::new(), String::new()), "{flag} {words:?}");
+            assert_eq!(ran(&Command::new(program(&dir, "main")).finished()), (0, "7\n17\n".to_string(), String::new()), "{flag} {words:?}");
+        }
+    }
 }
 
 /// Choice 4561: what the C compiler says of a file of C of the program is said at every build, also at one that takes its
