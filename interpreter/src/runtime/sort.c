@@ -20,8 +20,8 @@
 #endif
 typedef bool (*sg_before)(const void*, const void*, const void*);
 /* One order, with the parts made for it. `plain`: what `before` runs cannot panic and is not seen, as of
-   numbers and of text. `numbers` is there for integers and characters alone, `here` for items that are
-   `alike`. */
+   numbers and of text. `insert` and `half` are there for items larger than `SG_SORT_IN_ONE` alone,
+   `numbers` for integers and characters, `here` for items that are `alike`. */
 typedef struct sg_sort_order sg_sort_order;
 struct sg_sort_order {
     size_t size;
@@ -49,9 +49,10 @@ struct sg_sort_order {
    item into the room on the stack then stays a call, a fifth of the time of a sort. */
 #define SG_COPY __builtin_memcpy
 /* A part in place, or the one that was made for the order. The sort of few items is quicker by a tenth in one
-   piece where the items are as small as a number or a `Uuid`. A program has more orders for its structs, and
-   there the calls are nothing beside the items that are moved. */
-#define SG_PART_OF(PART, made, ...) do { if (size <= 16) PART(__VA_ARGS__, size, before, by); else of->made(__VA_ARGS__, of, by); } while (0)
+   piece where the items are as small as a number or a `Uuid`; for others the calls are nothing beside the
+   items that are moved, and the C compiler is done with them in less time. */
+#define SG_SORT_IN_ONE 16
+#define SG_PART_OF(PART, made, ...) do { if (size <= SG_SORT_IN_ONE) PART(__VA_ARGS__, size, before, by); else of->made(__VA_ARGS__, of, by); } while (0)
 typedef struct {
     uint8_t* items;
     uint8_t** from;
@@ -171,7 +172,7 @@ SG_SORT_PART int64_t sg_sort_split(uint8_t* items, int64_t count, uint8_t* room,
         first += less; \
         item += size; \
     } while (0)
-    if (size <= 16) for (const uint8_t* fours = SG_AT(items, count & ~(int64_t)3); item < fours;) { SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; }
+    if (size <= SG_SORT_IN_ONE) for (const uint8_t* fours = SG_AT(items, count & ~(int64_t)3); item < fours;) { SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; SG_SPLIT_ONE; }
     while (item < end) SG_SPLIT_ONE;
 #undef SG_SPLIT_ONE
     SG_COPY(items, room, (size_t)first * size);
@@ -523,7 +524,7 @@ SG_SORT_PART void sg_sort(void* items, int64_t count, uint8_t* few, size_t size,
     SG_SORT_ALONE int64_t sg_run_##NAME(const uint8_t* items, int64_t start, int64_t count, bool* down, const sg_sort_order* of, const void* by) { (void)of; return sg_sort_run(items, start, count, down, NUMBER, SIZE, BEFORE, by); } \
     SG_SORT_ALONE void sg_merge_##NAME(const uint8_t* from, int64_t middle, int64_t count, uint8_t* to, const sg_sort_order* of, const void* by) { (void)of; sg_sort_merge(from, middle, count, to, SIZE, BEFORE, by); }
 #define SG_SORT_MADE(NAME, BEFORE, ITEM, PLAIN, NUMBERS, HERE) \
-    static const sg_sort_order sg_order_of_##BEFORE = { sizeof(ITEM), BEFORE, PLAIN, sg_insert_##NAME, sg_half_##NAME, sg_small_##NAME, sg_split_##NAME, sg_equal_##NAME, sg_run_##NAME, sg_merge_##NAME, sg_turn_##NAME, NUMBERS, HERE };
+    static const sg_sort_order sg_order_of_##BEFORE = { sizeof(ITEM), BEFORE, PLAIN, sizeof(ITEM) > SG_SORT_IN_ONE ? sg_insert_##NAME : NULL, sizeof(ITEM) > SG_SORT_IN_ONE ? sg_half_##NAME : NULL, sg_small_##NAME, sg_split_##NAME, sg_equal_##NAME, sg_run_##NAME, sg_merge_##NAME, sg_turn_##NAME, NUMBERS, HERE };
 #if SG_COUNT
 SG_SORT_PARTS(any, of->plain, of->numbers != NULL, of->size, of->before, )
 __attribute__((unused)) static void sg_turn_any(uint8_t* items, int64_t count, const sg_sort_order* of) {
