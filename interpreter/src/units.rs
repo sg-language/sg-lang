@@ -989,11 +989,14 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
     item.used = (reading.used as u32, used_before as u32, text.used.len() as u32);
     item.numbered = (reading.numbered as u32, text.numbered.len() as u32);
     item.called = (reading.called as u32, text.called.len() as u32);
-    let mut looped = reading.looped.clone();
-    looped.sort_unstable();
-    looped.dedup();
-    item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
-    text.looped.extend(looped);
+    // What `main` gives to another function is the program, which runs once.
+    if found.name != MAIN || reading.round {
+        let mut looped = reading.looped.clone();
+        looped.sort_unstable();
+        looped.dedup();
+        item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
+        text.looped.extend(looped);
+    }
     item.loops = reading.round;
     item.weight = reading.weight;
     item.line = reading.line;
@@ -2649,6 +2652,10 @@ mod tests {
                 assert_eq!(sorted(text.calls(item)), words(called), "called by: {body}");
                 assert_eq!(item.loops, loops, "{body}");
             });
+        }
+        // `main` of C gives the program to what runs it once, and may have a loop of its own.
+        for (body, in_loops) in [("return on_stack(start, 1);", ""), ("while (a()) b(); return on_stack(start, 1);", "a b start")] {
+            function(&format!("int main(void) {{ {body} }}"), "main", |text, item| assert_eq!(said(text, text.calls_in_loops(item)), in_loops, "{body}"));
         }
     }
 
