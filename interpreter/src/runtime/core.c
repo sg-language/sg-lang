@@ -596,10 +596,11 @@ static void* sg_main_thread(void* given) {
     sg_leave(code);
     return NULL;
 }
-/* On Linux with the C library of GNU no thread is made for it: the first thread goes over to a stack of that size and
+/* On Linux no thread is made for it: the first thread goes over to a stack of that size and
    runs `main` there (4412), which takes a seventh off the start of a program and leaves it with one thread. The
-   sanitizers know the stacks of threads and not this one, so with them `main` has its thread. */
-#if defined(__linux__) && defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+   sanitizers know the stacks of threads and not this one, so with them `main` has its thread. glibc has functions
+   to go over with; musl has none, and there a few instructions do it (4596). */
+#if defined(__linux__) && (defined(__GLIBC__) || defined(__x86_64__) || defined(__aarch64__)) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
 #define SG_MAIN_FIRST 1
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
@@ -608,7 +609,9 @@ static void* sg_main_thread(void* given) {
 #endif
 #endif
 #if SG_MAIN_FIRST
+#ifdef __GLIBC__
 #include <ucontext.h>
+#endif
 static sg_main_call* sg_main_first;
 static uintptr_t sg_main_low;
 static size_t sg_main_size;
@@ -617,6 +620,7 @@ static void sg_main_switched(void) { sg_main_thread(sg_main_first); }
 static void sg_main_switch(sg_main_call* c, size_t size) {
     char* low = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
     if (low == MAP_FAILED) return;
+#ifdef __GLIBC__
     static ucontext_t to;
     if (getcontext(&to) == 0) {
         to.uc_stack.ss_sp = low;
@@ -632,6 +636,22 @@ static void sg_main_switch(sg_main_call* c, size_t size) {
         sg_stack_low = sg_stack_mark = sg_main_low = 0;
     }
     munmap(low, size);
+#else
+    sg_main_first = c;
+    sg_stack_low = sg_main_low = (uintptr_t)low;
+    sg_stack_mark = sg_stack_low + size / 8;
+    sg_main_size = size;
+    /* Nothing is left to go back to: the frame before is none and so is the address, where a debugger and the unwinder
+       stop. The registers are named, for the C compiler may else keep where to go in one that is set to 0 first. */
+#if defined(__x86_64__)
+    __asm__ volatile("movq %0, %%rsp\n\tpushq $0\n\txorl %%ebp, %%ebp\n\tjmp *%1" : : "a"(low + size), "d"(sg_main_switched) : "memory");
+#else
+    register char* top __asm__("x9") = low + size;
+    register void (*go)(void) __asm__("x10") = sg_main_switched;
+    __asm__ volatile("mov sp, %0\n\tmov x29, xzr\n\tmov x30, xzr\n\tbr %1" : : "r"(top), "r"(go) : "memory");
+#endif
+    __builtin_unreachable();
+#endif
 }
 #endif
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
@@ -1366,6 +1386,16 @@ void mi_free(void* p);
 #ifndef SG_LARGE
 #define SG_LARGE ((size_t)1 << 18)
 #endif
+#ifdef __GLIBC__
+#define sg_large_new(size) (malloc)(size)
+#define sg_large_again(block, size) (realloc)(block, size)
+#define sg_large_free(block) (free)(block)
+#else
+/* musl keeps nothing for the next one, so there they are SG's own (`musl_memory.h`, choice 4595). */
+void* sg_large_new(size_t size);
+void* sg_large_again(void* block, size_t size);
+void sg_large_free(void* block);
+#endif
 bool mi_is_in_heap_region(const void* p);
 size_t mi_usable_size(const void* p);
 static bool sg_large_met;
@@ -1373,9 +1403,9 @@ static inline bool sg_is_large(const void* p) {
     return __builtin_expect(__atomic_load_n(&sg_large_met, __ATOMIC_RELAXED), 0) && !mi_is_in_heap_region(p);
 }
 static void* sg_grown(void* old, size_t size) {
-    if (old && sg_is_large(old)) return (realloc)(old, size);
+    if (old && sg_is_large(old)) return sg_large_again(old, size);
     if (size < SG_LARGE) return mi_realloc(old, size);
-    void* block = (malloc)(size);
+    void* block = sg_large_new(size);
     if (!block) return NULL;
     __atomic_store_n(&sg_large_met, true, __ATOMIC_RELAXED);
     if (old) {
@@ -1386,7 +1416,7 @@ static void* sg_grown(void* old, size_t size) {
     return block;
 }
 static inline void sg_let_go(void* p) {
-    if (sg_is_large(p)) (free)(p);
+    if (sg_is_large(p)) sg_large_free(p);
     else mi_free(p);
 }
 #define realloc(old, size) sg_grown(old, size)
@@ -2442,6 +2472,48 @@ static void sg_task_note(void) {
 }
 #if SG_UNWIND
 #if !defined(_WIN32)
+#if defined(__linux__) && !defined(__GLIBC__)
+/* The unwinder of a C compiler that was made for glibc, whose `musl-gcc` links a program with musl, asks two things of the C
+   library that musl has not, or that nothing would bring into a static program (choice 4597). */
+#include <link.h>
+#include <pthread.h>
+/* Where the tables are that say how a frame is left. The rest is for the C library's own use. */
+struct sg_object_found {
+    unsigned long long flags;
+    void *start, *end, *map, *tables;
+    unsigned long long rest[7];
+};
+typedef struct {
+    uintptr_t address;
+    struct sg_object_found* found;
+} sg_object_asked;
+static int sg_object_look(struct dl_phdr_info* object, size_t size, void* given) {
+    (void)size;
+    sg_object_asked* asked = given;
+    uintptr_t start = 0, end = 0, tables = 0;
+    for (int i = 0; i < object->dlpi_phnum; i++) {
+        uintptr_t at = object->dlpi_addr + object->dlpi_phdr[i].p_vaddr, length = object->dlpi_phdr[i].p_memsz;
+        if (object->dlpi_phdr[i].p_type == PT_LOAD && asked->address - at < length) start = at, end = at + length;
+        if (object->dlpi_phdr[i].p_type == PT_GNU_EH_FRAME) tables = at;
+    }
+    if (!start || !tables) return 0;
+    asked->found->flags = 0;
+    asked->found->start = (void*)start;
+    asked->found->end = (void*)end;
+    asked->found->map = NULL;
+    asked->found->tables = (void*)tables;
+    return 1;
+}
+__attribute__((weak)) int _dl_find_object(void* address, struct sg_object_found* found) {
+    sg_object_asked asked = { (uintptr_t)address, found };
+    return dl_iterate_phdr(sg_object_look, &asked) ? 0 : -1;
+}
+/* It names these so that a program without them links too, and then calls the address 0. */
+__attribute__((used)) static void* const sg_unwinder_calls[] = {
+    (void*)pthread_once, (void*)pthread_mutex_lock, (void*)pthread_mutex_unlock, (void*)pthread_key_create,
+    (void*)pthread_getspecific, (void*)pthread_setspecific, (void*)pthread_cond_wait, (void*)pthread_cond_broadcast,
+};
+#endif
 /* One for the thread is enough. A panic of a task that was started while another unwinds writes the
    same over it, what `sg_panic_end` gives, and has ended when the other goes on. */
 static _Thread_local struct _Unwind_Exception sg_unwind_exc;
