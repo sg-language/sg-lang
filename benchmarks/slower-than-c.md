@@ -53,8 +53,6 @@ the best build of either.
 - **`mandelbrot`** (1.11 times Rust, 0.263 s against 0.237, and 8.4 MB against 5.0). **Why**: not looked into yet.
 - **Loops GCC does not see through, on Linux** (`fannkuch-redux` 3.02 to 3.75 times Rust in time of the processor, `mandelbrot` 1.55 to 2.03; measured on 30 December 2026 on [four servers](core.md#on-servers-with-linux)). **Why**: the C compiler:
   the same C compiled by Clang takes 0.96 to 1.25 and 0.98 to 1.03. What of these loops GCC does worse was not found.
-- **A short list of plain items copied, on Linux** (`list-clone` with 1,000 numbers, 1.39 to 5.56). **Why**: our generated code: a loop that copies item by item. Candidate: one `memcpy`, 0.16 to 0.68 of the time on five
-  servers, which is Rust's.
 - **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
   allocator keeps the blocks a list left as it grew. In [a service that lives long](core.md#a-service-that-lives-long),
   which uses such blocks again, SG holds the least of all.

@@ -1,0 +1,135 @@
+// `.clone()` of a list whose items own nothing copies them all at once (choice 4628). The copy is a
+// list of its own, few items or many, whatever they are: numbers, structs with an array in them, tuples, `T?`,
+// items aligned beyond what `malloc` gives. An item that owns something, or whose type wrote its
+// `clone`, is still copied by itself.
+struct Reading : ICopyable {
+    byte kind
+    double[3] at
+}
+
+align(64) struct Slot : ICopyable {
+    long count
+}
+
+enum Side : ICopyable {
+    Left
+    Right
+}
+
+// Owns nothing, and yet a copy is not the same bytes.
+struct Copied : IClonable {
+    int times
+
+    Copied clone(read this) {
+        return Copied { times = this.times + 1 }
+    }
+}
+
+struct Page : IClonable {
+    string name
+    List<int> lines
+}
+
+void main() {
+    var numbers = List<int> { 1, 2, 3 }
+    var other = numbers.clone()
+    other[0] = 10
+    other.add(4)
+    numbers.add(5)
+    print(numbers)
+    print(other)
+
+    // Nothing to copy: a list never filled, and one with room and no items.
+    var none = List<double>()
+    print(none.clone().length())
+    var emptied = List<double>.withCapacity(100)
+    var still = emptied.clone()
+    still.add(1.5)
+    print(still)
+    print(emptied.length())
+
+    // More room than items: only the items are copied.
+    var roomy = List<long>.withCapacity(1000)
+    roomy.add(7)
+    var tight = roomy.clone()
+    tight.add(8)
+    print(tight)
+
+    // A few bytes are copied in a loop and more at once: every length on both sides of that.
+    var grown = List<int>()
+    var bytes = List<byte>()
+    var good = 0
+    for n in 0..100 {
+        var copy = grown.clone()
+        var text = bytes.clone()
+        if copy == grown && text == bytes && copy.length() == n && text.length() == n {
+            good += 1
+        }
+        grown.add(n * 1000)
+        bytes.add((byte)n)
+    }
+    print(good)
+
+    var readings = List<Reading>()
+    for i in 0..5 {
+        readings.add(Reading { kind = (byte)i, at = double[3]((double)i / 2.0) })
+    }
+    var later = readings.clone()
+    later[4].at[1] = 9.0
+    print(readings[4].at[1])
+    print(later[4].at[1])
+    print(later[3].kind)
+
+    var slots = List<Slot>()
+    for i in 0..9 {
+        slots.add(Slot { count = i })
+    }
+    var moved = slots.clone()
+    moved[8].count = 80
+    print(slots[8].count + moved[8].count + moved[7].count)
+
+    var sides = List<Side> { Side.Left, Side.Right }
+    print(sides.clone()[1] is Right)
+    var maybe = List<int?> { 1, null, 3 }
+    print(maybe.clone())
+    var pairs = List<(int, bool)> { (1, true), (2, false) }
+    print(pairs.clone())
+
+    // Lists in a list, and in a struct: each a list of its own.
+    var rows = List<List<int>>()
+    rows.add(List<int> { 1, 2 })
+    rows.add(List<int>())
+    var again = rows.clone()
+    again[0][1] = 20
+    again[1].add(3)
+    print(rows)
+    print(again)
+    var pages = List<Page>()
+    pages.add(Page { name = "one".clone(), lines = List<int> { 1, 2 } })
+    var printed = pages.clone()
+    printed[0].lines[0] = 11
+    printed[0].name.write("!")
+    print($"{pages[0].name} {pages[0].lines} {printed[0].name} {printed[0].lines}")
+
+    // The program's own `clone` is called for each item.
+    var copies = List<Copied>()
+    copies.add(Copied { times = 0 })
+    copies.add(Copied { times = 5 })
+    var twice = copies.clone().clone()
+    print($"{twice[0].times} {twice[1].times}")
+
+    // A list lent as a key and kept by the map is copied the same way.
+    var seen = HashMap<List<int>, int>()
+    for i in 0..3 {
+        var times = seen.getOrAdd(numbers, 0)
+        times += i
+    }
+    numbers[0] = 100
+    print(seen)
+    var long = grown.clone()
+    var place = seen.getOrAdd(long, 50)
+    place += 1
+    long[99] = 0
+    print(seen[grown])
+    print(seen.length())
+}

@@ -292,7 +292,7 @@ SG as it was on 22 December 2026, when this module began, takes the same time in
 - **`fasta`** counts in a loop how many of a few fractions are not above another. GCC keeps the jump over the addition, which goes either way at random and which the processor guesses wrong; Clang counts with no jump. SG now writes such a count as an addition of 1 or 0 ([4604](../design/decisions/2026-12-31.md#an-if-that-only-counts-leaves-no-branch)): 60 ms on an EPYC 9V45, as Rust, and 80 on a Neoverse N2, where Rust takes 100.
 - **`fannkuch-redux`** moves the 16 items of an array to where another array says. Not found yet what of it GCC does worse.
 
-**A short list copied** (`list-clone` with 1,000 numbers, 1.39 to 5.56 times the best): SG copies the items one after another in a loop GCC does not make into one copy of the whole. With a million the memory takes most of the time: 1.00 to
+**A short list copied** (`list-clone` with 1,000 numbers, 1.39 to 5.56 times the best): SG copied the items one after another in a loop GCC does not make into one copy of the whole. *Since 31 December 2026 it copies them [at once](../design/decisions/2026-12-31.md#a-list-of-plain-items-is-cloned-at-once), in 0.33 to 0.70 of the time; the tables are from before.* With a million the memory takes most of the time: 1.00 to
 1.07 on three servers, 1.62 on the EPYC 7763.
 
 **`sort-sorted` on x86-64** (1.87 to 2.08): in builds of SG that differ elsewhere it took 0.52 to 0.58 of that time on an EPYC 7763, an EPYC 9V74 and a Xeon Platinum 8573C, so where its loop comes to lie in the program is a good part of it. That is
