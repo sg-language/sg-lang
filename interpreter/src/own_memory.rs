@@ -17,26 +17,20 @@ extern "C" {
     fn mi_collect(force: bool);
 }
 
-/// From here on a block is the system's, as in a program (`SG_LARGE` in `core.c`): its `realloc` makes a block longer where it lies
-/// or moves its pages, where mimalloc copies it each time it grows.
-const LARGE: usize = 1 << 18;
+/// From here on a block is the system's on Linux, as in a program (`SG_LARGE` in `core.c`): the `realloc` of glibc makes a block longer
+/// where it lies or moves its pages, where mimalloc copies it each time it grows. macOS keeps large blocks that were let go of.
+const LARGE: usize = if cfg!(target_os = "linux") { 1 << 18 } else { usize::MAX };
 
 /// Gives the memory back to the system that holds no block. mimalloc does so by itself a second after it was let go of, but only while
-/// more is asked of it, and the language server may then do nothing for an hour. The system's own allocator keeps the large blocks.
+/// more is asked of it, and the language server may then do nothing for an hour. glibc keeps the large blocks.
 pub fn give_back() {
-    #[cfg(target_os = "macos")]
-    extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut c_void, bytes: usize) -> usize;
-    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     extern "C" {
         fn malloc_trim(kept: usize) -> i32;
     }
-    // SAFETY: each may be called on any thread, whatever the others do; null is every zone, and 0 bytes all there is.
+    // SAFETY: each may be called on any thread, whatever the others do.
     unsafe {
         mi_collect(true);
-        #[cfg(target_os = "macos")]
-        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         malloc_trim(0);
     }
@@ -92,11 +86,11 @@ static OWN: Own = Own;
 mod tests {
     use super::*;
 
-    /// Blocks of every size and alignment there may be, on both sides of `LARGE`: each as aligned as was asked, zeroed where that was
+    /// Blocks of every size and alignment there may be, on both sides of the border on Linux: each as aligned as was asked, zeroed where that was
     /// asked, and what it held still there when it has grown or shrunk from one allocator into the other.
     #[test]
     fn a_block_keeps_what_it_holds() {
-        let sizes = [1, 7, 8, 9, 16, 20, 24, 40, 48, 100, 1000, 4096, 70_000, LARGE - 1, LARGE, LARGE + 1, 3 * LARGE];
+        let sizes = [1, 7, 8, 9, 16, 20, 24, 40, 48, 100, 1000, 4096, 70_000, (1 << 18) - 1, 1 << 18, (1 << 18) + 1, 3 << 18];
         for align in [1, 2, 4, 8, 16, 32, 64, 4096] {
             for (size, to) in sizes.iter().flat_map(|size| sizes.map(|to| (*size, to))) {
                 let layout = Layout::from_size_align(size, align).unwrap();
@@ -117,15 +111,15 @@ mod tests {
         give_back();
     }
 
-    /// The values of `sg` lie in mimalloc's blocks, and those it hands to C do not.
+    /// The values of `sg` lie in mimalloc's blocks, but for the large ones on Linux.
     #[test]
     fn a_value_lies_in_it() {
         extern "C" {
             fn mi_is_in_heap_region(block: *const c_void) -> bool;
         }
-        let (small, large) = (Box::new([1_u64; 5]), vec![1_u8; LARGE]);
+        let (small, large) = (Box::new([1_u64; 5]), vec![1_u8; 1 << 18]);
         // SAFETY: it only looks where the address lies.
         let is_in = |block: *const c_void| unsafe { mi_is_in_heap_region(block) };
-        assert!(is_in((&raw const *small).cast()) && !is_in(large.as_ptr().cast()));
+        assert!(is_in((&raw const *small).cast()) && is_in(large.as_ptr().cast()) != cfg!(target_os = "linux"));
     }
 }
