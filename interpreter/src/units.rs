@@ -84,6 +84,8 @@ struct Item {
     called: (u32, u32),
     /// It goes round such a loop.
     loops: bool,
+    /// It goes round one that waits.
+    waits: bool,
     /// Of a function, how many names its body has that stand for something done: a measure of the code it becomes, which
     /// the length of the text is not, since the C of a function of SG is full of casts.
     weight: u32,
@@ -306,6 +308,7 @@ impl Item {
             looped: (0, 0),
             called: (0, 0),
             loops: false,
+            waits: false,
             weight: 0,
             numbered: (0, 0),
             line: (0, 0),
@@ -388,6 +391,7 @@ struct Reading {
     /// What its loops that wait for nothing call, and whether it has one.
     looped: Vec<u32>,
     round: bool,
+    waits: bool,
     /// See `Item::weight`.
     weight: u32,
     /// The loops it is in, and whether the parentheses of one come next.
@@ -399,7 +403,7 @@ struct Reading {
 
 impl Reading {
     fn new() -> Self {
-        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: Vec::new() }
+        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, waits: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: Vec::new() }
     }
     /// The word `for`, `while` or `do` of a body is read, at `depth`, and ends at `to`.
     fn loop_at(&mut self, word: u32, depth: usize, to: usize) {
@@ -474,7 +478,9 @@ impl Reading {
     }
     /// The loop it is in ends: by now it is known whether that waits.
     fn loop_ends(&mut self) {
-        if let Some(ended) = self.loops.pop().filter(|ended| !ended.waits || ended.at_once) {
+        let Some(ended) = self.loops.pop() else { return };
+        self.waits |= ended.waits;
+        if !ended.waits || ended.at_once {
             self.looped.extend(ended.calls);
             self.round = true;
         }
@@ -485,7 +491,7 @@ impl Reading {
         (self.started, self.body, self.value, self.in_value, self.lasting) = (false, None, None, false, false);
         (self.used, self.numbered, self.called) = (text.used.len(), text.numbered.len(), text.called.len());
         self.looped.clear();
-        self.round = false;
+        (self.round, self.waits) = (false, false);
         self.weight = 0;
         self.loops.clear();
         self.loop_begins = false;
@@ -997,7 +1003,7 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
         item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
         text.looped.extend(looped);
     }
-    item.loops = reading.round;
+    (item.loops, item.waits) = (reading.round, reading.waits);
     item.weight = reading.weight;
     item.line = reading.line;
     said_of(words, &mut item);
@@ -1541,10 +1547,11 @@ impl<'t> Plan<'t> {
     }
 
     /// The functions worth all the optimisation there is: one that goes round a loop of its own, that a loop calls, or that
-    /// calls itself.
+    /// calls itself. A loop that waits is one too: much of what is awaited has its answer there already, and then it goes round as
+    /// any other does.
     fn quick(&self) -> Vec<bool> {
         let text = self.text;
-        let quick = |number: usize, item: &Item| self.hot[number] || item.loops || text.given(item).iter().any(|name| text.calls(item).contains(name));
+        let quick = |number: usize, item: &Item| self.hot[number] || item.loops || item.waits || text.given(item).iter().any(|name| text.calls(item).contains(name));
         text.items.iter().enumerate().map(|(number, item)| item.kind == Kind::Function && quick(number, item)).collect()
     }
 
@@ -2224,11 +2231,12 @@ pub struct Built {
 
 impl Built {
     /// Names the objects to a command that links them, or a file beside `c_file` that does where they are many: a command line
-    /// holds 32,767 characters on Windows, and 8,191 where `CC` is a script of its shell.
+    /// holds 32,767 characters on Windows, and 8,191 where `CC` is a script of its shell. The file has the name of `c_file`, as
+    /// others may be built in the same folder at the same time.
     fn give_to(&self, command: &mut Command, c_file: &Path) {
         const MOST: usize = 6_000;
         let long: usize = self.objects.iter().map(|object| object.as_os_str().len() + 1).sum();
-        let listed = c_file.with_file_name("objects.txt");
+        let listed = c_file.with_extension("objects");
         if long > MOST && std::fs::write(&listed, named_in_a_file(&self.objects)).is_ok() {
             let mut named = std::ffi::OsString::from("@");
             named.push(&listed);
@@ -2651,7 +2659,7 @@ mod tests {
                 };
                 assert_eq!(sorted(text.calls_in_loops(item)), words(in_loops), "in loops of: {body}");
                 assert_eq!(sorted(text.calls(item)), words(called), "called by: {body}");
-                assert_eq!(item.loops, loops, "{body}");
+                assert_eq!((item.loops, item.waits), (loops, body.contains("sg_go")), "{body}");
             });
         }
         // `main` of C gives the program to what runs it once, and may have a loop of its own.
@@ -2828,6 +2836,12 @@ mod tests {
         let units = parted(THREE_FILES);
         let quick: Vec<(&str, bool)> = units.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
         assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-b.sg-quick.0", true), ("own-main.sg.0", false)]);
+        // One that waits in its loop goes round it as any other where the answer is there already. What it calls is no more for that, and
+        // no copy of it goes with it.
+        let waiting = parted(&THREE_FILES.replace("{ a += f_two(i); }", "{ sg_go: a += f_large(i); }"));
+        let quick: Vec<(&str, bool)> = waiting.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
+        assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-main.sg.0", false)]);
+        assert!(!text_of(&waiting, "own-a.sg").contains("b_8"));
     }
 
     /// A function whose address is used is one and the same everywhere: a body another unit has is only to be written into its callers.
@@ -2938,18 +2952,23 @@ mod tests {
     fn many_objects_are_named_in_a_file() {
         assert_eq!(String::from_utf8(named_in_a_file(&["/a b/1.o".into(), "C:\\c\\2.o".into(), "/q\"/3.o".into()])).unwrap(), "\"/a b/1.o\"\n\"C:\\\\c\\\\2.o\"\n\"/q\\\"/3.o\"\n");
         let work = crate::cc::Work::new().unwrap();
-        let c_file = work.path().join("sg.c");
-        let mut cc = Command::new("cc");
-        cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
-        let words = |count: usize| {
+        let words = |name: &str, count: usize| {
+            let c_file = work.path().join(name);
+            let mut cc = Command::new("cc");
+            cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
             let objects = (0..count).map(|number| PathBuf::from(format!("/cache/units/{number:032x}.o"))).collect();
             let link = Built { objects, said: Vec::new(), lent: false }.linked(&cc, &c_file);
             link.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
-        assert_eq!(words(2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
-        let listed = work.path().join("objects.txt");
-        assert_eq!(words(1000), ["-o", "x", &format!("@{}", listed.display()), "-lm"]);
-        assert_eq!(std::fs::read_to_string(&listed).unwrap().lines().count(), 1000);
+        assert_eq!(words("sg.c", 2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
+        // Two programs may be built in one folder at the same time: the list of each is its own.
+        for (name, count) in [("sg.c", 1000), ("other.c", 900)] {
+            let listed = work.path().join(name).with_extension("objects");
+            assert_eq!(words(name, count), ["-o", "x", &format!("@{}", listed.display()), "-lm"]);
+        }
+        for (name, count) in [("sg.objects", 1000), ("other.objects", 900)] {
+            assert_eq!(std::fs::read_to_string(work.path().join(name)).unwrap().lines().count(), count, "{name}");
+        }
     }
 
     /// An object with nothing in it, which a machine that lost its power may leave, is taken for none.

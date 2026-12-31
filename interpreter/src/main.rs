@@ -262,7 +262,8 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         let units = apart.then(|| sg::units::build(&cc, &code, work.path(), release));
         match std_c.map(sg::cc::Ahead::file) {
             Some(Ok(object)) => _ = cc.arg(object),
-            Some(Err(_)) => {
+            Some(Err(why)) => {
+                why_whole = Some(why);
                 apart = false;
                 continue;
             }

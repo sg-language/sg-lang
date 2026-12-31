@@ -487,13 +487,12 @@ fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path
 /// builds a program, which is given `-DSG_MIMALLOC`: a library, which the cache keeps for the compiler, its
 /// flags and the files, as it keeps the C of `std`. Without a cache it is made in `work`.
 pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Ahead {
-    use crate::mimalloc::{Part, FILES, FLAGS, PAGES};
+    use crate::mimalloc::{Part, FILES, FLAGS};
     let (compiler, flags, work) = (cc.get_program().to_owned(), allocator_flags(cc.get_args()), work.to_owned());
     cc.arg("-DSG_MIMALLOC");
     Ahead::new(move || {
         let parts = crate::mimalloc::parts();
-        let pages = cfg!(target_os = "linux").then_some(PAGES);
-        let files: Vec<(&str, &str)> = FILES.iter().copied().chain(pages).chain(parts.iter().map(|part| (&*part.path, &*part.text))).collect();
+        let files: Vec<(&str, &str)> = FILES.iter().copied().chain(parts.iter().map(|part| (&*part.path, &*part.text))).collect();
         let mut sum = made_with(&compiler, &flags)?;
         for word in FLAGS.iter().copied().chain([SMALL]).chain(files.iter().flat_map(|(path, text)| [*path, *text])) {
             sum.update(word.as_bytes());
@@ -511,9 +510,6 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Ahead {
                 let object = top.join(&part.path).with_extension("o");
                 let mut compile = std::process::Command::new(&compiler);
                 compile.args(flags.iter().map(|flag| if part.seldom && flag == RELEASE_STD_C { SMALL.as_ref() } else { flag.as_os_str() })).args(FLAGS);
-                if let Some((path, _)) = pages {
-                    compile.arg("-include").arg(top.join(path));
-                }
                 // Its own folders come first, whatever a variable of the environment adds.
                 compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join(&part.path));
                 let ran = compiled(&mut compile, What::Allocator);
