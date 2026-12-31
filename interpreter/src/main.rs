@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use sg::{end_if_closed, Stop};
 
+#[cfg(own_memory)]
+mod own_memory;
+
 /// A line of the tool's own on the standard error: a check's error, what it could not do. What
 /// it holds of a name or a path is written plain (`plain::message`): nothing of it drives the
 /// terminal, and a line after the first stands in. A pipe whose reader is gone ends the tool by

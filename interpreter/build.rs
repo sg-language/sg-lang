@@ -68,12 +68,12 @@ fn main() {
     std_names(&root);
     system_names(&root);
     std_c_files();
-    mimalloc_files(&root);
+    mimalloc_files(&root, windows);
 }
 
 /// The C files of mimalloc in `src/runtime/mimalloc/` (choice 4067), each by its path from there
 /// and its text, for `src/mimalloc.rs`, in the order of the bytes of the paths.
-fn mimalloc_files(root: &str) {
+fn mimalloc_files(root: &str, windows: bool) {
     println!("cargo:rerun-if-changed=src/runtime/mimalloc");
     let top = Path::new(root).join("src").join("runtime").join("mimalloc");
     let mut files: Vec<(String, String)> = Vec::new();
@@ -104,11 +104,47 @@ fn mimalloc_files(root: &str) {
     };
     code.push_str("/// The library of them that the C compiler made that was there when `sg` was built.\npub(crate) static READY: &[Ready] = &[\n");
     match made {
-        Ok((place, sum, library)) => code.push_str(&format!("    Ready {{ place: {place:?}, sum: {sum:?}, library: include_bytes!({library:?}) }},\n")),
+        Ok((place, sum, library)) => {
+            code.push_str(&format!("    Ready {{ place: {place:?}, sum: {sum:?}, library: include_bytes!({library:?}) }},\n"));
+            match for_sg(&place) {
+                true => own_memory(&library, windows),
+                false => println!("cargo:warning=`sg` takes its own memory from the system, since the C compiler `CC` names compiles for another place"),
+            }
+        }
         Err(why) => println!("cargo:warning=`sg` brings no allocator that is ready, so the first program it builds waits a second for one: {}", why.lines().collect::<Vec<_>>().join(" | ")),
     }
     code.push_str("];\n");
     std::fs::write(out.join("mimalloc_files.rs"), code).unwrap();
+}
+
+/// Whether an object that goes to `place` goes into `sg` itself too: the C compiler may be one for another C library than the one Rust
+/// links `sg` with, or for another processor.
+fn for_sg(place: &str) -> bool {
+    let target = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
+    let has = |name: &str| place.split(' ').any(|told| told.split('=').next() == Some(name));
+    let processor = match &*target("ARCH") {
+        "x86_64" => has("__x86_64__"),
+        "aarch64" => has("__aarch64__"),
+        _ => false,
+    };
+    let system = match (&*target("OS"), &*target("ENV")) {
+        ("linux", "gnu") => has("__linux__") && has("__GLIBC__"),
+        ("linux", "musl") => has("__linux__") && !["__GLIBC__", "__UCLIBC__", "__ANDROID__"].iter().any(|other| has(other)),
+        ("macos", _) => has("__APPLE__"),
+        ("windows", "msvc") => has("_WIN32") && !has("__MINGW32__"),
+        _ => false,
+    };
+    processor && system && place.contains("__SIZEOF_POINTER__=8") && !place.contains("__SANITIZE_")
+}
+
+/// Gives `sg` itself the allocator `library` (`src/own_memory.rs`, choice 4621).
+fn own_memory(library: &Path, windows: bool) {
+    println!("cargo:rustc-cfg=own_memory");
+    println!("cargo:rustc-link-search=native={}", library.parent().unwrap_or(library).display());
+    if windows {
+        // It is made for a program, which has C's library in it, and names that one to the linker; Rust links `sg` with the system's.
+        println!("cargo:rustc-link-arg-bins=/NODEFAULTLIB:libcmt");
+    }
 }
 
 /// The allocator of a program, made of the C `files` of mimalloc by the C compiler `CC` names, else by the system's (`src/cc.rs`
@@ -134,16 +170,18 @@ fn ready(files: &[(&str, &str)], out: &Path) -> Result<(String, String, PathBuf)
     let said = ask(&["--version"])?;
     let of = [compiler.as_os_str(), OsStr::new(&said), OsStr::new(&place)];
     let of = sum(of.into_iter().chain(flags.iter().map(OsString::as_os_str)).map(OsStr::as_encoded_bytes).chain(allocator::made_of(files, &parts).map(str::as_bytes)));
-    let library = out.join(format!("allocator-{of}.a"));
+    // The name is the one `src/own_memory.rs` gives the linker.
+    let library = out.join(format!("allocator-{of}")).join(if cfg!(windows) { "sg_allocator.lib" } else { "libsg_allocator.a" });
     if !library.is_file() {
         for old in std::fs::read_dir(out).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with("allocator-")) {
-            let _ = std::fs::remove_file(old.path());
+            let _ = std::fs::remove_dir_all(old.path());
         }
         let top = out.join("mimalloc");
         let new = out.join("allocator.new");
         let _ = std::fs::remove_file(&new);
         allocator::make(&compiler, &flags, files, &parts, &top, &new, |command| run(command).map(|_| ()))?;
-        std::fs::remove_dir_all(&top).and_then(|()| std::fs::rename(&new, &library)).map_err(|error| format!("cannot write {}: {error}", library.display()))?;
+        let folder = library.parent().unwrap_or(out);
+        std::fs::remove_dir_all(&top).and_then(|()| std::fs::create_dir_all(folder)).and_then(|()| std::fs::rename(&new, &library)).map_err(|error| format!("cannot write {}: {error}", library.display()))?;
     }
     let bytes = std::fs::read(&library).map_err(|error| format!("cannot read {}: {error}", library.display()))?;
     Ok((place, sum([of.as_bytes(), &*bytes].into_iter()), library))

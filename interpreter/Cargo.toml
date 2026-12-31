@@ -12,6 +12,7 @@ path = "src/lib.rs"
 name = "sg"
 path = "src/main.rs"
 
-# `fuzzing` is set by cargo-fuzz when it builds the fuzz targets of `fuzz/` (choice 1352).
+# `fuzzing` is set by cargo-fuzz when it builds the fuzz targets of `fuzz/` (choice 1352), `own_memory` by `build.rs` where it made
+# an allocator that `sg` itself can use (choice 4621).
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(own_memory)"] }
