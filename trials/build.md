@@ -65,6 +65,7 @@ One round is enough for what it is to tell, how the three stand to each other ov
 - **The processor** is the time of all its cores together, for the build and all it starts; **the memory** is the most that all of them held together, looked at every 50 ms.
 - **The base of an image** is what its people take: nothing (`scratch`) for Go, whose program needs nothing beside it, and `distroless/cc`, which has C's library, for Rust and SG. `web` is built with
   `sg build --static` as well, which puts the library of C into the program, and that one stands on nothing too. It is the column `SG --static`, where the machine has `musl-gcc` (`apt install musl-tools`).
+  `Rust hyper, musl` is the same for Rust, Cargo's target for musl, where `rustup target add` has fetched its library.
 - **The program answers when it has answered.** Not when it listens: a client connects and asks every 0.2 ms from the moment the program is started.
 
 ## Whom it favours, and what to know

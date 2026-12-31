@@ -121,6 +121,7 @@ x86-64 / Arm. [The trial](../trials/build.md#the-programs) says what each is. "W
 | From `docker run` to the first answer, ms | 106 / 76.1 | 105 / 76.4 | 106 / 75.4 | 105 / 75.1 | 108 / 80.3 |
 
 The image is the program on a base: nothing for Go, which needs nothing beside its program, and `distroless/cc`, which has the library of C, for Rust and SG. That base is 28 of the 30.5 MB of SG's image on x86-64.
+`sg build --static` and Cargo's target for musl put the library of C into the program, and that one stands on nothing too: it is then the smallest image of all, @@TIMES@@ of Go's, and starts sooner for it, since no loader looks for libraries first.
 On Arm a program is laid out for pages of 64 KB by the linker of Linux, so the same code takes more room in its file there; packed it does not.
 
 ## A program of 146,000 lines
