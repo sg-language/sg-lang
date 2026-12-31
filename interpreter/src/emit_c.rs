@@ -10216,7 +10216,7 @@ impl<'a> Emitter<'a> {
         // What it was given first, and then its variables as the body has them. One declared inside
         // an expression is none of its own: C drops it (`owned`).
         // A place that several of them have is dropped once, where the newest of them is (`hoisted`).
-        let mut held: Vec<(usize, &str, Option<usize>, &(String, Ty))> = Vec::new();
+        let mut held = Vec::new();
         for drop in &drops {
             match fields.iter().find(|field| field.name == drop.0 && field.kept.found()) {
                 _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, &drop.0, passed.iter().position(|cname| *cname == drop.0).map(|at| first_passed + at), drop)),

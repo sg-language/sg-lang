@@ -16,7 +16,8 @@ and its errors, its time limits and its cancellation are those of every other ta
 
 A request is read where it lies. The method, the target and each header are places in the connection's block,
 found once and never copied, so a request costs nothing to read beyond the bytes that came. The block starts at
-4 KB and grows only as far as a head needs, never for a body, which is read as a stream; once the request is
+1 KB and is of 4 KB from the first read that fills it, so that many connections that ask for little hold little. It
+grows further only as far as a head needs, never for a body, which is read as a stream; once the request is
 answered it goes back to 4 KB, so a connection that stays open keeps nothing of a large request. A read of a head, or of a body in chunks, is
 given 1 KB of room at least, so a body in small chunks does not come in reads of a few bytes. `conn.request()`
 lends that view, an `HttpRequest`, until the connection reads again; the compiler holds a program to it.
