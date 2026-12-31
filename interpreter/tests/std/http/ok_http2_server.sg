@@ -8,7 +8,8 @@
 // `INTERNAL_ERROR`, and the trace and the host come from the stream's head; an answer larger than the client's window waits
 // for its `WINDOW_UPDATE`. A client that opens its windows every 4 KB, and one that answers each small
 // frame with a `PING`, send thousands of frames that bring no request and are answered whole
-// (choice 4501). Each bound against an attacker ends its connection with
+// (choice 4501); one that lets go of three hundred streams, each after its whole answer and before
+// its end, is no attack (choice 4619). Each bound against an attacker ends its connection with
 // `ENHANCE_YOUR_CALM` and is counted in `ctx.server.abusiveConnections()`: streams opened and
 // reset by the hundred, headers continued without end or with nothing, windows opened a byte at a time, and
 // frames of no request of each kind (choice 4642): a `PING`, a second `GOAWAY`, and what comes for a stream that
@@ -70,6 +71,12 @@ struct Site : IHttpApplication {
         if path == "/counts" {
             var counts = $"abusive {ctx.server.abusiveConnections()}".toString()
             return await ctx.response.respondAsync(200, "text/plain", counts.asBytes())
+        }
+        if path == "/held" {
+            // Its task goes on after the answer, until the client lets go of the stream.
+            var answered = await ctx.response.respondAsync(200, "text/plain", "held".asBytes())
+            _ = await Task.delay(20000, ctx.aborted)
+            return answered
         }
         if path == "/slow" {
             _ = await this.told.sendAsync("the slow request came")
@@ -515,6 +522,33 @@ async Result<void, IoError> readers(int port) {
         }
     }
     print($"a PING and two windows for each small frame: {ticks} of {Ticks}")
+
+    // Streams let go of once their whole answer came, their end held back by their tasks: more of
+    // them than an attack has.
+    client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    var cancel = List<byte>()
+    putWord(ref cancel, 8)
+    nint held = 0
+    for i in 0..300 {
+        uint id = 2 * (uint)i + 1
+        try await client.requestAsync(id, "GET", "/held", List<string>(), "")
+        while true {
+            var frame = try await client.nextAsync(5000)
+            if frame is null || frame.kind == GoAway {
+                print($"cut after {held} streams let go of")
+                return Ok()
+            }
+            if frame.kind == Data {
+                held += 1
+                break
+            }
+        }
+        putFrame(ref client.out, Reset, 0, id, cancel[..])
+        client.out.addAll(cancel)
+        try await client.flushAsync()
+    }
+    print($"let go of after their whole answer: {held} of 300")
     return Ok()
 }
 

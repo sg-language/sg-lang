@@ -360,6 +360,9 @@ public struct NextHandler {
         var again = httpRepeatable(request)
         var tries = 0
         while true {
+            if tries > 1 {
+                _ = await Task.delay(HttpRefusedWait << (tries - 2), token)
+            }
             var taken = try await this.core.takeAsync(place.origin, h2, scheme, token)
             match taken {
                 Idle(idle) => {
@@ -435,7 +438,7 @@ public struct NextHandler {
                     return Error(HttpClientError.Protocol)
                 }
                 var now = Instant.now()
-                var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone, line = 0 }
+                var fresh = new HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone, line = 0 }
                 var taken = false
                 match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
                     Ok(true) => return Ok(this.answer(fresh, place.given(), request.url, asked))
@@ -463,7 +466,7 @@ public struct NextHandler {
     // or the server refused the stream and `refusals` lets it go once more.
     async Result<HttpAnswer?, HttpClientError> streamAsync(read this, ref HttpRequestMessage request, shared locked Http2Line line, ref HttpPlace place, bool asked, bool again, bool refusals, read CancellationToken token) {
         var now = Instant.now()
-        var held = HttpIdle {
+        var held = new HttpIdle {
             conn = HttpClientConnection(HttpStream { inner = new Http2ClientPipe { line = share line, key = place.key } }, this.core.options.connection), since = now, born = now,
             gone = null, line = place.id
         }
@@ -482,10 +485,14 @@ public struct NextHandler {
             }
             Error(e) => {
                 var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
-                var refused = refusals && http2Refused(line, place.key)
+                var refused = http2Refused(line, place.key)
+                if refused {
+                    // The settings came before the refusal too.
+                    this.core.learned(place.origin, place.id, http2Most(line))
+                }
                 _ = await held.conn.closeAsync()
                 await place.releaseAsync()
-                if before && (again || refused) && !taken {
+                if before && (again || refused && refusals) && !taken {
                     return Ok(null)
                 }
                 return Error(e)
@@ -495,7 +502,7 @@ public struct NextHandler {
 
     // The answer whose head `conn` holds, its headers copied; its body opened as it is read when
     // the client asked for it compressed and it came so.
-    HttpAnswer answer(read this, HttpIdle held, HttpPlace place, read Url url, bool asked) {
+    HttpAnswer answer(read this, HttpIdle* held, HttpPlace place, read Url url, bool asked) {
         var head = held.conn.answer()
         var headers = HttpHeaders()
         for i in 0..head.headerCount() {
@@ -658,8 +665,11 @@ public struct NextHandler {
     }
 }
 
-// The times a request goes again on a stream when the server refuses the one before.
-const int HttpRefusedTries = 5
+// The times a request goes again on a stream when the server refuses the one before: at once the
+// first time, since the client may not have known how many it takes, then after so many
+// milliseconds, twice as long each time, 2.5 s in all.
+const int HttpRefusedTries = 8
+const int HttpRefusedWait = 20
 
 // Milliseconds between the tries of Happy Eyeballs.
 const int HttpEyeballs = 250
@@ -943,83 +953,84 @@ struct HttpCore {
     // make a new one: a place among the origin's connections is held until `release` or
     // `giveBack`, a stream until `release`. Waits while every place is taken and every
     // connection of HTTP/2 has the streams its server takes, and while the origin's one try of
-    // HTTP/2 is made.
+    // HTTP/2 is made, in the order the calls asked (choice 4616).
     async Result<HttpTaken, HttpClientError> takeAsync(read this, read string origin, bool h2, read string scheme, read CancellationToken token) {
-        var max = (nint)this.options.maxConnectionsPerOrigin
-        var idleTime = (long)this.options.idleTime
-        var lifetime = (long)this.options.lifetime
-        var stale = List<HttpIdle>()
-        var ended = List<shared locked Http2Line>()
         while true {
-            HttpTaken? taken = null
-            HttpPick? pick = null
-            var got = false
-            await lock (token) this.pool as p when p.room(origin, max, h2) {
-                var place = p.origins.getOrAdd(origin, httpOrigin(0))
-                if h2 && !place.h1Only {
-                    pick = place.pick(idleTime, lifetime, ref ended)
-                    if pick is null && !place.dialing && place.busy < max {
-                        place.busy += 1
-                        place.dialing = true
-                        taken = HttpTaken.Dial(true)
-                    }
-                } else {
-                    place.sweep(idleTime, ref stale)
-                    while taken is null {
-                        var one = place.idle.removeLast()
-                        if one is null {
-                            break
-                        }
-                        if one.born.elapsed().milliseconds() >= lifetime || httpGone(one) {
-                            stale.add(one)
-                        } else {
-                            taken = HttpTaken.Idle(one)
-                        }
-                    }
-                    if taken is null {
-                        taken = HttpTaken.Dial(false)
-                    }
-                    place.busy += 1
-                }
-                got = true
-            } cancelled {
+            if token.isCancelled() {
+                return Error(HttpClientError.Cancelled)
             }
+            HttpGiven? given = null
+            HttpWaiting? waiting = null
+            lock this.pool as p {
+                var place = p.origins.getOrAdd(origin, httpOrigin(0))
+                place.h2 = h2
+                if place.line.length() == 0 {
+                    given = place.give(this.bounds())
+                }
+                if given is null {
+                    waiting = place.join()
+                }
+            }
+            if waiting is not null {
+                given = await this.waitAsync(origin, waiting, token)
+            }
+            var got = given ?? return Error(HttpClientError.Cancelled)
             while true {
-                var one = stale.removeLast()
+                var one = got.stale.removeLast()
                 if one is null {
                     break
                 }
                 _ = await one.conn.closeAsync()
             }
             while true {
-                var one = ended.removeLast()
+                var one = got.ended.removeLast()
                 if one is null {
                     break
                 }
                 await http2End(one)
             }
-            if !got {
-                return Error(HttpClientError.Cancelled)
+            var pick = got.pick
+            if pick is null {
+                var held = got.idle
+                return Ok(held is not null ? HttpTaken.Idle(held) : HttpTaken.Dial(got.probe))
             }
-            if taken is not null {
-                return Ok(taken)
+            // The stream is opened out of the pool's lock, which holds no other.
+            var key = http2Open(pick.line, scheme)
+            if key is not null {
+                var most = http2Most(pick.line)
+                if most != pick.most {
+                    this.learned(origin, pick.id, most)
+                }
+                return Ok(HttpTaken.Stream(pick.line, pick.id, key))
             }
-            if pick is not null {
-                // The stream is opened out of the pool's lock, which holds no other.
-                var key = http2Open(pick.line, scheme)
-                if key is not null {
-                    var most = http2Most(pick.line)
-                    if most != pick.most {
-                        this.learned(origin, pick.id, most)
-                    }
-                    return Ok(HttpTaken.Stream(pick.line, pick.id, key))
-                }
-                var ending = this.unpick(origin, pick.id, http2Ended(pick.line))
-                if ending is not null {
-                    await http2End(ending)
-                }
+            var ending = this.unpick(origin, pick.id, http2Ended(pick.line))
+            if ending is not null {
+                await http2End(ending)
             }
         }
+    }
+
+    // What the call at `waiting` in the line of `origin` is given; `null` when it gave up first.
+    async HttpGiven? waitAsync(read this, read string origin, read HttpWaiting waiting, read CancellationToken token) {
+        await lock (token) waiting.turn as t when t.given is not null {
+            return t.given.take()
+        } cancelled {}
+        bool left = false
+        lock this.pool as p {
+            left = p.origins.getOrAdd(origin, httpOrigin(0)).line.remove(waiting.number) is not null
+        }
+        if left {
+            return null
+        }
+        // Its turn came as it gave up: what it was given is on its way and is nobody else's. The
+        // call goes on with it, and lets go of it as any call does that is cancelled.
+        await lock waiting.turn as t when t.given is not null {
+            return t.given.take()
+        }
+    }
+
+    HttpBounds bounds(read this) {
+        return HttpBounds { max = this.options.maxConnectionsPerOrigin, idleTime = this.options.idleTime, lifetime = this.options.lifetime }
     }
 
     // A stream picked could not be opened: the connection ended, or its server takes fewer than
@@ -1027,24 +1038,31 @@ struct HttpCore {
     // with no stream is given to be closed.
     shared locked Http2Line? unpick(read this, read string origin, nint id, bool ended) {
         shared locked Http2Line? ending = null
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             var place = p.origins.getOrAdd(origin, httpOrigin(0))
             ending = place.finish(id, ended, true, this.options.lifetime)
+            handed = place.serve(this.bounds())
         }
+        httpHand(handed)
         return ending
     }
 
     // The server of the connection `id` takes `most` streams at once.
     void learned(read this, read string origin, nint id, long most) {
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             var place = p.origins.getOrAdd(origin, httpOrigin(0))
+            place.streams = most
             for i in 0..place.lines.length() {
                 if place.lines[i].id == id && place.lines[i].known != most {
                     place.lines[i].known = most
                     place.lines[i].most = most
                 }
             }
+            handed = place.serve(this.bounds())
         }
+        httpHand(handed)
     }
 
     // Lets go of a place `takeAsync` held, its connection closed, or of a stream of the
@@ -1066,6 +1084,7 @@ struct HttpCore {
     shared locked Http2Line? let(read this, read string origin, nint line) {
         var lifetime = (long)this.options.lifetime
         shared locked Http2Line? ending = null
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             var place = p.origins.getOrAdd(origin, httpOrigin(line == 0 ? 1 : 0))
             if line == 0 {
@@ -1073,21 +1092,26 @@ struct HttpCore {
             } else {
                 ending = place.finish(line, false, false, lifetime)
             }
-            if place.busy == 0 && place.idle.length() == 0 && place.lines.length() == 0 && !place.dialing && !place.h1Only {
+            handed = place.serve(this.bounds())
+            if place.isEmpty() {
                 _ = p.origins.remove(origin)
             }
         }
+        httpHand(handed)
         return ending
     }
 
     // Puts a connection whose answer is read back in the pool, and lets go of its place.
-    void giveBack(read this, read string origin, HttpIdle held) {
+    void giveBack(read this, read string origin, HttpIdle* held) {
         held.since = Instant.now()
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             var place = p.origins.getOrAdd(origin, httpOrigin(1))
             place.busy -= 1
             place.idle.add(held)
+            handed = place.serve(this.bounds())
         }
+        httpHand(handed)
     }
 
     // A connection of HTTP/2 made for `origin`, its first stream open: the place it was made in
@@ -1095,24 +1119,30 @@ struct HttpCore {
     nint added(read this, read string origin, shared locked Http2Line line, CancellationSource? gone) {
         nint id = 0
         var now = Instant.now()
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             p.lines += 1
             id = p.lines
             var place = p.origins.getOrAdd(origin, httpOrigin(1))
             place.dialing = false
-            place.lines.add(HttpPooledLine { line = line, id = id, active = 1, most = Http2FirstStreams, known = Http2FirstStreams, usable = true, since = now, born = now, gone = gone })
+            place.lines.add(HttpPooledLine { line = line, id = id, active = 1, most = place.streams, known = place.streams, usable = true, since = now, born = now, gone = gone })
+            handed = place.serve(this.bounds())
         }
+        httpHand(handed)
         return id
     }
 
     // The origin's try of HTTP/2 is over: `h1` when the server spoke HTTP/1.1, which its requests
     // take from now on without waiting.
     void dialed(read this, read string origin, bool h1) {
+        var handed = List<HttpHanded>()
         lock this.pool as p {
             var place = p.origins.getOrAdd(origin, httpOrigin(1))
             place.dialing = false
             place.h1Only = place.h1Only || h1
+            handed = place.serve(this.bounds())
         }
+        httpHand(handed)
     }
 }
 
@@ -1154,7 +1184,7 @@ struct HttpPlace : IDisposable {
     }
 
     // The connection back to the pool, which carries the next request.
-    void giveBack(ref this, HttpIdle held) {
+    void giveBack(ref this, HttpIdle* held) {
         var core = this.core.take()
         if core is not null {
             core.giveBack(this.origin, held)
@@ -1195,7 +1225,7 @@ struct HttpPlace : IDisposable {
         var line = this.line.take()
         if line is not null {
             lock line as l {
-                http2LetGo(ref l.s, this.key)
+                _ = http2LetGo(ref l.s, this.key)
             }
         }
         var ending = core.let(this.origin, this.id)
@@ -1209,55 +1239,167 @@ struct HttpPool {
     HashMap<string, HttpOrigin> origins
     // The connections of HTTP/2 made, which numbers each.
     nint lines
+}
 
-    // Whether a connection of `origin`, or a stream of one, can be had now.
-    bool room(read this, read string origin, nint max, bool h2) {
-        var place = this.origins.get(origin)
-        if place is null {
-            return true
+// What bounds the pool, as the options of the client have it.
+struct HttpBounds : ICopyable {
+    nint max
+    long idleTime
+    long lifetime
+}
+
+// What a call is given: a stream of a connection of HTTP/2 to open, an idle connection, or a place to
+// make one, the origin's one try of HTTP/2 when `probe`. The connections that are over are closed by
+// it first.
+struct HttpGiven {
+    HttpPick? pick
+    HttpIdle*? idle
+    bool probe
+    List<HttpIdle*> stale
+    List<shared locked Http2Line> ended
+}
+
+// What a call that waits is told by: a value of its own, so that what comes back wakes the first of
+// the line alone, however many wait (choice 4616).
+struct HttpTurn {
+    HttpGiven? given
+}
+
+// The place of a call in the line of its origin.
+struct HttpWaiting {
+    long number
+    shared locked HttpTurn turn
+}
+
+// What the call of `turn` is given.
+struct HttpHanded {
+    shared locked HttpTurn turn
+    HttpGiven given
+}
+
+// Tells the calls what they were given, out of the pool's lock.
+void httpHand(List<HttpHanded> handed) {
+    for one in handed {
+        lock one.turn as t {
+            t.given = one.given
         }
-        if h2 && !place.h1Only {
-            for one in read place.lines {
-                if one.usable && one.active < one.most {
-                    return true
-                }
-            }
-            return !place.dialing && place.busy < max
-        }
-        return place.idle.length() > 0 || place.busy < max
     }
 }
 
 HttpOrigin httpOrigin(nint busy) {
-    return HttpOrigin { busy = busy, idle = List<HttpIdle>(), lines = List<HttpPooledLine>(), dialing = false, h1Only = false }
+    return HttpOrigin {
+        busy = busy, idle = List<HttpIdle*>(), lines = List<HttpPooledLine>(), streams = Http2FirstStreams, dialing = false, h1Only = false, h2 = false,
+        line = HashMap<long, shared locked HttpTurn>(), firstPlace = 0, nextPlace = 0, stale = List<HttpIdle*>(), ended = List<shared locked Http2Line>()
+    }
 }
 
 struct HttpOrigin {
     // The places taken: connections in use, those being made, and those of HTTP/2.
     nint busy
     // The idle connections, the one idle longest first.
-    List<HttpIdle> idle
-    // The connections of HTTP/2, each holding a place for its life.
+    List<HttpIdle*> idle
+    // The connections of HTTP/2, each holding a place for its life, and the streams its server is
+    // thought to take on a new one: as many as on the last that said so.
     List<HttpPooledLine> lines
+    long streams
     // The origin's one try of HTTP/2 is being made: the other requests wait for it, rather than
     // each making a connection.
     bool dialing
     // The origin answered by ALPN with HTTP/1.1: its requests are no longer made to wait.
     bool h1Only
+    // Its requests may go over HTTP/2.
+    bool h2
+    // The calls that wait, by their places. While one waits, nothing is left that it could be given.
+    HashMap<long, shared locked HttpTurn> line
+    // The first place not served yet, whose call may have given up, and the place of the next to come.
+    long firstPlace
+    long nextPlace
+    // Connections that are over, until the next call that is given something closes them.
+    List<HttpIdle*> stale
+    List<shared locked Http2Line> ended
+
+    bool isEmpty(read this) {
+        return this.busy == 0 && this.idle.length() == 0 && this.lines.length() == 0 && !this.dialing && !this.h1Only && this.line.length() == 0 && this.stale.length() == 0 && this.ended.length() == 0
+    }
+
+    // What a call may have now, or `null` while every place is taken and every connection of HTTP/2
+    // has the streams its server takes, or the one try of HTTP/2 is made.
+    HttpGiven? give(ref this, HttpBounds bounds) {
+        HttpPick? pick = null
+        HttpIdle*? idle = null
+        bool probe = false
+        if this.h2 && !this.h1Only {
+            pick = this.pick(bounds.idleTime, bounds.lifetime)
+            if pick is null {
+                if this.dialing || this.busy >= bounds.max {
+                    return null
+                }
+                this.busy += 1
+                this.dialing = true
+                probe = true
+            }
+        } else {
+            if this.busy >= bounds.max {
+                return null
+            }
+            this.busy += 1
+            this.sweep(bounds.idleTime)
+            while idle is null {
+                var one = this.idle.removeLast()
+                if one is null {
+                    break
+                }
+                if one.born.elapsed().milliseconds() >= bounds.lifetime || httpGone(one) {
+                    this.stale.add(one)
+                } else {
+                    idle = one
+                }
+            }
+        }
+        return HttpGiven { pick = pick, idle = idle, probe = probe, stale = this.stale.replace(List<HttpIdle*>()), ended = this.ended.replace(List<shared locked Http2Line>()) }
+    }
+
+    // A place at the end of the line.
+    HttpWaiting join(ref this) {
+        var turn = new shared locked HttpTurn { given = null }
+        long number = this.nextPlace
+        this.nextPlace += 1
+        this.line.add(number, share turn)
+        return HttpWaiting { number = number, turn = turn }
+    }
+
+    // Gives the calls that wait what there is for them, in the order they asked: `httpHand` tells them.
+    List<HttpHanded> serve(ref this, HttpBounds bounds) {
+        var handed = List<HttpHanded>()
+        while this.line.length() > 0 {
+            var given = this.give(bounds)
+            if given is null {
+                break
+            }
+            var turn = this.line.remove(this.firstPlace)
+            while turn is null {
+                this.firstPlace += 1
+                turn = this.line.remove(this.firstPlace)
+            }
+            this.firstPlace += 1
+            handed.add(HttpHanded { turn = turn, given = given })
+        }
+        return handed
+    }
 
     // Takes out the idle connections idle for `idleTime`.
-    void sweep(ref this, long idleTime, ref List<HttpIdle> stale) {
+    void sweep(ref this, long idleTime) {
         if this.idle.length() == 0 || this.idle[0].since.elapsed().milliseconds() < idleTime {
             return
         }
-        var kept = List<HttpIdle>()
+        var kept = List<HttpIdle*>()
         while true {
             var one = this.idle.removeLast()
             if one is null {
                 break
             }
             if one.since.elapsed().milliseconds() >= idleTime {
-                stale.add(one)
+                this.stale.add(one)
             } else {
                 kept.add(one)
             }
@@ -1274,7 +1416,7 @@ struct HttpOrigin {
     // A connection of HTTP/2 to open a stream on, a stream counted on it, or `null`: the
     // connections that lived `lifetime`, whose server closed them, or idle for `idleTime` take no
     // more, and those of them with no stream go to `ended`, their places let go of.
-    HttpPick? pick(ref this, long idleTime, long lifetime, ref List<shared locked Http2Line> ended) {
+    HttpPick? pick(ref this, long idleTime, long lifetime) {
         HttpPick? picked = null
         var all = List<HttpPooledLine>()
         while true {
@@ -1301,7 +1443,7 @@ struct HttpOrigin {
             }
             if !one.usable && one.active == 0 {
                 this.busy -= 1
-                ended.add(one.line)
+                this.ended.add(one.line)
             } else {
                 this.lines.add(one)
             }
@@ -1379,12 +1521,14 @@ union HttpTaken {
     // A place for a new connection; `probe` when it is the origin's one try of HTTP/2.
     Dial(bool probe)
     // An idle connection of HTTP/1.1.
-    Idle(HttpIdle held)
+    Idle(HttpIdle* held)
     // A stream of a connection of HTTP/2: the connection, its number in the pool, the stream's
     // key.
     Stream(shared locked Http2Line line, nint id, uint key)
 }
 
+// A connection of the pool, idle or in use. In a block of its own: each function a call goes through
+// would hold it otherwise, and it goes from the pool to an answer and back.
 struct HttpIdle {
     HttpClientConnection<HttpStream> conn
     // When it was last given back, and when it was made.
@@ -1422,7 +1566,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     Url? address
     // The connection, while the body is read from it; `null` once it is read to its end, and for
     // an answer a program made.
-    HttpIdle? held
+    HttpIdle*? held
     HttpPlace place
     // The body of an answer made in memory, and where the next read starts.
     List<byte> memory
@@ -1953,14 +2097,14 @@ IoError httpOpenError(CompressError cause) {
 
 // The connection of an answer closed, its place given back: its body cannot be read to its end.
 // A stream of HTTP/2 is reset, its connection kept.
-async void httpLetGoAsync(ref HttpPlace place, HttpIdle? held) {
+async void httpLetGoAsync(ref HttpPlace place, HttpIdle*? held) {
     if held is not null {
         _ = await held.conn.closeAsync()
         await place.releaseAsync()
     }
 }
 
-void httpLetGo(ref HttpPlace place, HttpIdle? held) {
+void httpLetGo(ref HttpPlace place, HttpIdle*? held) {
     if held is not null {
         _ = held.conn.close()
         place.release()
@@ -1998,7 +2142,7 @@ CancellationSource httpLimit(Instant started, int timeout, read CancellationToke
 
 // The connection back to the pool when it may carry another request, closed otherwise; the
 // stream of HTTP/2 of an answer read whole ends.
-void httpGiveBack(ref HttpPlace place, HttpIdle held) {
+void httpGiveBack(ref HttpPlace place, HttpIdle* held) {
     if httpMayCarry(held) {
         place.giveBack(held)
         return
@@ -2008,7 +2152,7 @@ void httpGiveBack(ref HttpPlace place, HttpIdle held) {
 
 // As `httpGiveBack`, in a task: closing a connection of TLS sends `close_notify`, which does not
 // hold the thread here.
-async void httpGiveBackAsync(ref HttpPlace place, HttpIdle held) {
+async void httpGiveBackAsync(ref HttpPlace place, HttpIdle* held) {
     if httpMayCarry(held) {
         place.giveBack(held)
         return

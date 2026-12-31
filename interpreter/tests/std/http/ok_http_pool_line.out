@@ -1,0 +1,37 @@
+one connection:
+  /hold
+  /call1
+  /call2
+  the call was cancelled
+  /call4
+  /call5
+  the call was cancelled
+  /call7
+  /call8
+  the server saw /hold /call1 /call2 /call4 /call5 /call7 /call8
+one that is closed after each answer:
+  /hold
+  /last1
+  /last2
+  the call was cancelled
+  /last4
+  /last5
+  the call was cancelled
+  /last7
+  /last8
+  the server saw /hold /last1 /last2 /last4 /last5 /last7 /last8
+  6 connections made, 1 at once
+sixty tasks over four connections: 600 calls answered, no more than four connections: true
+one stream of HTTP/2 at once:
+  /first
+  /second
+  /hold
+  /stream1
+  /stream2
+  the call was cancelled
+  /stream4
+  /stream5
+  the call was cancelled
+  /stream7
+  /stream8
+  the server saw /first /second /hold /stream1 /stream2 /stream4 /stream5 /stream7 /stream8

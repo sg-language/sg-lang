@@ -12,6 +12,7 @@ within the window: 65535 bytes, then nothing
 once the window opened: 100000 bytes, ended true
 windows opened each 4 KB: 3000000 bytes, more than 1,000 frames for them: true
 a PING and two windows for each small frame: 500 of 500
+let go of after their whole answer: 300 of 300
 a head in eleven pieces:
   1: 200 HTTP/2.0 GET /hi
 after 1,200 pieces of a body nobody waits for:

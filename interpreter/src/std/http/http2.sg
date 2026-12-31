@@ -616,7 +616,13 @@ struct Http2Connection {
             this.idleFrame(s)
             return
         }
-        this.resets += 1
+        // A client that has the whole answer lets go of a stream whose end waits for its task: it was
+        // answered, and is no attack.
+        if s.streams[at].sent() {
+            s.answered += 1
+        } else {
+            this.resets += 1
+        }
         s.resetAt(at, null)
         _ = payload
         this.calmCheck(s)
@@ -830,7 +836,7 @@ struct Http2Connection {
             key = id, id = id, requesting = false, scheme = "", abortion = abortion, input = input, inputAt = 0, inputEnded = ended, chunked = chunked, headLeft = headLength, declared = declared, received = 0,
             unread = 0, credit = 0, window = this.limits.streamWindow, answering = Http2Answering.Head, left = 0, head = List<byte>(), isHead = isHead,
             blocks = List<Http2Block>(), data = List<byte>(), dataAt = 0, trailers = null, sendWindow = this.peer.initialWindow, taskEnded = false, endSent = false,
-            reset = false, resetWith = null, resetSent = false, refused = false
+            reset = false, resetWith = null, resetSent = false, refused = false, turn = null, waits = Http2Wait.Nothing, ending = null
         })
         this.opened.add(id)
         this.openedTokens.add(token)
