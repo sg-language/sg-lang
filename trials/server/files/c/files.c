@@ -22,7 +22,8 @@
      they ask, as nginx answers it (choice 1873);
    - `If-Modified-Since`, read as RFC 9110 reads a date (IMF-fixdate, RFC 850, asctime; the day of
      the week must be the date's; a moment `DateTime` cannot hold is no date), at or after the
-     second the file was last written: 304 with `last-modified`;
+     second the file was last written: 304 with `last-modified`; let be beside an `If-None-Match`, as RFC
+     9110 has it (13.1.3), whose tag is none of ours, since no version writes one (choice 4633);
    - `Range` of one range of bytes, `FIRST-LAST`, `FIRST-` or `-COUNT` (a number longer than 2^62
      is 2^62): 206 with `content-range`; one starting past the end, or `-0`, or any of a file of
      0 bytes, 416 with `content-range: bytes * /SIZE`; anything else (more than one range, a
@@ -547,7 +548,7 @@ static int serve(conn* c) {
             simple(c, 400, false, false, NULL);
             return -1;
         }
-        bool keep = minor == 1, host = false, chunked = false, if_range = false;
+        bool keep = minor == 1, host = false, chunked = false, if_range = false, if_none = false;
         long long length = 0;
         bool has_length = false;
         const uint8_t *since_v = NULL, *range_v = NULL;
@@ -591,6 +592,8 @@ static int serve(conn* c) {
                 if (!range_v) { range_v = value; range_n = value_len; }
             } else if (name_len == 8 && strncasecmp((const char*)name, "if-range", 8) == 0) {
                 if_range = true;
+            } else if (name_len == 13 && strncasecmp((const char*)name, "if-none-match", 13) == 0) {
+                if_none = true;
             }
             q = eol + 2;
         }
@@ -601,7 +604,7 @@ static int serve(conn* c) {
         bool get = method_len == 3 && memcmp(method, "GET", 3) == 0;
         bool head_only = method_len == 4 && memcmp(method, "HEAD", 4) == 0;
         if (!get && !head_only) simple(c, 405, keep, head_only, NULL);
-        else answer_file(c, target, target_len, keep, head_only, since_v, since_n, range_v, range_n, if_range);
+        else answer_file(c, target, target_len, keep, head_only, if_none ? NULL : since_v, since_n, range_v, range_n, if_range);
         answered = 1;
         p = head_end + length;
         if (!keep) {

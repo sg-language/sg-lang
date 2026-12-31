@@ -14,7 +14,7 @@ use futures_util::TryStreamExt;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Empty, Full, StreamBody};
 use hyper::body::{Frame, Incoming};
-use hyper::header::{HeaderValue, ACCEPT_RANGES, ALLOW, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, IF_MODIFIED_SINCE, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE};
+use hyper::header::{HeaderValue, ACCEPT_RANGES, ALLOW, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -341,7 +341,8 @@ async fn answer(request: Request<Incoming>, root: Arc<String>) -> Result<Respons
     };
     let modified = HeaderValue::from_str(&http_date(mtime)).expect("a date");
     let headers = request.headers();
-    if headers.get(IF_MODIFIED_SINCE).and_then(|v| parse_http_date(v.as_bytes())).is_some_and(|since| mtime <= since) {
+    let since = headers.get(IF_MODIFIED_SINCE).filter(|_| !headers.contains_key(IF_NONE_MATCH));
+    if since.and_then(|v| parse_http_date(v.as_bytes())).is_some_and(|since| mtime <= since) {
         let mut response = Response::new(Empty::new().map_err(|never| match never {}).boxed());
         *response.status_mut() = StatusCode::NOT_MODIFIED;
         response.headers_mut().insert(LAST_MODIFIED, modified);
