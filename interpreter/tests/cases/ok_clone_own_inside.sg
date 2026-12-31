@@ -1,0 +1,124 @@
+// A type that writes its own `clone` is cloned by it wherever it lies in what is cloned: in a union,
+// in a `Result`, in a tuple, behind a `T*`, also where nothing of the value is on the heap (choice
+// 4630). And a type that holds a list or a map of itself is cloned to its end.
+struct Turned : IClonable {
+    int at
+
+    Turned clone(read this) {
+        return Turned { at = this.at + 100 }
+    }
+}
+
+union Spot : IClonable {
+    Nowhere
+    At(Turned turned)
+}
+
+union Named : IClonable {
+    Nowhere
+    At(Turned turned, string name)
+}
+
+struct Ended : IClonable {
+    Result<Turned, int> done
+    Spot[2] spots
+    Spot? maybe
+}
+
+struct Node : IClonable {
+    Turned turned
+    Node*? next
+}
+
+union Tree : IClonable {
+    Leaf(Turned turned)
+    Both(Tree* left, Tree* right)
+}
+
+struct Folder : IClonable {
+    int size
+    HashMap<int, Folder> under
+    List<Folder> beside
+}
+
+struct Marked : IClonable {
+    Turned mark
+    HashMap<int, Marked> under
+}
+
+int at(read Spot spot) {
+    return match spot {
+        Nowhere => 0
+        At(turned) => turned.at
+    }
+}
+
+int sum(read Tree tree) {
+    return match tree {
+        Leaf(turned) => turned.at
+        Both(left, right) => sum(left) + sum(right)
+    }
+}
+
+Folder folder(int size) {
+    return Folder { size = size, under = HashMap<int, Folder>(), beside = List<Folder>() }
+}
+
+void main() {
+    print(at(Spot.At(Turned { at = 1 }).clone()))
+    print(at(Spot.Nowhere.clone()))
+    var spots = List<Spot>()
+    spots.add(Spot.At(Turned { at = 2 }))
+    spots.add(Spot.Nowhere)
+    var others = spots.clone()
+    print($"{at(others[0])} {at(others[1])} {at(spots[0])}")
+    var named = Named.At(Turned { at = 3 }, "three")
+    match named.clone() {
+        Nowhere => print("nowhere")
+        At(turned, name) => print($"{turned.at} {name}")
+    }
+    var held = HashMap<int, Spot>()
+    held.add(1, Spot.At(Turned { at = 4 }))
+    for entry in held.clone() {
+        print($"{entry.key} {at(entry.value)}")
+    }
+    var ended = Ended { done = Ok(Turned { at = 5 }), spots = Spot[2] { Spot.At(Turned { at = 6 }), Spot.Nowhere }, maybe = Spot.At(Turned { at = 7 }) }
+    var again = ended.clone()
+    match again.done {
+        Ok(turned) => print(turned.at)
+        Error(cause) => print(cause)
+    }
+    print($"{at(again.spots[0])} {at(again.spots[1])}")
+    var maybe = again.maybe
+    if maybe is not null {
+        print(at(maybe))
+    }
+    var pairs = List<(int, Spot)>()
+    pairs.add((8, Spot.At(Turned { at = 8 })))
+    for pair in pairs.clone() {
+        var (number, spot) = pair
+        print($"{number} {at(spot)}")
+    }
+
+    var node = Node { turned = Turned { at = 1 }, next = new Node { turned = Turned { at = 2 }, next = null } }
+    var first = node.clone()
+    print(first.turned.at)
+    var next = first.next
+    if next is not null {
+        print(next.turned.at)
+    }
+    print(sum(Tree.Both(new Tree.Leaf(Turned { at = 1 }), new Tree.Leaf(Turned { at = 2 })).clone()))
+
+    var root = folder(1)
+    var inner = folder(2)
+    inner.beside.add(folder(3))
+    root.under.add(5, inner)
+    for entry in root.clone().under {
+        print($"{entry.key} {entry.value.size} {entry.value.beside[0].size}")
+    }
+    var marked = Marked { mark = Turned { at = 1 }, under = HashMap<int, Marked>() }
+    marked.under.add(6, Marked { mark = Turned { at = 2 }, under = HashMap<int, Marked>() })
+    for entry in marked.clone().under {
+        print($"{entry.key} {entry.value.mark.at}")
+    }
+}

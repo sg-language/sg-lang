@@ -1,0 +1,166 @@
+// A `clone` of the program that panics leaves a list, an array, a struct or a variant copied halfway
+// (choice 4630): as the task of the `TaskGroup` unwinds, what was copied by then is ended once, and
+// nothing else is. The parts of a struct end the newest first, the items of a list in their order.
+struct Guest : IDisposable, IClonable {
+    string name
+    int number
+
+    void dispose(ref this) {
+        print($"{this.name} leaves")
+    }
+
+    Guest clone(read this) {
+        if this.number == 3 {
+            panic($"{this.name} stays one")
+        }
+        return Guest { name = $"{this.name} again".toString(), number = this.number }
+    }
+}
+
+struct Pair : IClonable {
+    Guest left
+    string between
+    Guest right
+}
+
+struct Room : IClonable {
+    Guest[4] guests
+}
+
+struct Table : IClonable {
+    string name
+    Guest host
+    List<Guest> guests
+    Guest[2] waiters
+}
+
+union Party : IClonable {
+    Nobody
+    Two(Guest first, string with, Guest second)
+    Many(List<Pair> pairs)
+}
+
+struct Evening : IClonable {
+    Result<Guest, int> opened
+    Guest*? alone
+    Party? party
+    (Guest, Guest) last
+}
+
+Guest guest(read string kind, int number) {
+    return Guest { name = $"{kind} {number}".toString(), number = number }
+}
+
+Pair pair(read string kind, int first) {
+    return Pair { left = guest(kind, first), between = $"the number {first} and the next".toString(), right = guest(kind, first + 1) }
+}
+
+async void list() {
+    var guests = List<Guest>()
+    for number in 1..6 {
+        guests.add(guest("guest", number))
+    }
+    await Task.delay(1)
+    print(guests.clone().length())
+}
+
+async void array() {
+    var room = Room { guests = Guest[4] { guest("child", 1), guest("child", 2), guest("child", 3), guest("child", 4) } }
+    await Task.delay(1)
+    print(room.clone().guests[0].name)
+}
+
+async void fields() {
+    var two = pair("dancer", 2)
+    await Task.delay(1)
+    print(two.clone().left.name)
+}
+
+async void variant() {
+    var party = Party.Two(guest("singer", 1), "a song that lies on the heap", guest("singer", 3))
+    await Task.delay(1)
+    print(party.clone() is Nobody)
+}
+
+async void inList() {
+    var pairs = List<Pair>()
+    pairs.add(pair("player", 0))
+    pairs.add(pair("player", 2))
+    pairs.add(pair("player", 4))
+    await Task.delay(1)
+    print(pairs.clone().length())
+}
+
+async void inStruct() {
+    var table = Table { name = "the table at the window", host = guest("host", 1), guests = List<Guest>(), waiters = Guest[2] { guest("waiter", 2), guest("waiter", 3) } }
+    table.guests.add(guest("friend", 4))
+    table.guests.add(guest("friend", 5))
+    await Task.delay(1)
+    print(table.clone().name)
+}
+
+async void inAll() {
+    var pairs = List<Pair>()
+    pairs.add(pair("reader", 4))
+    pairs.add(pair("reader", 2))
+    var evening = Evening { opened = Ok(guest("opener", 1)), alone = new guest("walker", 2), party = Party.Many(pairs), last = (guest("last", 6), guest("last", 7)) }
+    await Task.delay(1)
+    print(evening.clone().alone is null)
+}
+
+async void lastOfAll() {
+    var evening = Evening { opened = Ok(guest("opener", 1)), alone = null, party = null, last = (guest("last", 2), guest("last", 3)) }
+    await Task.delay(1)
+    print(evening.clone().alone is null)
+}
+
+// No copy panics here: each guest and each copy leaves once.
+async void whole() {
+    var pairs = List<Pair>()
+    pairs.add(pair("dreamer", 4))
+    pairs.add(pair("dreamer", 6))
+    var evening = Evening { opened = Ok(guest("opener", 1)), alone = new guest("walker", 2), party = Party.Many(pairs), last = (guest("last", 8), guest("last", 9)) }
+    var room = Room { guests = Guest[4] { guest("child", 5), guest("child", 6), guest("child", 7), guest("child", 8) } }
+    await Task.delay(1)
+    print(evening.clone().alone is null)
+    print(room.clone().guests[3].name)
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(list())
+    await group.whenAll()
+    print("--- array")
+    group = TaskGroup()
+    group.add(array())
+    await group.whenAll()
+    print("--- struct")
+    group = TaskGroup()
+    group.add(fields())
+    await group.whenAll()
+    print("--- variant")
+    group = TaskGroup()
+    group.add(variant())
+    await group.whenAll()
+    print("--- in a list")
+    group = TaskGroup()
+    group.add(inList())
+    await group.whenAll()
+    print("--- in a struct")
+    group = TaskGroup()
+    group.add(inStruct())
+    await group.whenAll()
+    print("--- in all")
+    group = TaskGroup()
+    group.add(inAll())
+    await group.whenAll()
+    print("--- the last")
+    group = TaskGroup()
+    group.add(lastOfAll())
+    await group.whenAll()
+    print("--- whole")
+    group = TaskGroup()
+    group.add(whole())
+    await group.whenAll()
+    print("the end")
+}
