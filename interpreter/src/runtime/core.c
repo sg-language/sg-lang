@@ -4585,6 +4585,41 @@ static inline void sg_room(sg_string* out, int64_t count) {
     out->ptr = made.ptr;
     out->cap = made.cap;
 }
+/* Items that go down by less than 64 bytes, as the rest of a list does when one is taken out, moved in pieces where the
+   `memmove` of glibc is slow with them (choice 4598). It moves 8 to 16 KB and more by `rep movsb` where the processor has it
+   quick (ERMS), and that takes a byte at a time where both places lie as near as this. glibc knows of it only on a processor
+   with quick short moves too (FSRM): on a Xeon 6975P-C without that sign 32 KB took 8.2 us in place of 0.16. A build that is
+   not optimised always goes by pieces, so that the tests do. */
+#if defined(__GLIBC__) && defined(__x86_64__) && !SG_FREESTANDING
+#include <cpuid.h>
+#define SG_MOVED_WHOLE 8000
+static bool sg_near_is_slow(void) {
+#ifdef __OPTIMIZE__
+    static int known; /* 1 no, 2 yes: every thread finds the same */
+    int is = __atomic_load_n(&known, __ATOMIC_RELAXED);
+    if (!is) {
+        unsigned a, b = 0, c, d = 0;
+        is = __get_cpuid_count(7, 0, &a, &b, &c, &d) && (b >> 9 & 1) && !(d >> 4 & 1) ? 2 : 1;
+        __atomic_store_n(&known, is, __ATOMIC_RELAXED);
+    }
+    return is == 2;
+#else
+    return true;
+#endif
+}
+__attribute__((noinline, unused)) static void* sg_move_long(void* to_, const void* from_, size_t n) {
+    char* to = to_;
+    const char* from = from_;
+    if ((uintptr_t)from - (uintptr_t)to < 64 && sg_near_is_slow())
+        for (; n > SG_MOVED_WHOLE; n -= SG_MOVED_WHOLE, to += SG_MOVED_WHOLE, from += SG_MOVED_WHOLE) memmove(to, from, SG_MOVED_WHOLE);
+    memmove(to, from, n);
+    return to_;
+}
+static inline void* sg_move_any(void* to, const void* from, size_t n) {
+    return n > SG_MOVED_WHOLE ? sg_move_long(to, from, n) : memmove(to, from, n);
+}
+#define memmove(to, from, n) sg_move_any(to, from, n)
+#endif
 /* At most 64 bytes moved with no call: both ends are read before either is written, so the two
    places may lie over each other, as `memmove` allows. The copy of macOS's library takes twice the
    time for fewer than 64 bytes (16 bytes: 3.9 ns against 1.9 ns, M3 Max), and glibc's the same time.
