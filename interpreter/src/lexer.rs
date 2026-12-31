@@ -7,6 +7,10 @@
 use crate::ast::{Letter, Spec};
 use crate::diag::{Diag, Span};
 
+/// How deep a program may nest blocks, expressions, the operators of a chain (`a + b + c`),
+/// the fields, calls and indexes read one after another, types and patterns.
+pub const MAX_NESTING: usize = 1000;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Int(u64),
@@ -1229,7 +1233,7 @@ impl<'a> Lexer<'a> {
                 if let Some(after) = self.src[span.end..].strip_prefix("include").filter(|after| ch == '#' && !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')) {
                     let named = after.split('\n').next().unwrap_or("").trim().strip_prefix('"').and_then(|rest| rest.split_once('"')).map(|(name, _)| name.strip_suffix(".h").unwrap_or(name));
                     let own = named.filter(|name| name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
-                    let diag = Diag::error(Span::new(start, span.end + "include".len()), "a module is named with `use`, not `#include`").note(crate::source::STD_NEEDS_NO_LINE);
+                    let diag = Diag::error(Span::new(start, span.end + "include".len()), "a module is named with `use`, not `#include`").note(crate::brought::STD_NEEDS_NO_LINE);
                     return Err(match own {
                         Some(name) => diag.hint(format!("`use {name}`")),
                         None => diag.hint("take the line away: `print`, `File` and `List` need no line, and a function of C is declared in an `extern` block, `extern { int abs(int value) }`"),

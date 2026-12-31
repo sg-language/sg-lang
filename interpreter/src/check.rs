@@ -9,7 +9,7 @@
 //!
 //! Not checked yet: borrow lifetimes (`from`), and conflicts between a `ref` and other borrows.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -119,7 +119,7 @@ type Late<V> = std::cell::OnceCell<(String, bool, V)>;
 
 impl<V> Default for Table<V> {
     fn default() -> Self {
-        Table { first: HashMap::new(), late: Default::default(), places: Default::default(), count: Default::default() }
+        Table { first: HashMap::default(), late: Default::default(), places: Default::default(), count: Default::default() }
     }
 }
 
@@ -907,7 +907,7 @@ impl Names {
 thread_local! {
     /// The aliases being resolved, the outer first, and the same names as a set: one that
     /// names itself is found here.
-    static RESOLVING: std::cell::RefCell<(Vec<String>, HashSet<String>)> = std::cell::RefCell::new((Vec::new(), HashSet::new()));
+    static RESOLVING: std::cell::RefCell<(Vec<String>, HashSet<String>)> = std::cell::RefCell::new((Vec::new(), HashSet::default()));
 }
 
 impl Names {
@@ -2921,7 +2921,7 @@ fn interface_callers(prog: &mut Program, names: &Names) {
     if prog.interfaces.is_empty() {
         return;
     }
-    let mut having: HashMap<String, Vec<String>> = HashMap::new();
+    let mut having: HashMap<String, Vec<String>> = HashMap::default();
     let typed = prog.structs.iter().map(|decl| (&decl.name, &decl.generics)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.generics)));
     for (name, _) in typed.filter(|(_, generics)| generics.is_empty()) {
         for said in names.implements.get(base_name(name)).into_iter().flatten() {
@@ -3762,14 +3762,14 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // What each type says about itself after `:`.
-    let mut copyable: HashSet<String> = HashSet::new();
-    let mut formattable: HashSet<String> = HashSet::new();
-    let mut equatable: HashSet<String> = HashSet::new();
-    let mut comparable: HashSet<String> = HashSet::new();
-    let mut keys: HashSet<String> = HashSet::new();
-    let mut clonable: HashSet<String> = HashSet::new();
-    let mut encodable: HashSet<String> = HashSet::new();
-    let mut decodable: HashSet<String> = HashSet::new();
+    let mut copyable: HashSet<String> = HashSet::default();
+    let mut formattable: HashSet<String> = HashSet::default();
+    let mut equatable: HashSet<String> = HashSet::default();
+    let mut comparable: HashSet<String> = HashSet::default();
+    let mut keys: HashSet<String> = HashSet::default();
+    let mut clonable: HashSet<String> = HashSet::default();
+    let mut encodable: HashSet<String> = HashSet::default();
+    let mut decodable: HashSet<String> = HashSet::default();
     let said = prog
         .structs
         .iter()
@@ -4117,7 +4117,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     default_method_rules(prog)?;
     public_defaults(prog, &structs, names)?;
 
-    let mut sigs: HashMap<String, FuncSig> = HashMap::new();
+    let mut sigs: HashMap<String, FuncSig> = HashMap::default();
     for func in &prog.funcs {
         let short = short_name(&func.name);
         if BUILTINS.contains(&short) {
@@ -4164,7 +4164,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // A function of C takes and gives what C can hold without a copy nobody sees.
-    let mut by_c_name: HashMap<&str, &Func> = HashMap::new();
+    let mut by_c_name: HashMap<&str, &Func> = HashMap::default();
     for func in prog.funcs.iter().filter(|func| func.foreign.is_some()) {
         let sig = &sigs[&func.name];
         foreign_sig(func, sig, &structs)?;
@@ -4184,7 +4184,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // A variable of C holds plain data, which C and SG lay out the same way.
-    let mut c_vars: HashMap<&str, (&CVarDecl, Ty)> = HashMap::new();
+    let mut c_vars: HashMap<&str, (&CVarDecl, Ty)> = HashMap::default();
     for var in &prog.cvars {
         let ty = resolve_type(&var.ty, names, false)?;
         let c_name = short_name(&var.name);
@@ -4234,7 +4234,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     }
 
     // A function C calls has a signature of C and a name C can use, one in the whole program.
-    let mut exported: HashMap<&str, &Func> = HashMap::new();
+    let mut exported: HashMap<&str, &Func> = HashMap::default();
     for func in prog.funcs.iter().filter(|func| func.export) {
         let c_name = short_name(&func.name);
         let sig = &sigs[&func.name];
@@ -4460,8 +4460,8 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         const_table.types.insert(decl.name.clone(), ty);
     }
     // For the const of each flag of a `flags enum`: the enum, and the flags from it on.
-    let mut below: HashMap<String, (String, Vec<String>)> = HashMap::new();
-    let mut flag_of: HashMap<String, String> = HashMap::new();
+    let mut below: HashMap<String, (String, Vec<String>)> = HashMap::default();
+    let mut flag_of: HashMap<String, String> = HashMap::default();
     for decl in prog.enums.iter().filter(|decl| decl.flags.is_some()) {
         for (at, variant) in decl.variants.iter().enumerate() {
             let rest = decl.variants[at..].iter().map(|variant| variant.name.clone()).collect();
@@ -4604,7 +4604,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // A method with type parameters of its own is read as it is written, and its copies are
     // methods of its type: one for each list of types it is called with (choice 2813). Those
     // of a generic struct or union stay with it, which is copied whole.
-    let mut written_methods: HashMap<(String, String), Func> = HashMap::new();
+    let mut written_methods: HashMap<(String, String), Func> = HashMap::default();
     let types = prog.structs.iter_mut().map(|decl| (&decl.name, &mut decl.methods, &mut decl.generic_methods)).chain(prog.enums.iter_mut().map(|decl| (&decl.name, &mut decl.methods, &mut decl.generic_methods)));
     for (owner, methods, generic_methods) in types {
         if methods.iter().all(|method| method.generics.is_empty()) {
@@ -4686,6 +4686,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         let static_init = sees.contains_key(&func.name);
         typed_calls(&mut func.body, names, sigs, src)?;
         PENDING.with(|pending| pending.borrow_mut().clear());
+        // What a lambda of a generic function returns is another type in each of its copies.
+        FOUND_RESULTS.with(|found| found.borrow_mut().clear());
         let read = checker.block(&mut func.body, &[]).map_err(|diag| match static_init && diag.msg.starts_with("there is no variable named") {
             true => diag.note("a static sees consts and other statics, not variables: its value is found once, the first time it is read"),
             false => diag,
@@ -4772,7 +4774,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     }
     // The bodies the interfaces write, each read once as a method of any type that has the
     // interface (choice 3856): `Self` is a type parameter asked for it.
-    let mut interface_sigs: HashMap<(usize, usize), FuncSig> = HashMap::new();
+    let mut interface_sigs: HashMap<(usize, usize), FuncSig> = HashMap::default();
     for (index, decl) in prog.interfaces.iter().enumerate() {
         let known = &names.interfaces[&decl.name];
         let this = known.language.iter().fold(Bounds::default().with_own(&decl.name), |bounds, language| bounds.with(language).unwrap_or(bounds));
@@ -4878,8 +4880,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // The copies of the generic functions that the bodies call, then those the copies call,
     // until no call asks for a new one (choice 2827). A copy is read as any other function;
     // what it notes for the language server is let go of, the function as written having said it.
-    let mut made: HashMap<String, FuncSig> = HashMap::new();
-    let mut asked: HashMap<String, (Span, Option<String>)> = HashMap::new();
+    let mut made: HashMap<String, FuncSig> = HashMap::default();
+    let mut asked: HashMap<String, (Span, Option<String>)> = HashMap::default();
     let broken: HashSet<String> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
         (Place::Generic(index), Some(_)) => Some(prog.generics[*index].name.clone()),
         _ => None,
@@ -4902,15 +4904,15 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         _ => None,
     }).collect();
     let declared = (prog.structs.len(), prog.enums.len());
-    let mut endless: HashSet<String> = HashSet::new();
+    let mut endless: HashSet<String> = HashSet::default();
     let mut structs_made = 0;
     let mut waiting: Vec<String> = Vec::new();
     // The copies of generic structs made so far, each with its place among the structs and
     // the place of its types; the methods called and not copied yet, and those copied.
-    let mut made_structs: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut made_structs: HashMap<String, (usize, usize)> = HashMap::default();
     let mut called: Vec<(String, String)> = Vec::new();
-    let mut methods_made: HashSet<(String, String)> = HashSet::new();
-    let mut methods_broken: HashSet<String> = HashSet::new();
+    let mut methods_made: HashSet<(String, String)> = HashSet::default();
+    let mut methods_broken: HashSet<String> = HashSet::default();
     loop {
         // The bodies inside `sg` that were called since the last round, and those they call.
         loop {
@@ -5363,7 +5365,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     let mut first: Vec<(bool, Diag)> = found.first.into_iter().enumerate().filter_map(|(index, diag)| Some((!matches!(places.get(index), Some(Place::Interface(..))), diag?))).collect();
     first.sort_by_key(|(copy, _)| *copy);
     let mut all: Vec<Diag> = first.into_iter().map(|(_, diag)| diag).chain(found.apart).collect();
-    let mut told: HashSet<(usize, usize, String)> = HashSet::new();
+    let mut told: HashSet<(usize, usize, String)> = HashSet::default();
     all.retain(|diag| told.insert((diag.span.start, diag.span.end, diag.msg.clone())));
     if !all.is_empty() {
         // By file and then by place in the file: the files lie one after another in the text.
@@ -5497,7 +5499,7 @@ impl Uncalled {
     /// Takes the functions and methods that wait still out of the program, and the statics
     /// nothing reads.
     fn leave_out(&self, prog: &mut Program, places: &[Place]) {
-        let (mut funcs, mut structs, mut enums) = (HashSet::new(), HashMap::<usize, HashSet<usize>>::new(), HashMap::<usize, HashSet<usize>>::new());
+        let (mut funcs, mut structs, mut enums) = (HashSet::default(), HashMap::<usize, HashSet<usize>>::default(), HashMap::<usize, HashSet<usize>>::default());
         for (index, place) in places.iter().enumerate().filter(|(index, _)| self.waits(*index)) {
             match *place {
                 Place::Func(at) => _ = funcs.insert(at),
@@ -5624,7 +5626,7 @@ fn statics_found(prog: &mut Program, src: &str, structs: &Structs, enums: &Enums
     for (owner, methods) in prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods))) {
         bodies.extend(methods.iter().map(|method| (format!("{owner}.{}", method.name), method)));
     }
-    let mut reads: HashMap<&str, Vec<(String, Span)>> = HashMap::new();
+    let mut reads: HashMap<&str, Vec<(String, Span)>> = HashMap::default();
     for decl in prog.statics.iter().filter(|decl| decl.value.is_none()) {
         reads.insert(&decl.name, crate::static_reads::statics_read(&given(bodies[decl.init.as_str()]), &bodies, fields));
     }
@@ -5648,7 +5650,7 @@ fn statics_found(prog: &mut Program, src: &str, structs: &Structs, enums: &Enums
         path.pop();
         None
     }
-    let mut done = HashSet::new();
+    let mut done = HashSet::default();
     for decl in prog.statics.iter().filter(|decl| decl.value.is_none()) {
         if let Some(circle) = around(&decl.name, &reads, &mut Vec::new(), &mut done) {
             let first = prog.statics.iter().find(|each| each.name == circle[0]).expect("a static of the program");
@@ -6021,7 +6023,7 @@ fn field_aligns(prog: &Program, structs: &Structs, layouts: &HashMap<String, (u6
 /// The layout of every struct and enum, after the check that none holds itself. One that
 /// would take more than `VALUE_BYTES` is an error at its name.
 fn value_layouts(prog: &Program, structs: &Structs, enums: &Enums) -> Res<HashMap<String, (u64, u64)>> {
-    let mut layouts = HashMap::new();
+    let mut layouts = HashMap::default();
     let named = prog.structs.iter().filter(|decl| !decl.opaque).map(|decl| (&decl.name, decl.name_span)).chain(prog.enums.iter().map(|decl| (&decl.name, decl.name_span)));
     for (name, span) in named {
         if measure(name, prog, structs, enums, &mut layouts).is_none() {
@@ -8217,7 +8219,7 @@ thread_local! {
     static SIZES: std::cell::RefCell<std::collections::BTreeMap<usize, (usize, String)>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     /// Where each `use` that brought a name is written: the others are shown dimmed by the
     /// editor (choice 2256).
-    static USED: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::new());
+    static USED: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::default());
     /// The borrows of items held apart when the program runs (choices 2011-2015), for
     /// `Program::windows`.
     static WINDOWS: std::cell::RefCell<std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
@@ -8233,11 +8235,13 @@ thread_local! {
     static CALLED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The name of each generic struct written with types, by where it is written, for
     /// `Program::instances`.
-    static WRITTEN_AS: std::cell::RefCell<HashMap<(usize, usize, usize), String>> = std::cell::RefCell::new(HashMap::new());
+    static WRITTEN_AS: std::cell::RefCell<HashMap<(usize, usize, usize), String>> = std::cell::RefCell::new(HashMap::default());
     /// Where each generic struct written with types is first written, by the name it has with
     /// them.
-    static WRITTEN_AT: std::cell::RefCell<HashMap<String, Span>> = std::cell::RefCell::new(HashMap::new());
-    /// The types the copies of generic functions were made with, for `Program::type_args`.
+    static WRITTEN_AT: std::cell::RefCell<HashMap<String, Span>> = std::cell::RefCell::new(HashMap::default());
+    /// The types the copies of generic functions were made with, for `Program::type_args`. None is
+    /// taken back when a reading is (`Checker::restore`): a generic struct first written there is
+    /// kept, and its defaults name their types by their places here (choice 4625).
     static TYPE_ARGS: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Every `for` over an iterator function (see `IterLoop`).
     static ITER_LOOPS: std::cell::RefCell<Vec<IterLoop>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -8252,31 +8256,33 @@ thread_local! {
     /// What each lambda read to find the type it returns was found to return (choice 3036), by
     /// where it is written and the types of its parameters. A lambda inside another is read for
     /// each reading of the one around it, the first only to find its type: kept here, it is read
-    /// that way once, not twice as often at each level of lambdas.
-    static FOUND_RESULTS: std::cell::RefCell<FoundResults> = std::cell::RefCell::new(HashMap::new());
+    /// that way once, not twice as often at each level of lambdas. Of one body at a time: a
+    /// generic function is read as it is written and again for each copy, at the same places
+    /// (choice 4626).
+    static FOUND_RESULTS: std::cell::RefCell<FoundResults> = std::cell::RefCell::new(HashMap::default());
     /// The copies of generic functions that calls read so far ask for, each asked for once.
     static WANTED: std::cell::RefCell<Vec<Wanted>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Where each `.clone()` of a value of a type parameter is written, in the generic functions
     /// read as they are written: their copies read it there as a copy of the whole value.
-    static PARAM_CLONES: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::new());
+    static PARAM_CLONES: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::default());
     /// Where each `compare` and `equals` called by name on a value of a type parameter is written,
     /// in the generic functions read as they are written, and which of the type parameters of
     /// its function the value is of: their copies read the call there as `named_of_param` says.
-    static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
     /// Where each `equals`, `compare`, `clone` and `encode` is called through the boxes of a value
     /// of a type parameter (choice 3230), `a.equals(b)` on a `read T* a`, in the generic
     /// functions read as they are written, and how many boxes the receiver was looked through.
     /// Their copies look through as many there, the type in the place of `T` being a box or not.
-    static PARAM_BOXES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    static PARAM_BOXES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
     /// The arguments of those calls, and of the ones on a value of a type parameter, that a
     /// generic function read as it is written lent as what a box owns, `read b` of a `T*` given
     /// as a `read T`, by their place, with how many boxes. Their copies lend them the same way,
     /// before the type in the place of `T` reads them: a number or a text takes no box.
-    static PARAM_UNBOXED: std::cell::RefCell<HashMap<(usize, usize), usize>> = std::cell::RefCell::new(HashMap::new());
+    static PARAM_UNBOXED: std::cell::RefCell<HashMap<(usize, usize), usize>> = std::cell::RefCell::new(HashMap::default());
     /// Where each `T.decode(ref from)` of a type parameter is written, in the generic functions
     /// read as they are written, and which of the type parameters of its function `T` is: their
     /// copies read the call there as the `decode` of the type in its place (`decode_made`).
-    static PARAM_DECODES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    static PARAM_DECODES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
     /// The copy whose body is being read, when it is one: its name, and how many copies deep
     /// it is from a call written outside every generic function.
     static COPY: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
@@ -9493,7 +9499,7 @@ fn type_methods<'t>(
     src: &str,
     formattable: &Said,
 ) -> Res<HashMap<String, FuncSig>> {
-    let mut methods: HashMap<String, FuncSig> = HashMap::new();
+    let mut methods: HashMap<String, FuncSig> = HashMap::default();
     for method in written {
         if method.name == "replace" {
             return Err(Diag::error(method.name_span, "`replace` is built in for every type and cannot be defined"));
@@ -10615,7 +10621,7 @@ fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums:
     // be `IDecodable` (choice 2825).
     let seen = |ty: &Ty| ty.with_params(&|param| sig.owner_generics.iter().find(|generic| generic.name == param).map(|generic| generic.ty.clone()));
     let types: Vec<Ty> = match instance_of(owner) {
-        Some(known) => known.args,
+        Some(known) => known.args.clone(),
         None => sig.owner_generics.iter().map(|generic| generic.ty.clone()).collect(),
     };
     // A default is read where the field is left out, as a literal that leaves it out is given it.
@@ -10722,8 +10728,8 @@ fn grows_without_end(prog: &Program, structs: &Structs, enums: &Enums, names: &N
     // Where each type parameter of each generic struct goes: into which type parameter of
     // which struct, and whether inside another type there.
     type Place = (String, usize);
-    let mut flows: HashMap<Place, Vec<(Place, bool, Span, String)>> = HashMap::new();
-    fn held(ty: &Ty, found: &mut Vec<Instance>) {
+    let mut flows: HashMap<Place, Vec<(Place, bool, Span, String)>> = HashMap::default();
+    fn held(ty: &Ty, found: &mut Vec<std::sync::Arc<Instance>>) {
         let mut inner = |ty: &Ty| held(ty, found);
         match ty {
             Ty::Struct(name) | Ty::Enum(name) => {
@@ -11319,7 +11325,6 @@ struct Saved {
     templates: usize,
     pending: usize,
     called: usize,
-    type_args: usize,
     iter_loops: usize,
     lent_calls: usize,
     let_go: usize,
@@ -11901,7 +11906,7 @@ impl<'a> Checker<'a> {
             iter_callee: std::cell::Cell::new(0),
             iter_callee_waits: std::cell::Cell::new(false),
             me: 0,
-            callees: std::cell::RefCell::new(HashMap::new()),
+            callees: std::cell::RefCell::new(HashMap::default()),
             ret: Ty::Void,
             sources: Vec::new(),
             from_this_by_default: false,
@@ -11922,19 +11927,19 @@ impl<'a> Checker<'a> {
             arm: None,
             unsafe_at: None,
             given_zero: false,
-            kept_lines: HashMap::new(),
-            arm_texts: HashMap::new(),
-            lent_templates: HashSet::new(),
+            kept_lines: HashMap::default(),
+            arm_texts: HashMap::default(),
+            lent_templates: HashSet::default(),
             null_under_condition: Vec::new(),
             equals_made: false,
             flags_made: None,
             settling_recv: false,
             recv_known: None,
-            const_texts: HashMap::new(),
+            const_texts: HashMap::default(),
             writing: false,
             written: Vec::new(),
             extern_arg: false,
-            read_words: HashMap::new(),
+            read_words: HashMap::default(),
             seen: crate::unread::Seen::default(),
             copy_called: None,
             generics: Vec::new(),
@@ -12551,7 +12556,7 @@ impl<'a> Checker<'a> {
     /// Notes the variables seen here when `name` is `HOLE` (choice 2527).
     fn at_hole(&self, name: &str) {
         let Some(record) = self.names.record.as_ref().filter(|_| name.ends_with(HOLE) && short_name(name) == HOLE) else { return };
-        let mut seen: HashSet<&str> = HashSet::new();
+        let mut seen: HashSet<&str> = HashSet::default();
         let mut scope = Vec::new();
         for var in self.scopes.iter().rev().flat_map(|scope| scope.vars.iter().rev()) {
             // A variable no one can name, `#lent` of a call given lambdas, is the checker's own.
@@ -16864,7 +16869,6 @@ impl<'a> Checker<'a> {
             templates: TEMPLATES.with(|list| list.borrow().len()),
             pending: PENDING.with(|list| list.borrow().len()),
             called: CALLED.with(|list| list.borrow().len()),
-            type_args: TYPE_ARGS.with(|list| list.borrow().len()),
             iter_loops: ITER_LOOPS.with(|list| list.borrow().len()),
             lent_calls: LENT_CALLS.with(|list| list.borrow().len()),
             let_go: LET_GO.with(|list| list.borrow().len()),
@@ -16887,7 +16891,6 @@ impl<'a> Checker<'a> {
         TEMPLATES.with(|list| list.borrow_mut().truncate(saved.templates));
         PENDING.with(|list| list.borrow_mut().truncate(saved.pending));
         CALLED.with(|list| list.borrow_mut().truncate(saved.called));
-        TYPE_ARGS.with(|list| list.borrow_mut().truncate(saved.type_args));
         ITER_LOOPS.with(|list| list.borrow_mut().truncate(saved.iter_loops));
         LENT_CALLS.with(|list| list.borrow_mut().truncate(saved.lent_calls));
         LET_GO.with(|list| list.borrow_mut().truncate(saved.let_go));
@@ -23028,11 +23031,11 @@ impl<'a> Checker<'a> {
         let node = self.node();
 
         // What the arms without a condition have settled: variant positions, or numbers.
-        let mut handled: HashSet<i128> = HashSet::new();
-        let mut handled_texts: HashSet<String> = HashSet::new();
+        let mut handled: HashSet<i128> = HashSet::default();
+        let mut handled_texts: HashSet<String> = HashSet::default();
         let mut handled_all = false;
         // The variants an arm without a condition names, with patterns inside or not.
-        let mut named: HashSet<i128> = HashSet::new();
+        let mut named: HashSet<i128> = HashSet::default();
         // With patterns inside patterns, the arms so far as the search for missing values sees
         // them (only those without a condition).
         // On a number, a character, a `bool` or a `T?` the search always runs: it counts the
@@ -32332,7 +32335,7 @@ fn header_names(prog: &Program, sigs: &HashMap<String, FuncSig>, structs: &Struc
         let aliases = prog.aliases.iter().map(|decl| (&decl.name, decl.name_span));
         structs.chain(prog.enums.iter().map(|decl| (&decl.name, decl.name_span))).chain(aliases).find(|(full, _)| *full == name).map_or(Span::new(0, 0), |(_, span)| span)
     };
-    let mut seen: HashMap<&str, &str> = HashMap::new();
+    let mut seen: HashMap<&str, &str> = HashMap::default();
     for full in &found {
         let short = short_name(full);
         let span = span_of(full);
@@ -32421,7 +32424,7 @@ fn not_plain(ty: &Ty, structs: &Structs) -> Option<Ty> {
 
 /// The structs and unions of plain data, laid out as C lays them out.
 fn plain_types(structs: &Structs) -> crate::raw::PlainTypes {
-    let mut plain = crate::raw::PlainTypes::new();
+    let mut plain = crate::raw::PlainTypes::default();
     for (name, info) in structs {
         if not_plain(&Ty::Struct(name.clone()), structs).is_none() {
             // What lays the values out and reads them takes a distinct type as its base.
@@ -32625,7 +32628,7 @@ fn layout_rules(prog: &Program, structs: &Structs) -> Res<()> {
     // The alignment `align(N)` asks for is not below the one the fields ask for, and a `packed`
     // struct holds no type with an alignment of its own: Windows keeps it, the others do not.
     let plain = plain_types(structs);
-    let mut clear = HashSet::new();
+    let mut clear = HashSet::default();
     for decl in prog.structs.iter().filter(|decl| plain.contains_key(&decl.name)) {
         if let Some((align, span)) = decl.layout.align {
             let mut without = plain.clone();

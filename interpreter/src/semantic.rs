@@ -9,7 +9,7 @@
 //! `readonly`. What the language's own module declares, and what the language has with no
 //! declaration (`List.add`, `print`), is `defaultLibrary`.
 
-use std::collections::HashMap;
+use crate::quick::HashMap;
 
 use crate::diag::Span;
 use crate::help;
@@ -56,7 +56,7 @@ pub struct Coloured {
 pub fn names(index: &Index, file: usize) -> Vec<Coloured> {
     let Some(known) = index.files.get(file) else { return Vec::new() };
     // A member of the language is looked for in its rows once for each name it has.
-    let mut of_language: HashMap<&str, Option<(Kind, u32)>> = HashMap::new();
+    let mut of_language: HashMap<&str, Option<(Kind, u32)>> = HashMap::default();
     let mut found = Vec::with_capacity(known.refs.len());
     for named in &known.refs {
         let kind = match &named.target {

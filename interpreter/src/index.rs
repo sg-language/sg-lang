@@ -9,7 +9,7 @@
 //! Only what is certain is kept: a name the checker noted is taken when the text at its place
 //! is the name of what it was found to mean, and left out otherwise.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{short_name, Func, Program, This};
@@ -424,7 +424,7 @@ impl<'a> Builder<'a> {
         // The parameters, also of a function that has no body to declare them in; and each
         // name after `from`, which is one of them.
         let types: HashMap<String, Ty> = self.decls.signature(owner.map(|(owner, _)| owner), if owner.is_some() { name } else { func.name.as_str() }).map(|signature| signature.params.iter().map(|(name, ty)| (name.to_string(), (*ty).clone())).collect()).unwrap_or_default();
-        let mut named: HashMap<&str, usize> = HashMap::new();
+        let mut named: HashMap<&str, usize> = HashMap::default();
         for param in &func.params {
             let shown = match types.get(&param.name) {
                 Some(ty) => format!("{ty} {}", param.name),
@@ -805,8 +805,8 @@ impl<'a> Builder<'a> {
         }
         found.sort_by_key(|(span, ..)| (span.start, span.end));
         found.dedup_by_key(|(span, ..)| (span.start, span.end));
-        let mut fields: HashMap<(String, usize), usize> = HashMap::new();
-        let mut declared = HashSet::new();
+        let mut fields: HashMap<(String, usize), usize> = HashMap::default();
+        let mut declared = HashSet::default();
         for (span, tuple, place, name, item, written) in &found {
             if *written && !fields.contains_key(&(tuple.clone(), *place)) {
                 if let Some(id) = self.symbol(SymbolKind::Field, &format!("{tuple}.{name}"), name, *span, None, format!("{item} {name}"), Some(item.clone()), false) {
@@ -852,7 +852,7 @@ impl Index {
     /// of the cache of packages, to tell whose code a file is.
     pub fn build(prog: &Program, decls: &Decls, sources: &Sources, cache: &[PathBuf]) -> Index {
         let index = Index { files: sources.files.iter().map(|_| FileIndex::default()).collect(), copyable: decls.copyable().clone(), ..Index::default() };
-        let mut builder = Builder { sources, decls, cache, extents: &prog.extents, index, members: HashMap::new(), locals: HashMap::new(), params: HashSet::new(), declared: HashSet::new(), defaults: prog.consts.iter().filter(|decl| decl.name.contains('#')).map(|decl| (decl.name.as_str(), decl.init.span)).collect() };
+        let mut builder = Builder { sources, decls, cache, extents: &prog.extents, index, members: HashMap::default(), locals: HashMap::default(), params: HashSet::default(), declared: HashSet::default(), defaults: prog.consts.iter().filter(|decl| decl.name.contains('#')).map(|decl| (decl.name.as_str(), decl.init.span)).collect() };
         for file in 0..sources.files.len() {
             builder.index.files[file].origin = builder.origin(file);
         }

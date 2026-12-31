@@ -10,7 +10,7 @@
 //! language given a value may compare it, write it or end it, and a value made or moved may end
 //! where it is.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diag::Span;
@@ -77,14 +77,14 @@ pub struct Finder<'a> {
 
 impl<'a> Finder<'a> {
     pub fn new(fields: &'a Fields, bodies: &'a HashSet<String>) -> Self {
-        let mut owned: HashMap<&'a str, Vec<&'static str>> = HashMap::new();
+        let mut owned: HashMap<&'a str, Vec<&'static str>> = HashMap::default();
         for name in bodies {
             let Some((owner, method)) = name.rsplit_once('.') else { continue };
             if let Some(method) = UNWRITTEN.iter().find(|each| **each == method) {
                 owned.entry(owner).or_default().push(method);
             }
         }
-        Finder { fields, bodies, in_place: HashSet::new(), owned, reached: HashMap::new() }
+        Finder { fields, bodies, in_place: HashSet::default(), owned, reached: HashMap::default() }
     }
 
     /// Starts on another body: where its places are written says nothing of those before.

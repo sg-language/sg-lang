@@ -2411,6 +2411,22 @@ fn takes_in_no_file_from_outside_its_folder() {
     assert_eq!((code, out.as_str(), err.as_str()), (0, "7\n", ""));
 }
 
+/// The files of a program are read beside one another (choice 4623), and each const of `embed` holds the bytes of the file it
+/// names, whichever file of the program it is written in.
+#[test]
+fn each_file_of_a_program_embeds_its_own() {
+    let dir = work("each_file_of_a_program_embeds_its_own");
+    std::fs::create_dir_all(dir.join("stock")).unwrap();
+    for (name, text) in [("one.txt", "1"), ("two.txt", "22"), ("three.txt", "333"), ("stock/one.txt", "4444"), ("stock/two.txt", "55555")] {
+        write(&dir, name, text);
+    }
+    write(&dir, "a.sg", "const byte[] One = embed(\"one.txt\")\nconst byte[] Two = embed(\"two.txt\")\n");
+    write(&dir, "main.sg", "use stock\n\nconst byte[] Three = embed(\"three.txt\")\n\nvoid main() {\n    print($\"{One.length()} {Two.length()} {Three.length()} {stock.first()} {stock.second()}\")\n}\n");
+    write(&dir, "stock/first.sg", "const byte[] One = embed(\"one.txt\")\n\npublic nint first() {\n    return One.length()\n}\n");
+    write(&dir, "stock/second.sg", "const byte[] Two = embed(\"two.txt\")\n\npublic nint second() {\n    return Two.length()\n}\n");
+    assert_eq!(ran(&sg(&dir, &["."])), (0, "1 2 3 4 5\n".into(), String::new()));
+}
+
 /// A const of `embed` declared as a `string` is told to keep the bytes and read them as text
 /// where they are used (#45), and the hint is a program that runs.
 #[test]

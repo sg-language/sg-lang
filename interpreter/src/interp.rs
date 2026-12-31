@@ -4645,7 +4645,7 @@ struct Interp<'a, 'e> {
     /// The types of the fields of each struct of plain data: how it lies in raw memory.
     plain: &'a crate::raw::PlainTypes,
     /// What each function of C takes and gives (see `Program::foreign`).
-    foreign: &'a HashMap<String, (Vec<Ty>, Ty)>,
+    foreign: &'a crate::quick::HashMap<String, (Vec<Ty>, Ty)>,
     /// Where the files of the language's own module and of the packages are in the text: a panic
     /// in them is shown at the call of the program's own code that led there (see `call`).
     libraries: &'a [(usize, usize)],
@@ -4839,7 +4839,7 @@ fn const_of(found: &Value) -> ConstVal {
 /// the way (an overflow, an index out of range) is a compile error, which tells the const it
 /// was found for. A const calls no function (choice 1606): they are all found before the
 /// bodies are checked.
-pub fn find_consts(prog: &Program, src: &str, only: &std::collections::HashSet<String>) -> Result<BTreeMap<String, ConstVal>, Diag> {
+pub fn find_consts(prog: &Program, src: &str, only: &crate::quick::HashSet<String>) -> Result<BTreeMap<String, ConstVal>, Diag> {
     let none = BTreeMap::new();
     let decls: Vec<&ConstDecl> = prog.consts.iter().filter(|decl| only.contains(&decl.name)).collect();
     run_consts(prog, src, &none, &decls)

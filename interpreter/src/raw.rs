@@ -14,7 +14,8 @@
 //! The memory comes from C's `calloc` and goes back with C's `free`, as in compiled code, so
 //! that what C gave with `malloc` can be given back with `Memory.free`, and the other way round.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::quick::HashMap;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::{LazyLock, Mutex};
 
