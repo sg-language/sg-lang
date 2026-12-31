@@ -292,12 +292,11 @@ class Desk(web.Desk):
 
 
 def served_of(text):
-    """(answers of 2xx, requests that had none, answers a second) of what `h2load` wrote."""
+    """(whole answers of 2xx, requests that had none, whole answers of 2xx a second) of what `h2load` wrote. Its `failed` holds the answers of 4xx and 5xx
+    and those that were cut (`errored`); its status codes count a cut answer as what its head said, and its rate every answer that was not cut."""
     seen = json.loads(text)["measurements"]
-    served = seen["status_codes"]["2xx"] - seen["requests"]["failed"] if seen["requests"]["succeeded"] < seen["status_codes"]["2xx"] else seen["status_codes"]["2xx"]
-    unserved = seen["requests"]["failed"] + seen["requests"]["errored"] + sum(n for kind, n in seen["status_codes"].items() if kind != "2xx")
-    asked = seen["requests"]["succeeded"] or 1
-    return served, unserved, seen["request_per_second"] * served / asked
+    requests = seen["requests"]
+    return requests["succeeded"], requests["failed"], seen["request_per_second"] * requests["succeeded"] / ((requests["done"] - requests["errored"]) or 1)
 
 
 # ---- the cases. Each is (its name, what it is, the kind of server behind it, whether it needs `h2load` and `oha`, what is done to it).
@@ -744,10 +743,11 @@ def report(result):
 
 
 def self_test():
-    told = lambda ok, failed, bad: json.dumps({"measurements": {"request_per_second": 100.0, "requests": {"succeeded": ok, "failed": failed, "errored": 0},
-                                                                 "status_codes": {"2xx": ok - bad, "3xx": 0, "4xx": 0, "5xx": bad}}})
-    assert served_of(told(1000, 0, 0)) == (1000, 0, 100.0)
-    assert served_of(told(1000, 7, 100)) == (900, 107, 90.0)
+    # What h2load 1.72.0 wrote of a server that answered 700 times with 200 and 200 times with 502, and cut 100 answers halfway.
+    told = {"duration": 0.018908, "request_per_second": 47598.8999, "requests": {"total": 1000, "started": 1000, "done": 1000, "succeeded": 700, "failed": 300, "errored": 100, "timeout": 0},
+            "status_codes": {"2xx": 800, "3xx": 0, "4xx": 0, "5xx": 200}}
+    served, unserved, rate = served_of(json.dumps({"measurements": told}))
+    assert (served, unserved) == (700, 300) and abs(rate - 700 / told["duration"]) < 1, (served, unserved, rate)
     for closing in (False, True):
         names = [case[0] for case in cases(closing)]
         assert len(names) == len(set(names)) and {program_of(case) for case in cases(closing)} == set(FOLDERS), names

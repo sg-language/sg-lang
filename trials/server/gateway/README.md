@@ -40,7 +40,7 @@ answers and bodies that are cut, connections that are kept, and one server, then
 
 ## Whom it favours, and what to know
 
-- **Go's library has the whole of it but the choice of the server.** It is 130 lines there, 180 in Rust and 274 in SG, where the rules for the headers and for the bodies are the program's own.
+- **Go's library has the whole of it but the choice of the server.** It is 130 lines there, 180 in Rust and 280 in SG, where the rules for the headers and for the bodies are the program's own.
 - **SG copies a body once more on its way in.** `ctx.request.bodyReader()` lends the body to the application, and `HttpClient` takes one it owns, so the pieces go through a channel. It counts in `gateway-upload`, against SG.
 - **SG asks before it sends a body of 1 MB** (`Expect: 100-continue`), as its client does for every large body: one more way there and back. Go's and Rust's clients send at once. Against SG.
 - **SG reads the address of each request anew** (`Url.parse`), where the other two change the host in the address they have. Against SG.
