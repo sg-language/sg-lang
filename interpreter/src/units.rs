@@ -2261,9 +2261,16 @@ pub struct Built {
     lent: bool,
     /// The program has files of C of its own, which may keep something for others that nothing names.
     own: bool,
+    /// The files its C took in: the headers of the system, and the program's own files of C with theirs.
+    pub headers: std::collections::BTreeSet<PathBuf>,
 }
 
 impl Built {
+    /// The objects it is linked of.
+    pub fn objects(&self) -> &[PathBuf] {
+        &self.objects
+    }
+
     /// Takes the objects out of the cache: no program could be linked of them.
     pub fn forget(&self) {
         crate::cc::forget(&self.objects);
@@ -2417,7 +2424,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let compiler = cc.get_program().to_owned();
     let flags = crate::cc::compile_only(cc.get_args());
     let before = before(code, lines);
-    let (source, mut said) = preprocessed(&compiler, &flags, &before, lines, work)?;
+    let (source, mut said, headers) = preprocessed(&compiler, &flags, &before, lines, work)?;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let clang = crate::cc::is_clang(&compiler.to_string_lossy());
     // The aliases are the assembler's, which a build that writes no machine code before it links has no use for.
@@ -2471,28 +2478,47 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         std::fs::write(&nothing, "typedef int sg_nothing;\n").map_err(|error| format!("cannot write {}: {error}", nothing.display()))?;
         objects.push(nothing);
     }
-    Ok(Built { objects, said, lent, own: before.own })
+    Ok(Built { objects, said, lent, own: before.own, headers })
 }
 
-/// The C as it comes out of the preprocessor, and what that said of the program's own files of C (`#warning`). These are in
-/// it under their whole path; what they take in lies beside them.
-fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<(Vec<u8>, Vec<u8>), Not> {
-    let (given, out) = (work.join("units.c"), work.join("units.i"));
+/// The C as it comes out of the preprocessor, what that said of the program's own files of C (`#warning`), and the files it took in.
+/// Those of the program are in it under their whole path; what they take in lies beside them.
+fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<(Vec<u8>, Vec<u8>, std::collections::BTreeSet<PathBuf>), Not> {
+    let (given, out, rule) = (work.join("units.c"), work.join("units.i"), work.join("units.d"));
     std::fs::write(&given, &before.text).map_err(|error| format!("cannot write {}: {error}", given.display()))?;
     let mut preprocess = Command::new(compiler);
     preprocess.args(flags).arg("-E");
     if !lines && !before.own {
         preprocess.arg("-P");
     }
-    let ran = preprocess.arg("-o").arg(&out).arg(&given).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+    let ran = preprocess.args(["-MD", "-MF"]).arg(&rule).arg("-o").arg(&out).arg(&given).stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
     if !ran.status.success() {
         return Err(if before.own { Not::Asked } else { Not::Failed(crate::cc::first_lines(&ran.stderr)) });
     }
     let source = std::fs::read(&out).map_err(|error| format!("cannot read {}: {error}", out.display()))?;
+    let headers = taken_in(&std::fs::read_to_string(&rule).unwrap_or_default()).into_iter().filter(|file| *file != given).collect();
     Ok(match before.own {
-        true => (if lines { source } else { marks_of_own(&source) }, ran.stderr),
-        false => (source, Vec::new()),
+        true => (if lines { source } else { marks_of_own(&source) }, ran.stderr, headers),
+        false => (source, Vec::new(), headers),
     })
+}
+
+/// The files in a rule a C compiler wrote for `make`: `units.i: units.c /usr/include/stdio.h \` and on in the next line. In a name a
+/// space and a `#` have a backslash before them, and a `$` is written twice.
+fn taken_in(rule: &str) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut name = String::new();
+    let mut letters = rule.split_once(": ").map_or("", |(_, files)| files).chars().chain(['\n']).peekable();
+    while let Some(letter) = letters.next() {
+        match (letter, letters.peek()) {
+            ('\\', Some('\n' | '\r')) => {}
+            ('\\', Some(' ' | '#')) | ('$', Some('$')) => name.extend(letters.next()),
+            (' ' | '\n' | '\r' | '\t', _) if name.is_empty() => {}
+            (' ' | '\n' | '\r' | '\t', _) => files.push(PathBuf::from(std::mem::take(&mut name))),
+            _ => name.push(letter),
+        }
+    }
+    files
 }
 
 /// What comes out of the preprocessor with no mark of lines but those of the program's own files of C, for which it was asked
@@ -2564,7 +2590,7 @@ impl Unit {
 /// Whether the cache has an object, whose time then says in which half of a day it was last used, so that what a build is
 /// about to link is never as old as what `sweep_units` takes away. The linker of macOS writes the time of each object into
 /// the program, and a debugger leaves out one whose time is another by then: builds beside each other give it the same.
-fn kept(object: &Path) -> bool {
+pub(crate) fn kept(object: &Path) -> bool {
     const HALF_A_DAY: u64 = 12 * 60 * 60;
     let Some(modified) = crate::cc::is_there(object).and_then(|known| known.modified().ok()) else { return false };
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
@@ -2605,6 +2631,15 @@ fn beside<S, T: Send>(threads: usize, count: usize, own: impl Fn() -> S + Sync, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a C compiler writes of the files it took in, read as `make` reads it.
+    #[test]
+    fn the_files_of_a_rule_are_read() {
+        let files = |rule: &str| taken_in(rule).iter().map(|file| file.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(files("units.i: units.c /usr/include/stdio.h \\\n /usr/include/x86_64-linux-gnu/bits/types.h \\\n  /opt/a\\ b/c\\#1/d$$.h\n"), ["units.c", "/usr/include/stdio.h", "/usr/include/x86_64-linux-gnu/bits/types.h", "/opt/a b/c#1/d$.h"]);
+        assert_eq!(files("C:\\work\\units.i: C:\\work\\units.c \\\r\n  C:\\Program\\ Files\\ucrt\\stdio.h\r\n"), ["C:\\work\\units.c", "C:\\Program Files\\ucrt\\stdio.h"]);
+        assert!(files("").is_empty() && files("units.i:\n").is_empty());
+    }
 
     /// A long function that goes round a loop in a loop stands for itself, for GCC in a build that optimises.
     #[test]

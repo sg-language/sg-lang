@@ -25,7 +25,7 @@ pub fn compiler() -> Result<String, String> {
     }
     #[cfg(windows)]
     {
-        if std::process::Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        if identity("clang".as_ref()).is_ok_and(|said| said.contains("clang version")) {
             return Ok("clang".to_string());
         }
         if Path::new(LLVM_CLANG).exists() {
@@ -785,6 +785,12 @@ fn asked(compiler: &std::ffi::OsStr, args: &[std::ffi::OsString]) -> Result<(Str
     let said = (String::from_utf8_lossy(&output.stdout).into_owned(), String::from_utf8_lossy(&output.stderr).into_owned());
     known.insert(words, said.clone());
     Ok(said)
+}
+
+/// The file `name` (`libz.so`) where the C compiler looks for what it links, if it is there.
+pub(crate) fn linked_from(compiler: &std::ffi::OsStr, name: &str) -> Option<std::path::PathBuf> {
+    let (said, _) = asked(compiler, &[format!("-print-file-name={name}").into()]).ok()?;
+    Some(std::path::PathBuf::from(said.trim_end())).filter(|path| path.is_absolute() && path.is_file())
 }
 
 /// The start of the sum an object of the cache is named by, before its text: the compiler, what it says it is, its flags, and what
