@@ -1,0 +1,86 @@
+// The condition of a `while` runs again before every round, so what it moves is gone when the
+// next round asks it.
+
+struct Holder {
+    List<int> numbers
+    int turns
+}
+
+bool full(List<int> numbers, int item) {
+    return numbers.length() + item > 5
+}
+
+bool fullShared(shared locked List<int> numbers, int item) {
+    lock numbers as list {
+        list.add(item)
+        return list.length() > 5
+    }
+}
+
+union Step {
+    Next(int item)
+    Last
+}
+
+Step after(List<int> numbers, int item) {
+    return numbers.length() > item ? Step.Next(item + 1) : Step.Last
+}
+
+void owned() {
+    var numbers = List<int> { 1 }
+    var item = 0
+    while !full(numbers, item) {
+        item += 1
+    }
+}
+
+void sharedOne(shared locked List<int> numbers) {
+    var item = 0
+    while !fullShared(numbers, item) {
+        item += 1
+    }
+}
+
+void aField() {
+    var holder = Holder { numbers = List<int> { 1 }, turns = 0 }
+    while !full(holder.numbers, holder.turns) {
+        holder.turns += 1
+    }
+}
+
+void aName() {
+    var numbers = List<int> { 1, 2, 3 }
+    var item = 0
+    while after(numbers, item) is Next(next) {
+        item = next
+    }
+}
+
+void goesOn(bool early) {
+    var numbers = List<int> { 1 }
+    var item = 0
+    while !full(numbers, item) {
+        item += 1
+        if early {
+            continue
+        }
+        numbers = List<int> { item }
+    }
+}
+
+async void waits(shared locked List<int> numbers) {
+    var item = 0
+    while item > 3 || !fullShared(numbers, item) {
+        await Task.delay(1)
+        item += 1
+    }
+}
+
+async void main() {
+    owned()
+    sharedOne(new shared locked List<int>())
+    aField()
+    aName()
+    goesOn(true)
+    await waits(new shared locked List<int>())
+}

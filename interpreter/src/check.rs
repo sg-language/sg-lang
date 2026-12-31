@@ -11358,7 +11358,14 @@ struct LoopCx {
     /// What was moved at each `continue` of the loop, and, once its body is checked, also at
     /// its end if the end is reached: where the rounds after the first start.
     continues: Vec<Moves>,
-    /// What was moved when the loop started.
+    /// What was moved when its body started for the first time, after the condition of a `while`.
+    before: Moves,
+}
+
+/// What there was before the condition of a `while`.
+struct Head {
+    /// How many touches of places there were (`Borrows::touched`).
+    touched: usize,
     before: Moves,
 }
 
@@ -15911,7 +15918,7 @@ impl<'a> Checker<'a> {
                 self.scopes.push(Scope::default());
                 let exit = first_break(body, label.as_ref());
                 let fails = exit.map_or(NamesSeen::Fails, NamesSeen::Break);
-                let head = self.borrows.touched.len();
+                let head = Head { touched: self.borrows.touched.len(), before: self.moves() };
                 let made = self.borrows.next_id;
                 let found = self.condition(cond, fails);
                 self.condition_over(cond, made);
@@ -17662,9 +17669,9 @@ impl<'a> Checker<'a> {
 
     /// A value moved inside a loop is gone when the next iteration starts: the end of the
     /// body and every `continue` of the loop start one. `label`: the name of the loop.
-    /// `head`: where the touches of the loop's own head begin, a `while`'s condition, which runs
-    /// again before every round (choice 1592).
-    fn loop_body(&mut self, body: &mut Block, narrow: &[String], binds: Binds, label: Option<&Label>, head: Option<usize>) -> Res<LoopCx> {
+    /// `head`: what there was before the loop's own head, a `while`'s condition, which runs
+    /// again before every round (choice 1592), and so takes what it takes in each of them.
+    fn loop_body(&mut self, body: &mut Block, narrow: &[String], binds: Binds, label: Option<&Label>, head: Option<Head>) -> Res<LoopCx> {
         if let Some(label) = label {
             if let Some(outer) = self.loop_cx.iter().find_map(|cx| cx.label.as_ref().filter(|named| named.name == label.name)) {
                 return Err(Diag::error(label.span, format!("a loop around this one is already named `{}`", label.name))
@@ -17673,9 +17680,10 @@ impl<'a> Checker<'a> {
             }
         }
         let before = self.moves();
-        let mark = head.unwrap_or(self.borrows.touched.len());
+        let kind = if head.is_some() { "while" } else { "for" };
+        let head = head.unwrap_or_else(|| Head { touched: self.borrows.touched.len(), before: before.clone() });
         self.loops += 1;
-        self.loop_cx.push(LoopCx { depth: self.scopes.len(), label: label.cloned(), kind: if head.is_some() { "while" } else { "for" }, used: false, breaks: Vec::new(), continues: Vec::new(), before: Vec::new() });
+        self.loop_cx.push(LoopCx { depth: self.scopes.len(), label: label.cloned(), kind, used: false, breaks: Vec::new(), continues: Vec::new(), before: Vec::new() });
         let result = self.block_with(body, narrow, binds);
         let mut cx = self.loop_cx.pop().expect("pushed above");
         self.loops -= 1;
@@ -17689,8 +17697,8 @@ impl<'a> Checker<'a> {
             starts.push(self.moves());
         }
         for start in &starts {
-            self.moved_for_next_round(&before, start)?;
-            self.lent_for_next_round(&before, start, mark);
+            self.moved_for_next_round(&head.before, start)?;
+            self.lent_for_next_round(&head.before, start, head.touched);
         }
         cx.continues = starts;
         cx.before = before;
