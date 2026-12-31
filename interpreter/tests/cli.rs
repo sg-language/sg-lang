@@ -988,12 +988,12 @@ fn what_nothing_calls_is_left_out_of_the_c() {
     }
 }
 
-/// In a program whose panics unwind, a call of an async function clears its own part of its frame and
-/// not the frames of what it may call: a buffer in one of those would be written, and its memory
-/// taken, by every call that never comes to it.
+/// In a program whose panics unwind, a call of an async function clears what a panic would drop and nothing
+/// else (choice 4601): neither the frames of what it may call nor a buffer of its own, which would be written,
+/// and its memory taken, by every call that never comes to it.
 #[test]
-fn a_call_does_not_clear_the_frames_of_what_it_may_call() {
-    let dir = work("a_call_does_not_clear_the_frames_of_what_it_may_call");
+fn a_call_clears_only_what_a_panic_drops() {
+    let dir = work("a_call_clears_only_what_a_panic_drops");
     let program = "async void main() {
     var group = TaskGroup()
     group.add(asked(1))
@@ -1012,6 +1012,9 @@ async void filled(int n) {
     await Task.delay(1)
     buffer[n] = 1
     print(buffer[n])
+    var names = List<string> { \"a\" }
+    await Task.delay(1)
+    print(names.length() + buffer[n])
 }
 ";
     write(&dir, "p.sg", program);
@@ -1021,12 +1024,12 @@ async void filled(int n) {
         let line = c.lines().find(|line| line.starts_with(&format!("static inline void a_init_{name}(")) && line.contains('{'));
         line.unwrap_or_else(|| panic!("the C has no a_init_{name}")).to_string()
     };
-    for name in ["asked", "filled"] {
-        // On Windows on Arm a panic ends the process, so no frame unwinds and none is cleared (choice 2631).
-        let own = format!("sg_zero(f, offsetof(F_{name}, sg_u));");
-        let wanted = if sg::emit_c::PANIC_ISOLATES { cleared(name).contains(&own) } else { !cleared(name).contains("sg_zero(") };
-        assert!(wanted, "{}", cleared(name));
-    }
+    assert!(!cleared("asked").contains("sg_zero("), "{}", cleared("asked"));
+    // The list, which lies behind the buffer. On Windows on Arm a panic ends the process, so no frame unwinds and
+    // nothing is cleared (choice 2631).
+    let line = cleared("filled");
+    let wanted = if sg::emit_c::PANIC_ISOLATES { line.contains("sg_zero(&f->v_names") && line.contains("offsetof(F_filled, sg_u) - offsetof(F_filled, v_names") } else { !line.contains("sg_zero(") };
+    assert!(wanted, "{line}");
 }
 
 /// A task holds the frame of a large call while that call runs, and not before or after (choice 4600), whether the call is

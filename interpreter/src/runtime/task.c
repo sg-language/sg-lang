@@ -97,7 +97,7 @@ static _Thread_local sg_task* sg_job_now = NULL;
    them, however deep one is inside another. The blocks are freed when the task ends
    (`sg_job_run`), and one of more than `SG_FRAME_MOST` bytes once nothing lies in it. A frame never moves: what it lends stays where it is. */
 #ifndef SG_FRAME_MOST
-#define SG_FRAME_MOST 4096 /* bytes a task may hold for a call it does not make now (choice 4600) */
+#define SG_FRAME_MOST 16384 /* bytes a task may hold for a call it does not make now (choice 4600) */
 #endif
 typedef struct sg_ichunk {
     struct sg_ichunk* below;

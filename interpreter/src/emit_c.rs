@@ -138,7 +138,7 @@
 //! the calling function takes once for all such calls it makes (`sg_islot`, the field
 //! `sg_is` of its frame) and gives back when it ends, so `a_poll_...` of such a function is
 //! its machine (`a_body_...`) and then that. A function awaited by its name has its frame in the
-//! caller's (`sg_u`), or, above 4 KB, in a block of its own while it runs (`SG_FRAME_OF`). `await value.method(...)` is `sg_ia_...`, which
+//! caller's (`sg_u`), or, above 16 KB, in a block of its own while it runs (`SG_FRAME_OF`). `await value.method(...)` is `sg_ia_...`, which
 //! takes the room and starts the method, a place to come back to, and `sg_ip_...`, which
 //! runs it.
 //!
@@ -9785,6 +9785,9 @@ impl<'a> Emitter<'a> {
         let frame = format!("F_{name}");
         let (mut fields, mut shared, mut deps) = (String::from("    int sg_state;\n"), String::new(), Vec::new());
         let mut apart = false;
+        // What a panic that unwinds drops stands last, side by side: that alone is cleared as the
+        // call begins, and not a buffer the call may never use.
+        let (mut held, mut first_held) = (String::new(), None);
         if ret != Ty::Void {
             let _ = writeln!(fields, "    {} sg_ret;", self.ctype(&ret, span)?);
         }
@@ -9834,11 +9837,20 @@ impl<'a> Emitter<'a> {
                     }
                 }
             } else {
-                let _ = writeln!(fields, "    {line}");
+                match self.unwinds && drops.contains(&field.name) {
+                    true => {
+                        first_held.get_or_insert_with(|| field.place.clone());
+                        let _ = writeln!(held, "    {line}");
+                    }
+                    false => {
+                        let _ = writeln!(fields, "    {line}");
+                    }
+                }
                 let _ = writeln!(defines, "#define {} (sg_f->{})", field.name, field.place);
             }
             let _ = writeln!(undefines, "#undef {}", field.name);
         }
+        fields.push_str(&held);
         if !shared.is_empty() {
             let _ = writeln!(fields, "    union {{{shared} }} sg_u;");
         }
@@ -9896,15 +9908,19 @@ impl<'a> Emitter<'a> {
         // place the frame drops that is not a parameter is moved out of once, which leaves it as
         // a move does.
         let mut empty = String::new();
-        // The frames of what it calls are left as they are: they come last (`sg_u`), each is cleared
-        // as its call begins, and no frame drops what is in another. Cleared here, a buffer in one
-        // function would be written at each call of all that may lead to it.
+        // Nothing else is cleared: neither what no panic drops, nor the frames of what it calls, which
+        // come last (`sg_u`). A buffer in one function would be written at each call of all that may
+        // lead to it, and at each of its own that has no use for it.
         if self.unwinds {
-            match shared.is_empty() {
-                true => empty.push_str(" sg_zero(f, sizeof *f);"),
-                false => {
-                    let _ = write!(empty, " sg_zero(f, offsetof({frame}, sg_u));");
-                }
+            if apart {
+                empty.push_str(" f->sg_apart = false;");
+            }
+            if leaves_with {
+                empty.push_str(" f->sg_gives = false;");
+            }
+            if let Some(first) = &first_held {
+                let end = if shared.is_empty() { "sizeof *f".to_string() } else { format!("offsetof({frame}, sg_u)") };
+                let _ = write!(empty, " sg_zero(&f->{first}, {end} - offsetof({frame}, {first}));");
             }
             for (cname, ty) in self.frame_drops.borrow().iter() {
                 let unset = kept(cname).filter(|_| !params.iter().any(|(_, param)| param == cname));
