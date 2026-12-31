@@ -837,6 +837,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         laid_out: HashSet::new(),
         waiting_types: Vec::new(),
         unchecked: Vec::new(),
+        counts: Vec::new(),
         break_to: None,
         guards: Vec::new(),
         stmt_scope: None,
@@ -3691,6 +3692,8 @@ struct Emitter<'a> {
     /// The copy of a loop that runs without the overflow test of its sums is being written:
     /// the statements that add to them, written without the test.
     unchecked: Vec<&'a Stmt>,
+    /// The `if`s of the loop being written that only count (`sums::counts`).
+    counts: Vec<&'a Stmt>,
     /// In that copy, `break` leaves both copies: it goes to this label after them, and the
     /// flag says that one did.
     break_to: Option<(String, bool)>,
@@ -10972,7 +10975,13 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{}sg_out_give();", "    ".repeat(depth));
             self.clean = true;
         }
+        // The `if`s that only count in the innermost loop around them, written without a branch.
+        let is_loop = matches!(stmt.kind, StmtKind::While { .. } | StmtKind::For { .. } | StmtKind::ForEach { .. });
+        let counts = (is_loop && !self.checked).then(|| std::mem::replace(&mut self.counts, sums::counts(stmt)));
         let written = self.stmt_in(stmt, depth, out);
+        if let Some(around) = counts {
+            self.counts = around;
+        }
         if quiet_loop {
             self.clean = false;
         }
@@ -11318,6 +11327,18 @@ impl<'a> Emitter<'a> {
                         kept = self.hold();
                     }
                     cond = temp;
+                }
+                // `if c { count += 1 }` in a loop that does not read `count`: 1 or 0 is added, and
+                // no branch is left to guess (`sums::counts`).
+                if names.is_empty() && !chained && self.counts.iter().any(|count| std::ptr::eq(*count, stmt)) {
+                    let count = sums::count(stmt).expect("`counts` gives only these");
+                    if let Some(ty) = self.int_local(count.name) {
+                        let (place, _) = self.slot(count.target)?;
+                        let (value, holds) = (self.value(count.value)?, self.temp());
+                        let sum = self.arithmetic(count.op, ty, &place, &format!("{holds} ? {value} : 0"), stmt.span);
+                        let _ = writeln!(out, "{pad}bool {holds} = {cond};\n{pad}{place} = {sum};");
+                        return Ok(());
+                    }
                 }
                 let _ = writeln!(out, "{pad}if ({cond}) {{");
                 self.block_with(then, depth + 1, out, names)?;
