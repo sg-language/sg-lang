@@ -25,6 +25,7 @@ pub fn text() -> String {
     };
     piece("SG: the runtime and the library", &[SG]);
     piece("mimalloc", &["Copyright (c) 2018-2026, Microsoft Research, Daan Leijen", crate::mimalloc::LICENSE]);
+    piece("musl", &[include_str!("runtime/musl/COPYRIGHT"), include_str!("runtime/musl/NOTICES")]);
     piece("Unicode: the tables of characters", &[noted("unicode/tables.sg", "UNICODE LICENSE V3", "authorization of the copyright holder.")]);
     piece("zlib", &[noted("compression/compression.sg", "Copyright (C) 1995", "from any source distribution.")]);
     piece("HACL*", &["Copyright (c) INRIA and Microsoft Corporation. All rights reserved.", crate::std_c::HACL_LICENSE]);
@@ -123,7 +124,7 @@ mod tests {
             assert!(!line.starts_with("//") && !line.starts_with("/*") && !line.starts_with(" *") && !line.contains('\r') && line.trim_end() == line, "{line:?}");
         }
         let names: Vec<&str> = told.lines().filter_map(|line| line.strip_prefix("== ")).collect();
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 10);
         // Every piece has its row in the table of the page, and the page no row more.
         let page = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../website/words/sg-help-licenses.md")).unwrap();
         let table: Vec<&str> = page.lines().skip_while(|line| !line.starts_with("| The code |")).skip(2).take_while(|line| line.starts_with('|')).collect();

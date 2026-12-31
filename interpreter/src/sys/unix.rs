@@ -1074,7 +1074,16 @@ pub(crate) fn rename_new(from: &str, to: &str) -> std::io::Result<()> {
         // RENAME_EXCL
         unsafe { renamex_np(from.as_ptr(), to.as_ptr(), 4) != 0 }
     };
-    #[cfg(not(target_os = "macos"))]
+    // By its number: the musl that Rust brings has no function of that name.
+    #[cfg(target_env = "musl")]
+    let failed = {
+        const RENAMEAT2: std::ffi::c_long = if cfg!(target_arch = "x86_64") { 316 } else { 276 };
+        const HERE: std::ffi::c_int = -100;
+        const NOREPLACE: std::ffi::c_uint = 1;
+        // SAFETY: the two paths end with a zero and live until the call returns.
+        unsafe { syscall(RENAMEAT2, HERE, from.as_ptr(), HERE, to.as_ptr(), NOREPLACE) != 0 }
+    };
+    #[cfg(not(any(target_os = "macos", target_env = "musl")))]
     let failed = {
         extern "C" {
             fn renameat2(from_dir: std::ffi::c_int, from: *const std::ffi::c_char, to_dir: std::ffi::c_int, to: *const std::ffi::c_char, flags: std::ffi::c_uint) -> std::ffi::c_int;

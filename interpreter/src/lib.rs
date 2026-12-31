@@ -140,6 +140,7 @@ fn finish(mut prog: ast::Program, sources: &Sources) -> Result<ast::Program, Dia
     unsafe_in_packages(sources)?;
     embeds(&mut prog, sources)?;
     prog.lib_dirs = sources.lib_dirs.clone();
+    prog.static_program = sources.static_program;
     prog.home = sources.files.first().and_then(|file| std::path::Path::new(&file.path).parent()).and_then(|folder| std::path::absolute(if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { folder }).ok());
     Ok(prog)
 }

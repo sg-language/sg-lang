@@ -31,6 +31,7 @@ The file holds the licences in the order of this table, each under a line that s
 |---|---|
 | SG: its runtime and its library | MIT or Apache-2.0, as you choose: every program |
 | [mimalloc](https://github.com/microsoft/mimalloc), the allocator | MIT: a release build that takes memory for its values |
+| [musl](https://musl.libc.org), a library of C | MIT, and of some of its files MIT-like or BSD: a program built with `--static` on Linux |
 | the tables of [Unicode](https://www.unicode.org/license.txt) | Unicode License v3: one that asks what a character is, changes the case of a text, or uses `Regex` or `Unicode` |
 | [zlib](https://zlib.net), whose way of opening a stream SG's follows | zlib, which asks for no notice in a program: one that opens compressed data |
 | [HACL*](https://github.com/hacl-star/hacl-star), cryptography | MIT: one that encrypts, signs, exchanges keys or speaks TLS |
@@ -53,6 +54,7 @@ $ sg help licenses > LICENSES.txt
 $ grep '^==' LICENSES.txt
 == SG: the runtime and the library
 == mimalloc
+== musl
 == Unicode: the tables of characters
 == zlib
 == HACL*
@@ -68,7 +70,7 @@ again when you build with it, in the script that builds the program.
 ### One licence
 
 ```text
-$ sg help licenses | sed -n '/^== mimalloc/,/^== Unicode/p' | head -7
+$ sg help licenses | sed -n '/^== mimalloc/,/^== musl/p' | head -7
 == mimalloc
 
 Copyright (c) 2018-2026, Microsoft Research, Daan Leijen

@@ -16,6 +16,17 @@ macro_rules! tell {
     };
 }
 
+/// An error of a C compiler that cannot be taken, and what to do about it on a line of its own.
+fn tell_compiler(error: &str) {
+    match error.split_once("\n  hint: ") {
+        Some((what, hint)) => {
+            tell!("error: {what}");
+            tell!("  hint: {hint}");
+        }
+        None => tell!("error: {error}"),
+    }
+}
+
 /// A text that is written already as it is to be read: the mistakes of a check as they are
 /// rendered, the usage.
 fn tell_whole(text: &str) {
@@ -70,11 +81,14 @@ enum Made {
 
 /// How the C is compiled: a program without an operating system for the machine `target` names
 /// (Clang's `--target`); every build with `flags`, the ones after `--`, given to the C compiler
-/// after sg's own, so that the last one written wins (choices 1935 and 1936).
+/// after sg's own, so that the last one written wins (choices 1935 and 1936); and, with
+/// `static_program`, one that needs no library where it runs (`--static`): on Linux it holds musl,
+/// on Windows every program holds its C library (choices 1927, 1928 and 1942).
 #[derive(Default)]
 struct Machine {
     target: Option<String>,
     flags: Vec<String>,
+    static_program: bool,
 }
 
 /// Writes the program as C. Without `out` the C goes to the output; with it, the C compiler
@@ -90,6 +104,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
     };
     sources.lib_dirs = dirs.to_vec();
+    sources.static_program = machine.static_program;
     if let Some(name) = only {
         if !keeps_test(&mut sources, name) {
             return ExitCode::from(2);
@@ -142,6 +157,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         tell!("error: cannot write {}: {error}", c_file.display());
         return ExitCode::FAILURE;
     }
+    if let Some((lib, dll)) = sg::link::first_dll(&libs, dirs).filter(|_| machine.static_program && cfg!(windows)) {
+        tell!("error: --static: the library `{lib}` is {dll}, a DLL, which a static program cannot hold");
+        tell!("  hint: link a static library of it; without --static {dll} is copied beside the program");
+        return ExitCode::FAILURE;
+    }
     let level = if release { sg::cc::RELEASE } else { "-O0" };
     // No fused multiply-add: a fractional result is the same as in the interpreter. `-lm`
     // for the math functions (`sqrt`, `fmod`), `-pthread` for the threads of tasks.
@@ -150,10 +170,10 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     // On Windows the compiler is Clang anyway.
     let compiler = match machine.target {
         Some(_) if !cfg!(windows) => std::env::var("CC").ok().filter(|cc| !cc.is_empty()).unwrap_or_else(|| "clang".to_string()),
-        _ => match sg::cc::compiler() {
+        _ => match sg::cc::compiler_of(machine.static_program) {
             Ok(compiler) => compiler,
             Err(error) => {
-                tell!("error: {error}");
+                tell_compiler(&error);
                 return ExitCode::FAILURE;
             }
         },
@@ -172,6 +192,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     if made != Made::Freestanding {
         cc.args(sg::cc::compile_flags(!release, unwinds));
     }
+    cc.args(sg::cc::static_flags(machine.static_program));
     if !release {
         cc.args(sg::cc::debug_flags(&compiler));
     }
@@ -197,7 +218,8 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     let object = work.path().join(format!("{name}.o"));
     match made {
         Made::Program | Made::Tests => {
-            cc.arg("-o").arg(os_path(&out)).arg(&c_file).args(sg::link::folder_flags(dirs, true)).args(&libs).args(&system);
+            // A static program looks in no folder for a library when it starts.
+            cc.arg("-o").arg(os_path(&out)).arg(&c_file).args(sg::link::folder_flags(dirs, !machine.static_program)).args(&libs).args(&system);
         }
         // Code that may be placed anywhere is all Windows has. What is hidden here is of the library's one object
         // alone (`units::Built::joined`), so that a program may link two libraries of SG.
@@ -261,6 +283,9 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is.
     let run = |cc: &mut std::process::Command| cc.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).output();
+    let holds_all = |ran: &std::io::Result<std::process::Output>| ran.as_ref().is_ok_and(|output| output.status.success()) && !sg::cc::asks_for_a_loader(&written);
+    let on_linux = machine.static_program && cfg!(target_os = "linux");
+    let mut without_allocator = None;
     let (ran, ready) = loop {
         let mut cc = std::process::Command::new(given.get_program());
         cc.args(given.get_args());
@@ -289,50 +314,71 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
                 sg::cc::with_allocator(&mut cc, &library);
                 besides.push(library);
             }
+            // musl's own takes many times as long, and would be in the program for good (choice 4606).
+            Some(Err(error)) if machine.static_program && !cfg!(windows) => {
+                tell!("error: --static: the allocator a static program holds could not be compiled: {error}");
+                return ExitCode::FAILURE;
+            }
             Some(Err(error)) => {
-                tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
+                without_allocator = Some(error);
                 brings = false;
                 continue;
             }
             None => {}
         }
         let built = match units {
-            Some(Ok(built)) => built,
+            Some(Ok(built)) => Some(built),
             Some(Err(not)) => {
                 if let sg::units::Not::Failed(why) = not {
                     why_whole = Some(("compiled beside each other", why));
                 }
-                if !whole {
-                    break (run(&mut cc), false);
+                if whole {
+                    apart = false;
+                    continue;
                 }
-                apart = false;
-                continue;
+                None
             }
-            None => break (run(&mut cc), false),
+            None => None,
         };
-        let ran = match whole {
-            true => built.joined(&cc, &c_file, &object).map(Ok),
-            false => match run(&mut built.linked(&cc, &c_file)) {
-                Ok(output) if !output.status.success() && cannot_write(&os_path(&out)).is_none() && sg::units::may_be_at_fault(&String::from_utf8_lossy(&output.stderr), &code) => {
-                    Err(sg::cc::first_lines(&output.stderr))
+        let link = |cc: &mut std::process::Command| match &built {
+            None => run(cc),
+            Some(built) => run(&mut built.linked(cc, &c_file)),
+        };
+        let ran = match &built {
+            Some(built) if whole => built.joined(&cc, &c_file, &object).map(Ok),
+            _ => {
+                let mut ran = link(&mut cc);
+                // The `musl-gcc` of Debian 11 does not know `-static-pie`, says nothing of it, and links a program that asks for musl's
+                // loader where it runs, or none at all. With `-static` the program holds musl, and stands at the same address in every
+                // run (choice 4607).
+                if on_linux && !holds_all(&ran) {
+                    let mut fixed = std::process::Command::new(cc.get_program());
+                    fixed.args(cc.get_args().map(|arg| if arg == "-static-pie" { "-static".as_ref() } else { arg }));
+                    ran = link(&mut fixed);
                 }
-                ran => Ok(ran),
-            },
+                match ran {
+                    Ok(output) if built.is_some() && !output.status.success() && cannot_write(&os_path(&out)).is_none() && sg::units::may_be_at_fault(&String::from_utf8_lossy(&output.stderr), &code) => {
+                        Err(sg::cc::first_lines(&output.stderr))
+                    }
+                    ran => Ok(ran),
+                }
+            }
         };
         match ran {
             Ok(ran) => {
-                end_if_closed(std::io::stderr().write_all(&built.said));
-                break (ran, whole);
+                built.iter().for_each(|built| end_if_closed(std::io::stderr().write_all(&built.said)));
+                break (ran, whole && built.is_some());
             }
             // What the cache had may be broken, or of another machine: it is made again, and this program in one text, which does without.
             Err(why) => {
-                built.forget();
+                built.iter().for_each(sg::units::Built::forget);
                 sg::cc::forget(&besides);
                 why_whole = Some(("linked", why));
                 apart = false;
             }
         }
     };
+    let not_static = on_linux && ran.as_ref().is_ok_and(|output| output.status.success()) && !holds_all(&ran);
     let said = match &ran {
         Ok(output) => {
             end_if_closed(std::io::stderr().write_all(&output.stderr));
@@ -351,9 +397,18 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         tell!("error: the C compiler `{compiler}` ended without writing {}; {}", written.display(), what_cc());
         return ExitCode::FAILURE;
     }
+    if not_static {
+        tell!("error: --static: the program that `{compiler}` made asks for a loader where it runs; does that C compiler have musl as an archive (`libc.a`)?");
+        return ExitCode::FAILURE;
+    }
     // Where the whole program was not compiled either, its own error says why.
-    if let (Some((what, why)), Ok(true)) = (why_whole, status.as_ref().map(|status| status.success())) {
-        tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be {what}: {why}");
+    if matches!(&status, Ok(status) if status.success()) {
+        if let Some(why) = without_allocator {
+            tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {why}");
+        }
+        if let Some((what, why)) = why_whole {
+            tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be {what}: {why}");
+        }
     }
     let status = match (made, status) {
         // The static library is the object alone, in an archive made new.
@@ -474,6 +529,12 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
         Err(error) => {
             tell!("error: cannot run the C compiler `{compiler}`: {error}");
+            if error.kind() == std::io::ErrorKind::NotFound {
+                match cc_named {
+                    true => tell!("  hint: `CC` names it"),
+                    false => tell!("  hint: {}", sg::cc::INSTALL),
+                }
+            }
             ExitCode::FAILURE
         }
     }
@@ -758,7 +819,7 @@ fn main() -> ExitCode {
     let words: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     // sg's own words as names of the system made text (choice 1956), and back to paths by `path`.
     let args: Vec<String> = words.iter().map(|word| sg::names::text_of_os(word)).collect();
-    const USAGE: &str = "usage: sg [-L folder]... <file.sg | folder> [args...]              runs the program; the words after it are its command line\n       sg test <file.sg | folder> [--compiled] [-L folder]...     runs its tests; with a folder, those of every module in it\n       sg test ... --only \"name\"                                  runs only the tests of that name\n       sg build <file.sg | folder> [--release] [--test] [-o out]  compiles it through C; with --test, the program that runs its tests\n       sg build ... --test --only \"name\"                          only the tests of that name, test 0 for a debugger\n       sg build ... -L folder                                     looks for the libraries of `extern` blocks there too\n       sg build ... -- C flags...                                 gives the C compiler these flags too, after sg's own\n       sg build <file.sg | folder> --library|--shared [--release] [-o out]\n                                                                  a library C calls, static (.a, .lib) or shared (.so, .dylib, .dll), and its header\n       sg build <file.sg | folder> --freestanding [--target triple] [--release] [-o out.o] [-- C flags...]\n                                                                  an object for a machine without an operating system\n       sg emit-c <file.sg | folder> [--release] [--test | --library | --shared | --freestanding] [-L folder]...\n                                                                  prints the C (--shared: the same as --library)\n       sg lsp [--stdio]                                           the language server an editor starts\n       sg fmt [--check] [file.sg | folder]...                     lays the files out as the `sg.format` above them says\n       sg help [name | index | licenses]                          the page of a word of SG, with no network\n       sg <command> --help                                        the page of the command (sg --help: of sg)\n       sg add <address>[@1.4] | sg update [name] | sg remove <name>\n                                                                  the packages of the `sg.project` here, and its `sg.lock`\n       sg lock                                                    writes `sg.lock` for what `sg.project` says, raising no version";
+    const USAGE: &str = "usage: sg [-L folder]... <file.sg | folder> [args...]              runs the program; the words after it are its command line\n       sg test <file.sg | folder> [--compiled] [-L folder]...     runs its tests; with a folder, those of every module in it\n       sg test ... --only \"name\"                                  runs only the tests of that name\n       sg build <file.sg | folder> [--release] [--test] [-o out]  compiles it through C; with --test, the program that runs its tests\n       sg build ... --test --only \"name\"                          only the tests of that name, test 0 for a debugger\n       sg build ... -L folder                                     looks for the libraries of `extern` blocks there too\n       sg build ... --static                                      a program that needs no library where it runs, on Linux and Windows\n       sg build ... -- C flags...                                 gives the C compiler these flags too, after sg's own\n       sg build <file.sg | folder> --library|--shared [--release] [-o out]\n                                                                  a library C calls, static (.a, .lib) or shared (.so, .dylib, .dll), and its header\n       sg build <file.sg | folder> --freestanding [--target triple] [--release] [-o out.o] [-- C flags...]\n                                                                  an object for a machine without an operating system\n       sg emit-c <file.sg | folder> [--release] [--test | --library | --shared | --freestanding] [-L folder]...\n                                                                  prints the C (--shared: the same as --library)\n       sg lsp [--stdio]                                           the language server an editor starts\n       sg fmt [--check] [file.sg | folder]...                     lays the files out as the `sg.format` above them says\n       sg help [name | index | licenses]                          the page of a word of SG, with no network\n       sg <command> --help                                        the page of the command (sg --help: of sg)\n       sg add <address>[@1.4] | sg update [name] | sg remove <name>\n                                                                  the packages of the `sg.project` here, and its `sg.lock`\n       sg lock                                                    writes `sg.lock` for what `sg.project` says, raising no version";
     let usage = || {
         tell_whole(&format!("{USAGE}\n"));
         ExitCode::from(2)
@@ -878,6 +939,10 @@ fn main() -> ExitCode {
                         wrong |= release;
                         release = true;
                     }
+                    "--static" => {
+                        wrong |= machine.static_program;
+                        machine.static_program = true;
+                    }
                     "-o" => {
                         wrong |= out.is_some();
                         out = rest.next().cloned();
@@ -909,11 +974,19 @@ fn main() -> ExitCode {
             }
             // A target is for a machine without an operating system (1940); `emit-c` writes to
             // the output, so `-o` is not its (1328), and compiles nothing, so neither are flags of
-            // C (1935); `--only` names a test, so it goes with `--test`, of a build (2581).
-            let stray = (made != Made::Freestanding && machine.target.is_some()) || (only.is_some() && (made != Made::Tests || command == "emit-c"));
+            // C (1935); `--only` names a test, so it goes with `--test`, of a build (2581); `--static`
+            // is of a program that is built, or that of its tests (1931).
+            let not_static = machine.static_program && (command == "emit-c" || !matches!(made, Made::Program | Made::Tests));
+            let stray = not_static || (made != Made::Freestanding && machine.target.is_some()) || (only.is_some() && (made != Made::Tests || command == "emit-c"));
             let Some(path) = path.filter(|_| !wrong && !stray && !(command == "emit-c" && (out.is_some() || c_flags))) else {
                 return usage();
             };
+            // Every program of macOS links the system's C library, which comes as no archive (1928).
+            if machine.static_program && cfg!(target_os = "macos") {
+                tell!("error: --static: on macOS every program links the system's C library (libSystem), which there is no archive of");
+                tell!("  hint: a static program is built on Linux, where it holds musl");
+                return ExitCode::from(2);
+            }
             // The flags of C: what sg owns is refused before anything is compiled; what may change
             // fractional results, takes away a guard, or touches SG's runtime is said on every
             // build (1937, 1938).

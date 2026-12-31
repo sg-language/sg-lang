@@ -15,7 +15,12 @@
 #define SG_HW_CRC __attribute__((target("+crc")))
 #define SG_HW_PMULL __attribute__((target("+crc+crypto")))
 #define SG_HW_SHA __attribute__((target("+crypto")))
+/* Before GCC 13 its header has these instructions for a processor of ARMv8.2 alone; none without that has them. */
+#if __GNUC__ < 13
+#define SG_HW_SHA512 __attribute__((target("arch=armv8.2-a+sha3")))
+#else
 #define SG_HW_SHA512 __attribute__((target("+sha3")))
+#endif
 #endif
 #define SG_HW_ARM 1
 #elif !SG_FREESTANDING && (defined(__x86_64__) || defined(_M_X64))
