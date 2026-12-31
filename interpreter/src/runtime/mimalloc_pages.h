@@ -1,4 +1,4 @@
-/* The pages mimalloc asks Linux for, compiled in front of its files, which stay as they are (choice 4436).
+/* The pages mimalloc asks Linux for, in front of the part of it that asks (`prim/`), whose files stay as they are (choice 4436).
 
    mimalloc asks for huge pages, of 2 MB, for all of the 1 GB it reserves at first. With them, large maps and
    sorts are quicker, since the processor finds a page in its table more often. But it gives each thread a page of its own for

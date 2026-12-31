@@ -84,6 +84,10 @@ struct Item {
     called: (u32, u32),
     /// It goes round such a loop.
     loops: bool,
+    /// It goes round one that waits.
+    waits: bool,
+    /// It goes round a loop in a loop.
+    nests: bool,
     /// Of a function, how many names its body has that stand for something done: a measure of the code it becomes, which
     /// the length of the text is not, since the C of a function of SG is full of casts.
     weight: u32,
@@ -232,11 +236,20 @@ fn is_numbered(name: &[u8]) -> bool {
 }
 
 /// Whether a name ends with the place in the source of what it names (`sg_k_lowest_at856783`), which
-/// a letter more before that place changes: how long it is without that.
+/// a letter more before that place changes: how long it is without that. A name of the program's own C (`value_at2`) is none of `sg`'s.
 fn is_moving(name: &[u8]) -> Option<usize> {
     let digits = name.iter().rev().take_while(|b| b.is_ascii_digit()).count();
     let rest = &name[..name.len() - digits];
-    (digits > 0 && rest.ends_with(b"_at")).then_some(rest.len())
+    (digits > 0 && rest.ends_with(b"_at") && OF_SG.iter().any(|start| name.starts_with(start))).then_some(rest.len())
+}
+
+/// How the names `sg` writes of its own begin, which no C of a program may have (`emit_c::c_name_taken`).
+const OF_SG: [&[u8]; 6] = [b"sg_", b"SG_", b"f_", b"S_", b"E_", b"v_"];
+
+/// What a pragma puts away or takes back: what it says before `push`, `pop` or a parenthesis (`#pragma GCC diagnostic`).
+fn put_away(pragma: &[u8]) -> &[u8] {
+    let ends = |at: &usize| pragma[*at] == b'(' || [&b"push"[..], b"pop"].iter().any(|word| pragma[*at..].starts_with(word));
+    pragma[..(0..pragma.len()).find(ends).unwrap_or(pragma.len())].trim_ascii_end()
 }
 
 /// Whether the number that ends `before` is written in hexadecimal, where `e` is a digit.
@@ -306,6 +319,8 @@ impl Item {
             looped: (0, 0),
             called: (0, 0),
             loops: false,
+            waits: false,
+            nests: false,
             weight: 0,
             numbered: (0, 0),
             line: (0, 0),
@@ -388,6 +403,8 @@ struct Reading {
     /// What its loops that wait for nothing call, and whether it has one.
     looped: Vec<u32>,
     round: bool,
+    waits: bool,
+    nests: bool,
     /// See `Item::weight`.
     weight: u32,
     /// The loops it is in, and whether the parentheses of one come next.
@@ -399,7 +416,7 @@ struct Reading {
 
 impl Reading {
     fn new() -> Self {
-        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: Vec::new() }
+        Reading { started: false, from: 0, wrapped: false, line: (0, 0), depth: 0, words: Vec::new(), body: None, value: None, in_value: false, used: 0, numbered: 0, lasting: false, called: 0, looped: Vec::new(), round: false, waits: false, nests: false, weight: 0, loops: Vec::new(), loop_begins: false, rare: Vec::new() }
     }
     /// The word `for`, `while` or `do` of a body is read, at `depth`, and ends at `to`.
     fn loop_at(&mut self, word: u32, depth: usize, to: usize) {
@@ -474,7 +491,10 @@ impl Reading {
     }
     /// The loop it is in ends: by now it is known whether that waits.
     fn loop_ends(&mut self) {
-        if let Some(ended) = self.loops.pop().filter(|ended| !ended.waits || ended.at_once) {
+        let Some(ended) = self.loops.pop() else { return };
+        self.waits |= ended.waits;
+        self.nests |= !self.loops.is_empty();
+        if !ended.waits || ended.at_once {
             self.looped.extend(ended.calls);
             self.round = true;
         }
@@ -485,7 +505,7 @@ impl Reading {
         (self.started, self.body, self.value, self.in_value, self.lasting) = (false, None, None, false, false);
         (self.used, self.numbered, self.called) = (text.used.len(), text.numbered.len(), text.called.len());
         self.looped.clear();
-        self.round = false;
+        (self.round, self.waits, self.nests) = (false, false, false);
         self.weight = 0;
         self.loops.clear();
         self.loop_begins = false;
@@ -997,14 +1017,14 @@ fn function(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, Strin
         item.looped = (text.looped.len() as u32, (text.looped.len() + looped.len()) as u32);
         text.looped.extend(looped);
     }
-    item.loops = reading.round;
+    (item.loops, item.waits, item.nests) = (reading.round, reading.waits, reading.nests);
     item.weight = reading.weight;
     item.line = reading.line;
     said_of(words, &mut item);
     item.stays |= reading.lasting;
     let shown = words.iter().any(|word| word.name == EXTERN);
-    if shown {
-        // One of the system's headers (`extern inline`), which each unit has as it is.
+    if shown || (item.inline && !item.is_static) {
+        // One of the system's headers (`extern inline`, or `inline` alone on Windows), which each unit has as it is.
         item.always = true;
     }
     item.root |= found.name == MAIN || (!item.is_static && !shown && !item.inline);
@@ -1443,6 +1463,7 @@ impl<'t> Plan<'t> {
                         Kind::Function => !item.always || item.root,
                         Kind::File | Kind::Alone => true,
                         Kind::Variable if plan.is_early(number as u32) => false,
+                        Kind::Variable if item.root => true,
                         Kind::Variable => {
                             let marks = text.given(item).iter().fold(0, |marks, name| marks | text.marks[*name as usize]);
                             let whole = marks & (ADDRESSED | NUMBERED) != 0 || (item.array && marks & WHOLE != 0);
@@ -1541,10 +1562,11 @@ impl<'t> Plan<'t> {
     }
 
     /// The functions worth all the optimisation there is: one that goes round a loop of its own, that a loop calls, or that
-    /// calls itself.
+    /// calls itself. A loop that waits is one too: much of what is awaited has its answer there already, and then it goes round as
+    /// any other does.
     fn quick(&self) -> Vec<bool> {
         let text = self.text;
-        let quick = |number: usize, item: &Item| self.hot[number] || item.loops || text.given(item).iter().any(|name| text.calls(item).contains(name));
+        let quick = |number: usize, item: &Item| self.hot[number] || item.loops || item.waits || text.given(item).iter().any(|name| text.calls(item).contains(name));
         text.items.iter().enumerate().map(|(number, item)| item.kind == Kind::Function && quick(number, item)).collect()
     }
 
@@ -2006,7 +2028,7 @@ impl<'t> Plan<'t> {
         let mut quiet = false;
         // The pragmas that put something away and take it back, with nothing between them, are left out: the headers of
         // the instructions of a processor have dozens.
-        let mut away: Vec<(usize, usize)> = Vec::new();
+        let mut away: Vec<(usize, usize, &[u8])> = Vec::new();
         let mut written = 0usize;
         let copies = self.copies_in(needs);
         // What stands here and is `static` all the same, seen by the others under another name.
@@ -2031,16 +2053,18 @@ impl<'t> Plan<'t> {
             if item.kind == Kind::Pragma {
                 let said = &text.bytes[item.from as usize..item.to as usize];
                 let has = |word: &[u8]| said.windows(word.len()).any(|part| part == word);
+                let what = put_away(said);
                 if has(b"push") {
-                    away.push((out.len(), written));
+                    away.push((out.len(), written, what));
                 }
                 out.extend_from_slice(said);
                 out.push(b'\n');
                 if has(b"pop") {
-                    if let Some((_, _)) = away.last().filter(|(_, before)| *before == written) {
-                        out.truncate(away.pop().expect("looked at").0);
-                    } else {
-                        away.pop();
+                    let at = away.iter().rposition(|(_, _, kind)| *kind == what);
+                    match at.map(|at| (at + 1 == away.len(), away.remove(at))) {
+                        Some((true, (from, before, _))) if before == written => out.truncate(from),
+                        // It stays, and so does what goes around it.
+                        _ => written += 1,
                     }
                 }
                 continue;
@@ -2050,6 +2074,9 @@ impl<'t> Plan<'t> {
                 if let Some(file) = text.files.get(item.line.1 as usize) {
                     out.extend_from_slice(format!("# {} \"{file}\"\n", item.line.0).as_bytes());
                 }
+            }
+            if item.nests && *role == Role::Whole && item.is_static && !item.inline && !item.always && form.nests.is_some_and(|least| item.weight >= least) {
+                out.extend_from_slice(b"__attribute__((noinline)) ");
             }
             match (item.kind, role) {
                 (Kind::Function | Kind::Variable, Role::Seen) => self.declare(*number, shared && !copies.contains(number) && !aliased.contains(number), &mut out),
@@ -2182,7 +2209,14 @@ struct Form {
     /// The folder it is compiled in, which a debugger is told, is left out: another program may take the object, built somewhere
     /// else, and would name a folder it has nothing to do with. GCC takes it from the second mark of a text, Clang from a flag.
     nowhere: bool,
+    /// From this `Item::weight` on a function that goes round a loop in a loop is not written into the one that calls it. GCC knows more
+    /// of the values that one gives it than in one text, takes the first round of its loops out for them, and then finds
+    /// no vectors in the rest: five bodies that draw one another took 1.8 times as long.
+    nests: Option<u32>,
 }
+
+/// The least of `Form::nests` (measured, choice 4561): a product of two small matrices is lighter, and is worth writing into its caller.
+const NESTS: u32 = 100;
 
 /// A unit as it goes to the C compiler.
 struct Unit {
@@ -2220,15 +2254,23 @@ pub struct Built {
     pub said: Vec<u8>,
     /// Some units have bodies of functions of others, which may then stand there for nothing.
     lent: bool,
+    /// The program has files of C of its own, which may keep something for others that nothing names.
+    own: bool,
 }
 
 impl Built {
+    /// Takes the objects out of the cache: no program could be linked of them.
+    pub fn forget(&self) {
+        crate::cc::forget(&self.objects);
+    }
+
     /// Names the objects to a command that links them, or a file beside `c_file` that does where they are many: a command line
-    /// holds 32,767 characters on Windows, and 8,191 where `CC` is a script of its shell.
+    /// holds 32,767 characters on Windows, and 8,191 where `CC` is a script of its shell. The file has the name of `c_file`, as
+    /// others may be built in the same folder at the same time.
     fn give_to(&self, command: &mut Command, c_file: &Path) {
         const MOST: usize = 6_000;
         let long: usize = self.objects.iter().map(|object| object.as_os_str().len() + 1).sum();
-        let listed = c_file.with_file_name("objects.txt");
+        let listed = c_file.with_extension("objects");
         if long > MOST && std::fs::write(&listed, named_in_a_file(&self.objects)).is_ok() {
             let mut named = std::ffi::OsString::from("@");
             named.push(&listed);
@@ -2247,7 +2289,7 @@ impl Built {
                 false => _ = link.arg(arg),
             }
         }
-        if self.lent && !cfg!(windows) && cc.get_args().all(|arg| arg != crate::cc::LEAVES_OUT) {
+        if self.lent && !self.own && !cfg!(windows) && cc.get_args().all(|arg| arg != crate::cc::LEAVES_OUT) {
             link.arg(crate::cc::LEAVES_OUT);
         }
         link
@@ -2262,20 +2304,19 @@ impl Built {
             Ok(output) => Err(format!("{}: {}", command.get_program().to_string_lossy(), crate::cc::first_lines(&output.stderr))),
             Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
         };
+        // What the flags would link stays out: a library that is static names what the program it goes into has to link.
         let mut join = Command::new(cc.get_program());
-        for arg in cc.get_args().filter(|arg| *arg != "-c") {
-            match Path::new(arg) == c_file {
-                true => self.give_to(&mut join, c_file),
-                false => _ = join.arg(arg),
-            }
-        }
-        let joined = run(join.args(["-r", "-nostdlib"]))?;
+        join.args(crate::cc::compile_only(cc.get_args()).iter().filter(|flag| *flag != "-c")).args(["-r", "-nostdlib", "-o"]).arg(object);
+        self.give_to(&mut join, c_file);
+        let joined = run(&mut join)?;
         // The linker of macOS hides them as it joins.
         if cfg!(target_os = "macos") {
             return Ok(joined);
         }
+        // What the compiler itself hides (`DW.ref.__gcc_personality_v0`) every object has, and the linker takes that of the first: were it
+        // this one's alone, a panic would not unwind through the second library of SG in a program.
         let named = run(Command::new(cc.get_program()).arg("-print-prog-name=objcopy"))?;
-        run(Command::new(String::from_utf8_lossy(&named.stdout).trim()).arg("--localize-hidden").arg(object))
+        run(Command::new(String::from_utf8_lossy(&named.stdout).trim()).args(["--wildcard", "--localize-symbol=sg.*"]).arg(object))
     }
 }
 
@@ -2311,14 +2352,43 @@ impl From<String> for Not {
     }
 }
 
+/// Whether a link that failed, of which the linker `said` that, may have failed for the way the C `code` was parted or for what the
+/// cache had, and not for a library the machine has not or a function of C the program names and nothing gives: these are missed in one
+/// text as well, after a compilation that takes longer.
+pub fn may_be_at_fault(said: &str, code: &str) -> bool {
+    const NO_LIBRARY: [&str; 7] = ["cannot find -l", "unable to find library -l", "library not found for -l", "ld: library '", "ld: framework '", "framework not found", "could not open '"];
+    let mut theirs = said.lines().filter(|line| NO_LIBRARY.iter().any(|start| line.contains(start))).count();
+    for name in said.lines().filter_map(missed) {
+        if !code.contains(&format!("SG_C(\"{name}\")")) {
+            return true;
+        }
+        theirs += 1;
+    }
+    theirs == 0
+}
+
+/// The symbol a line of a linker says nothing gives: GNU's (``undefined reference to `x'``), LLVM's and mold's (`undefined symbol: x`) and
+/// Apple's (`"_x", referenced from:`).
+fn missed(line: &str) -> Option<&str> {
+    if let Some((_, name)) = line.split_once("undefined reference to ") {
+        return Some(name.trim().trim_matches(['`', '\'', '"', '\u{2018}', '\u{2019}']));
+    }
+    if let Some((_, name)) = line.split_once("undefined symbol: ") {
+        return Some(name.trim());
+    }
+    let name = line.trim().strip_suffix("\", referenced from:")?.strip_prefix('"')?;
+    Some(name.strip_prefix('_').unwrap_or(name))
+}
+
 /// The flags after `--` that a build in units would not keep the meaning of: they ask for the whole
-/// program in one text, for files of the compiler's own beside the C it is given, or to be told something of the code it writes.
+/// program in one text, for files of the compiler's own beside the C it is given, or to be told something of the code it writes, or
+/// stand in a file (`@flags`), where nobody sees which they are.
 fn needs_one_text(flag: &str) -> bool {
     const STARTS: [&str; 23] = [
         "-fwhole-program", "-fprofile", "-fauto-profile", "-fbranch-prob", "-ftest-coverage", "--coverage", "-save-temps", "--save-temps", "-M", "-dump", "-fdump", "-fplugin", "-gsplit-dwarf", "-ftime-trace",
         "-fstack-usage", "-fcallgraph-info", "-fsave-optimization-record", "-foptimization-record", "-fopt-info", "-Rpass", "-fanalyzer", "-Wframe-larger-than", "-Wstack-usage",
     ];
-    STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-fmem-report" | "-combine" | "-Q" | "-H")
+    flag.starts_with('@') || STARTS.iter().any(|start| flag.starts_with(start)) || matches!(flag, "-v" | "-###" | "-time" | "-ftime-report" | "-fmem-report" | "-combine" | "-Q" | "-H")
 }
 
 /// What every unit is compiled with besides the flags of the build: a section for each function and each variable, so that the
@@ -2331,7 +2401,9 @@ const SECTIONS: [&str; 3] = ["-ffunction-sections", "-fdata-sections", "-fno-com
 /// use for.
 pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built, Not> {
     let words: Vec<String> = cc.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-    if words.iter().any(|word| needs_one_text(word)) {
+    // A program for two processors goes through the preprocessor for each.
+    let processors = words.iter().filter(|word| *word == "-arch").count();
+    if words.iter().any(|word| needs_one_text(word)) || processors > 1 || crate::cc::has_unknown_word(cc.get_args()) {
         return Err(Not::Asked);
     }
     // A debugger and a sanitizer read the lines of SG; nothing else does.
@@ -2344,7 +2416,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let clang = crate::cc::is_clang(&compiler.to_string_lossy());
     // The aliases are the assembler's, which a build that writes no machine code before it links has no use for.
-    let form = Form { lines, aliased: debugged && cfg!(target_os = "linux") && !words.iter().any(|word| word.starts_with("-flto")), nowhere: debugged && !clang };
+    let form = Form { lines, aliased: debugged && cfg!(target_os = "linux") && !words.iter().any(|word| word.starts_with("-flto")), nowhere: debugged && !clang, nests: (lent && !clang).then_some(NESTS) };
     let units = units(&source, &before, &Sizes::measured(lent), form, threads)?;
     drop(source);
     // The flags of each kind of unit, and the sum of all an object is made with besides its text.
@@ -2358,10 +2430,14 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         if debugged && clang {
             flags.extend(["-Xclang", "-fdebug-compilation-dir", "-Xclang", "."].map(std::ffi::OsString::from));
         }
+        // It would say of each folder of headers that a text without its preprocessor has no use for it.
+        if clang {
+            flags.push("-Qunused-arguments".into());
+        }
         crate::cc::made_with(&compiler, &flags).map(|sum| (flags, sum))
     };
     let kinds = [of_kind(false)?, of_kind(true)?];
-    let folder = crate::cc::kept_folder("units").ok();
+    let places = Places { cache: crate::cc::kept_folder("units").ok(), writable: std::sync::OnceLock::new(), work };
     // The largest first, so that none of them is left alone at the end.
     let mut order: Vec<usize> = (0..units.len()).collect();
     order.sort_by_key(|unit| std::cmp::Reverse(units[*unit].text.len()));
@@ -2370,7 +2446,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         let (flags, with) = &kinds[usize::from(unit.quick)];
         let mut sum = with.clone();
         sum.update(&unit.text);
-        unit.object(&crate::sha256::hex(&sum.finish()[..16]), &compiler, flags, folder.as_deref(), work)
+        unit.object(&crate::sha256::hex(&sum.finish()[..16]), &compiler, flags, &places)
     });
     crate::cc::units_done();
     let mut objects = vec![PathBuf::new(); units.len()];
@@ -2381,7 +2457,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         said.extend(told);
         any_new |= new;
     }
-    if let Some(folder) = folder.filter(|_| any_new) {
+    if let Some(folder) = places.cache.filter(|_| any_new) {
         crate::cc::sweep_units(&folder);
     }
     // The C compiler of macOS writes the `.dSYM` a debugger reads where it links what it compiled itself.
@@ -2390,7 +2466,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         std::fs::write(&nothing, "typedef int sg_nothing;\n").map_err(|error| format!("cannot write {}: {error}", nothing.display()))?;
         objects.push(nothing);
     }
-    Ok(Built { objects, said, lent })
+    Ok(Built { objects, said, lent, own: before.own })
 }
 
 /// The C as it comes out of the preprocessor, and what that said of the program's own files of C (`#warning`). These are in
@@ -2428,6 +2504,14 @@ fn marks_of_own(source: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Where the objects of units lie: the folder of the cache, if there is one, and that of this build, for what the cache cannot keep.
+struct Places<'w> {
+    cache: Option<PathBuf>,
+    /// Asked for the first object that is not there.
+    writable: std::sync::OnceLock<bool>,
+    work: &'w Path,
+}
+
 /// The object of a unit.
 struct Object {
     path: PathBuf,
@@ -2438,19 +2522,21 @@ struct Object {
 }
 
 impl Unit {
-    /// Its object: that of the cache's `folder`, or one compiled now under `key`, there or in `work` where there is no cache.
-    fn object(&self, key: &str, compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], folder: Option<&Path>, work: &Path) -> Result<Object, Not> {
+    /// Its object: that of the cache, or one compiled now under `key`.
+    fn object(&self, key: &str, compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], places: &Places) -> Result<Object, Not> {
         let own_c = self.name.starts_with(C_FILES);
-        let place = folder.unwrap_or(work);
-        let (path, words) = (place.join(format!("{key}.o")), place.join(format!("{key}.txt")));
-        if kept(&path) {
-            let told = if own_c { std::fs::read(&words).unwrap_or_default() } else { Vec::new() };
+        // What a file of C has the assembler take in changes without a word of its text.
+        let cache = places.cache.as_deref().filter(|_| !(own_c && [&b".incbin"[..], b".include"].iter().any(|word| self.text.windows(word.len()).any(|part| part == *word))));
+        let named = |folder: &Path| (folder.join(format!("{key}.o")), folder.join(format!("{key}.txt")));
+        if let Some((path, words)) = cache.map(named).filter(|(path, _)| kept(path)) {
+            let told = if own_c && kept(&words) { std::fs::read(&words).unwrap_or_default() } else { Vec::new() };
             return Ok(Object { path, told, new: false });
         }
+        let folder = cache.filter(|folder| *places.writable.get_or_init(|| crate::cc::can_be_written(folder))).unwrap_or(places.work);
+        let (path, words) = named(folder);
         // The tests build many programs at once, two of which may have the same unit.
-        static COUNT: AtomicUsize = AtomicUsize::new(0);
-        let name = format!(".{key}.{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
-        let (c_file, fresh) = (work.join(format!("{name}.i")), place.join(format!("{name}.o")));
+        let name = crate::cc::unlike(key);
+        let (c_file, fresh) = (places.work.join(format!("{name}.i")), folder.join(format!("{name}.o")));
         std::fs::write(&c_file, &self.text).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
         let mut compile = Command::new(compiler);
         compile.args(flags);
@@ -2475,12 +2561,7 @@ impl Unit {
 /// the program, and a debugger leaves out one whose time is another by then: builds beside each other give it the same.
 fn kept(object: &Path) -> bool {
     const HALF_A_DAY: u64 = 12 * 60 * 60;
-    let Ok((modified, size)) = std::fs::metadata(object).and_then(|meta| Ok((meta.modified()?, meta.len()))) else { return false };
-    // What a machine that lost its power leaves of a file written shortly before.
-    if size == 0 {
-        let _ = std::fs::remove_file(object);
-        return false;
-    }
+    let Some(modified) = crate::cc::is_there(object).and_then(|known| known.modified().ok()) else { return false };
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
     let half = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds - seconds % HALF_A_DAY);
     if modified < half {
@@ -2519,6 +2600,25 @@ fn beside<S, T: Send>(threads: usize, count: usize, own: impl Fn() -> S + Sync, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long function that goes round a loop in a loop stands for itself, for GCC in a build that optimises.
+    #[test]
+    fn a_nest_of_loops_is_not_written_into_its_caller() {
+        for (body, much, apart) in [
+            ("for (;;) { for (;;) { a += f_two(a)MORE; } }", 100, true),
+            ("for (;;) { for (;;) { a += f_two(a)MORE; } }", 10, false),
+            ("for (;;) { a += f_two(a)MORE; } for (;;) { a += f_two(a); }", 100, false),
+            ("while (a < 9) do { a++; } while (0); a += f_two(a)MORE;", 100, false),
+        ] {
+            let c = THREE_FILES.replace("for (long i = 0; i < a; i++) { a += f_two(i); }", &body.replace("MORE", &sum(0, much)));
+            let before = before(&c, false);
+            for nests in [None, Some(NESTS)] {
+                let units = units(before.text.as_bytes(), &before, &Sizes::measured(true), Form { nests, ..Form::default() }, 1).unwrap();
+                let one = text_of(&units, "own-a.sg");
+                assert_eq!(one.contains("__attribute__((noinline))  long f_one(long a) {"), apart && nests.is_some(), "{body}: {one}");
+            }
+        }
+    }
 
     /// What the items of `c` are, each with the names it gives.
     fn items(c: &str) -> Vec<(Kind, String)> {
@@ -2651,7 +2751,7 @@ mod tests {
                 };
                 assert_eq!(sorted(text.calls_in_loops(item)), words(in_loops), "in loops of: {body}");
                 assert_eq!(sorted(text.calls(item)), words(called), "called by: {body}");
-                assert_eq!(item.loops, loops, "{body}");
+                assert_eq!((item.loops, item.waits), (loops, body.contains("sg_go")), "{body}");
             });
         }
         // `main` of C gives the program to what runs it once, and may have a loop of its own.
@@ -2828,6 +2928,12 @@ mod tests {
         let units = parted(THREE_FILES);
         let quick: Vec<(&str, bool)> = units.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
         assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-b.sg-quick.0", true), ("own-main.sg.0", false)]);
+        // One that waits in its loop goes round it as any other where the answer is there already. What it calls is no more for that, and
+        // no copy of it goes with it.
+        let waiting = parted(&THREE_FILES.replace("{ a += f_two(i); }", "{ sg_go: a += f_large(i); }"));
+        let quick: Vec<(&str, bool)> = waiting.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
+        assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg.0", false), ("own-main.sg.0", false)]);
+        assert!(!text_of(&waiting, "own-a.sg").contains("b_8"));
     }
 
     /// A function whose address is used is one and the same everywhere: a body another unit has is only to be written into its callers.
@@ -2865,7 +2971,7 @@ mod tests {
         let c = THREE_FILES.replace("static long f_other(long a);\n", "static long f_other(long a);\nstatic long s_count = 3, s_most;\nstatic _Thread_local long s_mine;\n").replace("b_1", "s_count++ + s_mine").replace("f_two(4)", "f_two(s_count + s_mine)");
         let before = before(&format!("{c}#line 90 \"main.c\"\nvoid start(void) {{ main(); }}\n"), true);
         let source = before.text.replace("#line ", "# ");
-        let units = super::units(source.as_bytes(), &before, &Sizes::measured(false), Form { lines: true, aliased: true, nowhere: true }, 1).unwrap();
+        let units = super::units(source.as_bytes(), &before, &Sizes::measured(false), Form { lines: true, aliased: true, nowhere: true, nests: None }, 1).unwrap();
         let (large, main) = (text_of(&units, "own-b.sg."), text_of(&units, "own-main.sg"));
         assert!(large.contains("# 4 \"/x/b.sg\"\n__attribute__((used)) static long f_large(long a) {"), "{large}");
         assert!(large.contains("}\n__asm__(\".set sg.f_large, f_large\\n.globl sg.f_large\\n.hidden sg.f_large\\n\");"), "{large}");
@@ -2922,10 +3028,68 @@ mod tests {
         assert!(units.iter().all(|unit| unit.name.starts_with(C_FILES) == unit.quick || unit.name.starts_with("own-")));
     }
 
+    /// What an attribute says is used stands in a unit though nothing names it, and an `inline` function of a header stands wherever it
+    /// is called: whether it has code of its own is the compiler's affair. What the program's own C calls keeps its name.
+    #[test]
+    fn what_nothing_names_and_what_a_header_has_stand() {
+        let c = "typedef int sg_t1;\n__attribute__((used)) static void* const sg_kept[] = { (void*)f_two };\n\
+            __inline float headed(float a) {\n    return a + 1;\n}\nextern long value_at2(long a);\nstatic const long sg_k_most_at12 = 3;\n"
+            .to_string()
+            + &THREE_FILES.replace("b_1", "(long)headed(b_1) + value_at2(sg_k_most_at12)").replace("f_two(4)", "(long)headed(4) + f_two(4)");
+        let units = parted(&c.replacen("static long f_one(long a);\n", "", 1).replacen("typedef int sg_t1;\n", "typedef int sg_t1;\nstatic long f_one(long a);\nstatic long f_two(long a);\n", 1));
+        let all: String = units.iter().map(|unit| String::from_utf8_lossy(&unit.text).into_owned()).collect();
+        assert_eq!(all.matches("sg_kept[] = {").count(), 1, "{all}");
+        for unit in ["own-b.sg.", "own-main.sg."] {
+            let text = text_of(&units, unit);
+            assert_eq!(text.matches("return a + 1;").count(), 1, "{text}");
+            assert!(!text.contains("sg.headed"), "{text}");
+        }
+        assert!(all.contains("value_at2(") && !all.contains("value_at_") && !all.contains("sg_k_most_at12"), "{all}");
+    }
+
+    /// Of the pragmas that put something away and take it back with nothing between them, each kind goes with its own.
+    #[test]
+    fn a_pragma_is_taken_back_by_its_own_kind() {
+        let c = |between: &str| format!("#pragma pack(push, 1)\n#pragma GCC diagnostic push\n{between}#pragma pack(pop)\n#pragma GCC diagnostic pop\nstruct s_after {{ char a; long b; }};\n") + &THREE_FILES.replace("b_1", "(long)sizeof(struct s_after)");
+        for between in ["", "struct s_packed { char a; long b; };\n"] {
+            for unit in parted(&c(between)) {
+                let text = String::from_utf8(unit.text).unwrap();
+                assert_eq!(text.matches("pack(push").count(), text.matches("pack(pop").count(), "{text}");
+                assert_eq!(text.matches("diagnostic push").count(), text.matches("diagnostic pop").count(), "{text}");
+            }
+        }
+        assert_eq!((put_away(b"#pragma GCC diagnostic push"), put_away(b"#pragma pack(push, 8)"), put_away(b"#pragma GCC visibility pop")), (&b"#pragma GCC diagnostic"[..], &b"#pragma pack"[..], &b"#pragma GCC visibility"[..]));
+    }
+
+    /// Where a linker misses what the program names and the machine has not, one text would be of no use.
+    #[test]
+    fn what_a_linker_misses_is_told_from_a_mistake_of_the_parting() {
+        let code = "extern int sg_c_gone(int) SG_C(\"gone\");\n";
+        for said in [
+            "/usr/bin/ld: cannot find -lnowhere: No such file or directory\ncollect2: error: ld returned 1 exit status\n",
+            "/usr/bin/ld: /c/units/1.o: in function `f_main':\nsg.c:(.text.f_main+0x8): undefined reference to `gone'\n",
+            "ld.lld: error: undefined symbol: gone\n>>> referenced by sg.c\n",
+            "Undefined symbols for architecture arm64:\n  \"_gone\", referenced from:\n      _f_main in 1.o\nld: symbol(s) not found for architecture arm64\n",
+            "ld: library 'nowhere' not found\n",
+            "lld-link: error: could not open 'nowhere.lib': no such file or directory\n",
+        ] {
+            assert!(!may_be_at_fault(said, code), "{said}");
+        }
+        for said in [
+            "/usr/bin/ld: /c/units/1.o: file not recognized: file format not recognized\n",
+            "sg.c:(.text.f_main+0x8): undefined reference to `sg.f_two'\n",
+            "sg.c:(.text.f_main+0x8): undefined reference to `gone'\nsg.c:(.text.f_main+0x9): undefined reference to `sg.f_two'\n",
+            "Undefined symbols for architecture arm64:\n  \"sg.f_two\", referenced from:\n",
+            "",
+        ] {
+            assert!(may_be_at_fault(said, code), "{said}");
+        }
+    }
+
     /// The flags after `--` that ask for the whole program, or for files beside the C, are given one text.
     #[test]
     fn some_flags_need_one_text() {
-        for flag in ["-fwhole-program", "-fprofile-generate", "--coverage", "-save-temps", "-MD", "-MMD", "-fdump-tree-all", "-v", "-H", "-ftime-report", "-gsplit-dwarf", "-fopt-info-vec-missed", "-Rpass=inline", "-Wframe-larger-than=1000"] {
+        for flag in ["-fwhole-program", "-fprofile-generate", "--coverage", "-save-temps", "-MD", "-MMD", "-fdump-tree-all", "-v", "-H", "-ftime-report", "-gsplit-dwarf", "-fopt-info-vec-missed", "-Rpass=inline", "-Wframe-larger-than=1000", "@flags.txt"] {
             assert!(needs_one_text(flag), "{flag}");
         }
         for flag in ["-O2", "-march=native", "-flto", "-g", "-fsanitize=address", "-DM", "-m64", "-fno-inline", "-Wall", "-lM"] {
@@ -2938,18 +3102,23 @@ mod tests {
     fn many_objects_are_named_in_a_file() {
         assert_eq!(String::from_utf8(named_in_a_file(&["/a b/1.o".into(), "C:\\c\\2.o".into(), "/q\"/3.o".into()])).unwrap(), "\"/a b/1.o\"\n\"C:\\\\c\\\\2.o\"\n\"/q\\\"/3.o\"\n");
         let work = crate::cc::Work::new().unwrap();
-        let c_file = work.path().join("sg.c");
-        let mut cc = Command::new("cc");
-        cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
-        let words = |count: usize| {
+        let words = |name: &str, count: usize| {
+            let c_file = work.path().join(name);
+            let mut cc = Command::new("cc");
+            cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
             let objects = (0..count).map(|number| PathBuf::from(format!("/cache/units/{number:032x}.o"))).collect();
-            let link = Built { objects, said: Vec::new(), lent: false }.linked(&cc, &c_file);
+            let link = Built { objects, said: Vec::new(), lent: false, own: false }.linked(&cc, &c_file);
             link.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
-        assert_eq!(words(2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
-        let listed = work.path().join("objects.txt");
-        assert_eq!(words(1000), ["-o", "x", &format!("@{}", listed.display()), "-lm"]);
-        assert_eq!(std::fs::read_to_string(&listed).unwrap().lines().count(), 1000);
+        assert_eq!(words("sg.c", 2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
+        // Two programs may be built in one folder at the same time: the list of each is its own.
+        for (name, count) in [("sg.c", 1000), ("other.c", 900)] {
+            let listed = work.path().join(name).with_extension("objects");
+            assert_eq!(words(name, count), ["-o", "x", &format!("@{}", listed.display()), "-lm"]);
+        }
+        for (name, count) in [("sg.objects", 1000), ("other.objects", 900)] {
+            assert_eq!(std::fs::read_to_string(work.path().join(name)).unwrap().lines().count(), count, "{name}");
+        }
     }
 
     /// An object with nothing in it, which a machine that lost its power may leave, is taken for none.
