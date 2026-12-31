@@ -23,7 +23,9 @@ learn: ../docs/learn/book/01-getting-started.md#running-and-building
 The interpreter is the reference: a program built with `sg build` prints the same, and it checks what a debug
 build checks, integer overflow among the rest. It needs no C compiler, unless the program calls C through an
 `extern` block: then the wrappers of those functions are built with the C compiler `CC` names, else `cc` (Clang
-on Windows), and `-L` names a folder where a library lies.
+on Windows), and `-L` names a folder where a library lies. So it is with a program that signs, encrypts or speaks
+TLS, whose arithmetic is C that comes with `sg`. That C is compiled the first time a program needs it, which takes
+about a second, and kept in the cache (`SG_CACHE`, see `sg add`) for every program after it.
 
 A file is a program with the folders beside it as its modules, brought in with `use`. A folder is a program
 whose root is every `.sg` file directly in it; one of them has `main`. Either way, when that folder has an

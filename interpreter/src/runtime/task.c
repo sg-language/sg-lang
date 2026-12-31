@@ -95,7 +95,10 @@ static _Thread_local sg_task* sg_job_now = NULL;
    to the one they start in, since each such call is awaited where it is written, so the rooms
    are taken and given back at the top. After its first calls a task allocates nothing for
    them, however deep one is inside another. The blocks are freed when the task ends
-   (`sg_job_run`). A frame never moves: what it lends stays where it is. */
+   (`sg_job_run`), and one of more than `SG_FRAME_MOST` bytes once nothing lies in it. A frame never moves: what it lends stays where it is. */
+#ifndef SG_FRAME_MOST
+#define SG_FRAME_MOST 16384 /* bytes a task may hold for a call it does not make now (choice 4601) */
+#endif
 typedef struct sg_ichunk {
     struct sg_ichunk* below;
     struct sg_ichunk* above;
@@ -175,13 +178,82 @@ static inline void* sg_iframe_take(sg_islot* room, size_t size, size_t align) {
     sg_iframe_room(room, size, align);
     return room->at;
 }
+/* A large block that holds nothing any more is given back, with those above it, which hold nothing
+   either: a task that waits long would keep it for a call it made once (choice 4601). */
+SG_COLD static void sg_iframe_less(sg_islot* room) {
+    sg_ichunk* c = room->chunk;
+    *room->stack = c->below;
+    if (c->below) c->below->above = NULL;
+    while (c) {
+        sg_ichunk* above = c->above;
+        free(c);
+        c = above;
+    }
+}
 /* An async function that ends gives its room back. */
 static inline void sg_iframe_give(sg_islot* room) {
     if (room->at) {
-        room->chunk->top = room->at;
-        *room->stack = room->chunk;
+        sg_ichunk* c = room->chunk;
+        c->top = room->at;
+        *room->stack = c;
+        if (__builtin_expect(c->top == (char*)(c + 1) && (size_t)(c->end - c->top) > SG_FRAME_MOST, 0)) sg_iframe_less(room);
     }
 }
+/* The frame of a function that is awaited by its name lies in the frame of its caller, in the room
+   its calls share (`sg_u`): nothing is allocated for it. A task would then hold the room of its
+   largest way through the program from its first step to its end, so a connection that waits for a
+   request would hold the buffers of every handler. So a frame above `SG_FRAME_MOST` bytes has a
+   block of its own, from its call to its end, and its address lies where the frame would
+   (choice 4601). The C compiler knows which one that is as it compiles: the other way costs
+   nothing. `sg_apart` tells whether there is one now, for a panic that unwinds. */
+#define SG_APART(T) (sizeof(T) > SG_FRAME_MOST)
+#define SG_FRAME_OF(T) __typeof__(*__builtin_choose_expr(SG_APART(T), (T**)0, (T*)0))
+/* In front of the frame there is room for what a block of the stack starts with, so that the stack
+   can hold it, and the last word of it is where the block starts: `malloc` aligns to 16, and a
+   frame may ask for more. */
+static inline void* sg_frame_take(size_t size, size_t align) {
+    size_t more = align > 16 ? align : 0;
+    void* block = malloc(sizeof(sg_ichunk) + more + size);
+    if (!block) abort();
+    char* at = (char*)block + sizeof(sg_ichunk);
+    if (more) at += align - ((uintptr_t)at & (align - 1));
+    ((void**)at)[-1] = block;
+    return at;
+}
+static inline void sg_frame_give(void* at) { free(((void**)at)[-1]); }
+/* Functions and not macros: what they do is told to the C compiler once, and not at each `await`. */
+#define SG_FRAME_AT(T) (*(T*)sg_apart_at(&sg_f->sg_u, sizeof(T)))
+#define SG_FRAME_TAKE(T) sg_apart_take(&sg_f->sg_u, &sg_f->sg_apart, sizeof(T), _Alignof(T))
+#define SG_FRAME_GIVE(T) sg_apart_give(&sg_f->sg_u, &sg_f->sg_apart, sizeof(T))
+SG_INLINE void* sg_apart_at(void* room, size_t size) { return size > SG_FRAME_MOST ? *(void**)room : room; }
+SG_INLINE void sg_apart_take(void* room, bool* apart, size_t size, size_t align) {
+    if (size <= SG_FRAME_MOST) return;
+    *(void**)room = sg_frame_take(size, align);
+    *apart = true;
+}
+SG_INLINE void sg_apart_give(void* room, bool* apart, size_t size) {
+    if (size <= SG_FRAME_MOST) return;
+    *apart = false;
+    sg_frame_give(*(void**)room);
+}
+#if SG_UNWIND
+/* The block of a call a panic went out of. The tasks that call held are waited for where they lie
+   in its frame (`sg_left_put`), so the block goes below the stack of the frames, full: it is freed
+   with them, when this task ends. */
+SG_COLD static void sg_frame_left(void* at) {
+    sg_ichunk* c = ((void**)at)[-1];
+    c->below = c->above = NULL;
+    c->top = c->end = (char*)(c + 1);
+    sg_ichunk* bottom = sg_job_now->frames;
+    if (!bottom) {
+        sg_job_now->frames = c;
+        return;
+    }
+    while (bottom->below) bottom = bottom->below;
+    bottom->below = c;
+    c->above = bottom;
+}
+#endif
 static void sg_iframes_free(sg_task* job) {
     sg_ichunk* c = job->frames;
     job->frames = NULL;

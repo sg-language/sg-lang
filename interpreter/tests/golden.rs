@@ -527,11 +527,14 @@ fn program_at(work: &Path, stem: &str) -> PathBuf {
 /// their runtime, on Linux and macOS. On Windows each is tried once on a program of a few lines;
 /// what it lacks is said in the output, not passed over: the undefined-behaviour check without
 /// its runtime stops the program at the fault (`-fsanitize-trap`).
+///
+/// Built so, the frame of every awaited call has a block of its own, as otherwise only a large one has (choice 4601): each
+/// program that awaits runs both ways, and one that touches the frame of a call that has ended is seen.
 fn sanitizer_flags(work: &Path) -> Vec<String> {
     static FLAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FLAGS
         .get_or_init(|| {
-            let full = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", BLOCK_SITES].map(String::from).to_vec();
+            let full = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", BLOCK_SITES, "-DSG_FRAME_MOST=0"].map(String::from).to_vec();
             if !cfg!(windows) {
                 return full;
             }
@@ -540,8 +543,8 @@ fn sanitizer_flags(work: &Path) -> Vec<String> {
             let stem = format!("sanitizer-probe-{}", std::process::id());
             let probe = work.join(format!("{stem}.c"));
             std::fs::write(&probe, "#include <stdio.h>\nint main(void) { int x[2] = { 1, 2 }; printf(\"%d\\n\", x[1]); return 0; }\n").unwrap();
-            let address_trap = ["-fsanitize=address", "-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
-            let trap = ["-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
+            let address_trap = ["-fsanitize=address", "-fsanitize=undefined", "-fsanitize-trap=undefined", "-DSG_FRAME_MOST=0"].map(String::from).to_vec();
+            let trap = ["-fsanitize=undefined", "-fsanitize-trap=undefined", "-DSG_FRAME_MOST=0"].map(String::from).to_vec();
             for (flags, said) in [(full, None), (address_trap, Some("undefined behaviour: checked without its runtime (a fault stops the program)")), (trap, Some("address sanitizer: not on this machine; undefined behaviour: checked without its runtime"))] {
                 let out = program_at(work, &stem);
                 let built = c_command().args(["-std=c11", "-O1", "-g"]).args(&flags).arg("-o").arg(&out).arg(&probe).output();
@@ -3338,6 +3341,62 @@ fn a_loop_that_adds_up_is_marked_for_gcc() {
     assert_eq!(marked(&release), ["for (; sg_t2 < sg_t1->len; sg_t2++) {", "for (; sg_t1 < sg_t2; sg_t1++) {"], "the loops of `walked` and of `counted`, and no other");
     assert!(release.contains("#define SG_SUM_LOOP _Pragma(\"GCC unroll 4\")\n#else\n#define SG_SUM_LOOP\n#endif"), "the mark is an order to GCC alone");
     assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
+}
+
+/// An `if` of a release build that only counts, in a loop that does not read the count, adds its number or 0 and leaves
+/// no branch (choice 4604). One the loop reads keeps its branch, a place that moves on above all: the next round would
+/// wait for the comparison of this one. So do a condition of two parts, whose second the branch spares, a value that is
+/// no number written there, an `else`, a fraction, and an `if` in no loop; and all of them in a debug build, which tests
+/// the sum.
+#[test]
+fn an_if_that_only_counts_has_no_branch() {
+    const PROGRAM: &str = "void main() {\n\
+            var text = \"a b  c\"\n\
+            nint at = 0\n\
+            int spaces = 0\n\
+            int down = 0\n\
+            int bytes = 0\n\
+            int others = 0\n\
+            int both = 0\n\
+            double part = 0.0\n\
+            while at < text.length() {\n\
+                if text[at] == ' ' {\n\
+                    spaces += 1\n\
+                }\n\
+                if text[at] > 'a' {\n\
+                    down -= 2\n\
+                }\n\
+                if text[at] == 'b' {\n\
+                    bytes += (int)text[at]\n\
+                }\n\
+                if text[at] > 'a' && text[at] % 7 == 1 {\n\
+                    both += 1\n\
+                }\n\
+                if text[at] == 'c' {\n\
+                    others += 1\n\
+                } else {\n\
+                    others += 3\n\
+                }\n\
+                if text[at] != 'z' {\n\
+                    part += 1.0\n\
+                }\n\
+                if text[at] != 'y' {\n\
+                    at += 1\n\
+                }\n\
+            }\n\
+            if at == 6 {\n\
+                spaces += 1\n\
+            }\n\
+            print($\"{at} {spaces} {down} {bytes} {others} {both} {part}\")\n\
+        }\n";
+    let chosen = |code: &str| code.lines().filter(|line| line.contains(" ? ") && line.trim_end().ends_with(" : 0);")).map(|line| line.trim().split(" = ").next().unwrap().to_string()).collect::<Vec<_>>();
+    let main = |code: &str| {
+        let from = &code[code.find("void f_main(void) {").expect("the function of `main`")..];
+        from[..from.find("\n}\n").expect("its end")].to_string()
+    };
+    let release = main(&sg::emit_c(PROGRAM, "counts.sg", false).unwrap());
+    assert_eq!(chosen(&release), ["v_spaces_1", "v_down_1"], "the two that only count, and no other");
+    assert!(chosen(&main(&sg::emit_c(PROGRAM, "counts.sg", true).unwrap())).is_empty(), "a debug build keeps every branch");
 }
 
 /// The digits of a `double` as every other processor finds them, by `sg_dragon` alone, which on these is asked only for

@@ -10,12 +10,14 @@
 //! a sum that does overflow stops the program at the same step and with the same message.
 //! Java's and Swift's compilers split loops the same way for their index checks.
 //!
-//! This module only finds the sums; `emit_c` writes the two copies.
+//! This module only finds the sums; `emit_c` writes the two copies. In a build without the tests it
+//! finds the `if`s that only count (`counts`), which `emit_c` writes without a branch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{BinOp, Block, Expr, ExprKind, IndexKind, InterpPart, Stmt, StmtKind, UnOp};
 use crate::types::{IntTy, Ty};
+use crate::waits::{each_stmt, walk_block, walk_expr};
 
 /// A variable the body of a loop adds to (or takes from), with what one round can change it
 /// by at most.
@@ -106,6 +108,96 @@ pub fn adds_up(body: &Block, var: &str, type_of: impl Fn(&str) -> Option<IntTy>)
         steps += 1;
     }
     steps == scan.steps.len() && scan.steps.iter().all(|&(name, ..)| !scan.bound.contains(name) && !scan.spoiled.contains(name) && name != var && type_of(name).is_some())
+}
+
+/// The `if`s of a loop that only count: `if c { name += 1 }`, with a constant and no `else`, where
+/// nothing in the loop reads `name`. A build without overflow tests adds the constant or 0 in place
+/// of leaving the addition out (`emit_c`): the processor then has no way to guess, which it guesses
+/// wrong every other time where `c` is as good as random, and the C compiler may do several rounds
+/// at once.
+///
+/// A name the loop reads is left alone: `if s[i] == ' ' { i += 1 }` moves on, and the next round
+/// would wait for the comparison of this one, where a guess, mostly right, does not. So is a
+/// condition of several parts (`a && b`): where `a` seldom holds, the branch spares the rest of it,
+/// which would be computed in every round.
+pub fn counts<'a>(round: &'a Stmt) -> Vec<&'a Stmt> {
+    let (cond, body) = match &round.kind {
+        StmtKind::While { cond, body, .. } => (Some(cond), body),
+        StmtKind::For { body, .. } | StmtKind::ForEach { body, .. } => (None, body),
+        _ => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    // How many times the loop adds to each name, and how many times it names it: where the two
+    // are the same, it does nothing else with it.
+    let (mut added, mut named) = (HashMap::new(), HashMap::new());
+    each_stmt(body, &mut |stmt| {
+        if let Some((name, _)) = step(stmt) {
+            *added.entry(name).or_insert(0) += 1;
+        }
+        if let Some(count) = count(stmt) {
+            found.push((count.name, stmt));
+        }
+    });
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let mut name = |expr: &'a Expr| {
+        if let ExprKind::Var(name) = &expr.kind {
+            *named.entry(name.as_str()).or_insert(0) += 1;
+        }
+    };
+    walk_block(body, &mut name, &mut |_| {});
+    if let Some(cond) = cond {
+        walk_expr(cond, &mut name, &mut |_| {});
+    }
+    found.retain(|(name, _)| added.get(name) == named.get(name));
+    found.into_iter().map(|(_, stmt)| stmt).collect()
+}
+
+/// The name and the value of `name += value` and `name -= value`.
+fn step(stmt: &Stmt) -> Option<(&str, &Expr)> {
+    match &stmt.kind {
+        StmtKind::Assign { target: Expr { kind: ExprKind::Var(name), .. }, op: Some(BinOp::Add | BinOp::Sub), value, through: false } => Some((name, value)),
+        _ => None,
+    }
+}
+
+/// What an `if` that only counts does: `if c { name += value }` or `name -= value`.
+pub struct Count<'a> {
+    pub name: &'a str,
+    /// `name`, as it is written there.
+    pub target: &'a Expr,
+    pub op: BinOp,
+    /// A number written in the program.
+    pub value: &'a Expr,
+}
+
+/// `if c { name += 1 }`, with no `else`, a condition computed whole each time, and no name of it
+/// used after the statement.
+pub fn count(stmt: &Stmt) -> Option<Count<'_>> {
+    let StmtKind::If { cond, then, els: None, after } = &stmt.kind else { return None };
+    let ([only], true) = (&then[..], after.is_empty()) else { return None };
+    let mut in_parts = false;
+    walk_expr(
+        cond,
+        &mut |expr| {
+            in_parts |= matches!(
+                expr.kind,
+                ExprKind::Binary(BinOp::And | BinOp::Or, ..) | ExprKind::Cond { .. } | ExprKind::Coalesce { .. } | ExprKind::Match { .. } | ExprKind::Select { .. } | ExprKind::Try { .. }
+            );
+        },
+        &mut |_| {},
+    );
+    if in_parts {
+        return None;
+    }
+    let (name, value) = step(only)?;
+    let StmtKind::Assign { target, op: Some(op), .. } = &only.kind else { return None };
+    let number = match &value.kind {
+        ExprKind::Unary(UnOp::Neg, inner) => &inner.kind,
+        kind => kind,
+    };
+    matches!(number, ExprKind::Int(..)).then_some(Count { name, target, op: *op, value })
 }
 
 /// The least and the most a value added to a sum of type `sum` can be, when that is small:

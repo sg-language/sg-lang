@@ -1,0 +1,113 @@
+// An `if` in a loop that only counts is written without a branch in a release build (choice 4604): the number it adds, or 0. What
+// the condition does, it does once in each round, and before the count; a number the loop reads is not one of these.
+
+bool spent(ref int left) {
+    left -= 1
+    return left % 3 == 0
+}
+
+Result<int, NumberError> asked(read string text) {
+    int count = 0
+    for word in text.split(' ') {
+        if try int.parse(word) > 10 {
+            count += 1
+        }
+    }
+    return Ok(count)
+}
+
+async int waited(int rounds) {
+    int count = 0
+    for i in 0..rounds {
+        if i % 4 == 1 {
+            count += 5
+        }
+        await Task.delay(0)
+    }
+    return count
+}
+
+async void main() {
+    // The condition changes something, counts down, and is asked in every round.
+    int left = 20
+    int thirds = 100
+    for _ in 0..20 {
+        if spent(ref left) {
+            thirds -= 7
+        }
+    }
+    print($"{left} {thirds}")
+
+    // The number wraps, as in any release build, and may be below 0.
+    byte small = 250
+    int down = 0
+    for i in 0..20 {
+        if i % 2 == 0 {
+            small += 1
+        }
+        if i > 16 {
+            down += -3
+        }
+    }
+    print($"{small} {down}")
+
+    // One the loop reads: a place, one in a condition, one printed.
+    var text = "a  b   c"
+    nint at = 0
+    int spaces = 0
+    int seen = 0
+    while at < text.length() {
+        if text[at] == ' ' {
+            spaces += 1
+        }
+        if spaces == 2 {
+            seen += 1
+        }
+        if text[at] != 'z' {
+            at += 1
+        }
+    }
+    print($"{at} {spaces} {seen}")
+
+    // Read in the loop around, and by the condition of a loop.
+    int all = 0
+    int turns = 0
+    while turns < 3 {
+        int inner = 0
+        for i in 0..10 {
+            if i % (turns + 2) == 0 {
+                inner += 1
+            }
+            if i == 7 && turns == 1 {
+                break
+            }
+        }
+        all = all * 10 + inner
+        if inner > 0 {
+            turns += 1
+        }
+    }
+    print($"{all} {turns}")
+
+    // A name the condition gives, two tests of which the second is not asked, and a lambda that counts.
+    var lengths = List<string> { "one", "three", "", "seven" }
+    int asks = 0
+    int lasting = 0
+    int given = 0
+    for word in read lengths {
+        if word.length() > 0 && spent(ref asks) {
+            lasting += 1
+        }
+        if int.parse(word) is Error(_) {
+            given += 1
+        }
+    }
+    print($"{asks} {lasting} {given}")
+
+    match asked("4 11 30 2") {
+        Ok(count) => print($"{count}")
+        Error(_) => print("no number")
+    }
+    bool whole = asked("4 x") is Ok(_)
+    print($"{whole} {await waited(10)}")
+}

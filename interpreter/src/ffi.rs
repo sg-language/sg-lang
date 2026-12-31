@@ -10,8 +10,14 @@
 //!
 //! The library is built in a folder of its own that only this user can open, made new for
 //! each run and removed once the library is open: a library left where another user could
-//! write would run that user's code. Nothing is kept between runs. On Windows a DLL that is
-//! loaded cannot be deleted: its folder is removed by the next interpreter that starts.
+//! write would run that user's code. On Windows a DLL that is loaded cannot be deleted: its
+//! folder is removed by the next interpreter that starts.
+//!
+//! The C files of `std` are the same for every program, and most of what there is to compile:
+//! the cache keeps an object of them, as it does for compiled code (`cc::apart`, choice 4605), in a
+//! folder no other user can write.
+//! The library itself is not kept: it takes in what the libraries of the program are at the
+//! time, and the C files of the program, which may change without a word of the wrappers.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -107,7 +113,7 @@ fn binary_streams() {
 /// wrappers.
 #[allow(clippy::too_many_arguments)]
 fn wrapper_text(prog: &Program, name: &str, number: usize, addressed: bool, call: Option<&[Ty]>, types: &mut BTreeSet<String>, declared: &mut BTreeSet<String>, head: &mut String, text: &mut String) {
-    let in_file = foreign_of(prog, name).path.is_some();
+    let in_file = in_own_file(prog, name);
     let c_name = short_name(name);
     if let Some(ty) = prog.cvar_types.get(name) {
         type_text(ty, &prog.plain, types, head);
@@ -259,6 +265,12 @@ pub fn links<'p>(prog: &'p Program, used: &[String]) -> (Vec<&'p crate::ast::For
     (libs, files)
 }
 
+/// Whether a function or a variable of C is of a C file of the program, which declares it. One of a C file of
+/// `std` is declared by the wrappers, as one of a library is: it is compiled apart (`std_object`).
+fn in_own_file(prog: &Program, name: &str) -> bool {
+    foreign_of(prog, name).path.as_deref().is_some_and(|path| !path.starts_with(crate::std_c::BUILT_IN))
+}
+
 /// The text a C file is taken into a unit with: as a string of C. A C file of `std` is on no
 /// disk, and is written out whole (`std_c::text`, choice 3314).
 pub fn include_line(path: &str) -> Cow<'static, str> {
@@ -296,11 +308,11 @@ impl Library {
         let calls = variadic_calls(prog, tests);
         let fixed: Vec<&String> = used.iter().filter(|name| !prog.variadic.contains(*name)).collect();
         for (number, name) in fixed.iter().enumerate() {
-            let text = if foreign_of(prog, name).path.is_some() { &mut after } else { &mut before };
+            let text = if in_own_file(prog, name) { &mut after } else { &mut before };
             wrapper_text(prog, name, number, values.addressed.contains(*name), None, &mut types, &mut declared, &mut head, text);
         }
         for (number, (name, params)) in calls.values().enumerate() {
-            let text = if foreign_of(prog, name).path.is_some() { &mut after } else { &mut before };
+            let text = if in_own_file(prog, name) { &mut after } else { &mut before };
             wrapper_text(prog, name, fixed.len() + number, false, Some(params), &mut types, &mut declared, &mut head, text);
         }
         for (number, (params, ret)) in values.throughs.values().enumerate() {
@@ -315,7 +327,8 @@ impl Library {
         }
         let mut text = head;
         text.push_str(&before);
-        for file in &files {
+        let (std_files, own_files): (Vec<&String>, Vec<&String>) = files.iter().partition(|file| file.starts_with(crate::std_c::BUILT_IN));
+        for file in &own_files {
             text.push_str(&include_line(file));
         }
         text.push_str(&after);
@@ -338,7 +351,8 @@ impl Library {
         #[cfg(windows)]
         crate::sys::remove_old_libraries();
         let dir = private_dir().map_err(|error| failed(format!("no folder for the library could be made: {error}")))?;
-        let built = build(&dir, &text, &libs, &prog.lib_dirs, !files.is_empty());
+        let std_c: Vec<&str> = std_files.iter().map(|file| crate::std_c::text(file).expect("a C file of `std`")).collect();
+        let built = build(&dir, &text, &std_c, &libs, &prog.lib_dirs, !own_files.is_empty());
         // The program's own folder, then those of `-L`: where Windows looks for the DLLs the
         // library needs. Linux and macOS find them where the library was linked to look.
         let folders: Vec<PathBuf> = prog.home.iter().chain(&prog.lib_dirs).cloned().collect();
@@ -626,34 +640,60 @@ fn scalar_type(ty: &Ty) -> &'static str {
 
 pub(crate) use crate::sys::private_dir;
 
+/// The object of the C files of `std` a program uses, which the cache keeps for all that use the same ones
+/// (`cc::apart`); without a cache it is made in `work`. At `-O1`: without a level ChaCha20-Poly1305 takes some
+/// thirty times as long or more, since HACL\* has each step of it in a function of its own, and GCC compiles them
+/// sooner than at `-O2`, for which the first run would wait.
+fn std_object(compiler: &str, files: &[&str], work: &Path) -> Result<Option<PathBuf>, String> {
+    use crate::emit_c::{STD_C_BEGIN, STD_C_END};
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut cc = std::process::Command::new(compiler);
+    cc.args(["-std=c11", "-O1", "-w", if cfg!(windows) { "-fms-runtime-lib=dll" } else { "-fPIC" }]);
+    let text = [&[STD_C_BEGIN][..], files, &[STD_C_END]].concat().concat();
+    crate::cc::apart(&mut cc, &text, work).expect("the C stands between the two lines").file().map(Some)
+}
+
 /// Writes the wrappers into `dir` and builds them into a shared library there, in the C of
-/// compiled code (C11), with the C compiler compiled code is built with. On Windows the library
-/// is a DLL linked with C's library as a DLL (`/MD`), the one the interpreter itself uses, so
-/// that memory C gives goes back with `Memory.free` and the other way round, and `errno` is one.
-fn build(dir: &Path, text: &str, libs: &BTreeSet<String>, lib_dirs: &[PathBuf], c_files: bool) -> Result<PathBuf, String> {
+/// compiled code (C11), with the C compiler compiled code is built with, and with the C files of
+/// `std` the program uses (`std_c`). On Windows the library is a DLL linked with C's library as a
+/// DLL (`/MD`), the one the interpreter itself uses, so that memory C gives goes back with
+/// `Memory.free` and the other way round, and `errno` is one.
+fn build(dir: &Path, text: &str, std_c: &[&str], libs: &BTreeSet<String>, lib_dirs: &[PathBuf], c_files: bool) -> Result<PathBuf, String> {
     let source = dir.join("wrappers.c");
     let library = dir.join(if cfg!(windows) { "wrappers.dll" } else { "wrappers.so" });
     std::fs::write(&source, text).map_err(|error| format!("the wrappers could not be written: {error}"))?;
     let compiler = crate::cc::compiler()?;
     let shown = crate::cc::shown(&compiler);
-    let mut cc = std::process::Command::new(&compiler);
-    // No warnings: compiled code is built without them too.
-    cc.args(["-std=c11", "-shared", "-fno-builtin", "-w"]);
-    match cfg!(windows) {
-        true => cc.args(["-fuse-ld=lld", "-fms-runtime-lib=dll"]),
-        false => cc.arg("-fPIC"),
+    let run = |std_object: Option<&Path>| {
+        let mut cc = std::process::Command::new(&compiler);
+        // No warnings: compiled code is built without them too.
+        cc.args(["-std=c11", "-shared", "-fno-builtin", "-w"]);
+        match cfg!(windows) {
+            true => cc.args(["-fuse-ld=lld", "-fms-runtime-lib=dll"]),
+            false => cc.arg("-fPIC"),
+        };
+        cc.arg("-o").arg(&library).arg(&source).args(std_object);
+        // A function missing from the libraries is an error here on Linux too, as it is on macOS
+        // and Windows.
+        #[cfg(target_os = "linux")]
+        cc.arg("-Wl,--no-undefined");
+        // The folders of `-L`, looked in when the wrappers are linked and when they are opened.
+        cc.args(crate::link::folder_flags(lib_dirs, true));
+        for lib in libs {
+            cc.arg(format!("-l{lib}"));
+        }
+        cc.output().map_err(|error| format!("the C compiler `{shown}` could not be run: {error}"))
     };
-    cc.arg("-o").arg(&library).arg(&source);
-    // A function missing from the libraries is an error here on Linux too, as it is on macOS
-    // and Windows.
-    #[cfg(target_os = "linux")]
-    cc.arg("-Wl,--no-undefined");
-    // The folders of `-L`, looked in when the wrappers are linked and when they are opened.
-    cc.args(crate::link::folder_flags(lib_dirs, true));
-    for lib in libs {
-        cc.arg(format!("-l{lib}"));
+    let kept = std_object(&compiler, std_c, dir)?;
+    let mut output = run(kept.as_deref())?;
+    // A linker names a file it cannot read: an object of the cache that is broken, or of another
+    // machine, is made again, once.
+    if let Some(object) = kept.filter(|object| !output.status.success() && names_file(&output.stderr, object)) {
+        crate::cc::forget(&[object]);
+        output = run(std_object(&compiler, std_c, dir)?.as_deref())?;
     }
-    let output = cc.output().map_err(|error| format!("the C compiler `{shown}` could not be run: {error}"))?;
     if !output.status.success() {
         if !c_files {
             return Err(format!("the C compiler `{shown}` could not build the wrappers with them: a library or a function is missing"));
@@ -670,3 +710,7 @@ fn build(dir: &Path, text: &str, libs: &BTreeSet<String>, lib_dirs: &[PathBuf], 
     Ok(library)
 }
 
+/// Whether what a linker `said` names `file`.
+fn names_file(said: &[u8], file: &Path) -> bool {
+    file.file_name().is_some_and(|name| String::from_utf8_lossy(said).contains(&*name.to_string_lossy()))
+}
