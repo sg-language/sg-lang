@@ -1131,6 +1131,11 @@ fn declaration(reading: &Reading, text: &mut Text, to: usize) -> Result<Item, St
         return Ok(item);
     }
     said_of(words, &mut item);
+    // What is given a name for the assembler, and neither a value nor `static`, is a function of C that a header calls by another
+    // name, as Alpine's do the ones they guard: `__typeof__(write) __orig_write __asm__("write");`, where nothing says `extern`.
+    if !item.is_static && !item.has_value && words.iter().any(|word| ASM.contains(&word.name)) {
+        return Ok(item);
+    }
     if functions == declarators.len() {
         item.kind = Kind::Declared;
         return Ok(item);
@@ -2665,6 +2670,7 @@ mod tests {
             ("enum { ONE, TWO };", Shown, "ONE TWO"),
             ("extern int printf(const char* restrict form, ...) __attribute__((format(printf, 1, 2)));", Shown, "printf"),
             ("extern char** environ;", Shown, "environ"),
+            ("__attribute__((access(read_only, 2, 3))) __typeof__(write) __orig_write __asm__(\"\" \"write\");", Shown, "__orig_write"),
             ("__extension__ typedef long long wide;", Shown, "wide"),
             ("static int f(int a);", Declared, "f"),
             ("int f(int a), g(void);", Declared, "f g"),
