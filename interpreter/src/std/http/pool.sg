@@ -514,7 +514,7 @@ public struct NextHandler {
         if coding != HttpCoding.None {
             answer.packed = List<byte>.repeat(0, HttpRawPiece)
             if coding == HttpCoding.Gzip {
-                answer.opening = Gzip.decompression(long.MaxValue)
+                answer.opening = new Gzip.decompression(long.MaxValue)
             } else {
                 answer.sniffing = true
             }
@@ -811,7 +811,8 @@ async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection
 // reading it: the rest of the stream is not read for nothing, and its answer is read next (choice
 // 3464).
 async Result<void, HttpClientError> httpCopyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
-    var buffer = byte[HttpStreamPiece](0)
+    // A list, as every large buffer of a function that waits: an array would stand in the task.
+    var buffer = List<byte>.repeat(0, HttpStreamPiece)
     var left = length ?? -1
     while left != 0 && !conn.sendBroke {
         var room = buffer.length()
@@ -1434,8 +1435,10 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     int timeout
     // Opens a body that came in gzip or deflate as it is read (choices 3489 and 3490); `null` for
     // one given as it came, and for deflate until its first bytes say whether it is in zlib's
-    // format, which `sniffing` waits for in `early`.
-    Decompression? opening
+    // format, which `sniffing` waits for in `early`. Apart from the answer: its tables are most of
+    // 3 KB, which every function that hands the answer on, and every task that waits in one, would
+    // hold for answers that came as they are.
+    Decompression*? opening
     bool sniffing
     List<byte> early
     // The compressed bytes of one read of the connection, and how many came in all.
@@ -1637,7 +1640,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             // header of zlib says its method is 8 and is a multiple of 31.
             var early = read this.early
             var zlib = early.length() >= 2 && (early[0] & 0x0F) == 8 && ((int)early[0] * 256 + early[1]) % 31 == 0
-            var opening = zlib ? Zlib.decompression(long.MaxValue) : Deflate.decompression(long.MaxValue)
+            var opening = new (zlib ? Zlib.decompression(long.MaxValue) : Deflate.decompression(long.MaxValue))
             opening.give(early)
             this.opening = opening
             this.sniffing = false
@@ -1709,7 +1712,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     // what it opens into, or what came of it, is more than `maxBodyBytes`.
     async Result<List<byte>, HttpClientError> readAllOpenedAsync(this, read CancellationToken token) {
         var body = List<byte>()
-        var buffer = byte[HttpRawPiece](0)
+        var buffer = List<byte>.repeat(0, HttpRawPiece)
         while true {
             match await this.readBytesAsync(ref buffer[..], token) {
                 Ok(0) => return Ok(body)
@@ -1799,7 +1802,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             return Ok()
         }
         var limit = CancellationSource.after(HttpLetGoTime)
-        var buffer = byte[4096](0)
+        var buffer = List<byte>.repeat(0, 4096)
         nint seen = 0
         var stream = this.stream
         if stream is not null {
