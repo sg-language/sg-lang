@@ -137,7 +137,8 @@
 //! is known: it lies on a stack the task keeps (`sg_ichunk` in `TASK_RUNTIME`), in a room
 //! the calling function takes once for all such calls it makes (`sg_islot`, the field
 //! `sg_is` of its frame) and gives back when it ends, so `a_poll_...` of such a function is
-//! its machine (`a_body_...`) and then that. `await value.method(...)` is `sg_ia_...`, which
+//! its machine (`a_body_...`) and then that. A function awaited by its name has its frame in the
+//! caller's (`sg_u`), or, above 4 KB, in a block of its own while it runs (`SG_FRAME_OF`). `await value.method(...)` is `sg_ia_...`, which
 //! takes the room and starts the method, a place to come back to, and `sg_ip_...`, which
 //! runs it.
 //!
@@ -9779,7 +9780,8 @@ impl<'a> Emitter<'a> {
         })?;
 
         // The frame. The frames of awaited calls and the delays awaited in place are used one
-        // at a time, so they share their room.
+        // at a time, so they share their room. The C compiler, which knows how large a frame is,
+        // puts a large one in a block of its own (`SG_FRAME_OF`, choice 4600).
         let frame = format!("F_{name}");
         let (mut fields, mut shared, mut deps) = (String::from("    int sg_state;\n"), String::new(), Vec::new());
         let mut apart = false;
