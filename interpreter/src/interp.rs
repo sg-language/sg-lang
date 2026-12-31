@@ -421,7 +421,7 @@ impl Items {
             return Some(last);
         }
         let last = self.cells_mut().pop();
-        last.map(|item| item.borrow().clone())
+        last.map(out_of)
     }
 
     /// Puts an item in at `at`, which is at most the length, of a list; those from it on move
@@ -448,8 +448,7 @@ impl Items {
             return item;
         }
         let item = self.cells_mut().remove(at);
-        let value = item.borrow().clone();
-        value
+        out_of(item)
     }
 
     /// Takes every item out, of a list.
@@ -458,7 +457,7 @@ impl Items {
             bytes.clear();
             return;
         }
-        self.cells_mut().clear();
+        self.cells_mut().drain(..).for_each(let_go_part);
     }
 
     /// Puts the items of a list in the order from the last to the first.
@@ -627,8 +626,10 @@ pub enum Value {
     /// `TemplateText`, the record of a template (choice 3398): its index among the program's,
     /// and for a `Place` the index of the place in it.
     Record(usize, Option<usize>),
-    /// `T*`
-    Ptr(Cell),
+    /// `T*`: the place it owns. A copy of the value, made to look at it, shares the `Rc` around the
+    /// place, and a borrow of what it points to holds the place inside: the two are told apart
+    /// where the pointer ends (see `out_of`).
+    Ptr(Rc<Cell>),
     /// `shared T`: one owner of the value. `Rc` counts the owners; a borrow of what it points
     /// to holds the cell inside, not the `Held`, so it does not count as an owner.
     Shared(Rc<Held>),
@@ -1955,18 +1956,25 @@ impl Drop for Fields {
             if !ENDING.try_with(Flag::get).unwrap_or(true) {
                 let cells = std::mem::take(&mut self.cells);
                 let owner = OWNER.try_with(Flag::get).unwrap_or(0);
-                let _ = PENDING.try_with(|pending| pending.borrow_mut().push(Waiting { name, cells, owner }));
+                let _ = PENDING.try_with(|pending| pending.borrow_mut().push(Waiting { what: Ending::Value(name, cells), owner }));
             }
         }
     }
 }
 
-/// A value of an `IDisposable` type that its last owner let go: the name of the type, its fields,
-/// and the number of the variable, or of the value with no name, it ended with.
+/// A value of an `IDisposable` type that its last owner let go, or a place whose value ends in its
+/// turn, and the number of the variable, or of the value with no name, it ended with.
 struct Waiting {
-    name: Rc<str>,
-    cells: Vec<Cell>,
+    what: Ending,
     owner: u64,
+}
+
+enum Ending {
+    /// The name of the type and the fields.
+    Value(Rc<str>, Vec<Cell>),
+    /// A place its owner let go of while something looked at it and others waited (choice 4632):
+    /// one of those may be what looks at it, and reads it in its `dispose`.
+    Place(Cell),
 }
 
 thread_local! {
@@ -2118,7 +2126,8 @@ fn held_of(value: &Value) -> Option<Rc<Held>> {
 /// What a pointer, a borrow or a `shared` value points to.
 fn behind(value: &Value) -> Option<Cell> {
     match value {
-        Value::Ptr(inner) | Value::Borrow(inner) => Some(inner.clone()),
+        Value::Ptr(inner) => Some(Cell::clone(inner)),
+        Value::Borrow(inner) => Some(inner.clone()),
         Value::Shared(held) => Some(held.value.clone()),
         _ => None,
     }
@@ -2515,9 +2524,14 @@ impl<V> Table<V> {
     }
 
     fn clear(&mut self) {
+        self.clear_with(drop);
+    }
+
+    /// The same, each of what the table held let go of by `let_go`, in their order.
+    fn clear_with(&mut self, let_go: impl FnMut(V)) {
         self.keys.clear();
-        self.held.clear();
         self.index.clear();
+        self.held.drain(..).for_each(let_go);
     }
 
     fn get(&self, key: &Key) -> Option<&V> {
@@ -2777,7 +2791,7 @@ impl Copying {
                 };
                 Value::Set(Rc::new(RefCell::new(table)))
             }
-            CopyOf::Ptr => Value::Ptr(made.into_iter().next().expect("what it points to")),
+            CopyOf::Ptr => Value::Ptr(Rc::new(made.into_iter().next().expect("what it points to"))),
         }
     }
 }
@@ -3013,11 +3027,13 @@ fn flat_key(value: &Value) -> Option<Key> {
 
 /// The value a key is made of, behind any pointers and borrows.
 fn behind_pointers(mut value: Value) -> Value {
-    while let Value::Ptr(inner) | Value::Borrow(inner) = &value {
-        let inner = inner.borrow().clone();
-        value = inner;
+    loop {
+        value = match &value {
+            Value::Ptr(inner) => inner.borrow().clone(),
+            Value::Borrow(inner) => inner.borrow().clone(),
+            _ => return value,
+        };
     }
-    value
 }
 
 /// Of a struct or an enum, puts the position of the variant with the parts and the fields on
@@ -4083,7 +4099,8 @@ fn enum_parts(mut value: Value) -> (usize, Rc<Vec<Cell>>) {
     loop {
         value = match value {
             Value::Enum(_, index, fields) => return (index, fields),
-            Value::Ptr(inner) | Value::Borrow(inner) => inner.borrow().clone(),
+            Value::Ptr(inner) => inner.borrow().clone(),
+            Value::Borrow(inner) => inner.borrow().clone(),
             Value::Shared(held) => held.value.borrow().clone(),
             _ => unreachable!("the checker only lets enums be matched"),
         };
@@ -4153,7 +4170,8 @@ fn tuple_items(mut value: Value) -> Rc<Fields> {
     loop {
         value = match value {
             Value::Struct(_, fields) => return fields,
-            Value::Ptr(inner) | Value::Borrow(inner) => inner.borrow().clone(),
+            Value::Ptr(inner) => inner.borrow().clone(),
+            Value::Borrow(inner) => inner.borrow().clone(),
             Value::Shared(held) => held.value.borrow().clone(),
             _ => unreachable!("the checker only lets a tuple pattern match a tuple"),
         };
@@ -4265,12 +4283,47 @@ impl Drop for Scope {
     }
 }
 
-/// Lets a place go: its value, if this was the last place that held it, by `let_go`.
-fn let_go_cell(slot: Cell) {
-    if let Ok(only) = Rc::try_unwrap(slot) {
-        next_owner();
-        let_go(only.into_inner());
+/// The value of a place its owner lets go. A name that borrows the place holds it to the end of
+/// its block, also where nothing uses the name any more (the checker lets the owner go only
+/// then): the value is taken out of the place, and ends with its owner, as in compiled code
+/// (choice 4632). What only shares a place (a slice, what a lambda reaches) is no owner of it. A
+/// place that holds a borrow stays as it is: what a call lends may be reached through the place of
+/// a parameter that has ended, and nothing ends with it.
+fn out_of(place: Cell) -> Value {
+    match Rc::try_unwrap(place) {
+        Ok(only) => only.into_inner(),
+        Err(looked_at) => {
+            let lent = Some(looked_at.borrow()).filter(|value| lends_only(value)).map(|value| value.clone());
+            lent.unwrap_or_else(|| looked_at.replace(Value::Void))
+        }
     }
+}
+
+/// Whether a value owns nothing that ends: it looks at another, or is a text or a number.
+fn lends_only(value: &Value) -> bool {
+    goes_unseen(value) || matches!(value, Value::Borrow(_) | Value::Slice(_) | Value::Bytes(..) | Value::Func(_) | Value::Lambda(_) | Value::Template(..))
+}
+
+/// Lets go of the value of a place its owner lets go (see `out_of`), by `let_go`: another
+/// variable, or value with no name, ends.
+fn let_go_cell(slot: Cell) {
+    next_owner();
+    let_go_part(slot);
+}
+
+/// The same for a part of what ends now.
+fn let_go_part(slot: Cell) {
+    match Rc::try_unwrap(slot) {
+        Ok(only) => let_go(only.into_inner()),
+        Err(looked_at) => let_go_of(Leaving::Place(looked_at)),
+    }
+}
+
+/// What `let_go` has left to let go of.
+enum Leaving {
+    Value(Value),
+    /// A place something still looks at.
+    Place(Cell),
 }
 
 /// Lets a value go with a list of its own on the heap, not by the recursion of Rust's drop,
@@ -4281,19 +4334,33 @@ fn let_go_cell(slot: Cell) {
 /// too, an `IDisposable` struct (its fields wait for `dispose`) and what holds nothing are let
 /// go as they are.
 fn let_go(value: Value) {
-    if !takes_apart(&value) {
-        return;
+    if takes_apart(&value) {
+        let_go_of(Leaving::Value(value));
     }
+}
+
+fn let_go_of(first: Leaving) {
     // The list is kept for the next value this thread lets go; a value let go inside this one
     // (a task's frame) finds it taken and makes its own.
     let mut left = LET_GO.take();
-    left.push(value);
-    while let Some(value) = left.pop() {
+    left.push(first);
+    while let Some(next) = left.pop() {
+        let value = match next {
+            Leaving::Value(value) => value,
+            Leaving::Place(place) if lends_only(&place.borrow()) => continue,
+            // It ends in its turn, after those that wait.
+            Leaving::Place(place) if waiting() > 0 => {
+                let owner = OWNER.with(Flag::get);
+                PENDING.with(|pending| pending.borrow_mut().push(Waiting { what: Ending::Place(place), owner }));
+                continue;
+            }
+            Leaving::Place(place) => place.replace(Value::Void),
+        };
         // What it held goes on the list first field last, so that the first is let go next.
         match value {
-            Value::Ptr(cell) => {
-                if let Ok(only) = Rc::try_unwrap(cell) {
-                    left.push(only.into_inner());
+            Value::Ptr(place) => {
+                if let Ok(only) = Rc::try_unwrap(place) {
+                    keep_parts(&mut left, [only]);
                 }
             }
             Value::Enum(_, _, fields) => {
@@ -4301,9 +4368,15 @@ fn let_go(value: Value) {
                     keep_parts(&mut left, cells);
                 }
             }
-            Value::List(items) | Value::Array(items) | Value::Slice(items) => {
+            Value::List(items) | Value::Array(items) => {
                 if let Ok(items) = Rc::try_unwrap(items) {
                     keep_parts(&mut left, items.held());
+                }
+            }
+            // It looks at the items of another, but for those made for it alone.
+            Value::Slice(items) => {
+                if let Ok(items) = Rc::try_unwrap(items) {
+                    keep_parts(&mut left, items.held().into_iter().filter(|item| Rc::strong_count(item) == 1));
                 }
             }
             Value::Struct(_, fields) => {
@@ -4316,31 +4389,27 @@ fn let_go(value: Value) {
             Value::Map(entries) => {
                 if let Ok(entries) = Rc::try_unwrap(entries) {
                     for (key, item) in entries.into_inner().held.into_iter().rev() {
-                        if let Ok(only) = Rc::try_unwrap(item) {
-                            left.push(only.into_inner());
-                        }
-                        left.push(key);
+                        keep_parts(&mut left, [item]);
+                        left.push(Leaving::Value(key));
                     }
                 }
             }
             Value::Set(items) => {
                 if let Ok(items) = Rc::try_unwrap(items) {
-                    left.extend(items.into_inner().held.into_iter().rev());
+                    left.extend(items.into_inner().held.into_iter().rev().map(Leaving::Value));
                 }
             }
             Value::Item(kept) => {
                 if let Ok(kept) = Rc::try_unwrap(kept) {
-                    keep_parts(&mut left, vec![kept.value]);
+                    keep_parts(&mut left, [kept.value]);
                 }
             }
             Value::Shared(held) => {
                 if Rc::strong_count(&held) == 1 {
-                    // `Held` leaves `LIVE` as it is let go; its value is then this cell's alone.
+                    // `Held` leaves `LIVE` before its value ends.
                     let value = held.value.clone();
                     drop(held);
-                    if let Ok(only) = Rc::try_unwrap(value) {
-                        left.push(only.into_inner());
-                    }
+                    keep_parts(&mut left, [value]);
                 }
             }
             other => drop(other),
@@ -4354,20 +4423,23 @@ fn let_go(value: Value) {
 
 thread_local! {
     /// The list `let_go` works with, kept between values.
-    static LET_GO: std::cell::Cell<Vec<Value>> = const { std::cell::Cell::new(Vec::new()) };
+    static LET_GO: std::cell::Cell<Vec<Leaving>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
-/// Puts the parts only this value held on the list, the first last. A part that is a number,
+/// Puts the parts of a value on the list, the first last. A part that is a number,
 /// a truth, a character or a text is let go here: nothing happens when it goes, so the order
 /// does not show, and a list of sixteen million bytes does not put as many values on the list
 /// (46 bytes each) to let them go.
-fn keep_parts(left: &mut Vec<Value>, parts: Vec<Cell>) {
+fn keep_parts(left: &mut Vec<Leaving>, parts: impl IntoIterator<Item = Cell, IntoIter: DoubleEndedIterator>) {
     for part in parts.into_iter().rev() {
-        if let Ok(only) = Rc::try_unwrap(part) {
-            let value = only.into_inner();
-            if !goes_unseen(&value) {
-                left.push(value);
+        match Rc::try_unwrap(part) {
+            Ok(only) => {
+                let value = only.into_inner();
+                if !goes_unseen(&value) {
+                    left.push(Leaving::Value(value));
+                }
             }
+            Err(looked_at) => left.push(Leaving::Place(looked_at)),
         }
     }
 }
@@ -5422,6 +5494,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Ty::Ptr(inner) | Ty::Nullable(inner) => {
                     let address = match strip(value) {
                         Value::Ptr(held) => {
+                            let held = Cell::clone(&held);
                             let address = Rc::as_ptr(&held) as usize;
                             let ty = match inner.as_ref() {
                                 Ty::Ptr(target) => (**target).clone(),
@@ -5484,7 +5557,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         if owned {
             let handle = handles.remove(&address).expect("found above");
-            return Ok(Value::Ptr(handle.value));
+            return Ok(Value::Ptr(Rc::new(handle.value)));
         }
         if handle.lent == 0 {
             handle.lent_to = name.to_string();
@@ -6089,7 +6162,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let mut at = self.place(recv, frame)?;
                 loop {
                     let next = match &*at.borrow() {
-                        Value::Borrow(inner) | Value::Ptr(inner) => inner.clone(),
+                        Value::Borrow(inner) => inner.clone(),
+                        Value::Ptr(inner) => Cell::clone(inner),
                         Value::Shared(held) => held.value.clone(),
                         _ => break,
                     };
@@ -7000,6 +7074,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         let result = self.block(&written.body, &mut frame);
         let stops = stops(&result);
         let result = self.leave(&mut frame, Mark { scopes: 1, temps: 0 }, result);
+        // The places it reaches are let go of as places, not as what they hold.
+        frame.scopes[0].0.clear();
         drop(frame);
         let result = match stops {
             true => result,
@@ -7179,7 +7255,21 @@ impl<'a, 'e> Interp<'a, 'e> {
                 carried();
                 PENDING.with(|pending| pending.borrow_mut().extend(left));
             };
-            while let Some(Waiting { name, cells, owner }) = batch.next() {
+            while let Some(Waiting { what, owner }) = batch.next() {
+                let (name, cells) = match what {
+                    Ending::Value(name, cells) => (name, cells),
+                    // What it holds ends as parts of the variable it was.
+                    Ending::Place(place) => {
+                        let newest = OWNER.with(|now| now.replace(owner));
+                        let_go(out_of(place));
+                        OWNER.with(|now| now.set(newest));
+                        if let Err(stop) = self.disposals() {
+                            keep(batch, owner);
+                            return Err(stop);
+                        }
+                        continue;
+                    }
+                };
                 let methods = &self.methods[&*name];
                 let func = *methods.get("dispose").unwrap_or_else(|| &methods["disposeAsync"]);
                 let value = cell(Value::Struct(name, Fields::plain(cells)));
@@ -7193,12 +7283,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                         // One that panics keeps no other from its `dispose`: what it holds, and then
                         // those left, wait for the end of the frames the panic unwinds, as in
                         // compiled code (choice 4082).
-                        drop(value);
+                        let_go_part(value);
                         keep(batch, owner);
                         return Err(stop);
                     }
                 }
-                drop(value);
+                let_go_part(value);
                 // So do those left when it is one in it that panics.
                 if let Err(stop) = self.disposals() {
                     keep(batch, owner);
@@ -7295,9 +7385,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             StmtKind::Break(label) => return Ok(Flow::Break(label.as_ref().map(|label| label.name.clone()))),
             StmtKind::Continue(label) => return Ok(Flow::Continue(label.as_ref().map(|label| label.name.clone()))),
             StmtKind::Yield(value) => return self.stmt_yield(value, frame),
-            StmtKind::Expr(expr) | StmtKind::Discard(expr) => {
-                self.expr(expr, frame)?;
-            }
+            StmtKind::Expr(expr) | StmtKind::Discard(expr) => let_go(self.expr(expr, frame)?),
         }
         Ok(Flow::Next)
     }
@@ -7330,7 +7418,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         loop {
             let found = holder.borrow().clone();
             match found {
-                Value::Ptr(inner) | Value::Borrow(inner) => holder = inner,
+                Value::Ptr(inner) => holder = Cell::clone(&inner),
+                Value::Borrow(inner) => holder = inner,
                 Value::Shared(held) => holder = held.value.clone(),
                 Value::Struct(_, fields) => {
                     let mut bytes = union_bytes(&fields);
@@ -7793,7 +7882,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 loop {
                     let value = target.borrow().clone();
                     match value {
-                        Value::Ptr(inner) | Value::Borrow(inner) => target = inner,
+                        Value::Ptr(inner) => target = Cell::clone(&inner),
+                        Value::Borrow(inner) => target = inner,
                         Value::Shared(held) => target = held.value.clone(),
                         // A field of a union is read out of its bytes, into a cell of its own.
                         Value::Struct(name, fields) if self.plain.get(&*name).is_some_and(|plain| plain.union) => {
@@ -8191,11 +8281,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             ExprKind::AsSlice(inner) => match owned(self.expr(inner, frame)?) {
                 bytes @ Value::Bytes(..) => Ok(bytes),
+                // A window has a list of the places it looks at, never the store of the array, which
+                // would hold the items once the array lets them go (choice 4632).
+                Value::Array(items) => Ok(Value::Slice(items.part(0, items.len()))),
                 other => Ok(Value::Slice(cells_of(&other))),
             },
             // A value of an interface is the value it was: the value knows its type.
             ExprKind::AsInterface { inner, .. } => self.expr(inner, frame),
-            ExprKind::New(inner) => Ok(Value::Ptr(cell(self.expr(inner, frame)?))),
+            ExprKind::New(inner) => Ok(Value::Ptr(Rc::new(cell(self.expr(inner, frame)?)))),
             // An atomic value is kept as the value itself: one task runs at a time.
             ExprKind::Atomic(inner) => self.expr(inner, frame),
             ExprKind::NewShared { value, checked, .. } => Ok(Value::Shared(Held::new(self.expr(value, frame)?, *checked, expr.span))),
@@ -8704,7 +8797,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             // Moved here: the value is this one, so it is not disposed of.
             Ok(mut whole) => {
                 whole.disposed_as = None;
-                std::mem::take(&mut whole.cells).into_iter().map(|field| field.borrow().clone()).collect()
+                std::mem::take(&mut whole.cells).into_iter().map(out_of).collect()
             }
             Err(copied) => copied.cells.iter().map(|field| field.borrow().clone()).collect(),
         };
@@ -8753,7 +8846,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let ExprKind::Unbox(inner) = &expr.kind else { unreachable!() };
         match self.expr(inner, frame)? {
             Value::Borrow(target) => match &*behind_borrows(target).borrow() {
-                Value::Ptr(owned) => Ok(Value::Borrow(owned.clone())),
+                Value::Ptr(owned) => Ok(Value::Borrow(Cell::clone(owned))),
                 Value::Shared(held) => Ok(Value::Borrow(held.value.clone())),
                 _ => unreachable!("the checker only unboxes a borrow of a pointer"),
             },
@@ -9610,7 +9703,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let mut slot = self.place(recv, frame)?;
                 loop {
                     let inner = match &*slot.borrow() {
-                        Value::Borrow(inner) | Value::Ptr(inner) => inner.clone(),
+                        Value::Borrow(inner) => inner.clone(),
+                        Value::Ptr(inner) => Cell::clone(inner),
                         _ => break,
                     };
                     slot = inner;
@@ -9672,9 +9766,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                     written.borrow_mut().push_str(&text);
                     return Ok(Value::Void);
                 }
+                // A list of borrows keeps the borrow it is given, as its literal does.
+                let looks = matches!(name.as_str(), "add" | "insert") && items_in(&recv_expr.ty).is_some_and(Ty::is_borrow);
                 let mut values = Vec::new();
                 for arg in args {
-                    values.push(strip(self.expr(arg, frame)?));
+                    let value = self.expr(arg, frame)?;
+                    values.push(if looks { value } else { strip(value) });
                 }
                 self.change_reserved(mark..lent)?;
                 self.let_go_from = Some(waiting());
@@ -10112,8 +10209,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             ItemsCall::Take => match found() {
                 Some(value) => {
                     entries.borrow_mut().remove(&under);
-                    let taken = value.borrow().clone();
-                    Ok(taken)
+                    Ok(out_of(value))
                 }
                 None => Ok(Value::Null),
             },
@@ -10828,7 +10924,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Writing::Part(part) => (part.borrow().clone(), true),
             };
             match value {
-                Value::Ptr(inner) | Value::Borrow(inner) => left.push(Writing::Value(inner.borrow().clone(), inside)),
+                Value::Ptr(inner) => left.push(Writing::Value(inner.borrow().clone(), inside)),
+                Value::Borrow(inner) => left.push(Writing::Value(inner.borrow().clone(), inside)),
                 Value::Shared(held) => left.push(Writing::Value(held.value.borrow().clone(), inside)),
                 Value::Array(_) | Value::Slice(_) | Value::Bytes(..) => left.push(Writing::Value(as_list(value), inside)),
                 Value::Str(text) if inside => out.push_str(&crate::plain::quoted(&text)),
@@ -11066,7 +11163,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let held: Vec<Value> = items.borrow().values().cloned().collect();
                 (CopyOf::Set(items), CopyFrom::Values(held))
             }
-            Value::Ptr(inner) => (CopyOf::Ptr, CopyFrom::Cells(Rc::new(vec![inner]))),
+            Value::Ptr(inner) => (CopyOf::Ptr, CopyFrom::Cells(Rc::new(vec![Cell::clone(&inner)]))),
             other => return Ok(Ok(other.clone())),
         };
         Ok(Err(Copying { kind, from, at: 0, made: Vec::new(), keys: None }))
@@ -14671,14 +14768,17 @@ fn collection_method(recv: Value, name: &str, mut args: Vec<Value>) -> Value {
         (Value::Set(items), "remove") => Value::Bool(items.borrow_mut().remove(&key_of(&args[0])).is_some()),
         (Value::Map(entries), "length") => Value::Int(IntTy::Nint, entries.borrow().len() as i128),
         (Value::Map(entries), "clear") => {
-            entries.borrow_mut().clear();
+            entries.borrow_mut().clear_with(|(key, value)| {
+                let_go(key);
+                let_go_part(value);
+            });
             Value::Void
         }
         (Value::Map(entries), "get") => lent(entries.borrow().get(&key_of(&args[0])).map(|(_, value)| value.clone())),
         (Value::Map(entries), "contains") => Value::Bool(entries.borrow().contains_key(&key_of(&args[0]))),
         (Value::Map(entries), "remove") => {
             let removed = entries.borrow_mut().remove(&key_of(&args[0]));
-            removed.map_or(Value::Null, |(_, value)| value.borrow().clone())
+            removed.map_or(Value::Null, |(_, value)| out_of(value))
         }
         (Value::Map(entries), "getOrAdd") => {
             let initial = args.remove(1);
@@ -15532,7 +15632,7 @@ mod let_go_tests {
                 const DEEP: usize = 1_000_000;
                 let mut chain = Value::Null;
                 for _ in 0..DEEP {
-                    chain = Value::Ptr(cell(chain));
+                    chain = Value::Ptr(Rc::new(cell(chain)));
                 }
                 let_go(chain);
                 let mut tree = Value::Null;
@@ -15588,7 +15688,7 @@ mod let_go_tests {
                 let chain = |last: i128| {
                     let mut value = Value::Enum("Link".into(), 0, Rc::new(vec![cell(Value::Int(IntTy::Int, last))]));
                     for _ in 0..DEEP {
-                        value = Value::Struct("Node".into(), Fields::plain(vec![cell(Value::Int(IntTy::Int, 1)), cell(Value::Ptr(cell(value)))]));
+                        value = Value::Struct("Node".into(), Fields::plain(vec![cell(Value::Int(IntTy::Int, 1)), cell(Value::Ptr(Rc::new(cell(value))))]));
                     }
                     value
                 };
