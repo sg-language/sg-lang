@@ -145,16 +145,18 @@ SG's number divided by that of Go and by that of Rust, the middle of 57 programs
 
 | What | Against Go | Against Rust |
 |---|---:|---:|
-| A release build from nothing | 0.61 / 0.59 | 0.83 / 0.63 |
-| the time of all its processors | 0.72 / 0.72 | 1.23 / 0.99 |
-| the memory it took | 0.93 / 0.94 | 0.41 / 0.46 |
-| The same on a machine that has built other programs | 4.38 / 4.16 | 0.44 / 0.36 |
-| After an edit | 1.45 / 1.65 | 0.48 / 0.44 |
-| With nothing changed | 2.61 / 2.93 | 7.46 / 7.61 |
-| The size of the program | 0.17 / 0.18 | 0.50 / 0.52 |
-| A program of 146,000 lines from nothing (not among the 57) | 28.4 / 23.6 | 2.33 / 2.11 |
-| the same after an edit | 12.3 / 12.7 | 0.04 / 0.05 |
-| A server started until its first answer, against `net/http` and hyper (not among the 57) | 0.74 / 0.76 | 1.18 / 1.00 |
+| A release build from nothing | 0.32 / 0.31 | 0.43 / 0.34 |
+| the time of all its processors | 0.31 / 0.31 | 0.53 / 0.43 |
+| the memory it took | 0.73 / 0.69 | 0.32 / 0.34 |
+| The same on a machine that has built other programs | 5.09 / 4.40 | 0.42 / 0.33 |
+| After an edit | 0.95 / 1.02 | 0.30 / 0.27 |
+| the time of all its processors | 0.65 / 0.76 | 0.17 / 0.17 |
+| With nothing changed | 0.08 / 0.08 | 0.22 / 0.22 |
+| The size of the program | 0.17 / 0.18 | 0.50 / 0.53 |
+| A service of 2,130 lines from nothing (among the 57, built again) | 1.45 / 1.46 | 0.27 / 0.23 |
+| A program of 146,000 lines from nothing (not among the 57) | 20.1 / 17.8 | 2.04 / 1.57 |
+| the same after an edit | 7.86 / 8.06 | 0.03 / 0.03 |
+| A server started until its first answer, against `net/http` and hyper (not among the 57) | 0.71 / 0.76 | 1.17 / 1.09 |
 
 ## At a glance: against C
 
