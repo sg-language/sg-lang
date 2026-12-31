@@ -1,0 +1,135 @@
+// The rooms in SG, on `HttpServer` of `std.http`: what `../README.md` says every program of this folder does.
+//
+//     live PORT
+//
+// A room keeps its last messages, each once for all who listen, and each listener knows the number of the one it has
+// next. It waits for that one with `lock ... when`; one whose next message is no longer kept is let go.
+
+const nint RoomCount = 64
+// How many messages a listener may be behind.
+const long MostBehind = 16
+const long MostMessage = 65536
+
+struct Room {
+    // Message N lies at N % `MostBehind`, until message N + `MostBehind` comes.
+    List<shared List<byte>> last
+    long next
+}
+
+struct Live : IHttpApplication {
+    List<shared locked Room> rooms
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path()
+        var number = -1
+        if path.startsWith("/rooms/") && int.parse(path["/rooms/".length()..]) is Ok(told) && told >= 0 && told < RoomCount {
+            number = told
+        }
+        if number < 0 {
+            return await ctx.response.respondAsync(404, "", "".asBytes())
+        }
+        if ctx.request.method() is Get {
+            return await listen(ref ctx, share this.rooms[number])
+        }
+        if ctx.request.method() is Post {
+            return await say(ref ctx, share this.rooms[number])
+        }
+        _ = ctx.response.headers.set("allow", "GET, POST")
+        return await ctx.response.respondAsync(405, "", "".asBytes())
+    }
+}
+
+async Result<void, IoError> listen(ref HttpContext ctx, shared locked Room room) {
+    long mine = 0
+    lock room as r {
+        mine = r.next
+    }
+    _ = ctx.response.headers.set("cache-control", "no-cache")
+    try await ctx.response.beginAsync(200, "text/event-stream")
+    try await ctx.response.flushAsync()
+    var events = List<shared List<byte>>()
+    while true {
+        events.clear()
+        await lock (ctx.aborted) room as r when r.next > mine {
+            if r.next - mine <= MostBehind {
+                while mine < r.next {
+                    events.add(share r.last[(nint)(mine % MostBehind)])
+                    mine += 1
+                }
+            }
+        } cancelled {
+            return Ok()
+        }
+        if events.length() == 0 {
+            // Too far behind.
+            ctx.abort()
+            return Ok()
+        }
+        for event in read events {
+            try await ctx.response.writeAsync(event[..])
+        }
+        try await ctx.response.flushAsync()
+    }
+}
+
+async Result<void, IoError> say(ref HttpContext ctx, shared locked Room room) {
+    ctx.request.setMaxBodyBytes(MostMessage)
+    var message = List<byte>()
+    var body = ctx.request.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+        if n == 0 {
+            break
+        }
+        message.addAll(buffer[0..n])
+    }
+    var event = new shared eventOf(message)
+    lock room as r {
+        if r.next < MostBehind {
+            r.last.add(event)
+        } else {
+            r.last[(nint)(r.next % MostBehind)] = event
+        }
+        r.next += 1
+    }
+    return await ctx.response.respondAsync(204, "", "".asBytes())
+}
+
+// The event a message is sent as: a line of `data: ` for each of its lines.
+List<byte> eventOf(read List<byte> message) {
+    var event = List<byte>.withCapacity(message.length() + 16)
+    nint at = 0
+    while true {
+        var end = message[at..].indexOf((byte)'\n') ?? message.length() - at
+        event.addAll("data: ".asBytes())
+        event.addAll(message[at..at + end])
+        event.add('\n')
+        at += end + 1
+        if at > message.length() {
+            break
+        }
+    }
+    event.add('\n')
+    return event
+}
+
+async void main(List<string> args) {
+    if args.length() != 1 || int.parse(args[0]) is not Ok(port) {
+        printError("usage: live PORT")
+        exit(2)
+    }
+    var rooms = List<shared locked Room>()
+    for _ in 0..RoomCount {
+        rooms.add(new shared locked Room { last = List<shared List<byte>>(), next = 0 })
+    }
+    var server = HttpServer(Live { rooms = rooms }, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString()) is Error(e) {
+        printError($"live: {e}".toString())
+        exit(1)
+    }
+    if await server.runAsync(CancellationToken.None) is Error(e) {
+        printError($"live: {e}".toString())
+        exit(1)
+    }
+}

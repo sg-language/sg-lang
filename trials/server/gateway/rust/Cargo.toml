@@ -1,0 +1,18 @@
+[package]
+name = "gateway"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# hyper 1 on `tokio` with its runtime of several threads, and the client of `hyper-util`, which keeps the connections. The profile is that of
+# `../../web/rust-hyper`.
+[dependencies]
+hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server", "tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "time"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = true

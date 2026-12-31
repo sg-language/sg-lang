@@ -1,0 +1,280 @@
+// The gateway in SG, on `HttpServer` and `HttpClient` of `std.http`: what `../README.md` says every gateway of
+// this folder does.
+//
+//     gateway PORT [--http2] BACKEND BACKEND...
+//
+// The body of a request is lent to the application, and a client takes one it owns. So the bodies that come in go
+// through a channel of one piece, which the call to the back end reads as the application fills it.
+
+// How long a back end that did not answer is left alone, and the bytes of a piece of a body.
+const long LeftAloneMs = 1000
+const int PieceBytes = 65536
+
+// What is for one connection alone (RFC 9110, 7.6.1) with those that proxies have added to it; what the client writes
+// itself; and what is told anew to the back end.
+static string[17] Dropped = string[17] { "connection", "te", "trailer", "transfer-encoding", "upgrade", "proxy-authenticate", "proxy-authorization", "keep-alive", "proxy-connection",
+    "host", "content-length", "expect", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "date" }
+
+struct Backend {
+    string origin
+    // When it is asked again, in milliseconds since the start; 0 for one that answers.
+    atomic long again
+}
+
+union Piece {
+    Bytes(List<byte> bytes)
+    // The body is whole. A channel that ends without it tells of a client that went before its end.
+    End
+}
+
+// A body on its way to a back end.
+struct Passing : IHttpBodyStream {
+    Channel<Piece> pieces
+    List<byte> held
+    nint at
+    bool over
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        while this.at == this.held.length() && !this.over {
+            match try await this.pieces.receiveAsync(token) {
+                Bytes(bytes) => {
+                    this.held = bytes
+                    this.at = 0
+                }
+                End => this.over = true
+                null => return Error(IoError.ConnectionReset)
+            }
+        }
+        var n = this.held.length() - this.at
+        if n > buffer.length() {
+            n = buffer.length()
+        }
+        buffer[0..n].copyFrom(this.held[this.at..this.at + n])
+        this.at += n
+        return Ok(n)
+    }
+}
+
+struct Gateway : IHttpApplication {
+    List<Backend> backends
+    atomic long turn
+    Instant began
+    shared HttpClient client
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.hasBody() {
+            return await this.passBody(ref ctx, this.next(null) ?? 0)
+        }
+        nint? tried = null
+        while true {
+            var one = this.next(tried)
+            if one is null {
+                break
+            }
+            match await this.client.sendAsync(this.asked(ref ctx, one), ctx.aborted) {
+                Ok(answer) => {
+                    this.answers(one)
+                    return await give(ref ctx, answer)
+                }
+                Error(_) => {
+                    if ctx.aborted.isCancelled() {
+                        return Ok()
+                    }
+                    this.leaveAlone(one)
+                    if tried is not null {
+                        break
+                    }
+                    tried = one
+                }
+            }
+        }
+        return await ctx.response.respondAsync(502, "", "".asBytes())
+    }
+
+    long now(read this) {
+        return this.began.elapsed().milliseconds()
+    }
+
+    // The next in turn, those left alone passed over while there is another, and never `but`.
+    nint? next(read this, nint? but) {
+        var first = (nint)this.turn.fetchAdd(1)
+        var now = this.now()
+        nint? some = null
+        for i in 0..this.backends.length() {
+            var one = (first + i) % this.backends.length()
+            if but == one {
+                continue
+            }
+            if this.backends[one].again.load() <= now {
+                return one
+            }
+            some = some ?? one
+        }
+        return some
+    }
+
+    void answers(read this, nint one) {
+        if this.backends[one].again.load() != 0 {
+            this.backends[one].again.store(0)
+        }
+    }
+
+    void leaveAlone(read this, nint one) {
+        this.backends[one].again.store(this.now() + LeftAloneMs)
+    }
+
+    // The request as the back end is to have it, its body left out.
+    HttpRequestMessage asked(read this, ref HttpContext ctx, nint one) {
+        var url = Url.parse($"{this.backends[one].origin}{ctx.request.target()}".toString()) ?? panic("a target that is not one")
+        var made = HttpRequestMessage(ctx.request.method().clone(), url)
+        for i in 0..ctx.request.headerCount() {
+            var name = ctx.request.headerName(i)
+            if !isDropped(name, ctx.request.header("connection")) {
+                _ = made.headers.add(name, string.fromUtf8(ctx.request.headerValue(i)) ?? "")
+            }
+        }
+        var remote = ctx.connection.remote()
+        if remote is not null {
+            _ = made.headers.add("x-forwarded-for", remote.host())
+        }
+        _ = made.headers.add("x-forwarded-host", ctx.request.host())
+        _ = made.headers.add("x-forwarded-proto", ctx.request.scheme())
+        return made
+    }
+
+    // A request with a body. It is asked of one back end alone, since there is no body to send again.
+    async Result<void, IoError> passBody(read this, ref HttpContext ctx, nint one) {
+        var request = this.asked(ref ctx, one)
+        var pieces = Channel<Piece>(1)
+        var out = pieces.sender()
+        request.body = HttpBody.Stream(new Passing { pieces = pieces, held = List<byte>(), at = 0, over = false }, ctx.request.contentLength())
+        var sending = send(share this.client, request, ctx.aborted.clone())
+        await fill(ref ctx, out)
+        match await sending {
+            Ok(answer) => {
+                this.answers(one)
+                return await give(ref ctx, answer)
+            }
+            Error(_) => {
+                if ctx.aborted.isCancelled() {
+                    return Ok()
+                }
+                this.leaveAlone(one)
+                return await ctx.response.respondAsync(502, "", "".asBytes())
+            }
+        }
+    }
+}
+
+bool isDropped(read string name, read byte[]? connection) {
+    for dropped in read Dropped {
+        if name.equalsIgnoreCase(dropped) {
+            return true
+        }
+    }
+    if connection is null {
+        return false
+    }
+    for named in (string.fromUtf8(connection) ?? "").split(",") {
+        if name.equalsIgnoreCase(named.trim()) {
+            return true
+        }
+    }
+    return false
+}
+
+async Result<HttpAnswer, HttpClientError> send(shared HttpClient client, HttpRequestMessage request, CancellationToken token) {
+    return await client.sendAsync(request, token)
+}
+
+// The body as it comes from the client, into the channel. It ends early where the back end wants no more of it.
+async void fill(ref HttpContext ctx, Sender<Piece> out) {
+    ctx.request.setMaxBodyBytes(null)
+    var body = ctx.request.bodyReader()
+    var buffer = byte[PieceBytes](0)
+    while true {
+        if await body.readBytesAsync(ref buffer[..], ctx.aborted) is not Ok(n) {
+            return
+        }
+        if n == 0 {
+            _ = await out.sendAsync(Piece.End)
+            return
+        }
+        var piece = List<byte>()
+        piece.addAll(buffer[0..n])
+        if !(await out.sendAsync(Piece.Bytes(piece))) {
+            return
+        }
+    }
+}
+
+// The answer of the back end, given on as it comes.
+async Result<void, IoError> give(ref HttpContext ctx, HttpAnswer answer) {
+    var type = ""
+    long? length = null
+    var connection = answer.headers().get("connection")
+    for i in 0..answer.headers().count() {
+        var name = answer.headers().name(i)
+        var value = answer.headers().value(i)
+        if name == "content-type" {
+            type = value.clone()
+        } else if name == "content-length" {
+            if long.parse(value) is Ok(told) {
+                length = told
+            }
+        } else if !isDropped(name, connection is null ? null : connection.asBytes()) {
+            _ = ctx.response.headers.add(name, value)
+        }
+    }
+    _ = ctx.response.headers.add("via", "1.1 gateway")
+    if answer.status() == 204 || answer.status() == 304 {
+        // These have no body, and so none that is begun.
+        var status = answer.status()
+        _ = await answer.closeAsync()
+        return await ctx.response.respondAsync(status, type, "".asBytes())
+    }
+    try await ctx.response.beginAsync(answer.status(), type, length)
+    var buffer = byte[PieceBytes](0)
+    while true {
+        match await answer.readBytesAsync(ref buffer[..], ctx.aborted) {
+            Ok(0) => break
+            Ok(n) => try await ctx.response.writeAsync(buffer[0..n])
+            Error(_) => {
+                // What was given on is not the whole answer, and the client is to see that.
+                ctx.abort()
+                _ = await answer.closeAsync()
+                return Ok()
+            }
+        }
+    }
+    _ = await answer.closeAsync()
+    return await ctx.response.endAsync()
+}
+
+async void main(List<string> args) {
+    var protocols = HttpProtocols.Http1
+    if args.length() > 1 && args[1] == "--http2" {
+        protocols = HttpProtocols.Http2
+        _ = args.removeAt(1)
+    }
+    if args.length() < 2 || int.parse(args[0]) is not Ok(port) {
+        printError("usage: gateway PORT [--http2] BACKEND BACKEND...")
+        exit(2)
+    }
+    var backends = List<Backend>()
+    for address in args[1..] {
+        backends.add(Backend { origin = $"http://{address}".toString(), again = atomic 0 })
+    }
+    // What came compressed is given on as it is, and so is a redirect.
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false, maxRedirects = 0, maxConnectionsPerOrigin = 1000, timeout = 0 }
+    var gateway = Gateway { backends = backends, turn = atomic 0, began = Instant.now(), client = new shared HttpClient(options) }
+    var server = HttpServer(gateway, HttpServerOptions { stopOnSignals = true, shutdownTimeout = 1000 })
+    if server.listen($":{port}".toString(), ListenOptions { protocols = protocols }) is Error(e) {
+        printError($"gateway: {e}".toString())
+        exit(1)
+    }
+    if await server.runAsync(CancellationToken.None) is Error(e) {
+        printError($"gateway: {e}".toString())
+        exit(1)
+    }
+}

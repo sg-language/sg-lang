@@ -383,6 +383,14 @@ jobs:
         run: |
           timeout 120 python3 trials/web_files.py --self-test
           timeout 900 python3 trials/web_files.py --check
+      # The store, the gateway and the rooms (choice 4634), each in SG, Go and Rust and held to what its page says of it: headers, bodies and
+      # answers that are cut, servers behind the gateway that fall and come back, listeners who read nothing. Every case of both inputs is
+      # gone through briefly, but for the three that need `h2load` and `oha`, which take longer to build than all of this. Three minutes.
+      - name: The store, the gateway and the rooms
+        working-directory: .
+        run: |
+          timeout 120 python3 trials/web_programs.py --self-test
+          timeout 600 python3 trials/web_programs.py --check
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.
