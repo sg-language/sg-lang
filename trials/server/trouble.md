@@ -36,6 +36,7 @@ counts from when a request was due.
 | `flood-resets` | Ten connections on which requests are taken back as soon as they are sent, as fast as the server takes them | "Rapid reset" ([CVE-2023-44487](https://nvd.nist.gov/vuln/detail/CVE-2023-44487)) brought down servers of every maker in 2023. To the client none of these requests is open, so no limit on how many may be holds it, and the server has begun on each |
 | `flood-heads` | Ten connections with a request each whose headers never end | [CONTINUATION](https://kb.cert.org/vuls/id/421644) frames, 2024. What a server keeps of them, waiting for the end, is memory, and no log shows a request |
 | `flood-begun` | The second input. A hundred connections with 100 requests of 100 KB on each, taken back when the answer begins | The same end by a slower way: fewer resets, and more done for each. A limit that counts what is reset at once does not see it |
+| `flood-empty` | The second input. A hundred connections with headers that never end in frames that hold nothing | A limit on how large headers may be is never reached |
 
 - **A flood takes what the server gives it.** It sends as fast as its connection takes, and one that is closed is opened again at once. So a server that ends such a connection early has more of them to open and less to do on each. What came of it stands under each table: connections, requests, megabytes, and the reason the server gave.
 - The server has one half of the processors, the flood a quarter and the others a quarter, so that the flood does not take the time of those who ask.
@@ -73,4 +74,4 @@ python3 trials/web_trouble.py --linux soak           # half an hour for each of 
 python3 trials/web_trouble.py --check                # every case briefly, on macOS too
 ```
 
-`--check` first holds `floods.c` to what it says it sends, with a server that reads its frames one by one; then it goes through every case of both inputs with a few clients. SG's servers must stand each of them, and every server must answer who asks as one should. Where `oha` is not, `curl` is the other client in a flood.
+`--check` first holds `floods.c` to what it says it sends, with a server that reads its frames one by one; then it goes through every case of both inputs with a few clients. SG's servers must stand each of them and end a connection whose requests are taken back at once or whose headers never end, and every server must answer who asks as one should. Where `oha` is not, `curl` is the other client in a flood.
