@@ -2482,8 +2482,10 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
 }
 
 /// The C as it comes out of the preprocessor, what that said of the program's own files of C (`#warning`), and the files it took in.
-/// Those of the program are in it under their whole path; what they take in lies beside them.
-fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<(Vec<u8>, Vec<u8>, std::collections::BTreeSet<PathBuf>), Not> {
+type Preprocessed = (Vec<u8>, Vec<u8>, std::collections::BTreeSet<PathBuf>);
+
+/// Runs the preprocessor. The files of C of the program are taken in under their whole path; what they take in lies beside them.
+fn preprocessed(compiler: &std::ffi::OsStr, flags: &[std::ffi::OsString], before: &Before, lines: bool, work: &Path) -> Result<Preprocessed, Not> {
     let (given, out, rule) = (work.join("units.c"), work.join("units.i"), work.join("units.d"));
     std::fs::write(&given, &before.text).map_err(|error| format!("cannot write {}: {error}", given.display()))?;
     let mut preprocess = Command::new(compiler);
@@ -3148,7 +3150,7 @@ mod tests {
             let mut cc = Command::new("cc");
             cc.arg("-o").arg("x").arg(&c_file).arg("-lm");
             let objects = (0..count).map(|number| PathBuf::from(format!("/cache/units/{number:032x}.o"))).collect();
-            let link = Built { objects, said: Vec::new(), lent: false, own: false }.linked(&cc, &c_file);
+            let link = Built { objects, said: Vec::new(), lent: false, own: false, headers: Default::default() }.linked(&cc, &c_file);
             link.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>()
         };
         assert_eq!(words("sg.c", 2), ["-o", "x", "/cache/units/00000000000000000000000000000000.o", "/cache/units/00000000000000000000000000000001.o", "-lm"]);
