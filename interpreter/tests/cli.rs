@@ -2427,6 +2427,92 @@ fn each_file_of_a_program_embeds_its_own() {
     assert_eq!(ran(&sg(&dir, &["."])), (0, "1 2 3 4 5\n".into(), String::new()));
 }
 
+/// What `sg emit-c` gives with the bodies read by this many threads, `SG_CHECK_THREADS` (choice 4627).
+fn emitted(dir: &Path, program: &str, threads: &str) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sg")).args(["emit-c", program]).env("SG_CHECK_THREADS", threads).current_dir(dir).stdin(Stdio::null()).finished();
+    ran(&out)
+}
+
+/// The C of a program and what is said of it are the same however many threads read its bodies
+/// ahead of their turn, and in whatever order they come to them (choice 4627): the programs with
+/// generic functions, templates and lambdas, whose copies and numbers follow from one another, and
+/// a large one with most of `std`.
+#[test]
+fn the_threads_that_check_a_program_change_nothing() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let named = ["generic", "template", "lambda", "iter", "encod", "union", "interface", "found_result"];
+    let mut programs: Vec<String> = std::fs::read_dir(root.join("tests/cases"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".sg") && named.iter().any(|part| name.contains(part)))
+        .collect();
+    programs.sort();
+    // One in eight of them, the errors among them as many as they are.
+    let mut programs: Vec<String> = programs.into_iter().step_by(8).map(|name| format!("tests/cases/{name}")).collect();
+    assert!(programs.len() > 40, "{programs:?}");
+    programs.push("../trials/server/web/sg".into());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while let Some(program) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let alone = emitted(root, program, "1");
+                    for threads in ["2", "4", "4,7", "8,1234"] {
+                        assert!(emitted(root, program, threads) == alone, "{program} differs with {threads} threads");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// A copy of a generic type with a mistake keeps its other methods from being read, which a thread
+/// may have read already, with types of their own: the message is the one without threads.
+#[test]
+fn a_copy_with_a_mistake_is_told_as_without_threads() {
+    let dir = work("a_copy_with_a_mistake_is_told_as_without_threads");
+    let mut text = String::from("struct Thing {\n    int size\n}\n\nstruct Bag<T> {\n    List<T> items = List<T>()\n\n");
+    for at in 0..20 {
+        text.push_str(&format!("    public nint count{at}(read this) {{\n        var made = Pair{at}<T, int> {{ }}\n        return this.items.length() + made.left.length()\n    }}\n\n"));
+    }
+    text.push_str("    public bool boxed(read this) {\n        T*? none = null\n        return none is null\n    }\n}\n\n");
+    for at in 0..20 {
+        text.push_str(&format!("struct Pair{at}<A, B> {{\n    List<A> left = List<A>()\n    List<B> right = List<B>()\n}}\n\n"));
+    }
+    text.push_str("void main() {\n    var bag = Bag<shared Thing> { }\n");
+    for at in 0..20 {
+        text.push_str(&format!("    print(bag.count{at}())\n"));
+        if at == 10 {
+            text.push_str("    print(bag.boxed())\n");
+        }
+    }
+    text.push_str("}\n");
+    write(&dir, "bag.sg", &text);
+    let alone = emitted(&dir, "bag.sg", "1");
+    assert!(alone.0 == 1 && alone.2.contains("cannot be written with"), "{alone:?}");
+    for threads in ["2", "4", "8", "4,1", "4,2", "4,3", "8,4"] {
+        assert_eq!(emitted(&dir, "bag.sg", threads), alone, "{threads} threads");
+    }
+}
+
+/// The threads that read bodies have as much stack as the one that reads them alone: an
+/// expression nested as deep as the parser takes is read by each.
+#[test]
+fn a_thread_reads_a_body_as_deep_as_the_first_does() {
+    let dir = work("a_thread_reads_a_body_as_deep_as_the_first_does");
+    let deep = format!("{}1{}", "(1 + ".repeat(450), ")".repeat(450));
+    let mut text: String = (0..30).map(|at| format!("int deep{at}() {{\n    return {deep}\n}}\n\n")).collect();
+    text.push_str("void main() {\n    print(");
+    text.push_str(&(0..30).map(|at| format!("deep{at}()")).collect::<Vec<_>>().join(" + "));
+    text.push_str(")\n}\n");
+    write(&dir, "deep.sg", &text);
+    let alone = emitted(&dir, "deep.sg", "1");
+    assert_eq!((alone.0, alone.2.as_str()), (0, ""));
+    for threads in ["4", "8,5"] {
+        assert!(emitted(&dir, "deep.sg", threads) == alone, "{threads} threads");
+    }
+}
+
 /// A const of `embed` declared as a `string` is told to keep the bytes and read them as text
 /// where they are used (#45), and the hint is a program that runs.
 #[test]

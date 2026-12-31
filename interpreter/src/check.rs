@@ -11,10 +11,12 @@
 
 use crate::quick::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::ast::*;
 use crate::diag::{named_as_interface, nearest, nearest_interface, nearest_or_start, without_interface_i, Diag, Diags, Span};
 use crate::exhaust;
+use crate::shared::Held;
 use crate::source::{std_types, STD_MODULE, STD_STREAM_CALLS};
 use crate::types::{base_name, instance, instance_of, type_param_at, type_param_seen, with_type_params, Bounds, FloatTy, Instance, IntTy, Net, Num, TextIter, Ty};
 
@@ -106,16 +108,16 @@ struct Table<V> {
     first: HashMap<String, V>,
     /// Those made of a generic one, in blocks that each hold twice what the one before holds,
     /// so that none is ever moved.
-    late: [std::cell::OnceCell<Box<[Late<V>]>>; 26],
+    late: [std::sync::OnceLock<Box<[Late<V>]>>; 26],
     /// Where each of them is, by its name; one with a type parameter among its types
     /// (`Stack<T>`), by its name and the place its type parameters are seen at.
-    places: std::cell::RefCell<HashMap<String, usize>>,
-    count: std::cell::Cell<usize>,
+    places: Held<HashMap<String, usize>>,
+    count: std::sync::atomic::AtomicUsize,
 }
 
 /// One made of a generic one, once it is made: its name, whether a type parameter is among its
 /// types, and what it holds.
-type Late<V> = std::cell::OnceCell<(String, bool, V)>;
+type Late<V> = std::sync::OnceLock<(String, bool, V)>;
 
 impl<V> Default for Table<V> {
     fn default() -> Self {
@@ -140,7 +142,7 @@ impl<V: Instanced> Table<V> {
         const FIRST: usize = 64;
         let block = (place + FIRST).ilog2() as usize - FIRST.ilog2() as usize;
         let within = place + FIRST - (FIRST << block);
-        &self.late[block].get_or_init(|| (0..FIRST << block).map(|_| std::cell::OnceCell::new()).collect())[within]
+        &self.late[block].get_or_init(|| (0..FIRST << block).map(|_| std::sync::OnceLock::new()).collect())[within]
     }
 
     #[inline]
@@ -167,9 +169,9 @@ impl<V: Instanced> Table<V> {
             return self.slot(place).get().map(|(_, _, value)| value);
         }
         let made = template.instanced(&known, &|param| params.iter().position(|generic| generic.name == param).map(|place| known.args[place].clone()));
-        let place = self.count.get();
-        self.count.set(place + 1);
-        self.places.borrow_mut().insert(key, place);
+        // Another thread may have made it meanwhile: the first is the one that is kept.
+        let mut places = self.places.borrow_mut();
+        let place = *places.entry(key).or_insert_with(|| self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         Some(&self.slot(place).get_or_init(|| (name.to_string(), open, made)).2)
     }
 
@@ -194,9 +196,11 @@ impl<V: Instanced> Table<V> {
     }
 
     /// Those the program writes and those made so far of a generic one for types that are no
-    /// type parameters, each with its name.
+    /// type parameters, each with its name; the latter by name, since threads make them.
     fn iter(&self) -> impl Iterator<Item = (&String, &V)> {
-        let late = (0..self.count.get()).filter_map(|place| self.slot(place).get()).filter(|(_, open, _)| !open).map(|(name, _, value)| (name, value));
+        let made = self.count.load(std::sync::atomic::Ordering::Relaxed);
+        let mut late: Vec<_> = (0..made).filter_map(|place| self.slot(place).get()).filter(|(_, open, _)| !open).map(|(name, _, value)| (name, value)).collect();
+        late.sort_unstable_by_key(|(name, _)| *name);
         self.first.iter().chain(late)
     }
 
@@ -330,7 +334,7 @@ pub(crate) struct AllSaid {
 /// Whether a type is `ICopyable` in a program whose types written with it are `names`, as
 /// `Decls::copyable` gives them: what an editor asks once the check is over.
 pub(crate) fn is_copyable_among(names: &HashSet<String>, ty: &Ty) -> bool {
-    let all = Rc::new(AllSaid { copyable: names.clone(), ..AllSaid::default() });
+    let all = Arc::new(AllSaid { copyable: names.clone(), ..AllSaid::default() });
     ty.is_copyable(&Said::of(&all, "ICopyable"))
 }
 
@@ -339,14 +343,14 @@ pub(crate) fn is_copyable_among(names: &HashSet<String>, ty: &Ty) -> bool {
 /// `struct Pair<T> : ICopyable` is `ICopyable`, and `Pair<string>` is not.
 #[derive(Clone, Default)]
 pub(crate) struct Said {
-    all: Rc<AllSaid>,
+    all: Arc<AllSaid>,
     interface: &'static str,
     /// Which of the eight it is, in the order `names` reads them.
     which: u8,
 }
 
 impl Said {
-    fn of(all: &Rc<AllSaid>, interface: &'static str) -> Said {
+    fn of(all: &Arc<AllSaid>, interface: &'static str) -> Said {
         let which = ["ICopyable", "IClonable", "IFormattable", "IEquatable", "IHashable", "IComparable", "IEncodable", "IDecodable"].iter().position(|known| *known == interface).unwrap_or(5) as u8;
         Said { all: all.clone(), interface, which }
     }
@@ -531,7 +535,7 @@ struct Names {
     templates: HashMap<String, Template>,
     /// The aliases resolved so far, by their full names, so that a chain of aliases is
     /// resolved once and not again at every link.
-    resolved_aliases: std::cell::RefCell<HashMap<String, Ty>>,
+    resolved_aliases: Held<HashMap<String, Ty>>,
     /// Types written with `: IClonable`: `.clone()` makes a copy of them, field by field unless
     /// they write their own `clone` (choice 1818).
     clonable: Said,
@@ -604,10 +608,7 @@ struct Names {
     locked_statics: HashSet<String>,
     /// What each name was found to mean, kept for the language server; `None` for a command,
     /// which keeps nothing and pays nothing.
-    record: Option<std::cell::RefCell<Recorder>>,
-    /// Each `notImplemented()` the bodies call, as it is found: where, and what it says when
-    /// the program reaches it (choice 2931).
-    unwritten: std::cell::RefCell<Vec<(Span, String)>>,
+    record: Option<Held<Recorder>>,
 }
 
 /// What the checker found as it read a program, noted where it found it: the language server
@@ -2700,7 +2701,7 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
         }
     };
     let mut found = bodies(prog, &decls, src, tests);
-    prog.unwritten = unwritten(&decls.names);
+    prog.unwritten = unwritten();
     // A distinct type is one to the checker alone (choices 2705-2712): what runs the program
     // takes it as its base. A place of the tree that still names one is a mistake of `sg`, told
     // here and not by what the interpreter or the C would do with it.
@@ -2722,8 +2723,8 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
 /// Each `notImplemented()` the bodies call, in the order they are written, one once: a body
 /// of a generic function or struct is read for each list of types it is written with, and the
 /// first reading says its name as the program writes it.
-fn unwritten(names: &Names) -> Vec<(Span, String)> {
-    let mut found = names.unwritten.take();
+fn unwritten() -> Vec<(Span, String)> {
+    let mut found = UNWRITTEN.take();
     found.sort_by_key(|(span, _)| span.start);
     found.dedup_by_key(|(span, _)| span.start);
     found
@@ -3511,19 +3512,16 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     LET_GO.with(|found| found.borrow_mut().clear());
     LAMBDAS.with(|count| count.set(0));
     FOUND_RESULTS.with(|found| found.borrow_mut().clear());
-    TYPE_ARGS.with(|found| found.borrow_mut().clear());
+    COMMON.with(|common| *common.borrow_mut() = Arc::default());
+    UNBOXED.with(|found| found.borrow_mut().clear());
+    UNWRITTEN.with(|found| found.borrow_mut().clear());
     WANTED.with(|found| found.borrow_mut().clear());
-    PARAM_CLONES.with(|found| found.borrow_mut().clear());
-    PARAM_NAMED.with(|found| found.borrow_mut().clear());
-    PARAM_BOXES.with(|found| found.borrow_mut().clear());
-    PARAM_UNBOXED.with(|found| found.borrow_mut().clear());
-    PARAM_DECODES.with(|found| found.borrow_mut().clear());
     COPY.with(|found| *found.borrow_mut() = None);
     COPY_TYPES.with(|found| found.borrow_mut().clear());
     crate::erase::clear();
     decimals::clear_hints();
     prog.hints.clear();
-    let mut names = Names { files: prog.files.clone(), record: record.map(|first| std::cell::RefCell::new(Recorder { hole: src.find(HOLE), ..first })), ..Names::default() };
+    let mut names = Names { files: prog.files.clone(), record: record.map(|first| Held::new(Recorder { hole: src.find(HOLE), ..first })), ..Names::default() };
     match declared(prog, src, tests, &mut names) {
         Ok(decls) => Ok(Decls { names, ..decls }),
         // What was noted until the mistake is given back with it.
@@ -3538,7 +3536,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
                 }
                 None => wrong,
             };
-            Err(Box::new((wrong, names.record.take().map(std::cell::RefCell::into_inner))))
+            Err(Box::new((wrong, names.record.take().map(Held::into_inner))))
         }
     }
 }
@@ -3840,7 +3838,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     // it (choice 2825).
     // A flags enum is written as a list of its flags (choice 3207), which is no key of a map.
     let plain_enums = prog.enums.iter().filter(|decl| decl.word() == "enum" && decl.flags.is_none()).map(|decl| decl.name.clone()).collect();
-    let all = Rc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, decodable, plain_enums });
+    let all = Arc::new(AllSaid { copyable, clonable, formattable, equatable, keys, comparable, encodable, decodable, plain_enums });
     let said = |interface: &'static str| Said::of(&all, interface);
     let (copyable, formattable, equatable, comparable) = (said("ICopyable"), said("IFormattable"), said("IEquatable"), said("IComparable"));
     names.keys = said("IHashable");
@@ -4615,7 +4613,6 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         written_methods.extend(generic.iter().map(|method| ((owner.clone(), method.name.clone()), method.clone())));
         *generic_methods = generic;
     }
-    let late = std::cell::RefCell::new(Uncalled::default());
     let body_of = |func: &mut Func, sig: &FuncSig, owner: Option<&str>, const_table: &ConstTable| -> Res<crate::unread::Seen> {
         let first = sees.get(&func.name).map_or_else(Scope::default, |scope| Scope { consts: scope.consts.clone(), statics: scope.statics.clone(), ..Scope::default() });
         let mut checker = Checker {
@@ -4688,6 +4685,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         PENDING.with(|pending| pending.borrow_mut().clear());
         // What a lambda of a generic function returns is another type in each of its copies.
         FOUND_RESULTS.with(|found| found.borrow_mut().clear());
+        UNBOXED.with(|found| found.borrow_mut().clear());
         let read = checker.block(&mut func.body, &[]).map_err(|diag| match static_init && diag.msg.starts_with("there is no variable named") {
             true => diag.note("a static sees consts and other statics, not variables: its value is found once, the first time it is read"),
             false => diag,
@@ -4726,10 +4724,6 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         }
         if !names.templates.is_empty() {
             methods_called(&mut func.body);
-        }
-        // What a generic function calls is told by its copies, which run.
-        if func.generics.is_empty() && func.owner_generics.is_empty() {
-            late.borrow_mut().called_in(&mut func.body, names);
         }
         Ok(checker.seen)
     };
@@ -4802,8 +4796,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         .collect();
     // The bodies inside `sg` wait until something the program runs calls them; not where every
     // name is noted, for the editor and for the tools that show the whole program.
+    let mut late = Uncalled::default();
     if let (Some(built_in), None) = (prog.built_in, &names.record) {
-        let mut late = late.borrow_mut();
         for (index, place) in places.iter().enumerate() {
             let func = place.func(prog);
             if func.name_span.start >= built_in && place.is_late(func) {
@@ -4826,368 +4820,518 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     // What each body was found to use, in the order of the bodies, for the rule of values that
     // are never read; nothing for a body with a mistake.
     let mut seen: Vec<Option<crate::unread::Seen>> = Vec::new();
-    let read = |prog: &mut Program, found: &mut Found, seen: &mut [Option<crate::unread::Seen>], index: usize| {
-        let place = places[index];
-        let kept = Kept::now();
-        // What a body the compiler made notes is let go of: no name of it is written in the
-        // program, and its parts stand where the name of its type is (choice 3190).
-        let made = place.func(prog).made.then(|| names.mark_all());
-        let read = body(place.func_mut(prog), place_sigs[index], owners[index].as_deref(), const_table);
-        if let Some(mark) = made {
-            names.back_to(mark);
-        }
-        match read {
-            Ok(used) => seen[index] = Some(used),
-            Err(diag) => {
-                kept.back();
-                // A mistake of a copy of a body an interface writes, which the body as it is
-                // written did not have, is one of the type that took it (choice 3856).
-                let diag = match (&place.func(prog).made_of, owners[index].as_deref()) {
-                    (Some((from, types)), Some(owner)) if place.func(prog).made && types.is_empty() => {
-                        let interface = from.rsplit_once('.').map_or(from.as_str(), |(interface, _)| interface);
-                        diag.note(format!("in the body `{}` takes from `{}`", short_name(owner), short_name(interface)))
-                    }
-                    _ => diag,
-                };
-                found.first[index] = Some(diag);
+    // The type parameters of a generic struct or union, where its name is, and its methods as they
+    // are written.
+    let type_written = |template: &str| -> Option<(&Vec<TypeParam>, Span, &Vec<Func>)> {
+        let of_struct = written_structs.get(template).map(|decl| (&decl.generics, decl.name_span, &decl.methods));
+        of_struct.or_else(|| written_enums.get(template).map(|decl| (&decl.generics, decl.name_span, &decl.methods)))
+    };
+    // The function a copy is made of as it is written; a method of a generic struct or union, as
+    // it is in the copy of its type.
+    let template_of = |owner: Option<&str>, of: &str, of_type: Option<&(Arc<Instance>, usize)>| -> Option<std::borrow::Cow<Func>> {
+        match (owner, of_type) {
+            (None, _) => written.get(of).map(std::borrow::Cow::Borrowed),
+            (Some(_), Some((known, first))) => {
+                let (generics, _, methods) = type_written(&known.template)?;
+                crate::generic::copy_method(&known.template, generics, methods, of, &known.args, *first).map(std::borrow::Cow::Owned)
             }
+            (Some(owner), None) => written_methods.get(&(owner.to_string(), of.to_string())).map(std::borrow::Cow::Borrowed),
         }
     };
+    let late = late;
+    // Reads one body, on any thread: what it means depends on what is declared and on nothing
+    // another body says, but that a copy is read after the function as it is written.
+    let work = |job: Job| -> Read {
+        // A copy, with the types of the type parameters its body sees, those of its type first.
+        let copied = |name: String, depth: usize, types: Vec<Ty>, read: &mut dyn FnMut() -> Res<crate::unread::Seen>| {
+            COPY.with(|now| *now.borrow_mut() = Some((name, depth)));
+            COPY_TYPES.with(|now| *now.borrow_mut() = types);
+            let read = read();
+            COPY.with(|now| *now.borrow_mut() = None);
+            COPY_TYPES.with(|now| now.borrow_mut().clear());
+            read
+        };
+        let nothing = || Read { func: None, sig: None, seen: Ok(Default::default()), called: Vec::new(), notes: None };
+        let mut done = match job {
+            Job::Body(index, mut func) => {
+                // What a body the compiler made notes is let go of: no name of it is written in the
+                // program, and its parts stand where the name of its type is (choice 3190).
+                let made = func.made.then(|| names.mark_all());
+                let seen = body(&mut func, place_sigs[index], owners[index].as_deref(), const_table);
+                if let Some(mark) = made {
+                    names.back_to(mark);
+                }
+                Read { func: Some(*func), seen, ..nothing() }
+            }
+            Job::Method { owner, method, known, first } => {
+                let Some(mut copy) = type_written(&known.template).and_then(|(generics, _, methods)| crate::generic::copy_method(&known.template, generics, methods, &method, &known.args, first)) else { return nothing() };
+                let methods = structs.get(&owner).map(|info| &info.methods).or_else(|| enums.get(&owner).map(|info| &info.methods));
+                let sig = methods.and_then(|methods| methods.get(&method)).expect("a method that is asked for was found");
+                let seen = copied(format!("{owner}.{method}"), 0, known.args.clone(), &mut || func_sig(&copy, names, Some(&owner)).and_then(|_| body(&mut copy, sig, Some(&owner), const_table)));
+                Read { func: Some(copy), seen, ..nothing() }
+            }
+            Job::Copy { owner, of, types, name, key, depth, of_type, first } => {
+                let Some(template) = template_of(owner.as_deref(), &of, of_type.as_ref()) else { return nothing() };
+                let mut copy = crate::generic::copy(&template, name, &types, first);
+                let mut sig = None;
+                let of_owner = of_type.iter().flat_map(|(known, _)| &known.args);
+                let seen = copied(key, depth, of_owner.chain(&types).cloned().collect(), &mut || {
+                    let own = sig.insert(func_sig(&copy, names, owner.as_deref())?);
+                    body(&mut copy, own, owner.as_deref(), const_table)
+                });
+                Read { func: Some(copy), sig, seen, ..nothing() }
+            }
+        };
+        // What a generic function calls is told by its copies, which run.
+        if let (Ok(_), Some(func)) = (&done.seen, &mut done.func) {
+            if func.generics.is_empty() && func.owner_generics.is_empty() {
+                done.called = late.called_in(&mut func.body, names);
+            }
+        }
+        done
+    };
+    // The same ahead of its turn: what it notes is kept apart, to be added in its turn.
+    let program = (COMMON.with(|common| common.borrow().clone()), crate::types::known());
+    let apart = |job: Job| -> Read {
+        if !COMMON.with(|common| Arc::ptr_eq(&common.borrow(), &program.0)) {
+            COMMON.with(|common| *common.borrow_mut() = program.0.clone());
+            crate::types::share(program.1.clone());
+        }
+        crate::types::forget_opened();
+        let mut notes = Notes::default();
+        notes.exchange();
+        let mut done = work(job);
+        notes.exchange();
+        done.notes = Some(Box::new(notes));
+        done
+    };
+    // An editor asks for what is noted of every name in turn.
+    let (threads, shuffled) = if names.record.is_some() || !prog.ahead { (1, None) } else { threads_to_check() };
+    let ahead = (threads > 1).then(|| crate::ahead::Ahead::new(threads, crate::STACK_BYTES, shuffled, &apart));
+    let mut waits = Waiting { still: late.inside.clone(), called: Vec::new() };
     seen.resize_with(places.len(), || None);
-    for index in 0..places.len() {
-        if !late.borrow().inside(index) {
-            read(prog, &mut found, &mut seen, index);
-        }
-    }
-    for diag in const_asserts(prog, const_table, structs, src) {
-        found.at(diag);
-    }
-    if tests {
-        let checked = check_tests(prog, names, const_table, &sets, structs, enums, sigs, src);
-        for test in &mut prog.tests {
-            late.borrow_mut().called_in(&mut test.body, names);
-        }
-        for (index, checked) in checked.into_iter().enumerate() {
-            match checked {
-                Ok(used) => seen.push(Some(used)),
-                Err(diag) => {
-                    found.first[places.len() + index] = Some(diag);
-                    seen.push(None);
-                }
-            }
-        }
-    }
-    // The copies of the generic functions that the bodies call, then those the copies call,
-    // until no call asks for a new one (choice 2827). A copy is read as any other function;
-    // what it notes for the language server is let go of, the function as written having said it.
     let mut made: HashMap<String, FuncSig> = HashMap::default();
-    let mut asked: HashMap<String, (Span, Option<String>)> = HashMap::default();
-    let broken: HashSet<String> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
-        (Place::Generic(index), Some(_)) => Some(prog.generics[*index].name.clone()),
-        _ => None,
-    }).collect();
     let mut copies_whole = true;
-    let noted = names.record.as_ref().map(|record| {
-        let record = record.borrow();
-        (record.refs.len(), record.locals.len(), record.types.len(), record.scope.clone(), record.scope_globals.clone(), record.pre_read.clone())
-    });
-    // A generic struct with a mistake in a method has said it, and no copy of it is read.
-    let broken_structs: HashSet<String> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
-        (Place::GenericStruct(index, _), Some(_)) => Some(prog.generic_structs[*index].name.clone()),
-        (Place::GenericEnum(index, _), Some(_)) => Some(prog.generic_enums[*index].name.clone()),
-        _ => None,
-    }).collect();
-    // And a method with type parameters of its own, by its type and its name.
-    let broken_methods: HashSet<(String, String)> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
-        (Place::StructGeneric(owner, method), Some(_)) => Some((prog.structs[*owner].name.clone(), prog.structs[*owner].generic_methods[*method].name.clone())),
-        (Place::EnumGeneric(owner, method), Some(_)) => Some((prog.enums[*owner].name.clone(), prog.enums[*owner].generic_methods[*method].name.clone())),
-        _ => None,
-    }).collect();
-    let declared = (prog.structs.len(), prog.enums.len());
-    let mut endless: HashSet<String> = HashSet::default();
-    let mut structs_made = 0;
-    let mut waiting: Vec<String> = Vec::new();
-    // The copies of generic structs made so far, each with its place among the structs and
-    // the place of its types; the methods called and not copied yet, and those copied.
     let mut made_structs: HashMap<String, (usize, usize)> = HashMap::default();
-    let mut called: Vec<(String, String)> = Vec::new();
-    let mut methods_made: HashSet<(String, String)> = HashSet::default();
-    let mut methods_broken: HashSet<String> = HashSet::default();
-    loop {
-        // The bodies inside `sg` that were called since the last round, and those they call.
-        loop {
-            let called = late.borrow_mut().called();
-            if called.is_empty() {
-                break;
+    let declared = (prog.structs.len(), prog.enums.len());
+    let mut noted = None;
+    std::thread::scope(|scope| {
+        let ahead = ahead.as_ref();
+        let _ending = ahead.map(crate::ahead::Ending);
+        // The bodies handed out to be read ahead of their turn and not asked for yet, with the number
+        // each has there.
+        let mut sent: HashMap<Turn, usize> = HashMap::default();
+        let send = |sent: &mut HashMap<Turn, usize>, ask: Turn, job: Job, after: Option<usize>| {
+            if let Some(ahead) = ahead {
+                sent.insert(ask, ahead.send(scope, job, after));
             }
-            for index in called {
-                read(prog, &mut found, &mut seen, index);
+        };
+        let send_body = |prog: &mut Program, sent: &mut HashMap<Turn, usize>, index: usize| {
+            if ahead.is_some() && !sent.contains_key(&Turn::Body(index)) {
+                let func = places[index].func_mut(prog).taken();
+                send(sent, Turn::Body(index), Job::Body(index, Box::new(func)), None);
+            }
+        };
+        // Reads a body in its turn, or takes what was read ahead and adds what it noted.
+        let read_now = |sent: &mut HashMap<Turn, usize>, ask: &Turn, job: &mut dyn FnMut() -> Job| -> Read {
+            let kept = Kept::now();
+            let mut done = match (sent.remove(ask), ahead) {
+                (Some(number), Some(ahead)) => ahead.take(number),
+                _ => work(job()),
+            };
+            if let Some(notes) = done.notes.take() {
+                notes.add(done.func.as_mut());
+            }
+            if done.seen.is_err() {
+                kept.back();
+            }
+            done
+        };
+        let read = |prog: &mut Program, found: &mut Found, seen: &mut [Option<crate::unread::Seen>], waits: &mut Waiting, sent: &mut HashMap<Turn, usize>, index: usize| {
+            let place = places[index];
+            let done = read_now(sent, &Turn::Body(index), &mut || Job::Body(index, Box::new(place.func_mut(prog).taken())));
+            *place.func_mut(prog) = done.func.expect("a body of the program is there");
+            for called in waits.call(&done.called) {
+                send_body(prog, sent, called);
+            }
+            match done.seen {
+                Ok(used) => seen[index] = Some(used),
+                Err(diag) => {
+                    // A mistake of a copy of a body an interface writes, which the body as it is
+                    // written did not have, is one of the type that took it (choice 3856).
+                    let diag = match (&place.func(prog).made_of, owners[index].as_deref()) {
+                        (Some((from, types)), Some(owner)) if place.func(prog).made && types.is_empty() => {
+                            let interface = from.rsplit_once('.').map_or(from.as_str(), |(interface, _)| interface);
+                            diag.note(format!("in the body `{}` takes from `{}`", short_name(owner), short_name(interface)))
+                        }
+                        _ => diag,
+                    };
+                    found.first[index] = Some(diag);
+                }
+            }
+        };
+        let first: Vec<usize> = (0..places.len()).filter(|index| !late.is_inside(*index)).collect();
+        first.iter().for_each(|index| send_body(prog, &mut sent, *index));
+        for index in first {
+            read(prog, &mut found, &mut seen, &mut waits, &mut sent, index);
+        }
+        for diag in const_asserts(prog, const_table, structs, src) {
+            found.at(diag);
+        }
+        if tests {
+            let checked = check_tests(prog, names, const_table, &sets, structs, enums, sigs, src);
+            for index in 0..prog.tests.len() {
+                for called in waits.call(&late.called_in(&mut prog.tests[index].body, names)) {
+                    send_body(prog, &mut sent, called);
+                }
+            }
+            for (index, checked) in checked.into_iter().enumerate() {
+                match checked {
+                    Ok(used) => seen.push(Some(used)),
+                    Err(diag) => {
+                        found.first[places.len() + index] = Some(diag);
+                        seen.push(None);
+                    }
+                }
             }
         }
-        let wanted = WANTED.with(|wanted| std::mem::take(&mut *wanted.borrow_mut()));
-        // The generic structs written with types since the last round, in a body, a
-        // declaration or a copy: each is a struct of the program, with its methods (2827).
-        // The newest first: a struct whose methods write it with a larger type each time comes
-        // to the depth that tells it in as many steps (choice 2828).
-        let fresh = crate::types::instances_from(structs_made);
-        structs_made += fresh.len();
-        waiting.extend(fresh);
-        called.extend(CALLED.with(|called| std::mem::take(&mut *called.borrow_mut())));
-        if wanted.is_empty() && waiting.is_empty() && called.is_empty() {
-            break;
-        }
-        while let Some(name) = waiting.pop() {
-            let known = instance_of(&name).filter(|known| known.scope == 0 && !endless.contains(&known.template));
-            'copy: {
-            let Some(known) = known else { break 'copy };
-            // The struct or the union as it is written: its type parameters, where its name
-            // is, and its methods.
-            let (generics, template_span, methods, word) = match (written_structs.get(&known.template), written_enums.get(&known.template)) {
-                (Some(template), _) => (&template.generics, template.name_span, &template.methods, "struct"),
-                (_, Some(template)) => (&template.generics, template.name_span, &template.methods, "union"),
-                _ => break 'copy,
-            };
-            if broken_structs.contains(&known.template) {
-                break 'copy;
-            }
-            let short = |full: &str| short_name(full).to_string();
-            let at = WRITTEN_AT.with(|at| at.borrow().get(&name).copied()).unwrap_or(template_span);
-            // A struct that holds itself written with a larger type each time has no last copy.
-            let deep = name.chars().fold((0usize, 0usize), |(deep, most), c| match c {
-                '<' => (deep + 1, most.max(deep + 1)),
-                '>' => (deep.saturating_sub(1), most),
-                _ => (deep, most),
-            }).1;
-            if deep > COPIES_DEEP {
-                copies_whole = false;
-                if endless.insert(known.template.clone()) {
-                    found.at(Diag::error(template_span, format!("the copies of `{}` ask for one another without end", short_name(&known.template)))
-                        .note(format!("a generic {word} is laid out and compiled once for each list of types it is written with, and here each copy writes the {word} with a larger type, {COPIES_DEEP} deep so far: `{}`", match short(&name) {
-                            long if long.chars().count() > 60 => long.chars().take(60).collect::<String>() + "...",
-                            whole => whole,
-                        })));
-                }
-                break 'copy;
-            }
-            // One whose types lack what the struct asks of them is written nowhere: it is in
-            // the signature of a method its struct does not have (choice 2818).
-            let written = Written { template: known.template.clone(), args: known.args.clone(), at, args_at: Vec::new() };
-            if where_of_types(std::slice::from_ref(&written), sets.copyable, structs, enums, names, src).is_err() {
-                break 'copy;
-            }
-            if !structs.contains_key(&name) && !enums.contains_key(&name) {
-                break 'copy;
-            }
-            let first = TYPE_ARGS.with(|types| {
-                let mut types = types.borrow_mut();
-                types.extend(known.args.iter().cloned());
-                types.len() - known.args.len()
-            });
-            let copy = match written_structs.get(&known.template) {
-                Some(template) => Ok(crate::generic::copy_struct(template, name.clone(), &known.args, first)),
-                None => Err(crate::generic::copy_union(&written_enums[&known.template], name.clone(), &known.args, first)),
-            };
-            // The types written in the copy are read, which says what each one is to the back end.
-            let read = match &copy {
-                Ok(copy) => copy.fields.iter().try_for_each(|field| resolve_type(&field.ty, names, false).map(|_| ())),
-                Err(copy) => copy.variants.iter().flat_map(|variant| &variant.fields).try_for_each(|field| resolve_type(&field.ty, names, false).map(|_| ())),
-            };
-            if let Err(diag) = read {
-                copies_whole = false;
-                let with = generics.iter().zip(&known.args).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
-                found.at(Diag::error(at, format!("`{}` cannot be written with {with}: {}", short_name(&known.template), diag.msg)).related(diag.span, format!("in `{}`, here", short_name(&known.template))));
-                break 'copy;
-            }
-            match copy {
-                Ok(copy) => {
-                    made_structs.insert(name.clone(), (prog.structs.len(), first));
-                    prog.structs.push(copy);
-                }
-                Err(copy) => {
-                    made_structs.insert(name.clone(), (prog.enums.len(), first));
-                    prog.enums.push(copy);
-                }
-            }
-            // What the language calls without a call being written: what lets go of the
-            // value, and what the type writes for its interfaces.
-            for method in methods.iter().filter(|method| LANGUAGE_CALLS.contains(&method.name.as_str())) {
-                called.push((name.clone(), method.name.clone()));
-            }
-            // And what an interface of the program's own declares: a value of the copy made
-            // one of the interface is called through a table that holds each of them.
-            for interface in names.implements.get(&known.template).into_iter().flatten() {
-                for (of, place) in &names.interfaces[interface].methods {
-                    called.push((name.clone(), names.interfaces[of].own[*place].name.clone()));
-                }
-            }
-            }
-            // What the struct just copied holds is copied before anything else.
-            let fresh = crate::types::instances_from(structs_made);
-            structs_made += fresh.len();
-            waiting.extend(fresh);
-        }
-        // One method called on a copy of a generic struct, the newest call first: a method is
-        // compiled for the types it is called with, and no other (choice 2852). Every struct
-        // asked for so far is copied by now, so a call on one that is not there is of a struct
-        // that is not copied at all.
-        while let Some((owner, method)) = called.pop() {
-            if !made_structs.contains_key(&owner) || methods_broken.contains(&owner) || !methods_made.insert((owner.clone(), method.clone())) {
-                continue;
-            }
-            let (index, first) = made_structs[&owner];
-            let Some(known) = instance_of(&owner) else { continue };
-            let (generics, template_span, written_methods) = match written_structs.get(&known.template) {
-                Some(template) => (&template.generics, template.name_span, &template.methods),
-                None => {
-                    let template = &written_enums[&known.template];
-                    (&template.generics, template.name_span, &template.methods)
-                }
-            };
-            let Some(methods) = structs.get(&owner).map(|info| &info.methods).or_else(|| enums.get(&owner).map(|info| &info.methods)) else { continue };
+        // The copies of the generic functions that the bodies call, then those the copies call,
+        // until no call asks for a new one (choice 2827). A copy is read as any other function;
+        // what it notes for the language server is let go of, the function as written having said it.
+        let mut asked: HashMap<String, (Span, Option<String>)> = HashMap::default();
+        let broken: HashSet<String> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
+            (Place::Generic(index), Some(_)) => Some(prog.generics[*index].name.clone()),
+            _ => None,
+        }).collect();
+        noted = names.record.as_ref().map(|record| {
+            let record = record.borrow();
+            (record.refs.len(), record.locals.len(), record.types.len(), record.scope.clone(), record.scope_globals.clone(), record.pre_read.clone())
+        });
+        // A generic struct with a mistake in a method has said it, and no copy of it is read.
+        let broken_structs: HashSet<String> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
+            (Place::GenericStruct(index, _), Some(_)) => Some(prog.generic_structs[*index].name.clone()),
+            (Place::GenericEnum(index, _), Some(_)) => Some(prog.generic_enums[*index].name.clone()),
+            _ => None,
+        }).collect();
+        // And a method with type parameters of its own, by its type and its name.
+        let broken_methods: HashSet<(String, String)> = places.iter().zip(&found.first).filter_map(|(place, first)| match (place, first) {
+            (Place::StructGeneric(owner, method), Some(_)) => Some((prog.structs[*owner].name.clone(), prog.structs[*owner].generic_methods[*method].name.clone())),
+            (Place::EnumGeneric(owner, method), Some(_)) => Some((prog.enums[*owner].name.clone(), prog.enums[*owner].generic_methods[*method].name.clone())),
+            _ => None,
+        }).collect();
+        let mut endless: HashSet<String> = HashSet::default();
+        let mut structs_made = 0;
+        let mut waiting: Vec<String> = Vec::new();
+        // The methods called and not copied yet, how many of them were looked at to be read ahead,
+        // and those copied. `made_structs`: the copies of generic structs made so far, each with its
+        // place among the structs and the place of its types.
+        let mut called: Vec<(String, String)> = Vec::new();
+        let mut looked = 0;
+        let mut methods_made: HashSet<(String, String)> = HashSet::default();
+        let mut methods_broken: HashSet<String> = HashSet::default();
+        // The copy a called method of a copy of a generic struct is in: its place, that of its types,
+        // and what it is a copy of; `None` for one that is not copied.
+        let method_asked = |made_structs: &HashMap<String, (usize, usize)>, owner: &str, method: &str| -> Option<(usize, usize, Arc<Instance>)> {
+            let (index, first) = made_structs.get(owner).copied()?;
+            let known = instance_of(owner)?;
+            let methods = structs.get(owner).map(|info| &info.methods).or_else(|| enums.get(owner).map(|info| &info.methods))?;
             // A method that asks of the types what they lack is no method of this copy (2818).
-            let Some(sig) = methods.get(&method).filter(|sig| sig.asks.iter().all(|ask| ask.bounds.names().all(|interface| where_gives(&ask.ty, interface, sets.copyable, structs, enums, names)) && ask.bounds.own().iter().all(|wanted| names.has_own(&ask.ty, wanted)))) else { continue };
+            let sig = methods.get(method).filter(|sig| sig.asks.iter().all(|ask| ask.bounds.names().all(|interface| where_gives(&ask.ty, interface, sets.copyable, structs, enums, names)) && ask.bounds.own().iter().all(|wanted| names.has_own(&ask.ty, wanted))))?;
             // One with type parameters of its own is copied for the types of each call (choice
             // 2813), by its name with them, `encode<Lines>`: called by its name alone, it was
             // read where those are type parameters still, in a generic function as it is written
             // (`this.boxed.encode(ref to)` in the `encode` of a struct), and no copy runs that.
-            if !sig.generics.is_empty() {
-                continue;
-            }
-            // As it is written it is read before the first of its copies, which are read by what
-            // was noted of it.
-            let as_written = late.borrow_mut().take(&known.template, &method);
-            if let Some(index) = as_written {
-                read(prog, &mut found, &mut seen, index);
-            }
-            let Some(mut copy) = crate::generic::copy_method(&known.template, generics, written_methods, &method, &known.args, first) else { continue };
-            let kept = Kept::now();
-            COPY.with(|now| *now.borrow_mut() = Some((format!("{owner}.{method}"), 0)));
-            COPY_TYPES.with(|now| now.borrow_mut().clone_from(&known.args));
-            let read = func_sig(&copy, names, Some(&owner)).and_then(|_| body(&mut copy, sig, Some(&owner), const_table));
-            COPY.with(|now| *now.borrow_mut() = None);
-            COPY_TYPES.with(|now| now.borrow_mut().clear());
-            // The struct as written was found right, and a copy of it is not: told where
-            // the struct is written with these types.
-            if let Err(diag) = read {
-                kept.back();
-                copies_whole = false;
-                methods_broken.insert(owner.clone());
-                let at = WRITTEN_AT.with(|at| at.borrow().get(&owner).copied()).unwrap_or(template_span);
-                let with = generics.iter().zip(&known.args).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
-                found.at(Diag::error(at, format!("`{}` cannot be written with {with}: {}", short_name(&known.template), diag.msg)).related(diag.span, format!("in `{method}` of `{}`, here", short_name(&known.template))));
-                break;
-            }
-            match written_structs.contains_key(&known.template) {
-                true => prog.structs[index].methods.push(copy),
-                false => prog.enums[index].methods.push(copy),
-            }
-            break;
-        }
-        for want in wanted {
-            let name = copy_name(&want.of, &want.types);
-            // The name the copy is known by: that of a method has its type in front.
-            let key = match &want.owner {
-                Some(owner) => format!("{owner}.{name}"),
-                None => name.clone(),
-            };
-            // A generic function with a mistake has said it, and no copy of it is read.
-            let said = match &want.owner {
-                Some(owner) => broken_methods.contains(&(base_name(owner).to_string(), want.of.clone())) || broken_structs.contains(base_name(owner)) || methods_broken.contains(owner),
-                None => broken.contains(want.of.as_str()),
-            };
-            if asked.contains_key(&key) || said {
-                continue;
-            }
-            asked.insert(key.clone(), (want.at, want.by.clone()));
-            // The call written outside every copy that led here, and the copies on the way.
-            let mut root = want.at;
-            let mut way: Vec<&str> = Vec::new();
-            let mut by = want.by.as_deref();
-            while let Some((at, before)) = by.and_then(|by| asked.get(by).map(|asked| (by, asked))).map(|(by, (at, before))| { way.push(by); (*at, before.as_deref()) }) {
-                root = at;
-                by = before;
-            }
-            let short = |full: &str| short_name(full.split('<').next().unwrap_or(full)).to_string() + full.find('<').map_or("", |at| &full[at..]);
-            // A function that calls itself with a larger type each time has no last copy (2828).
-            if want.depth > COPIES_DEEP {
-                copies_whole = false;
-                let what = if want.owner.is_some() { "method" } else { "function" };
-                found.at(Diag::error(root, format!("the copies of `{}` call for one another without end", short_name(&want.of)))
-                    .related(want.at, "the call that asks for one more")
-                    .note(format!("a generic {what} is compiled once for each list of types it is called with, and here each copy calls for another one, {COPIES_DEEP} deep so far: `{}`", match short(&key) {
-                        long if long.chars().count() > 60 => long.chars().take(60).collect::<String>() + "...",
-                        whole => whole,
-                    })));
-                continue;
-            }
-            // The function as it is written; a method of a generic struct or union, as it is
-            // in the copy of its type, which is made by now.
-            let (template, of_owner): (std::borrow::Cow<Func>, Vec<Ty>) = match &want.owner {
-                None => (std::borrow::Cow::Borrowed(&written[&want.of]), Vec::new()),
+            sig.generics.is_empty().then_some((index, first, known))
+        };
+        // The copy of a generic function a call asks for, its types put among those of all copies.
+        let copy_asked = |made_structs: &HashMap<String, (usize, usize)>, want: &Wanted| -> Option<Job> {
+            let of_type = match &want.owner {
+                // A method of a generic struct or union is as it is in the copy of its type, which is
+                // made by now.
                 Some(owner) => match instance_of(owner) {
-                    Some(known) => {
-                        let Some((_, first)) = made_structs.get(owner).copied() else { continue };
-                        let (generics, written_methods) = match written_structs.get(&known.template) {
-                            Some(template) => (&template.generics, &template.methods),
-                            None => {
-                                let template = &written_enums[&known.template];
-                                (&template.generics, &template.methods)
-                            }
-                        };
-                        let Some(method) = crate::generic::copy_method(&known.template, generics, written_methods, &want.of, &known.args, first) else { continue };
-                        (std::borrow::Cow::Owned(method), known.args.clone())
-                    }
-                    None => match written_methods.get(&(owner.clone(), want.of.clone())) {
-                        Some(method) => (std::borrow::Cow::Borrowed(method), Vec::new()),
-                        None => continue,
-                    },
+                    Some(known) => Some((known, made_structs.get(owner)?.1)),
+                    None => None,
                 },
+                None => None,
             };
-            let as_written = late.borrow_mut().take(want.owner.as_deref().map_or("", base_name), &want.of);
-            if let Some(index) = as_written {
-                read(prog, &mut found, &mut seen, index);
+            let there = match (&want.owner, &of_type) {
+                (None, _) => written.contains_key(&want.of),
+                (Some(_), Some((known, _))) => type_written(&known.template).is_some_and(|(.., methods)| methods.iter().any(|method| method.name == want.of)),
+                (Some(owner), None) => written_methods.contains_key(&(owner.clone(), want.of.clone())),
+            };
+            if !there {
+                return None;
             }
             let first = TYPE_ARGS.with(|types| {
                 let mut types = types.borrow_mut();
                 types.extend(want.types.iter().cloned());
                 types.len() - want.types.len()
             });
-            let mut copy = crate::generic::copy(&template, name.clone(), &want.types, first);
-            let kept = Kept::now();
-            COPY.with(|now| *now.borrow_mut() = Some((key.clone(), want.depth)));
-            // The types of the type parameters the body sees, those of its type first.
-            COPY_TYPES.with(|now| *now.borrow_mut() = of_owner.iter().chain(&want.types).cloned().collect());
-            let read = func_sig(&copy, names, want.owner.as_deref()).and_then(|sig| body(&mut copy, &sig, want.owner.as_deref(), const_table).map(|_| sig));
-            COPY.with(|now| *now.borrow_mut() = None);
-            COPY_TYPES.with(|now| now.borrow_mut().clear());
-            match (read, &want.owner) {
-                (Ok(sig), None) => {
-                    made.insert(name, sig);
-                    prog.funcs.push(copy);
+            Some(Job::Copy { owner: want.owner.clone(), of: want.of.clone(), types: want.types.clone(), name: copy_name(&want.of, &want.types), key: want.key(), depth: want.depth, of_type, first })
+        };
+        // A generic function with a mistake has said it, and no copy of it is read.
+        let refused = |methods_broken: &HashSet<String>, want: &Wanted| match &want.owner {
+            Some(owner) => broken_methods.contains(&(base_name(owner).to_string(), want.of.clone())) || broken_structs.contains(base_name(owner)) || methods_broken.contains(owner),
+            None => broken.contains(want.of.as_str()),
+        };
+        loop {
+            // The bodies inside `sg` that were called since the last round, and those they call.
+            loop {
+                let called = waits.called();
+                if called.is_empty() {
+                    break;
                 }
-                // The copy of a method is a method of its type.
-                (Ok(sig), Some(owner)) => {
-                    made.insert(key, sig);
-                    match (prog.structs.iter_mut().find(|decl| decl.name == *owner), prog.enums.iter_mut().find(|decl| decl.name == *owner)) {
-                        (Some(decl), _) => decl.methods.push(copy),
-                        (_, Some(decl)) => decl.methods.push(copy),
-                        _ => unreachable!("the type of a method that is called is a type of the program"),
-                    }
+                for index in called {
+                    read(prog, &mut found, &mut seen, &mut waits, &mut sent, index);
                 }
-                // The function as written was found right, and a copy of it is not: the types of
-                // this call do not go where the function writes them. Told at the call.
-                (Err(diag), _) => {
-                    kept.back();
+            }
+            let wanted = WANTED.with(|wanted| std::mem::take(&mut *wanted.borrow_mut()));
+            // The generic structs written with types since the last round, in a body, a
+            // declaration or a copy: each is a struct of the program, with its methods (2827).
+            // The newest first: a struct whose methods write it with a larger type each time comes
+            // to the depth that tells it in as many steps (choice 2828).
+            let fresh = crate::types::instances_from(structs_made);
+            structs_made += fresh.len();
+            waiting.extend(fresh);
+            called.extend(CALLED.with(|called| std::mem::take(&mut *called.borrow_mut())));
+            if wanted.is_empty() && waiting.is_empty() && called.is_empty() {
+                break;
+            }
+            while let Some(name) = waiting.pop() {
+                let known = instance_of(&name).filter(|known| known.scope == 0 && !endless.contains(&known.template));
+                'copy: {
+                let Some(known) = known else { break 'copy };
+                // The struct or the union as it is written: its type parameters, where its name
+                // is, and its methods.
+                let (generics, template_span, methods, word) = match (written_structs.get(&known.template), written_enums.get(&known.template)) {
+                    (Some(template), _) => (&template.generics, template.name_span, &template.methods, "struct"),
+                    (_, Some(template)) => (&template.generics, template.name_span, &template.methods, "union"),
+                    _ => break 'copy,
+                };
+                if broken_structs.contains(&known.template) {
+                    break 'copy;
+                }
+                let short = |full: &str| short_name(full).to_string();
+                let at = WRITTEN_AT.with(|at| at.borrow().get(&name).copied()).unwrap_or(template_span);
+                // A struct that holds itself written with a larger type each time has no last copy.
+                let deep = name.chars().fold((0usize, 0usize), |(deep, most), c| match c {
+                    '<' => (deep + 1, most.max(deep + 1)),
+                    '>' => (deep.saturating_sub(1), most),
+                    _ => (deep, most),
+                }).1;
+                if deep > COPIES_DEEP {
                     copies_whole = false;
-                    let with = template.generics.iter().zip(&want.types).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
-                    let mut told = Diag::error(root, format!("`{}` cannot be called with {with}: {}", short_name(&want.of), diag.msg)).related(diag.span, format!("in `{}`, here", short_name(&want.of)));
-                    if !way.is_empty() {
-                        told = told.note(format!("the call is made by {}", way.iter().map(|copy| format!("`{}`", short(copy))).collect::<Vec<_>>().join(", called by ")));
+                    if endless.insert(known.template.clone()) {
+                        found.at(Diag::error(template_span, format!("the copies of `{}` ask for one another without end", short_name(&known.template)))
+                            .note(format!("a generic {word} is laid out and compiled once for each list of types it is written with, and here each copy writes the {word} with a larger type, {COPIES_DEEP} deep so far: `{}`", match short(&name) {
+                                long if long.chars().count() > 60 => long.chars().take(60).collect::<String>() + "...",
+                                whole => whole,
+                            })));
                     }
-                    found.at(told);
+                    break 'copy;
+                }
+                // One whose types lack what the struct asks of them is written nowhere: it is in
+                // the signature of a method its struct does not have (choice 2818).
+                let written = Written { template: known.template.clone(), args: known.args.clone(), at, args_at: Vec::new() };
+                if where_of_types(std::slice::from_ref(&written), sets.copyable, structs, enums, names, src).is_err() {
+                    break 'copy;
+                }
+                if !structs.contains_key(&name) && !enums.contains_key(&name) {
+                    break 'copy;
+                }
+                let first = TYPE_ARGS.with(|types| {
+                    let mut types = types.borrow_mut();
+                    types.extend(known.args.iter().cloned());
+                    types.len() - known.args.len()
+                });
+                let copy = match written_structs.get(&known.template) {
+                    Some(template) => Ok(crate::generic::copy_struct(template, name.clone(), &known.args, first)),
+                    None => Err(crate::generic::copy_union(&written_enums[&known.template], name.clone(), &known.args, first)),
+                };
+                // The types written in the copy are read, which says what each one is to the back end.
+                let read = match &copy {
+                    Ok(copy) => copy.fields.iter().try_for_each(|field| resolve_type(&field.ty, names, false).map(|_| ())),
+                    Err(copy) => copy.variants.iter().flat_map(|variant| &variant.fields).try_for_each(|field| resolve_type(&field.ty, names, false).map(|_| ())),
+                };
+                if let Err(diag) = read {
+                    copies_whole = false;
+                    let with = generics.iter().zip(&known.args).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
+                    found.at(Diag::error(at, format!("`{}` cannot be written with {with}: {}", short_name(&known.template), diag.msg)).related(diag.span, format!("in `{}`, here", short_name(&known.template))));
+                    break 'copy;
+                }
+                match copy {
+                    Ok(copy) => {
+                        made_structs.insert(name.clone(), (prog.structs.len(), first));
+                        prog.structs.push(copy);
+                    }
+                    Err(copy) => {
+                        made_structs.insert(name.clone(), (prog.enums.len(), first));
+                        prog.enums.push(copy);
+                    }
+                }
+                // What the language calls without a call being written: what lets go of the
+                // value, and what the type writes for its interfaces.
+                for method in methods.iter().filter(|method| LANGUAGE_CALLS.contains(&method.name.as_str())) {
+                    called.push((name.clone(), method.name.clone()));
+                }
+                // And what an interface of the program's own declares: a value of the copy made
+                // one of the interface is called through a table that holds each of them.
+                for interface in names.implements.get(&known.template).into_iter().flatten() {
+                    for (of, place) in &names.interfaces[interface].methods {
+                        called.push((name.clone(), names.interfaces[of].own[*place].name.clone()));
+                    }
+                }
+                }
+                // What the struct just copied holds is copied before anything else.
+                let fresh = crate::types::instances_from(structs_made);
+                structs_made += fresh.len();
+                waiting.extend(fresh);
+            }
+            // What is asked for so far is read ahead of its turn, each after the function as it is
+            // written.
+            if ahead.is_some() {
+                let as_written_sent = |prog: &mut Program, sent: &mut HashMap<Turn, usize>, waits: &Waiting, owner: &str, name: &str| {
+                    let index = late.body(owner, name)?;
+                    if waits.waits(index) {
+                        send_body(prog, sent, index);
+                    }
+                    sent.get(&Turn::Body(index)).copied()
+                };
+                for (owner, method) in &called[looked.min(called.len())..] {
+                    let ask = Turn::Method(owner.clone(), method.clone());
+                    let Some((_, first, known)) = method_asked(&made_structs, owner, method).filter(|_| !sent.contains_key(&ask) && !methods_made.contains(&(owner.clone(), method.clone()))) else { continue };
+                    let after = as_written_sent(prog, &mut sent, &waits, &known.template, method);
+                    send(&mut sent, ask, Job::Method { owner: owner.clone(), method: method.clone(), known, first }, after);
+                }
+                looked = called.len();
+                for want in &wanted {
+                    let ask = Turn::Copy(want.key());
+                    if want.depth > COPIES_DEEP || asked.contains_key(&want.key()) || sent.contains_key(&ask) || refused(&methods_broken, want) {
+                        continue;
+                    }
+                    let Some(job) = copy_asked(&made_structs, want) else { continue };
+                    let after = as_written_sent(prog, &mut sent, &waits, want.owner.as_deref().map_or("", base_name), &want.of);
+                    send(&mut sent, ask, job, after);
+                }
+            }
+            // One method called on a copy of a generic struct, the newest call first: a method is
+            // compiled for the types it is called with, and no other (choice 2852). Every struct
+            // asked for so far is copied by now, so a call on one that is not there is of a struct
+            // that is not copied at all.
+            while let Some((owner, method)) = called.pop() {
+                looked = looked.min(called.len());
+                if !made_structs.contains_key(&owner) || methods_broken.contains(&owner) || !methods_made.insert((owner.clone(), method.clone())) {
+                    continue;
+                }
+                let Some((index, first, known)) = method_asked(&made_structs, &owner, &method) else { continue };
+                let Some((generics, template_span, _)) = type_written(&known.template) else { continue };
+                // As it is written it is read before the first of its copies, which are read by what
+                // was noted of it.
+                if let Some(index) = late.body(&known.template, &method).filter(|index| waits.take(*index)) {
+                    read(prog, &mut found, &mut seen, &mut waits, &mut sent, index);
+                }
+                let done = read_now(&mut sent, &Turn::Method(owner.clone(), method.clone()), &mut || Job::Method { owner: owner.clone(), method: method.clone(), known: known.clone(), first });
+                let Some(copy) = done.func else { continue };
+                for called in waits.call(&done.called) {
+                    send_body(prog, &mut sent, called);
+                }
+                // The struct as written was found right, and a copy of it is not: told where
+                // the struct is written with these types.
+                if let Err(diag) = done.seen {
+                    copies_whole = false;
+                    methods_broken.insert(owner.clone());
+                    let at = WRITTEN_AT.with(|at| at.borrow().get(&owner).copied()).unwrap_or(template_span);
+                    let with = generics.iter().zip(&known.args).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
+                    found.at(Diag::error(at, format!("`{}` cannot be written with {with}: {}", short_name(&known.template), diag.msg)).related(diag.span, format!("in `{method}` of `{}`, here", short_name(&known.template))));
+                    break;
+                }
+                match written_structs.contains_key(&known.template) {
+                    true => prog.structs[index].methods.push(copy),
+                    false => prog.enums[index].methods.push(copy),
+                }
+                break;
+            }
+            for want in wanted {
+                let key = want.key();
+                if asked.contains_key(&key) || refused(&methods_broken, &want) {
+                    continue;
+                }
+                asked.insert(key.clone(), (want.at, want.by.clone()));
+                // The call written outside every copy that led here, and the copies on the way.
+                let mut root = want.at;
+                let mut way: Vec<&str> = Vec::new();
+                let mut by = want.by.as_deref();
+                while let Some((at, before)) = by.and_then(|by| asked.get(by).map(|asked| (by, asked))).map(|(by, (at, before))| { way.push(by); (*at, before.as_deref()) }) {
+                    root = at;
+                    by = before;
+                }
+                let short = |full: &str| short_name(full.split('<').next().unwrap_or(full)).to_string() + full.find('<').map_or("", |at| &full[at..]);
+                // A function that calls itself with a larger type each time has no last copy (2828).
+                if want.depth > COPIES_DEEP {
+                    copies_whole = false;
+                    let what = if want.owner.is_some() { "method" } else { "function" };
+                    found.at(Diag::error(root, format!("the copies of `{}` call for one another without end", short_name(&want.of)))
+                        .related(want.at, "the call that asks for one more")
+                        .note(format!("a generic {what} is compiled once for each list of types it is called with, and here each copy calls for another one, {COPIES_DEEP} deep so far: `{}`", match short(&key) {
+                            long if long.chars().count() > 60 => long.chars().take(60).collect::<String>() + "...",
+                            whole => whole,
+                        })));
+                    continue;
+                }
+                let ask = Turn::Copy(key.clone());
+                let mut job = None;
+                if !sent.contains_key(&ask) {
+                    job = copy_asked(&made_structs, &want);
+                    if job.is_none() {
+                        continue;
+                    }
+                }
+                if let Some(index) = late.body(want.owner.as_deref().map_or("", base_name), &want.of).filter(|index| waits.take(*index)) {
+                    read(prog, &mut found, &mut seen, &mut waits, &mut sent, index);
+                }
+                let done = read_now(&mut sent, &ask, &mut || job.take().expect("made above where it is not read ahead"));
+                let Some(copy) = done.func else { continue };
+                for called in waits.call(&done.called) {
+                    send_body(prog, &mut sent, called);
+                }
+                let read = done.seen.map(|_| done.sig.expect("the signature of a copy is read before its body"));
+                match (read, &want.owner) {
+                    (Ok(sig), None) => {
+                        made.insert(key, sig);
+                        prog.funcs.push(copy);
+                    }
+                    // The copy of a method is a method of its type.
+                    (Ok(sig), Some(owner)) => {
+                        made.insert(key, sig);
+                        match (prog.structs.iter_mut().find(|decl| decl.name == *owner), prog.enums.iter_mut().find(|decl| decl.name == *owner)) {
+                            (Some(decl), _) => decl.methods.push(copy),
+                            (_, Some(decl)) => decl.methods.push(copy),
+                            _ => unreachable!("the type of a method that is called is a type of the program"),
+                        }
+                    }
+                    // The function as written was found right, and a copy of it is not: the types of
+                    // this call do not go where the function writes them. Told at the call.
+                    (Err(diag), _) => {
+                        copies_whole = false;
+                        let of_type = want.owner.as_deref().and_then(|owner| Some((instance_of(owner)?, made_structs.get(owner)?.1)));
+                        let template = template_of(want.owner.as_deref(), &want.of, of_type.as_ref()).expect("the function its copy was made of");
+                        let with = template.generics.iter().zip(&want.types).map(|(param, ty)| format!("`{}` as `{ty}`", param.name)).collect::<Vec<_>>().join(", ");
+                        let mut told = Diag::error(root, format!("`{}` cannot be called with {with}: {}", short_name(&want.of), diag.msg)).related(diag.span, format!("in `{}`, here", short_name(&want.of)));
+                        if !way.is_empty() {
+                            told = told.note(format!("the call is made by {}", way.iter().map(|copy| format!("`{}`", short(copy))).collect::<Vec<_>>().join(", called by ")));
+                        }
+                        found.at(told);
+                    }
                 }
             }
         }
+    });
+    // A copy that has a mistake keeps others from being read, and what was read of them ahead of
+    // its turn may have made types that are in no program: the rules below go over all types. What
+    // is wrong is then told by reading each body in its turn alone.
+    if !copies_whole && ahead.is_some() {
+        prog.ahead = false;
+        return found.first.into_iter().flatten().chain(found.apart).collect();
     }
     if let (Some(record), Some((refs, locals, types, scope, scope_globals, pre_read))) = (&names.record, noted) {
         let mut record = record.borrow_mut();
@@ -5264,13 +5408,12 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     prog.value_layouts = layouts;
     // Whether every body is whole, read to its end with nothing wrong: the rules of the whole
     // program read each of them. (A `const assert` that fails inside a body leaves it whole.)
-    let late = late.into_inner();
-    let whole = copies_whole && seen.iter().enumerate().all(|(index, seen)| seen.is_some() || late.waits(index));
+    let whole = copies_whole && seen.iter().enumerate().all(|(index, seen)| seen.is_some() || waits.waits(index));
     // What gives a static of a block its value is a body of its own, written inside the body
     // of the block and seeing none of its variables. With a mistake there the body around it is
     // not whole either: a variable of the block may be never read for that reason alone.
     let mut around = vec![false; found.reach.len()];
-    for inner in (0..found.reach.len()).filter(|index| seen[*index].is_none() && !late.waits(*index)) {
+    for inner in (0..found.reach.len()).filter(|index| seen[*index].is_none() && !waits.waits(*index)) {
         let (start, end) = found.reach[inner];
         for (outer, reach) in found.reach.iter().enumerate() {
             around[outer] |= outer != inner && reach.0 <= start && end <= reach.1;
@@ -5280,12 +5423,12 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     let written = places.iter().map(|place| &place.func(prog).body);
     let tested = prog.tests.iter().map(|test| &test.body).take(if tests { usize::MAX } else { 0 });
     for (index, (body, seen)) in written.chain(tested).zip(&seen).enumerate() {
-        let (None, Some(seen), false, false) = (&found.first[index], seen, around[index], late.inside(index)) else { continue };
+        let (None, Some(seen), false, false) = (&found.first[index], seen, around[index], late.is_inside(index)) else { continue };
         if let Err(diag) = crate::unread::check(body, seen, &|ty: &Ty| disposes(ty, structs), src) {
             never_read.push((index, diag));
         }
     }
-    late.leave_out(prog, &places);
+    waits.leave_out(prog, &places);
     for diag in thread_rule_of_locked(structs, enums, names).into_iter().chain(raw_rule(structs)) {
         found.at(diag);
     }
@@ -5372,7 +5515,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         all.sort_by_key(|diag| diag.span.start);
         return all;
     }
-    prog.windows = WINDOWS.with(|found| std::mem::take(&mut *found.borrow_mut()));
+    prog.windows = windows_held(WINDOWS.take());
     in_order(prog, declared);
     // A static whose value was found here needs no function to find it.
     let found: HashSet<String> = prog.statics.iter().filter(|decl| decl.value.is_some()).map(|decl| decl.init.clone()).collect();
@@ -5407,9 +5550,8 @@ struct Uncalled {
     /// By the type of a method (nothing for a function) and by name: the place in the list of
     /// the bodies.
     waiting: HashMap<String, HashMap<String, usize>>,
-    /// Of each body, whether it waited at first, and whether it does still.
-    state: Vec<(bool, bool)>,
-    called: Vec<usize>,
+    /// Of each body, whether it is one of these.
+    inside: Vec<bool>,
     /// The types whose methods wait, by the interfaces of the program's own they have.
     having: HashMap<String, Vec<String>>,
 }
@@ -5417,10 +5559,8 @@ struct Uncalled {
 impl Uncalled {
     fn wait(&mut self, owner: Option<&str>, name: &str, index: usize) {
         self.waiting.entry(owner.unwrap_or_default().to_string()).or_default().insert(name.to_string(), index);
-        if self.state.len() <= index {
-            self.state.resize(index + 1, (false, false));
-        }
-        self.state[index] = (true, true);
+        self.inside.resize(self.inside.len().max(index + 1), false);
+        self.inside[index] = true;
     }
 
     /// Finds the types a call through an interface may run a method of, as `interface_callers` does.
@@ -5436,25 +5576,72 @@ impl Uncalled {
         }
     }
 
-    fn waits(&self, index: usize) -> bool {
-        self.state.get(index).is_some_and(|state| state.1)
+    fn is_inside(&self, index: usize) -> bool {
+        self.inside.get(index).copied().unwrap_or(false)
     }
 
-    fn inside(&self, index: usize) -> bool {
-        self.state.get(index).is_some_and(|state| state.0)
+    /// The body of `name`, when it is one of these.
+    fn body(&self, owner: &str, name: &str) -> Option<usize> {
+        self.waiting.get(owner)?.get(name).copied()
     }
 
-    /// The body of `name`, when it waits, which it no longer does.
-    fn take(&mut self, owner: &str, name: &str) -> Option<usize> {
-        let index = self.waiting.get_mut(owner)?.remove(name)?;
-        self.state[index].1 = false;
-        Some(index)
-    }
-
-    fn call(&mut self, owner: &str, name: &str) {
-        if let Some(index) = self.take(owner, name) {
-            self.called.push(index);
+    /// Which of them a body, read to its end, calls: by name, as a value, through an interface, whose
+    /// method may be that of any type that has it, and in the table a value made one of an
+    /// interface is given; and the statics it reads, whose values a function gives.
+    fn called_in(&self, body: &mut Block, names: &Names) -> Vec<usize> {
+        let mut called = Vec::new();
+        if self.waiting.is_empty() {
+            return called;
         }
+        let mut call = |owner: &str, name: &str| called.extend(self.body(owner, name));
+        crate::generic::each_expr(body, &mut |expr: &mut Expr| match &expr.kind {
+            ExprKind::Static(full) => call("", &static_init(full)),
+            ExprKind::FuncRef(name) => match name.rsplit_once('.') {
+                Some((owner, method)) if self.waiting.contains_key(owner) => call(owner, method),
+                _ => call("", name),
+            },
+            ExprKind::Method { callee: Callee::Method { owner, .. }, name, .. } => call(owner, name),
+            ExprKind::Call { callee: Callee::Static { owner, name }, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, .. } => call(owner, name),
+            ExprKind::Call { name, callee: Callee::Plain, .. } => call("", name),
+            ExprKind::Method { callee: Callee::Interface { interface, .. }, name, .. } => {
+                for owner in self.having.get(interface).into_iter().flatten() {
+                    call(owner, name);
+                }
+            }
+            ExprKind::AsInterface { from, interface, .. } => {
+                if let Some(owner) = from.method_owner().filter(|owner| self.waiting.contains_key(*owner)) {
+                    for (of, place) in &names.interfaces[interface].methods {
+                        call(owner, &names.interfaces[of].own[*place].name);
+                    }
+                }
+            }
+            _ => {}
+        });
+        called
+    }
+}
+
+/// Those of `Uncalled` that no body read so far calls, and those called and not read yet.
+struct Waiting {
+    still: Vec<bool>,
+    called: Vec<usize>,
+}
+
+impl Waiting {
+    fn waits(&self, index: usize) -> bool {
+        self.still.get(index).copied().unwrap_or(false)
+    }
+
+    /// Whether the body waited until now, which it no longer does.
+    fn take(&mut self, index: usize) -> bool {
+        self.still.get_mut(index).is_some_and(std::mem::take)
+    }
+
+    /// Notes the bodies a body calls, and gives those no body before it called.
+    fn call(&mut self, called: &[usize]) -> Vec<usize> {
+        let fresh: Vec<usize> = called.iter().copied().filter(|index| self.take(*index)).collect();
+        self.called.extend(&fresh);
+        fresh
     }
 
     /// The bodies called since the last time, in the order they are written.
@@ -5462,38 +5649,6 @@ impl Uncalled {
         let mut called = std::mem::take(&mut self.called);
         called.sort_unstable();
         called
-    }
-
-    /// Notes what a body, read to its end, calls: by name, as a value, through an interface, whose
-    /// method may be that of any type that has it, and in the table a value made one of an
-    /// interface is given; and the statics it reads, whose values a function gives.
-    fn called_in(&mut self, body: &mut Block, names: &Names) {
-        if self.waiting.is_empty() {
-            return;
-        }
-        crate::generic::each_expr(body, &mut |expr: &mut Expr| match &expr.kind {
-            ExprKind::Static(full) => self.call("", &static_init(full)),
-            ExprKind::FuncRef(name) => match name.rsplit_once('.') {
-                Some((owner, method)) if self.waiting.contains_key(owner) => self.call(owner, method),
-                _ => self.call("", name),
-            },
-            ExprKind::Method { callee: Callee::Method { owner, .. }, name, .. } => self.call(owner, name),
-            ExprKind::Call { callee: Callee::Static { owner, name }, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, .. } => self.call(owner, name),
-            ExprKind::Call { name, callee: Callee::Plain, .. } => self.call("", name),
-            ExprKind::Method { callee: Callee::Interface { interface, .. }, name, .. } => {
-                for owner in self.having.get(interface).cloned().unwrap_or_default() {
-                    self.call(&owner, name);
-                }
-            }
-            ExprKind::AsInterface { from, interface, .. } => {
-                if let Some(owner) = from.method_owner().filter(|owner| self.waiting.contains_key(*owner)) {
-                    for (of, place) in &names.interfaces[interface].methods {
-                        self.call(owner, &names.interfaces[of].own[*place].name);
-                    }
-                }
-            }
-            _ => {}
-        });
     }
 
     /// Takes the functions and methods that wait still out of the program, and the statics
@@ -5750,6 +5905,164 @@ fn const_able(ty: &Ty, structs: &Structs, enums: &Enums, seen: &mut Vec<String>)
         }
         _ => false,
     }
+}
+
+/// A body to be read, here or by another thread ahead of its turn (choice 4627).
+enum Job {
+    /// One the program writes, by its place in the list of them.
+    Body(usize, Box<Func>),
+    /// The copy of a method of a generic struct or union for one list of types: `owner` is the
+    /// name with the types, `known` what it stands for, and `first` the place of the types.
+    Method { owner: String, method: String, known: Arc<Instance>, first: usize },
+    /// The copy of a generic function, or of a method with type parameters of its own, for the
+    /// types of a call (`Wanted`), whose place is `first`. `of_type`: for a method of a generic
+    /// struct or union, what its type stands for and the place of those types.
+    Copy { owner: Option<String>, of: String, types: Vec<Ty>, name: String, key: String, depth: usize, of_type: Option<(Arc<Instance>, usize)>, first: usize },
+}
+
+/// What a `Job` is known by until its turn.
+#[derive(PartialEq, Eq, Hash)]
+enum Turn {
+    Body(usize),
+    Method(String, String),
+    Copy(String),
+}
+
+/// What reading a body gives: the function with what was found written into it, `None` for a copy
+/// of one that is not there; the signature of a copy of a generic function; what the body uses, or
+/// its first mistake; and the bodies of `std` it calls.
+struct Read {
+    func: Option<Func>,
+    sig: Option<FuncSig>,
+    seen: Res<crate::unread::Seen>,
+    called: Vec<usize>,
+    /// What was noted beside the function, where it was read ahead of its turn.
+    notes: Option<Box<Notes>>,
+}
+
+/// What reading a body notes beside it, in the lists kept across the program: those of this thread,
+/// or, for a body read ahead of its turn, its own until then.
+#[derive(Default)]
+struct Notes {
+    written: [Vec<(Ty, Span)>; 3],
+    sizes: std::collections::BTreeMap<usize, (usize, String)>,
+    used: HashSet<usize>,
+    windows: Vec<WindowStep>,
+    tuples: Vec<Vec<Ty>>,
+    templates: Vec<TemplateRecord>,
+    pending: Vec<Written>,
+    called: Vec<(String, String)>,
+    written_as: HashMap<(usize, usize, usize), String>,
+    written_at: HashMap<String, Span>,
+    iter_loops: Vec<IterLoop>,
+    lent_calls: Vec<(usize, usize, bool, Span)>,
+    let_go: Vec<crate::waits::LetGo>,
+    lambdas: usize,
+    found_results: FoundResults,
+    wanted: Vec<Wanted>,
+    unboxed: HashMap<(usize, usize), usize>,
+    unwritten: Vec<(Span, String)>,
+    real: crate::types::Real,
+    erased: Vec<crate::erase::Note>,
+    hints: Vec<((usize, usize), String)>,
+}
+
+impl Notes {
+    /// Puts the lists of this thread in the place of these, and these there.
+    fn exchange(&mut self) {
+        fn swap<T>(here: &'static std::thread::LocalKey<std::cell::RefCell<T>>, there: &mut T) {
+            here.with(|here| std::mem::swap(&mut *here.borrow_mut(), there));
+        }
+        for (list, own) in [&LOCKED, &RAW, &CFUNCS].into_iter().zip(&mut self.written) {
+            swap(list, own);
+        }
+        swap(&SIZES, &mut self.sizes);
+        swap(&USED, &mut self.used);
+        swap(&WINDOWS, &mut self.windows);
+        swap(&TUPLES, &mut self.tuples);
+        swap(&TEMPLATES, &mut self.templates);
+        swap(&PENDING, &mut self.pending);
+        swap(&CALLED, &mut self.called);
+        swap(&WRITTEN_AS, &mut self.written_as);
+        swap(&WRITTEN_AT, &mut self.written_at);
+        swap(&ITER_LOOPS, &mut self.iter_loops);
+        swap(&LENT_CALLS, &mut self.lent_calls);
+        swap(&LET_GO, &mut self.let_go);
+        self.lambdas = LAMBDAS.replace(self.lambdas);
+        swap(&FOUND_RESULTS, &mut self.found_results);
+        swap(&WANTED, &mut self.wanted);
+        swap(&UNBOXED, &mut self.unboxed);
+        swap(&UNWRITTEN, &mut self.unwritten);
+        crate::types::exchange(&mut self.real);
+        crate::erase::exchange(&mut self.erased);
+        decimals::exchange_hints(&mut self.hints);
+    }
+
+    /// Adds these to the lists of this thread, as if the body was read now, and gives the
+    /// templates and the lambdas of the body the numbers they would have then.
+    fn add(self, func: Option<&mut Func>) {
+        let templates = TEMPLATES.with(|list| list.borrow().len());
+        let lambdas = LAMBDAS.get();
+        if let Some(func) = func.filter(|_| templates > 0 && !self.templates.is_empty() || lambdas > 0 && self.lambdas > 0) {
+            crate::generic::each_expr(&mut func.body, &mut |expr: &mut Expr| match &mut expr.kind {
+                ExprKind::Lambda(lambda) => lambda.id += lambdas,
+                ExprKind::Record { template, .. } => *template += templates,
+                ExprKind::LentTemplate { template, lambda } => {
+                    *template += templates;
+                    lambda.id += lambdas;
+                }
+                _ => {}
+            });
+        }
+        for (list, own) in [&LOCKED, &RAW, &CFUNCS].into_iter().zip(self.written) {
+            list.with(|list| list.borrow_mut().extend(own));
+        }
+        SIZES.with(|list| list.borrow_mut().extend(self.sizes));
+        USED.with(|list| list.borrow_mut().extend(self.used));
+        WINDOWS.with(|list| list.borrow_mut().extend(self.windows));
+        TUPLES.with(|list| {
+            let mut list = list.borrow_mut();
+            for items in self.tuples {
+                if !list.contains(&items) {
+                    list.push(items);
+                }
+            }
+        });
+        TEMPLATES.with(|list| list.borrow_mut().extend(self.templates));
+        CALLED.with(|list| list.borrow_mut().extend(self.called));
+        WRITTEN_AS.with(|list| list.borrow_mut().extend(self.written_as));
+        WRITTEN_AT.with(|list| {
+            let mut list = list.borrow_mut();
+            self.written_at.into_iter().for_each(|(name, at)| _ = list.entry(name).or_insert(at));
+        });
+        ITER_LOOPS.with(|list| list.borrow_mut().extend(self.iter_loops));
+        LENT_CALLS.with(|list| list.borrow_mut().extend(self.lent_calls));
+        LET_GO.with(|list| list.borrow_mut().extend(self.let_go));
+        LAMBDAS.set(lambdas + self.lambdas);
+        WANTED.with(|list| {
+            let mut list = list.borrow_mut();
+            for want in self.wanted {
+                if !list.iter().any(|other| other.owner == want.owner && other.of == want.of && other.types == want.types) {
+                    list.push(want);
+                }
+            }
+        });
+        UNWRITTEN.with(|list| list.borrow_mut().extend(self.unwritten));
+        crate::types::add_real(&self.real);
+        crate::erase::add(self.erased);
+        decimals::add_hints(self.hints);
+    }
+}
+
+/// How many threads check the bodies of a program: as many as there are processors, or as
+/// `SG_CHECK_THREADS` says, `4` or `4,7`, whose second number has them done in another order. What
+/// is found is the same with any, which the tests hold them to.
+fn threads_to_check() -> (usize, Option<u64>) {
+    if let Some(asked) = std::env::var("SG_CHECK_THREADS").ok().filter(|asked| !asked.is_empty()) {
+        let (threads, order) = asked.split_once(',').map_or((asked.as_str(), None), |(threads, order)| (threads, order.parse().ok()));
+        return (threads.parse().unwrap_or(1).max(1), order);
+    }
+    (std::thread::available_parallelism().map_or(1, usize::from), None)
 }
 
 /// Where a body lies in the program: a function, or a method of a struct or of an enum.
@@ -8222,7 +8535,7 @@ thread_local! {
     static USED: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::default());
     /// The borrows of items held apart when the program runs (choices 2011-2015), for
     /// `Program::windows`.
-    static WINDOWS: std::cell::RefCell<std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    static WINDOWS: std::cell::RefCell<Vec<WindowStep>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Every tuple type found, by the types of its items without names, for `Program::tuples`.
     static TUPLES: std::cell::RefCell<Vec<Vec<Ty>>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The record of each template made into a type (choice 3398), for `Program::templates`.
@@ -8239,10 +8552,6 @@ thread_local! {
     /// Where each generic struct written with types is first written, by the name it has with
     /// them.
     static WRITTEN_AT: std::cell::RefCell<HashMap<String, Span>> = std::cell::RefCell::new(HashMap::default());
-    /// The types the copies of generic functions were made with, for `Program::type_args`. None is
-    /// taken back when a reading is (`Checker::restore`): a generic struct first written there is
-    /// kept, and its defaults name their types by their places here (choice 4625).
-    static TYPE_ARGS: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Every `for` over an iterator function (see `IterLoop`).
     static ITER_LOOPS: std::cell::RefCell<Vec<IterLoop>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Every call of a function of the program given a lambda, or a `read Func` parameter as it
@@ -8262,33 +8571,66 @@ thread_local! {
     static FOUND_RESULTS: std::cell::RefCell<FoundResults> = std::cell::RefCell::new(HashMap::default());
     /// The copies of generic functions that calls read so far ask for, each asked for once.
     static WANTED: std::cell::RefCell<Vec<Wanted>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Where each `.clone()` of a value of a type parameter is written, in the generic functions
-    /// read as they are written: their copies read it there as a copy of the whole value.
-    static PARAM_CLONES: std::cell::RefCell<HashSet<usize>> = std::cell::RefCell::new(HashSet::default());
-    /// Where each `compare` and `equals` called by name on a value of a type parameter is written,
-    /// in the generic functions read as they are written, and which of the type parameters of
-    /// its function the value is of: their copies read the call there as `named_of_param` says.
-    static PARAM_NAMED: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
-    /// Where each `equals`, `compare`, `clone` and `encode` is called through the boxes of a value
-    /// of a type parameter (choice 3230), `a.equals(b)` on a `read T* a`, in the generic
-    /// functions read as they are written, and how many boxes the receiver was looked through.
-    /// Their copies look through as many there, the type in the place of `T` being a box or not.
-    static PARAM_BOXES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
-    /// The arguments of those calls, and of the ones on a value of a type parameter, that a
-    /// generic function read as it is written lent as what a box owns, `read b` of a `T*` given
-    /// as a `read T`, by their place, with how many boxes. Their copies lend them the same way,
-    /// before the type in the place of `T` reads them: a number or a text takes no box.
-    static PARAM_UNBOXED: std::cell::RefCell<HashMap<(usize, usize), usize>> = std::cell::RefCell::new(HashMap::default());
-    /// Where each `T.decode(ref from)` of a type parameter is written, in the generic functions
-    /// read as they are written, and which of the type parameters of its function `T` is: their
-    /// copies read the call there as the `decode` of the type in its place (`decode_made`).
-    static PARAM_DECODES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::default());
+    /// As `PARAM_UNBOXED`, found in the copy whose body is being read (`named_of_param`): what holds
+    /// for its types holds for no other copy.
+    static UNBOXED: std::cell::RefCell<HashMap<(usize, usize), usize>> = std::cell::RefCell::new(HashMap::default());
+    /// Each `notImplemented()` the bodies call, as it is found: where, and what it says when
+    /// the program reaches it (choice 2931).
+    static UNWRITTEN: std::cell::RefCell<Vec<(Span, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static COMMON: std::cell::RefCell<Arc<Common>> = std::cell::RefCell::new(Arc::default());
     /// The copy whose body is being read, when it is one: its name, and how many copies deep
     /// it is from a call written outside every generic function.
     static COPY: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
     /// The types that copy was made with, in the order of the type parameters of its function.
     static COPY_TYPES: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
 }
+
+/// What reading one body leaves for the bodies read after it, whatever thread reads them: one of
+/// these for each program that is checked.
+#[derive(Default)]
+struct Common {
+    /// The types the copies of generic functions were made with, for `Program::type_args`. None is
+    /// taken back when a reading is (`Checker::restore`): a generic struct first written there is
+    /// kept, and its defaults name their types by their places here (choice 4625).
+    type_args: Held<Vec<Ty>>,
+    /// Where each `.clone()` of a value of a type parameter is written, in the generic functions
+    /// read as they are written: their copies read it there as a copy of the whole value.
+    param_clones: Held<HashSet<usize>>,
+    /// Where each `compare` and `equals` called by name on a value of a type parameter is written,
+    /// in the generic functions read as they are written, and which of the type parameters of
+    /// its function the value is of: their copies read the call there as `named_of_param` says.
+    param_named: Held<HashMap<usize, usize>>,
+    /// Where each `equals`, `compare`, `clone` and `encode` is called through the boxes of a value
+    /// of a type parameter (choice 3230), `a.equals(b)` on a `read T* a`, in the generic
+    /// functions read as they are written, and how many boxes the receiver was looked through.
+    /// Their copies look through as many there, the type in the place of `T` being a box or not.
+    param_boxes: Held<HashMap<usize, usize>>,
+    /// The arguments of those calls, and of the ones on a value of a type parameter, that a
+    /// generic function read as it is written lent as what a box owns, `read b` of a `T*` given
+    /// as a `read T`, by their place, with how many boxes. Their copies lend them the same way,
+    /// before the type in the place of `T` reads them: a number or a text takes no box.
+    param_unboxed: Held<HashMap<(usize, usize), usize>>,
+    /// Where each `T.decode(ref from)` of a type parameter is written, in the generic functions
+    /// read as they are written, and which of the type parameters of its function `T` is: their
+    /// copies read the call there as the `decode` of the type in its place (`decode_made`).
+    param_decodes: Held<HashMap<usize, usize>>,
+}
+
+/// One of the parts of `Common`, of the program this thread checks.
+struct Shared<T: 'static>(fn(&Common) -> &Held<T>);
+
+impl<T> Shared<T> {
+    fn with<R>(&self, then: impl FnOnce(&Held<T>) -> R) -> R {
+        COMMON.with(|common| then((self.0)(&common.borrow())))
+    }
+}
+
+static TYPE_ARGS: Shared<Vec<Ty>> = Shared(|common| &common.type_args);
+static PARAM_CLONES: Shared<HashSet<usize>> = Shared(|common| &common.param_clones);
+static PARAM_NAMED: Shared<HashMap<usize, usize>> = Shared(|common| &common.param_named);
+static PARAM_BOXES: Shared<HashMap<usize, usize>> = Shared(|common| &common.param_boxes);
+static PARAM_UNBOXED: Shared<HashMap<(usize, usize), usize>> = Shared(|common| &common.param_unboxed);
+static PARAM_DECODES: Shared<HashMap<usize, usize>> = Shared(|common| &common.param_decodes);
 
 /// How many copies deep a copy of a generic function may be from a call written outside every
 /// generic function (choice 2828).
@@ -8504,6 +8846,17 @@ struct Wanted {
     by: Option<String>,
     /// How many copies deep the copy is: 1 for one a call outside every generic function asks for.
     depth: usize,
+}
+
+impl Wanted {
+    /// The name the copy is known by: that of a method has its type in front.
+    fn key(&self) -> String {
+        let name = copy_name(&self.of, &self.types);
+        match &self.owner {
+            Some(owner) => format!("{owner}.{name}"),
+            None => name,
+        }
+    }
 }
 
 /// A function that does not wait, named where a parameter of a generic function takes a
@@ -8730,29 +9083,47 @@ fn note_tuple(items: &[Ty]) {
     });
 }
 
+/// A borrow that is held apart from another when the program runs, or no longer is: the borrow
+/// and, for the first, the check of it. Kept as steps, since a generic function is read as it is
+/// written and for each of its copies, at the same places.
+enum WindowStep {
+    Apart((usize, usize), WindowCheck),
+    Through((usize, usize), (usize, usize)),
+}
+
 /// The borrow written at `new` must not share an item with the one written at `other`, which
 /// `holder` holds or which is an earlier part of the same call: checked when it is taken.
 fn hold_apart(new: Span, other: Span, holder: Option<String>, head: String, tail: String) {
-    WINDOWS.with(|found| {
-        let mut found = found.borrow_mut();
-        let checks = found.entry((new.start, new.end)).or_default();
-        if !checks.iter().any(|check| check.other == (other.start, other.end)) {
-            checks.push(WindowCheck { other: (other.start, other.end), holder, head, tail });
-        }
-    });
+    WINDOWS.with(|steps| steps.borrow_mut().push(WindowStep::Apart((new.start, new.end), WindowCheck { other: (other.start, other.end), holder, head, tail })));
 }
 
 /// Takes back the check `hold_apart` kept of the borrow at `new` against the one at `other`.
 fn let_through(new: Span, other: Span) {
-    WINDOWS.with(|found| {
-        let mut found = found.borrow_mut();
-        if let Some(checks) = found.get_mut(&(new.start, new.end)) {
-            checks.retain(|check| check.other != (other.start, other.end));
-            if checks.is_empty() {
-                found.remove(&(new.start, new.end));
+    WINDOWS.with(|steps| steps.borrow_mut().push(WindowStep::Through((new.start, new.end), (other.start, other.end))));
+}
+
+/// The checks that stand after all the steps, for `Program::windows`.
+fn windows_held(steps: Vec<WindowStep>) -> std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>> {
+    let mut found: std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>> = std::collections::BTreeMap::new();
+    for step in steps {
+        match step {
+            WindowStep::Apart(new, check) => {
+                let checks = found.entry(new).or_default();
+                if !checks.iter().any(|held| held.other == check.other) {
+                    checks.push(check);
+                }
+            }
+            WindowStep::Through(new, other) => {
+                if let Some(checks) = found.get_mut(&new) {
+                    checks.retain(|check| check.other != other);
+                    if checks.is_empty() {
+                        found.remove(&new);
+                    }
+                }
             }
         }
-    });
+    }
+    found
 }
 
 /// The hint for a borrow that cannot go to a task: a value of its own, or one more owner of a `shared`
@@ -11329,7 +11700,7 @@ struct Saved {
     lent_calls: usize,
     let_go: usize,
     wanted: usize,
-    windows: std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>,
+    windows: usize,
     lambdas: usize,
 }
 
@@ -16873,7 +17244,7 @@ impl<'a> Checker<'a> {
             lent_calls: LENT_CALLS.with(|list| list.borrow().len()),
             let_go: LET_GO.with(|list| list.borrow().len()),
             wanted: WANTED.with(|list| list.borrow().len()),
-            windows: WINDOWS.with(|windows| windows.borrow().clone()),
+            windows: WINDOWS.with(|list| list.borrow().len()),
             lambdas: LAMBDAS.with(std::cell::Cell::get),
         }
     }
@@ -16895,7 +17266,7 @@ impl<'a> Checker<'a> {
         LENT_CALLS.with(|list| list.borrow_mut().truncate(saved.lent_calls));
         LET_GO.with(|list| list.borrow_mut().truncate(saved.let_go));
         WANTED.with(|list| list.borrow_mut().truncate(saved.wanted));
-        WINDOWS.with(|windows| *windows.borrow_mut() = saved.windows);
+        WINDOWS.with(|list| list.borrow_mut().truncate(saved.windows));
         LAMBDAS.with(|count| count.set(saved.lambdas));
     }
 
@@ -19749,7 +20120,7 @@ impl<'a> Checker<'a> {
         }
         let nothing = || Expr { ty: Ty::Void, moved: false, kind: ExprKind::Null, span: expr.span };
         let lent = std::mem::replace(&mut args[0], nothing());
-        let lent_boxes = PARAM_UNBOXED.with(|found| found.borrow().get(&(lent.span.start, lent.span.end)).copied());
+        let lent_boxes = unboxed_at(lent.span);
         let other = match lent.kind {
             ExprKind::Borrow { mutable: false, expr: inner } => *inner,
             kind => Expr { kind, ..lent },
@@ -19759,7 +20130,7 @@ impl<'a> Checker<'a> {
         // own, as many boxes as the function looked through, before the type of the copy reads
         // them: a cast to the base takes no box.
         let this_boxes = PARAM_BOXES.with(|found| found.borrow().get(&name_span.start).copied());
-        PARAM_UNBOXED.with(|found| {
+        UNBOXED.with(|found| {
             let mut found = found.borrow_mut();
             for (side, boxes) in [(&this, this_boxes), (&other, lent_boxes)] {
                 if let Some(boxes) = boxes {
@@ -24920,7 +25291,7 @@ impl<'a> Checker<'a> {
             "notImplemented" => {
                 arity(0).map_err(|diag| diag.note("`notImplemented()` says which function is not written by itself").hint("a text of your own goes to `panic`: `panic(\"...\")`"))?;
                 let text = format!("not implemented: {}", self.unwritten_name());
-                self.names.unwritten.borrow_mut().push((span, text.clone()));
+                UNWRITTEN.with(|found| found.borrow_mut().push((span, text.clone())));
                 args.push(Expr { kind: ExprKind::Str(text), span: Span::new(span.end, span.end), ty: Ty::Str, moved: false });
                 Ok(Ty::Never)
             }
@@ -31930,13 +32301,13 @@ fn look_through_boxes(side: &mut Expr, ty: &mut Ty) {
 /// How many boxes a copy of a generic function looks through at this place, where the
 /// function lent a `T*` as the `T` it owns (choice 3230); `None` elsewhere, and outside a copy.
 fn unboxed_in_copy(at: Span) -> Option<usize> {
-    PARAM_UNBOXED.with(|found| {
-        let found = found.borrow();
-        if found.is_empty() || COPY.with(|copy| copy.borrow().is_none()) {
-            return None;
-        }
-        found.get(&(at.start, at.end)).copied()
-    })
+    COPY.with(|copy| copy.borrow().is_some()).then(|| unboxed_at(at)).flatten()
+}
+
+/// What `UNBOXED` or else `PARAM_UNBOXED` says of this place.
+fn unboxed_at(at: Span) -> Option<usize> {
+    let at = (at.start, at.end);
+    UNBOXED.with(|found| found.borrow().get(&at).copied()).or_else(|| PARAM_UNBOXED.with(|found| found.borrow().get(&at).copied()))
 }
 
 /// `look_through_boxes` through `boxes` boxes at most: in a copy of a generic function, as
