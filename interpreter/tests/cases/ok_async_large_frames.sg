@@ -1,0 +1,93 @@
+// The frame of a large call lies in a block of its own while the call runs (choice 4600): one that ends at once, one that
+// waits, one inside another, a loop whose body waits, a method through an interface and one let go as it waits. Each leaves
+// nothing behind.
+
+const nint Room = 40_000
+
+async int filled(int n, bool waits) {
+    var buffer = byte[Room](0)
+    buffer[n] = (byte)n
+    if waits {
+        await Task.delay(1)
+    }
+    return buffer[n]
+}
+
+async int nested(int n) {
+    var buffer = byte[Room](1)
+    var first = await filled(n, true)
+    buffer[n] = (byte)first
+    return buffer[n] + await filled(n + 1, false)
+}
+
+interface IStep {
+    async string runAsync(read this, int n)
+}
+
+struct Form : IStep {
+    string name
+
+    public async string runAsync(read this, int n) {
+        var buffer = byte[Room](7)
+        await Task.delay(1)
+        return $"{this.name} {buffer[n]}".toString()
+    }
+}
+
+async string through(read IStep step, int n) {
+    return await step.runAsync(n)
+}
+
+yield int counted(int n) {
+    for i in 0..n {
+        yield i
+    }
+}
+
+// The body is a machine of its own, awaited by the copy of `counted` made for it: both are large.
+async int looped(int n) {
+    var sum = 0
+    for i in counted(n) {
+        var buffer = byte[Room](2)
+        buffer[i] = 9
+        await Task.delay(1)
+        if i == n - 1 {
+            return sum + buffer[i]
+        }
+        sum += buffer[i + 1]
+    }
+    return 0
+}
+
+async Result<int, Cancelled> waits(CancellationToken token) {
+    var buffer = byte[Room](3)
+    var text = "held".clone()
+    try await Task.delay(60_000, token)
+    print(text)
+    return Ok(buffer[0])
+}
+
+async Result<int, Cancelled> asks(CancellationToken token) {
+    return Ok(1 + try await waits(token))
+}
+
+async void main() {
+    print(await filled(1, false))
+    print(await filled(2, true))
+    print(await nested(3))
+    var sum = 0
+    for i in 0..50 {
+        sum += await filled(i, i % 10 == 0)
+    }
+    print(sum)
+    print(await through(Form { name = "form" }, 4))
+    var source = CancellationSource()
+    print(await looped(4))
+    var waiting = asks(source.token())
+    await Task.delay(2)
+    source.cancel()
+    match await waiting {
+        Ok(n) => print(n)
+        Error(_) => print("let go")
+    }
+}

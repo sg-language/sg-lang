@@ -1029,6 +1029,85 @@ async void filled(int n) {
     }
 }
 
+/// A task holds the frame of a large call while that call runs, and not before or after (choice 4600), whether the call is
+/// made by the name of the function or through an interface: 2,000 tasks that had 60 KB for a moment, one after another,
+/// and then wait, would hold 120 MB.
+#[test]
+#[cfg(unix)]
+fn a_task_that_waits_holds_no_frame_of_a_call_it_made() {
+    use std::io::{BufRead, Write};
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_task_that_waits_holds_no_frame_of_a_call_it_made");
+    let program = "interface IStep {
+    async int runAsync(read this, int n)
+}
+
+struct Form : IStep {
+    int add
+
+    public async int runAsync(read this, int n) {
+        var buffer = byte[60_000](1)
+        await Task.delay(1)
+        return buffer[n] + this.add
+    }
+}
+
+void letGo(Sender<int> sender) {}
+
+async int filled(int n) {
+    var buffer = byte[60_000](1)
+    await Task.delay(1)
+    return buffer[n]
+}
+
+async int through(read IStep step, int n) {
+    return await step.runAsync(n)
+}
+
+async void client(int n, Sender<int> done, Channel<int> end) {
+    await Task.delay(n / 4)
+    var sum = await filled(n) + await through(Form { add = 1 }, n)
+    _ = await done.sendAsync(sum)
+    _ = await end.receiveAsync()
+}
+
+async void main() {
+    var done = Channel<int>(1)
+    var told = done.sender()
+    var end = Channel<int>(1)
+    var ending = end.sender()
+    var tasks = List<Task<void>>()
+    for i in 0..2000 {
+        tasks.add(client(i, told.clone(), end.clone()))
+    }
+    var sum = 0
+    for _ in 0..2000 {
+        sum += await done.receiveAsync() ?? 0
+    }
+    print(sum)
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = await Stdin.readLineAsync(ref line)
+    letGo(ending)
+    await Task.whenAll(tasks)
+}
+";
+    write(&dir, "p.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "p.sg", "--release", "-o", "p"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let mut child = Command::new(dir.join("p")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut said).unwrap();
+    let held = Command::new("ps").args(["-o", "rss=", "-p", &child.id().to_string()]).output().unwrap();
+    child.stdin.take().unwrap().write_all(b"\n").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(said, "6000\n");
+    let held: u64 = String::from_utf8_lossy(&held.stdout).trim().parse().unwrap();
+    assert!(held < 40_000, "2,000 tasks that wait hold {held} KB");
+}
+
 /// What the C compiler refuses is told by whose mistake it is (choice 2230): a C file of the
 /// program's own, with the compiler's first error said again; a compiler that names no error, or
 /// ends with 0 and writes nothing, as one that may not be a C compiler.

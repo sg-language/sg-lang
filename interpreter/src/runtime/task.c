@@ -225,9 +225,9 @@ static inline void* sg_frame_take(size_t size, size_t align) {
 }
 static inline void sg_frame_give(void* at) { free(((void**)at)[-1]); }
 #if SG_UNWIND
-/* The block of a call a panic went out of. A task that call had started may still use what it was
-   lent (`sg_left_put`), so the block goes below the stack of the frames, full: it is freed with
-   them, when this task ends. */
+/* The block of a call a panic went out of. The tasks that call held are waited for where they lie
+   in its frame (`sg_left_put`), so the block goes below the stack of the frames, full: it is freed
+   with them, when this task ends. */
 SG_COLD static void sg_frame_left(void* at) {
     sg_ichunk* c = ((void**)at)[-1];
     c->below = c->above = NULL;

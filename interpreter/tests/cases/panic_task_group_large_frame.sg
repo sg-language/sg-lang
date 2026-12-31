@@ -1,0 +1,32 @@
+// A panic goes out of calls whose frames lie in blocks of their own (choice 4600): what each holds is dropped, the task a call
+// had started is waited for where it lies in the frame, before the block goes, and nothing is left behind.
+
+async int reads(string text) {
+    await Task.delay(2)
+    return (int)text.length()
+}
+
+async void broken(int n) {
+    var buffer = byte[40_000](5)
+    var text = $"broken {n}".toString()
+    var reading = reads(text.clone())
+    await Task.delay(1)
+    if buffer[n] == 5 {
+        panic(text)
+    }
+    print(await reading)
+}
+
+async void around(int n) {
+    var buffer = byte[20_000](1)
+    var held = List<string> { "around".clone() }
+    await broken(n)
+    print(held.length() + buffer[n])
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(around(1))
+    await group.whenAll()
+    print("after")
+}
