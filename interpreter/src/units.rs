@@ -1181,10 +1181,10 @@ struct Sizes {
     near: usize,
     /// The same of a function made for the program that one of its own calls: an edit changes the caller and not it.
     beside: usize,
-    /// The units of the program: an edit waits for the one it is in.
+    /// The units of the program: an edit waits for the one it is in. Where the build does not optimise, that takes the C compiler
+    /// little, and more units only make the first build longer.
     own: Long,
-    /// The same in a program that has more C of its own than so much: there an edit waits for `sg` and for the linker, and small
-    /// units only make more work.
+    /// The same in a program that has more C of its own than so much: there an edit waits for `sg` and for the linker.
     large: (usize, Long),
     /// The units of `std` and of the runtime, which no edit touches.
     std: Long,
@@ -1194,6 +1194,7 @@ impl Sizes {
     /// As measured; without bodies of others where the build does not optimise (`lent`), which has no use for them.
     fn measured(lent: bool) -> Self {
         let weight = |most: u32| if lent { most } else { 0 };
+        let few = Long { least: 8_000, one_in: 4, most: 60_000 };
         Sizes {
             own_way: weight(400),
             way: weight(100),
@@ -1201,8 +1202,8 @@ impl Sizes {
             hot: (150, 80),
             near: 20_000,
             beside: 500,
-            own: Long { least: 3_000, one_in: 2, most: 60_000 },
-            large: (2_000_000, Long { least: 8_000, one_in: 4, most: 60_000 }),
+            own: if lent { Long { least: 4_000, one_in: 2, ..few } } else { few },
+            large: (2_000_000, few),
             std: Long { least: 200_000, one_in: 4, most: 400_000 },
         }
     }
@@ -3094,18 +3095,23 @@ mod tests {
         assert_eq!(changed(&more), ["own-a.sg-quick.0", "own-main.sg.0"]);
     }
 
-    /// The units of a program are short, for an edit waits for one of them; those of a large program are longer, for there it waits
-    /// for the linker.
+    /// The units of a program are short, for an edit waits for one of them. They are longer where it waits for `sg` and the linker
+    /// instead: in a large program, and in a build that does not optimise.
     #[test]
     fn units_are_as_long_as_the_program_asks_for() {
-        let length = |count: u32| {
+        let length = |count: u32, lent: bool| {
             let functions: String = (0..count).map(|number| format!("static long f_n{number}(long a) {{\n    return a{};\n}}\n", sum(0, 100))).collect();
             let calls: String = (0..count).map(|number| format!(" + f_n{number}(a)")).collect();
             let c = format!("#line 1 \"/x/a.sg\"\n{functions}#line 1 \"/x/main.sg\"\nstatic long f_all(long a) {{\n    return a{calls};\n}}\nint main(void) {{\n    long a = 1;\n    return (int)(f_all(a){calls});\n}}\n");
-            functions.len() / parted(&c).iter().filter(|unit| unit.name.starts_with("own-a.sg")).count()
+            let before = before(&c, false);
+            let units = units(before.text.as_bytes(), &before, &Sizes::measured(lent), Form::default(), 2).unwrap();
+            functions.len() / units.iter().filter(|unit| unit.name.starts_with("own-a.sg")).count()
         };
-        let (small, large) = (length(200), length(3_200));
-        assert!((3_000..6_000).contains(&small) && (8_000..14_000).contains(&large), "{small} and {large} bytes of C in a unit");
+        let short = length(200, true);
+        assert!((4_000..7_000).contains(&short), "{short} bytes of C in a unit");
+        for longer in [length(200, false), length(3_200, true)] {
+            assert!((8_000..14_000).contains(&longer), "{longer} bytes of C in a unit");
+        }
     }
 
     /// For a debugger what a unit shows the others keeps its name in the C, and its lines are those of the file of SG; what `sg`
