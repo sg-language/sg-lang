@@ -9782,6 +9782,7 @@ impl<'a> Emitter<'a> {
         // at a time, so they share their room.
         let frame = format!("F_{name}");
         let (mut fields, mut shared, mut deps) = (String::from("    int sg_state;\n"), String::new(), Vec::new());
+        let mut apart = false;
         if ret != Ty::Void {
             let _ = writeln!(fields, "    {} sg_ret;", self.ctype(&ret, span)?);
         }
@@ -9817,8 +9818,19 @@ impl<'a> Emitter<'a> {
                 if let Some(held) = field.ty.strip_prefix("F_") {
                     deps.push(held.to_string());
                 }
-                let _ = write!(shared, " {line}");
-                let _ = writeln!(defines, "#define {} (sg_f->sg_u.{})", field.name, field.place);
+                // The frame of a call lies in the caller's, or, a large one, in a block of its own
+                // whose address does.
+                match field.ty.starts_with("F_") {
+                    true => {
+                        apart = true;
+                        let _ = write!(shared, " SG_FRAME_OF({}) {};", field.ty, field.place);
+                        let _ = writeln!(defines, "#define {} (*SG_FRAME_AT({}, {}))", field.name, field.ty, field.place);
+                    }
+                    false => {
+                        let _ = write!(shared, " {line}");
+                        let _ = writeln!(defines, "#define {} (sg_f->sg_u.{})", field.name, field.place);
+                    }
+                }
             } else {
                 let _ = writeln!(fields, "    {line}");
                 let _ = writeln!(defines, "#define {} (sg_f->{})", field.name, field.place);
@@ -9827,6 +9839,11 @@ impl<'a> Emitter<'a> {
         }
         if !shared.is_empty() {
             let _ = writeln!(fields, "    union {{{shared} }} sg_u;");
+        }
+        // Whether the call it waits for has its frame in a block of its own, in the room `sg_state`
+        // leaves beside it.
+        if apart {
+            fields.insert_str("    int sg_state;\n".len(), "    bool sg_apart;\n");
         }
 
         // The task it becomes when it is called without `await`: the task, then the frame.
@@ -9906,7 +9923,7 @@ impl<'a> Emitter<'a> {
         }
         bodies.push_str(&defines);
         let unwound = match self.unwinds {
-            true => Some(self.frame_unwind(&name, &frame, &hoisted.fields, params, leaves_with.then_some(&ret))?),
+            true => Some(self.frame_unwind(&name, &frame, &hoisted.fields, params, leaves_with.then_some(&ret), apart)?),
             false => None,
         };
         if let Some(unwind) = &unwound {
@@ -9946,7 +9963,7 @@ impl<'a> Emitter<'a> {
     /// The tasks it still holds are let go and handed to the task, which ends once they have
     /// (`sg_left_put`, choice 2633). Run on every way out of the machine, it does nothing but
     /// while a panic unwinds.
-    fn frame_unwind(&mut self, name: &str, frame: &str, fields: &[Field], params: &[(String, String)], gives: Option<&Ty>) -> Res<String> {
+    fn frame_unwind(&mut self, name: &str, frame: &str, fields: &[Field], params: &[(String, String)], gives: Option<&Ty>, apart: bool) -> Res<String> {
         let drops = std::mem::take(&mut *self.frame_drops.borrow_mut());
         let mut text = format!("static void a_unwind_{name}({frame}** sg_g) {{
     if (__builtin_expect(sg_panic_now != 2, 1)) return;
@@ -9980,6 +9997,10 @@ impl<'a> Emitter<'a> {
             }
             let line = self.frame_drop(cname, ty);
             let _ = writeln!(text, "    {line}");
+        }
+        // The call that panicked had a frame of its own, which a task it held may still borrow from.
+        if apart {
+            text.push_str("    if (sg_f->sg_apart) sg_frame_left(*(void**)&sg_f->sg_u);\n");
         }
         text.push_str("}
 ");
@@ -11695,16 +11716,21 @@ impl<'a> Emitter<'a> {
         if self.machine_bodies.contains(&to) {
             let frame = self.temp();
             self.pre.push(format!("F_{body} {frame};"));
+            self.pre.push(format!("SG_FRAME_TAKE(F_{body});"));
             self.pre.push(format!("a_init_{body}(&{frame}, sg_y, {given});"));
             self.resume_point(value.span);
             self.pre.push(format!("if (!a_poll_{body}(&{frame})) return false;"));
+            let leaves = self.bodies_leave.contains(&to);
+            let code = self.temp();
+            if leaves {
+                self.pre.push(format!("int {code} = {frame}.sg_ret;"));
+            }
+            self.pre.push(format!("SG_FRAME_GIVE(F_{body});"));
             self.flush_pre(pad, out);
             self.flush_post(pad, out);
-            if !self.bodies_leave.contains(&to) {
+            if !leaves {
                 return Ok(());
             }
-            let code = self.temp();
-            let _ = writeln!(out, "{pad}int {code} = {frame}.sg_ret;");
             let lines = self.left_lines(&code);
             let _ = writeln!(out, "{pad}if ({code}) {{ {} }}", lines.join(" "));
             return Ok(());
@@ -11790,10 +11816,14 @@ impl<'a> Emitter<'a> {
             let call = call?;
             let call = match self.iter_frame.take() {
                 Some((frame, copy)) => {
+                    self.pre.push(format!("SG_FRAME_TAKE(F_{copy});"));
                     self.pre.push(format!("{call};"));
                     self.resume_point(iter.span);
                     self.pre.push(format!("if (!a_poll_{copy}(&{frame})) return false;"));
-                    format!("{frame}.sg_ret")
+                    let left = self.temp();
+                    self.pre.push(format!("int {left} = {frame}.sg_ret;"));
+                    self.pre.push(format!("SG_FRAME_GIVE(F_{copy});"));
+                    left
                 }
                 None => call,
             };
@@ -12005,12 +12035,14 @@ impl<'a> Emitter<'a> {
         // A copy that is an async machine runs in its frame, awaited here (choice 3043).
         let call = match frame {
             Some((frame, copy)) => {
-                let _ = writeln!(out, "{inner}{call};");
+                let _ = writeln!(out, "{inner}SG_FRAME_TAKE(F_{copy});\n{inner}{call};");
                 self.resume_point(iter.span);
                 let resume = self.pre.pop().expect("pushed by `resume_point`");
                 let _ = writeln!(out, "{inner}{resume}");
                 let _ = writeln!(out, "{inner}if (!a_poll_{copy}(&{frame})) return false;");
-                format!("{frame}.sg_ret")
+                let left = self.temp();
+                let _ = writeln!(out, "{inner}int {left} = {frame}.sg_ret;\n{inner}SG_FRAME_GIVE(F_{copy});");
+                left
             }
             None => call,
         };
@@ -16430,12 +16462,15 @@ impl<'a> Emitter<'a> {
                 }
                 None => name,
             };
+            self.pre.push(format!("SG_FRAME_TAKE(F_{name});"));
             self.pre.push(format!("{init};"));
             self.resume_point(expr.span);
             // A lambda's machine is given what it reaches each time it is polled (choice 3056).
             let env = reached.map(|(_, value)| format!(", {value}")).unwrap_or_default();
             self.pre.push(format!("if (!a_poll_{name}(&{frame}{env})) return false;"));
-            return result(self, if matches!(expr.ty, Ty::Void | Ty::Never) { String::new() } else { format!("{frame}.sg_ret") });
+            let value = result(self, if matches!(expr.ty, Ty::Void | Ty::Never) { String::new() } else { format!("{frame}.sg_ret") })?;
+            self.pre.push(format!("SG_FRAME_GIVE(F_{name});"));
+            return Ok(value);
         }
         // An async method awaited through an interface (choice 2940): its frame lies in the
         // room this function keeps for such calls (`sg_islot`), which the call takes as large

@@ -3321,6 +3321,24 @@ fn compiled_with_the_turns_looked_at() {
     compiled_with("SG_TURNS_HELD", &cases, "turns-held");
 }
 
+/// The frame of an awaited call lies in its caller's, and a large one in a block of its own (choice 4600). Built so that
+/// every frame has a block, each program that awaits does what it does otherwise, and leaves no block behind: where a
+/// call ends, where its task is let go, and where a panic goes out of it.
+#[test]
+fn compiled_with_every_frame_apart() {
+    let mut cases: Vec<PathBuf> = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases")).unwrap().map(|entry| entry.unwrap().path()).collect();
+    cases.retain(|path| {
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if path.extension().is_none_or(|ext| ext != "sg") || !(stem.starts_with("ok_") || stem.starts_with("panic_")) {
+            return false;
+        }
+        // One that is given a folder, or writes what time it is, is built by `compiled` alone.
+        std::fs::read_to_string(path).unwrap().contains("await ") && !std::fs::read_to_string(path.with_extension("out")).unwrap().contains("<time>") && !std::fs::read_to_string(path).unwrap().contains("args[0]")
+    });
+    cases.sort();
+    compiled_with("SG_FRAME_MOST=0", &cases, "frames-apart");
+}
+
 /// Builds each of `cases` with `-D` and `define`, words the runtime they carry looks for (none where it is empty), and
 /// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {

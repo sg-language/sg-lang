@@ -1193,7 +1193,8 @@ public struct HttpServerRequest {
             // and values written as `%XX` with a separator for each: past it, one is broken.
             long most = 3 * (options.maxTextBytes + (long)options.maxValues * options.maxNameBytes) + 2 * (long)options.maxValues
             this.formBytes.clear()
-            var buffer = byte[HttpFormPiece](0)
+            // A list and not an array, which would stand in the task of every connection.
+            var buffer = List<byte>.repeat(0, HttpFormPiece)
             while true {
                 match await this.readPartAsync(ref buffer[..], CancellationToken.None) {
                     Ok(n) => {
