@@ -14,7 +14,8 @@
 //! folder is removed by the next interpreter that starts.
 //!
 //! The C files of `std` are the same for every program, and most of what there is to compile:
-//! the cache keeps an object of them, as it does for compiled code (`cc::apart`, choice 4605).
+//! the cache keeps an object of them, as it does for compiled code (`cc::apart`, choice 4605), in a
+//! folder no other user can write.
 //! The library itself is not kept: it takes in what the libraries of the program are at the
 //! time, and the C files of the program, which may change without a word of the wrappers.
 
@@ -640,9 +641,9 @@ fn scalar_type(ty: &Ty) -> &'static str {
 pub(crate) use crate::sys::private_dir;
 
 /// The object of the C files of `std` a program uses, which the cache keeps for all that use the same ones
-/// (`cc::apart`); without a cache it is made in `work`. At `-O1`: without a level ChaCha20-Poly1305 takes some fifty
-/// times as long, since HACL\* has each step of it in a function of its own, and GCC compiles them sooner than at `-O2`,
-/// for which the first run would wait.
+/// (`cc::apart`); without a cache it is made in `work`. At `-O1`: without a level ChaCha20-Poly1305 takes some
+/// thirty times as long or more, since HACL\* has each step of it in a function of its own, and GCC compiles them
+/// sooner than at `-O2`, for which the first run would wait.
 fn std_object(compiler: &str, files: &[&str], work: &Path) -> Result<Option<PathBuf>, String> {
     use crate::emit_c::{STD_C_BEGIN, STD_C_END};
     if files.is_empty() {
