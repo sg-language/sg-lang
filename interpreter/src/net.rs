@@ -67,6 +67,8 @@ pub fn bind(at: SocketAddr) -> io::Result<TcpListener> {
         IpAddr::V6(ip) if ip.is_unspecified() => unsafe { std::os::unix::io::FromRawFd::from_raw_fd(crate::sys::bind_every_v6(true, at.port())?) },
         _ => TcpListener::bind(at)?,
     };
+    #[cfg(unix)]
+    crate::sys::longest_queue(std::os::unix::io::AsRawFd::as_raw_fd(&listener))?;
     #[cfg(windows)]
     let listener = crate::sys::net::listener(at)?;
     listener.set_nonblocking(true)?;
@@ -166,6 +168,8 @@ impl UnixListening {
         let os = unix_path(path).map_err(Ok)?;
         #[cfg(unix)]
         let listener = std::os::unix::net::UnixListener::bind(&os).map_err(Err)?;
+        #[cfg(unix)]
+        crate::sys::longest_queue(std::os::unix::io::AsRawFd::as_raw_fd(&listener)).map_err(Err)?;
         #[cfg(windows)]
         let listener = crate::sys::net::UnixSocket::bind(path).map_err(Err)?;
         listener.set_nonblocking(true).map_err(Err)?;

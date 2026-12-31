@@ -1508,6 +1508,19 @@ pub(crate) fn bind_every_v6(stream: bool, port: u16) -> std::io::Result<RawFd> {
     Ok(fd)
 }
 
+/// The queue of a listener as long as the system lets it be, as a built program has it (`SG_BACKLOG`
+/// of `runtime/net.c`, choice 4644): std asks for 128. A socket that listens may be asked again.
+pub(crate) fn longest_queue(listener: RawFd) -> std::io::Result<()> {
+    extern "C" {
+        fn listen(fd: std::ffi::c_int, backlog: std::ffi::c_int) -> std::ffi::c_int;
+    }
+    // SAFETY: plain values; a number that is not a listener's gives an error.
+    if unsafe { listen(listener, std::ffi::c_int::MAX) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// `UnixStream.connect(path)`: a socket of the machine connected to the listener at `path`, which
 /// does not block. A listener with no room left for one more refuses, on Linux too, where a socket
 /// that blocks would wait for room (`EAGAIN` there is `ECONNREFUSED`, as macOS says it), and so does

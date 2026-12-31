@@ -141,8 +141,8 @@ program.
    (`LISTEN_FDS`, socket activation) or by the master of [several processes](#several-processes). A server
    listens on any number at once, and each takes `ListenOptions`: a name (for the log and the counts), the
    protocols it speaks (HTTP/1.1 until [part 15](http2.md) adds HTTP/2), TLS ([part 12](tls.md#the-stream)), the PROXY protocol
-   ([proposal 8](#middleware-of-a-connection)), its middleware of a connection, and the length of the queue of
-   the system (today `SOMAXCONN`).
+   ([proposal 8](#middleware-of-a-connection)), and its middleware of a connection. The queue of the system is as long as the system lets it be, and no option
+   ([choice 4644](../../decisions/2027-01-01.md#a-listeners-queue-is-as-long-as-the-system-lets-it-be)).
 
    ```sg
    var server = HttpServer(Shop {}, HttpServerOptions { processes = 2 })
