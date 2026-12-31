@@ -39,6 +39,15 @@ const nint Http2LeastFrameBytes = 16384
 const nint Http2MostFrameBytes = 16777215
 const long Http2MostWindow = 2147483647
 
+// The `CONTINUATION` frames a block of headers may take, beside one for each 16 KB a head may have: whoever
+// sends one fills its frames.
+const nint Http2MostContinuations = 8
+
+// Whether a block of headers is longer than a head may be, `bytes` of it come in `frames` of `CONTINUATION`.
+bool http2BlockTooLong(nint bytes, nint frames, int maxHeadBytes) {
+    return bytes > (nint)maxHeadBytes + 1024 || frames > maxHeadBytes / Http2LeastFrameBytes + Http2MostContinuations
+}
+
 // The codes of errors of a stream or a connection (section 7).
 enum Http2Code : ICopyable, IEquatable {
     NoError

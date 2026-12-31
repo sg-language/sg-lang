@@ -10,8 +10,10 @@
 // frame with a `PING`, send thousands of frames that bring no request and are answered whole
 // (choice 4501). Each bound against an attacker ends its connection with
 // `ENHANCE_YOUR_CALM` and is counted in `ctx.server.abusiveConnections()`: streams opened and
-// reset by the hundred, headers continued without end, frames of no request, windows opened a byte at
-// a time; a frame on a stream
+// reset by the hundred, headers continued without end or with nothing, windows opened a byte at a time, and
+// frames of no request of each kind (choice 4642): a `PING`, a second `GOAWAY`, and what comes for a stream that
+// ended or that the server takes no more. A head in small pieces is no attack, nor is the body still on its way
+// for a stream answered before it came. A frame on a stream
 // of the server's, which it never opens, ends its connection with `PROTOCOL_ERROR`. A stop sends
 // the two `GOAWAY` of RFC 9113, and the stream already on its way is answered, as is one that is
 // opened between the two.
@@ -516,6 +518,89 @@ async Result<void, IoError> readers(int port) {
     return Ok()
 }
 
+// A connection whose stream 1 was answered, and whose stream 3 waits for its body.
+async Result<Client<TcpStream>, IoError> underway(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    try await client.requestAsync(1, "GET", "/hi", List<string>(), "")
+    _ = try await client.answersAsync(1)
+    var block = requestBlock("POST", "/echo", List<string>())
+    putFrame(ref client.out, Headers, EndHeaders, 3, block[..])
+    client.out.addAll(block)
+    try await client.flushAsync()
+    return Ok(client)
+}
+
+// Such a connection that sends 1,100 frames alike, with nothing in them for the server to do.
+async Result<void, IoError> idling(int port, read string name, byte kind, uint stream, read byte[] payload) {
+    var client = try await underway(port)
+    for _ in 0..1100 {
+        putFrame(ref client.out, kind, 0, stream, payload)
+        client.out.addAll(payload)
+    }
+    _ = await client.flushAsync()
+    print($"{name}: {try await client.endingAsync()}")
+    return Ok()
+}
+
+// What a client may send that looks like an attack: a head in ten pieces after the first, and the body of a request
+// that was answered before it came, in more frames than 1,000.
+async Result<void, IoError> harmless(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    var block = requestBlock("GET", "/hi", List<string>())
+    for i in 0..11 {
+        var piece = i < 10 ? block[i..i + 1] : block[10..]
+        putFrame(ref client.out, i == 0 ? Headers : Continuation, i == 0 ? EndStream : i == 10 ? EndHeaders : 0, 1, piece)
+        client.out.addAll(piece)
+    }
+    try await client.flushAsync()
+    print("a head in eleven pieces:")
+    try await printAnswers(ref client, 1)
+
+    block = requestBlock("POST", "/hi", List<string>())
+    putFrame(ref client.out, Headers, EndHeaders, 3, block[..])
+    client.out.addAll(block)
+    try await client.flushAsync()
+    bool ended = false
+    while !ended {
+        var frame = try await client.nextAsync(5000)
+        ended = frame is null || (frame.kind == Reset && frame.stream == 3)
+    }
+    var piece = List<byte>.repeat('x', 1024)
+    var words = "12345678".asBytes()
+    for _ in 0..2 {
+        for _ in 0..600 {
+            putFrame(ref client.out, Data, 0, 3, piece[..])
+            client.out.addAll(piece)
+        }
+        putFrame(ref client.out, Ping, 0, 0, words)
+        client.out.addAll(words)
+        try await client.flushAsync()
+        // The windows are open again by the time the `PING` is answered.
+        bool answered = false
+        while !answered {
+            var frame = try await client.nextAsync(20000)
+            answered = frame is null || frame.kind == Ping || frame.kind == GoAway
+        }
+    }
+    try await client.requestAsync(5, "GET", "/hi", List<string>(), "")
+    print("after 1,200 pieces of a body nobody waits for:")
+    bool last = false
+    while !last {
+        var frame = try await client.nextAsync(5000)
+        if frame is null || frame.kind == GoAway {
+            print("  the connection ended")
+            break
+        }
+        last = frame.stream == 5 && (frame.flags & EndStream) != 0
+        if last {
+            print("  the next request was answered")
+        }
+    }
+    return Ok()
+}
+
 // Each attack on a connection of its own.
 async Result<void, IoError> attacks(int port) {
     // Streams opened and reset at once, past the 100 a client has and 2 for each answer.
@@ -549,6 +634,17 @@ async Result<void, IoError> attacks(int port) {
     _ = await continuing.flushAsync()
     print($"CONTINUATION without end: {try await continuing.endingAsync()}")
 
+    // One continued by frames with nothing in them.
+    var hollow = try await connect(port)
+    _ = try await hollow.startAsync(List<uint>())
+    putFrame(ref hollow.out, Headers, EndStream, 1, block[..])
+    hollow.out.addAll(block)
+    for _ in 0..100 {
+        putFrame(ref hollow.out, Continuation, 0, 1, List<byte>()[..])
+    }
+    _ = await hollow.flushAsync()
+    print($"CONTINUATION with nothing in it: {try await hollow.endingAsync()}")
+
     // Frames that make work and bring no request.
     var pinging = try await connect(port)
     _ = try await pinging.startAsync(List<uint>())
@@ -559,6 +655,26 @@ async Result<void, IoError> attacks(int port) {
     }
     _ = await pinging.flushAsync()
     print($"PING after PING: {try await pinging.endingAsync()}")
+
+    // Those of a stream that ended, and a client that says again that it goes.
+    var none = List<byte>()
+    try await idling(port, "DATA with nothing in it for a stream that ended", Data, 1, none[..])
+    try await idling(port, "RST_STREAM for a stream that ended", Reset, 1, reset[..])
+    var goes = List<byte>.repeat(0, 8)
+    try await idling(port, "GOAWAY after GOAWAY", GoAway, 0, goes[..])
+
+    // Requests of a client that said it goes, which are not served.
+    var going = try await underway(port)
+    putFrame(ref going.out, GoAway, 0, 0, goes[..])
+    going.out.addAll(goes)
+    stream = 5
+    for _ in 0..1100 {
+        putFrame(ref going.out, Headers, EndHeaders | EndStream, stream, block[..])
+        going.out.addAll(block)
+        stream += 2
+    }
+    _ = await going.flushAsync()
+    print($"requests after GOAWAY: {try await going.endingAsync()}")
 
     // The window of a stream opened a byte at a time, each once the byte before it came: the frames it
     // is answered with are of one byte, and earn it nothing.
@@ -742,6 +858,7 @@ async void clients(int alone, int mixed, int secure, string root, CancellationSo
 async Result<void, IoError> talk(int alone, int mixed, int secure, read string root) {
     try await requests(alone)
     try await readers(alone)
+    try await harmless(alone)
     try await attacks(alone)
     try await both(mixed)
     try await secured(secure, root)

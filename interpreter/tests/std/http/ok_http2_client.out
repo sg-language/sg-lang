@@ -32,3 +32,5 @@ a connection the server closed while idle:
   /hello: 200 HTTP/2.0 GET /hello
   /again: 200 HTTP/2.0 GET /again
   connections: 2
+a server that goes on with nothing:
+  a read or a write failed: connection reset

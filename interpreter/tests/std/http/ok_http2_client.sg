@@ -7,7 +7,8 @@
 // client of HTTP/1.1 alone speaks it to a server of both, and a client of HTTP/2 alone fails
 // against a server without it. A server that takes two streams at once answers ten requests sent
 // together, the streams it refuses sent again; a connection the server closed while idle is left
-// for a new one.
+// for a new one; and a server that goes on for ever with the head of an answer, with nothing in it, is
+// given up (choice 4642).
 
 struct Site : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -250,12 +251,66 @@ async Result<void, HttpClientError> idle(int port) {
     return Ok()
 }
 
-async void talk(int alone, int both, int older, int narrowed, int closing, string root, CancellationSource stop) {
+// The head of an answer that never ends, in frames of nothing.
+async Result<void, HttpClientError> endless(int port) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, timeout = 20000 })
+    print("a server that goes on with nothing:")
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"http://127.0.0.1:{port}".toString(), "/")), CancellationToken.None) {
+        Ok(answer) => {
+            print($"  {answer.status()}")
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  {e}")
+    }
+    return Ok()
+}
+
+// A server written here that begins the head of its answer, and goes on with frames of `CONTINUATION` with nothing
+// in them for as long as the client stays.
+async Result<void, IoError> hollow(Sender<int> opened, CancellationToken token) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    _ = await opened.sendAsync(listener.port())
+    while true {
+        match await listener.acceptAsync(token) {
+            Ok(client) => {
+                // Its settings, and its word that it has the client's.
+                var out = List<byte> { 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 }
+                _ = await client.writeBytesAsync(out[..])
+                // The request comes in the first `HEADERS` after the preface of 24 bytes.
+                var got = List<byte>()
+                var buffer = byte[4096](0)
+                nint at = 24
+                while got.length() < at + 9 || got[at + 3] != 1 {
+                    if got.length() >= at + 9 {
+                        at += 9 + ((nint)got[at + 1] << 8) + (nint)got[at + 2]
+                        continue
+                    }
+                    match await client.readBytesAsync(ref buffer[..], token) {
+                        Ok(0) => break
+                        Ok(n) => got.addAll(buffer[0..n])
+                        Error(_) => break
+                    }
+                }
+                out = List<byte> { 0, 0, 1, 1, 0, 0, 0, 0, 1, 0x88 }
+                for _ in 0..100 {
+                    out.addAll(List<byte> { 0, 0, 0, 9, 0, 0, 0, 0, 1 })
+                }
+                while await client.writeBytesAsync(out[..], token) is Ok {
+                    out = List<byte> { 0, 0, 0, 9, 0, 0, 0, 0, 1 }
+                }
+            }
+            Error(_) => return Ok()
+        }
+    }
+}
+
+async void talk(int alone, int both, int older, int narrowed, int closing, int hollow, string root, CancellationSource stop) {
     var steps = List<Result<void, HttpClientError>>()
     steps.add(await prior(alone))
     steps.add(await secured(both, older, root))
     steps.add(await narrow(narrowed))
     steps.add(await idle(closing))
+    steps.add(await endless(hollow))
     for step in steps {
         if step is Error(e) {
             print($"failed: {e}")
@@ -299,16 +354,20 @@ async Result<void, IoError> main() {
     var token = stop.token()
     var narrowPort = Channel<int>(1)
     var closingPort = Channel<int>(1)
+    var hollowPort = Channel<int>(1)
     var narrowed = other(HttpOptions { http2 = Http2Options { maxStreams = 2 } }, narrowPort.sender(), token.clone())
     var closing = other(HttpOptions { idleTimeout = 300 }, closingPort.sender(), token.clone())
     var narrow = await narrowPort.receiveAsync() ?? panic("a port")
     var idler = await closingPort.receiveAsync() ?? panic("a port")
+    var nothing = hollow(hollowPort.sender(), token.clone())
+    var endless = await hollowPort.receiveAsync() ?? panic("a port")
 
     var ports = server.ports()
-    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, pems["root"].clone(), stop)
+    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, endless, pems["root"].clone(), stop)
     try await server.runAsync(token)
     await asking
     try await narrowed
     try await closing
+    try await nothing
     return Ok()
 }

@@ -19,6 +19,10 @@ const long Http2CalmWindow = 10000
 // what the answers sent let it (`Http2Shared.earned`).
 const nint Http2MostIdleFrames = 1000
 
+// The bytes a frame of a body has at least, for it not to count as one of those when its stream has
+// ended: a client sends what its windows let it before it learns that.
+const long Http2LateBytes = 1024
+
 // How long the first `GOAWAY` of a stop waits for the `PING` behind it, in milliseconds.
 const int Http2GoAwayWait = 1000
 
@@ -372,10 +376,11 @@ struct Http2Connection {
     uint lastStream
     // The client acknowledged the server's settings, so it knows how many streams it may open.
     bool settingsAcked
-    // A block of headers coming in `CONTINUATION` frames: its stream, 0 for none, and whether
-    // its `HEADERS` ended the stream.
+    // A block of headers coming in `CONTINUATION` frames: its stream, 0 for none, how many of
+    // those came, and whether its `HEADERS` ended the stream.
     uint gathering
     List<byte> gathered
+    nint gatheredFrames
     bool gatheredEnded
     // Frames to write before those of the streams.
     List<byte> control
@@ -412,7 +417,7 @@ struct Http2Connection {
         var now = Instant.now()
         return Http2Connection {
             options = options, limits = options.http2, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535,
-            receiveWindow = options.http2.connectionWindow, lastStream = 0, settingsAcked = false, gathering = 0, gathered = List<byte>(), gatheredEnded = false, control = List<byte>(),
+            receiveWindow = options.http2.connectionWindow, lastStream = 0, settingsAcked = false, gathering = 0, gathered = List<byte>(), gatheredFrames = 0, gatheredEnded = false, control = List<byte>(),
             goAway = 0, goAwayLast = 0, goAwaySent = null, closing = false, failed = false, abusive = false, idleSince = now, calmSince = now, resets = 0, answeredBefore = 0,
             idleFrames = 0, requests = 0, earnedNow = 0, earnedBefore = 0, opened = List<uint>(), openedTokens = List<CancellationToken>(),
             random = Random.fromSystem()
@@ -483,7 +488,8 @@ struct Http2Connection {
                 return
             }
             this.gathered.addAll(payload)
-            if this.gathered.length() > (nint)this.options.maxHeadBytes + 1024 {
+            this.gatheredFrames += 1
+            if http2BlockTooLong(this.gathered.length(), this.gatheredFrames, this.options.maxHeadBytes) {
                 this.calm()
                 return
             }
@@ -521,6 +527,7 @@ struct Http2Connection {
             // The client goes: no stream of its own comes after, and the connection closes once
             // those open end.
             this.closing = true
+            this.idleFrame(s)
         } else if kind == Http2WindowUpdate {
             this.idleFrame(s)
             this.windowUpdate(head, payload, ref s)
@@ -606,12 +613,20 @@ struct Http2Connection {
         }
         var at = s.find(head.stream)
         if at < 0 {
+            this.idleFrame(s)
             return
         }
         this.resets += 1
         s.resetAt(at, null)
         _ = payload
         this.calmCheck(s)
+    }
+
+    // A frame of a body whose stream has ended or was reset.
+    void lateData(ref this, long length, read Http2Shared s) {
+        if length < Http2LateBytes {
+            this.idleFrame(s)
+        }
     }
 
     void data(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
@@ -635,7 +650,7 @@ struct Http2Connection {
             // A stream that ended, or that the server reset while this was on its way.
             s.credit += length
             this.resetUnkept(head.stream, Http2Code.StreamClosed)
-            this.idleFrame(s)
+            this.lateData(length, s)
             return
         }
         if s.streams[at].inputEnded {
@@ -649,6 +664,7 @@ struct Http2Connection {
             if s.streams[at].resetWith is null {
                 this.resetUnkept(head.stream, Http2Code.StreamClosed)
             }
+            this.lateData(length, s)
             return
         }
         if length > s.streams[at].window {
@@ -722,8 +738,9 @@ struct Http2Connection {
         bool selfDependent = head.has(Http2PriorityFlag) && (http2Uint(payload, content.start - 5) & 0x7fffffff) == id
         if !head.has(Http2EndHeaders) {
             this.gathering = id
+            this.gatheredFrames = 0
             this.gatheredEnded = head.has(Http2EndStream)
-            if this.gathered.length() > (nint)this.options.maxHeadBytes + 1024 {
+            if http2BlockTooLong(this.gathered.length(), 0, this.options.maxHeadBytes) {
                 this.calm()
             }
             return
@@ -753,6 +770,7 @@ struct Http2Connection {
             if s.streams[at].resetWith is null {
                 this.resetUnkept(id, Http2Code.StreamClosed)
             }
+            this.idleFrame(s)
             return
         }
         if at >= 0 {
@@ -780,6 +798,7 @@ struct Http2Connection {
         }
         this.lastStream = id
         if this.goAway == 2 || this.closing {
+            this.idleFrame(s)
             return
         }
         this.requests += 1
