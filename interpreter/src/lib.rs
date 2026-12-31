@@ -18,6 +18,7 @@ macro_rules! tell_line {
     };
 }
 
+mod ahead;
 pub(crate) mod allocator;
 pub mod ast;
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub mod rename;
 pub mod root;
 #[cfg(test)]
 mod s2n;
+pub(crate) mod shared;
 pub mod shortest;
 pub mod signature;
 #[cfg(unix)]
@@ -306,6 +308,13 @@ fn embeds(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
 /// are looked at too: if one of them has the name and it is `public`, the hint is the missing
 /// `use` line.
 fn check_all(sources: &Sources, tests: bool) -> Result<ast::Program, Diags> {
+    let mut prog = parse(sources, tests)?;
+    prog.ahead = true;
+    match check::check(&mut prog, &sources.text, tests) {
+        Ok(()) => return Ok(prog),
+        Err(found) if prog.ahead => return Err(told(found, sources, true)),
+        Err(_) => {}
+    }
     let mut prog = parse(sources, tests)?;
     checked(&mut prog, sources, tests, true)?;
     Ok(prog)

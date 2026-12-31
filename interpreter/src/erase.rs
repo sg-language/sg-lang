@@ -19,7 +19,7 @@ use crate::types::{IntTy, Num, Ty};
 
 /// An operand of arithmetic on a distinct type: where it is written, whether a cast takes it
 /// without parentheses, and whether it is a number written in the program, which needs no cast.
-struct Operand {
+pub(crate) struct Operand {
     span: Span,
     simple: bool,
     number: bool,
@@ -80,7 +80,7 @@ fn in_parentheses(text: &str) -> bool {
 }
 
 /// What may panic on a distinct type with a hint that names a method of the base.
-enum Panics {
+pub(crate) enum Panics {
     /// `a + b`, `a -= b`, `a / b`.
     Binary(BinOp, Operand, Operand),
     /// `a << n`: the count may be of any integer type.
@@ -92,7 +92,7 @@ enum Panics {
 }
 
 /// One place of a body where a distinct type may panic: the type, its base, and what is done.
-struct Note {
+pub(crate) struct Note {
     at: Span,
     own: String,
     base: &'static str,
@@ -114,6 +114,17 @@ fn lowering() -> bool {
 /// Forgets the notes of a program checked before on this thread.
 pub(crate) fn clear() {
     NOTES.with(|notes| notes.borrow_mut().clear());
+}
+
+/// Puts the notes of this thread in the place of `notes`, and those there here: a body read ahead
+/// of its turn has its own.
+pub(crate) fn exchange(notes: &mut Vec<Note>) {
+    NOTES.with(|now| std::mem::swap(&mut *now.borrow_mut(), notes));
+}
+
+/// Adds the notes of a body read ahead of its turn.
+pub(crate) fn add(notes: Vec<Note>) {
+    NOTES.with(|now| now.borrow_mut().extend(notes));
 }
 
 fn note(at: Span, own: &Ty, panics: impl FnOnce(Num) -> Option<Panics>) {

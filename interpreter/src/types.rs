@@ -3,6 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::shared::Held;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum IntTy {
     Sbyte,
@@ -437,10 +439,6 @@ pub struct Instance {
     /// 0 when no type parameter is among the types; or the number of the place the type
     /// parameters among them were seen at (`SCOPE`).
     pub scope: u32,
-    /// A value of it may be there when the program runs: it is written, a field holds one, or
-    /// a function or method that is called takes or gives one. One that is only named in the
-    /// signature of a method nothing calls is not, and no struct of the program is made of it.
-    pub real: bool,
 }
 
 /// What is written in front of a type parameter in the name of a generic struct written with
@@ -460,23 +458,111 @@ thread_local! {
     /// A number for the type parameters seen now, another one each time they change; 0 when
     /// none is seen.
     static SCOPE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static SCOPES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// Every generic struct written with types so far, by the name it has with them.
+    /// What every thread that checks the program knows of its types.
+    static KNOWN: std::cell::RefCell<Arc<Known>> = std::cell::RefCell::new(Arc::default());
+    /// The generic structs written with types that this thread has met, by the name each has with
+    /// them.
     static INSTANCES: std::cell::RefCell<crate::quick::HashMap<String, Arc<Instance>>> = std::cell::RefCell::new(crate::quick::HashMap::default());
+    /// Those with type parameters among the types, each with what they are where it was last
+    /// written.
+    static OPENED: std::cell::RefCell<crate::quick::HashMap<String, Arc<Instance>>> = std::cell::RefCell::new(crate::quick::HashMap::default());
     /// The signatures of the methods of a generic struct written with types are being made:
-    /// the generic structs they name are only named (`Instance::real`).
+    /// the generic structs they name are only named (`Real`).
     static NAMED_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Their names in the order they were first written, those only named left out.
-    static INSTANCE_ORDER: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static REAL: std::cell::RefCell<Real> = std::cell::RefCell::new(Real::default());
+}
+
+/// What the threads that check one program know of its types.
+#[derive(Default)]
+pub struct Known {
+    /// Every generic struct written with types so far, by the name it has with them.
+    instances: Held<crate::quick::HashMap<String, Arc<Instance>>>,
+    /// How many times other type parameters have been seen.
+    scopes: std::sync::atomic::AtomicU32,
+}
+
+/// The generic structs written with types a value of which may be there when the program runs: it
+/// is written, a field holds one, or a function or method that is called takes or gives one. One
+/// that is only named in the signature of a method nothing calls is not among them, and no struct
+/// of the program is made of it.
+#[derive(Default)]
+pub struct Real {
+    names: crate::quick::HashSet<String>,
+    /// The names in the order they were first written, each with how many of those after it were
+    /// found by looking into its own types (`realize`).
+    order: Vec<(String, usize)>,
+}
+
+impl Real {
+    fn add(&mut self, name: &str) -> bool {
+        if self.names.contains(name) {
+            return false;
+        }
+        self.names.insert(name.to_string());
+        self.order.push((name.to_string(), 0));
+        true
+    }
+}
+
+/// What the threads that check one program know of its types, to be given to one of them with
+/// `share`.
+pub fn known() -> Arc<Known> {
+    KNOWN.with(|known| known.borrow().clone())
+}
+
+/// This thread checks a part of the program `known` is of.
+pub fn share(known: Arc<Known>) {
+    KNOWN.with(|now| *now.borrow_mut() = known);
+    INSTANCES.with(|all| all.borrow_mut().clear());
+    forget_opened();
+}
+
+/// Puts the generic structs written here so far in the place of `real`, and those in that place
+/// here: a body read ahead of its turn starts with none, and what it wrote is taken away with it.
+pub fn exchange(real: &mut Real) {
+    REAL.with(|now| std::mem::swap(&mut *now.borrow_mut(), real));
+}
+
+/// Forgets the generic structs met with type parameters among their types, which are what they
+/// were in the body read last: one read ahead of its turn does not know which that was.
+pub fn forget_opened() {
+    OPENED.with(|all| all.borrow_mut().clear());
+}
+
+/// Adds the generic structs a body wrote, read ahead of its turn, as if it was read now: what
+/// is known here already was not looked into then.
+pub fn add_real(found: &Real) {
+    REAL.with(|real| {
+        let mut real = real.borrow_mut();
+        let mut at = 0;
+        while let Some((name, inside)) = found.order.get(at) {
+            at += if real.add(name) { 1 } else { 1 + inside };
+        }
+    });
+}
+
+/// The generic struct of this name, as this thread met it last, or else another.
+fn met(name: &str) -> Option<Arc<Instance>> {
+    let here = if name.contains(OPEN) { &OPENED } else { &INSTANCES };
+    if let Some(known) = here.with(|all| all.borrow().get(name).cloned()) {
+        return Some(known);
+    }
+    let known = KNOWN.with(|known| known.borrow().instances.borrow().get(name).cloned())?;
+    here.with(|all| all.borrow_mut().insert(name.to_string(), known.clone()));
+    Some(known)
 }
 
 /// Forgets every generic struct written with types: a new program is read.
 pub fn clear_instances() {
     TYPE_PARAMS.with(|params| params.borrow_mut().clear());
     SCOPE.with(|scope| scope.set(0));
-    SCOPES.with(|scopes| scopes.set(0));
-    INSTANCES.with(|all| all.borrow_mut().clear());
-    INSTANCE_ORDER.with(|all| all.borrow_mut().clear());
+    share(Arc::default());
+    exchange(&mut Real::default());
+}
+
+/// A number no type parameters seen before have.
+fn next_scope() -> u32 {
+    KNOWN.with(|known| known.borrow().scopes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
 }
 
 /// Reads with the type parameters given seen as types, each as the type beside its name, with
@@ -484,10 +570,7 @@ pub fn clear_instances() {
 pub fn with_type_params<T>(seen: Vec<(String, Ty, usize)>, read: impl FnOnce() -> T) -> T {
     let scope = match seen.is_empty() {
         true => 0,
-        false => SCOPES.with(|scopes| {
-            scopes.set(scopes.get() + 1);
-            scopes.get()
-        }),
+        false => next_scope(),
     };
     let outer = (TYPE_PARAMS.with(|params| params.replace(seen)), SCOPE.with(|now| now.replace(scope)));
     let found = read();
@@ -504,10 +587,7 @@ impl Seen {
     pub fn now(seen: Vec<(String, Ty, usize)>) -> Seen {
         let scope = match seen.is_empty() {
             true => 0,
-            false => SCOPES.with(|scopes| {
-                scopes.set(scopes.get() + 1);
-                scopes.get()
-            }),
+            false => next_scope(),
         };
         Seen(TYPE_PARAMS.with(|params| params.replace(seen)), SCOPE.with(|now| now.replace(scope)))
     }
@@ -556,27 +636,22 @@ pub fn instance(template: &str, args: &[Ty]) -> String {
         },
         false => 0,
     };
-    let real = !NAMED_ONLY.with(std::cell::Cell::get);
-    INSTANCES.with(|all| {
-        let mut all = all.borrow_mut();
-        match all.get_mut(&name) {
-            Some(known) if known.scope == scope => {
-                if real && !known.real {
-                    Arc::make_mut(known).real = true;
-                    INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
-                }
+    // The type parameters among its types are those seen here, which may ask for other interfaces
+    // than those of the same names seen where it was last written.
+    if met(&name).is_none_or(|known| known.scope != scope) {
+        let made = Arc::new(Instance { template: template.to_string(), args, scope });
+        let here = if scope == 0 { &INSTANCES } else { &OPENED };
+        here.with(|all| all.borrow_mut().insert(name.clone(), made.clone()));
+        KNOWN.with(|known| {
+            let known = known.borrow();
+            if !known.instances.borrow().contains_key(&name) {
+                known.instances.borrow_mut().entry(name.clone()).or_insert(made);
             }
-            // The type parameters among its types are those seen here, which may ask for
-            // other interfaces than those of the same names seen where it was last written.
-            Some(known) => *known = Arc::new(Instance { template: template.to_string(), args, scope, real: known.real }),
-            None => {
-                all.insert(name.clone(), Arc::new(Instance { template: template.to_string(), args, scope, real }));
-                if real {
-                    INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
-                }
-            }
-        }
-    });
+        });
+    }
+    if !NAMED_ONLY.with(std::cell::Cell::get) {
+        REAL.with(|real| _ = real.borrow_mut().add(&name));
+    }
     name
 }
 
@@ -597,17 +672,18 @@ pub fn realize(ty: &Ty) {
             if !name.ends_with('>') || name.contains(OPEN) {
                 return;
             }
-            let args = INSTANCES.with(|all| {
-                let mut all = all.borrow_mut();
-                let known = all.get_mut(name)?;
-                if known.real {
-                    return None;
-                }
-                Arc::make_mut(known).real = true;
-                INSTANCE_ORDER.with(|order| order.borrow_mut().push(name.clone()));
-                Some(known.args.clone())
+            let Some(known) = met(name) else { return };
+            let Some(at) = REAL.with(|real| {
+                let mut real = real.borrow_mut();
+                real.add(name).then(|| real.order.len())
+            }) else {
+                return;
+            };
+            known.args.iter().for_each(realize);
+            REAL.with(|real| {
+                let mut real = real.borrow_mut();
+                real.order[at - 1].1 = real.order.len() - at;
             });
-            args.iter().flatten().for_each(realize);
         }
         Ty::Tuple(items, _) => items.iter().for_each(realize),
         Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Locked(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Atomic(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) => realize(inner),
@@ -629,22 +705,22 @@ pub fn instance_of(name: &str) -> Option<Arc<Instance>> {
     if !name.ends_with('>') {
         return None;
     }
-    let known = INSTANCES.with(|all| all.borrow().get(name).cloned())?;
+    let known = met(name)?;
     let now = SCOPE.with(std::cell::Cell::get);
     if known.scope == 0 || known.scope == now || now == 0 {
         return Some(known);
     }
     // Written where other type parameters were seen: the names are those of the ones seen now.
     let args: Vec<Ty> = known.args.iter().map(|arg| arg.with_params(&type_param_seen)).collect();
-    let fresh = Arc::new(Instance { template: known.template.clone(), args, scope: now, real: known.real });
-    INSTANCES.with(|all| all.borrow_mut().insert(name.to_string(), fresh.clone()));
+    let fresh = Arc::new(Instance { template: known.template.clone(), args, scope: now });
+    OPENED.with(|all| all.borrow_mut().insert(name.to_string(), fresh.clone()));
     Some(fresh)
 }
 
 /// The names of the generic structs written with types so far, from the one at `from` in the
 /// order they were first written.
 pub fn instances_from(from: usize) -> Vec<String> {
-    INSTANCE_ORDER.with(|order| order.borrow().get(from..).map(<[String]>::to_vec).unwrap_or_default())
+    REAL.with(|real| real.borrow().order.get(from..).into_iter().flatten().map(|(name, _)| name.clone()).collect())
 }
 
 /// The name of the generic struct a name with types was made from, `shop.Stack` of
@@ -861,7 +937,7 @@ impl Ty {
                 if !name.ends_with('>') {
                     return self.clone();
                 }
-                let Some(known) = INSTANCES.with(|all| all.borrow().get(name).cloned()) else { return self.clone() };
+                let Some(known) = met(name) else { return self.clone() };
                 let made = instance(&known.template, &all(&known.args));
                 match self {
                     Ty::Enum(_) => Ty::Enum(made),

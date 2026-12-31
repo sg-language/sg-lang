@@ -7,6 +7,10 @@ use crate::types::{FloatTy, IntTy, Ty};
 
 #[derive(Default)]
 pub struct Program {
+    /// Whether threads may read the bodies ahead of their turn (choice 4627). The checker takes it
+    /// back where a copy of a generic function has a mistake: what is wrong is told by checking the
+    /// program again without it.
+    pub ahead: bool,
     /// Whether a tuple type with names of its items is written anywhere (choice 2755), or the
     /// name `Items`: the checker takes the names off the types it wrote on the tree, and writes
     /// an `Items` as the table it is, as it does a distinct type. Without this and without a
@@ -160,7 +164,7 @@ impl Program {
             built_in: _, templates: _, plain: _, plain_named: _, foreign: _, cvar_types: _, exported: _,
             exported_named: _, variadic: _, library: _, freestanding: _, other_machine: _, left_out: _, implementors: _,
             unwritten: _, lib_dirs: _, static_program: _, home: _, const_values: _, sizes: _, value_layouts: _,
-            windows: _, hints: _,
+            windows: _, hints: _, ahead: _,
         } = file;
         self.labeled |= labeled;
         self.structs.extend(structs);
@@ -867,6 +871,35 @@ pub struct Func {
     /// Its body is checked as any other; what it would tell the language server is let go of,
     /// and the outline does not show it.
     pub made: bool,
+}
+
+impl Func {
+    /// Takes the function to where its body is read, and leaves its name in its place.
+    pub fn taken(&mut self) -> Func {
+        let nowhere = self.name_span;
+        let ret = TypeExpr { mode: None, holder: None, checked: false, locked: false, atomic: None, raw: 0, vector: false, is_async: false, name: String::new(), args: Vec::new(), suffixes: Vec::new(), span: nowhere };
+        let left = Func {
+            public: self.public,
+            is_async: false,
+            yields: false,
+            export: false,
+            ret,
+            name: self.name.clone(),
+            name_span: nowhere,
+            this: None,
+            this_ty: None,
+            params: Vec::new(),
+            from: Vec::new(),
+            body: Vec::new(),
+            foreign: None,
+            variadic: false,
+            generics: Vec::new(),
+            owner_generics: Vec::new(),
+            made_of: None,
+            made: self.made,
+        };
+        std::mem::replace(self, left)
+    }
 }
 
 /// `T` in `T larger<T>(T a, T b) where T : IComparable`: a type the caller chooses.

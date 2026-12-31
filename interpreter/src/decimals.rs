@@ -347,6 +347,17 @@ pub(crate) fn clear_hints() {
     HINTS.with(|hints| hints.borrow_mut().clear());
 }
 
+/// Puts the hints of this thread in the place of `other`, and those there here: a body read ahead
+/// of its turn has its own.
+pub(crate) fn exchange_hints(other: &mut Vec<((usize, usize), String)>) {
+    HINTS.with(|hints| std::mem::swap(&mut *hints.borrow_mut(), other));
+}
+
+/// Adds the hints of a body read ahead of its turn.
+pub(crate) fn add_hints(found: Vec<((usize, usize), String)>) {
+    HINTS.with(|hints| hints.borrow_mut().extend(found));
+}
+
 /// The hints of the calls made since the check began, for `Program::hints`.
 pub(crate) fn hints() -> Vec<((usize, usize), String)> {
     HINTS.with(|hints| std::mem::take(&mut *hints.borrow_mut()))
