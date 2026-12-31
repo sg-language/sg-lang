@@ -1,0 +1,142 @@
+// A type that writes its own `clone` may give another value, so a key that a map or a set copies
+// may be another key (choice 4631): the copy is found under what it is, and of two that are equal
+// the first stays, as with `add`. So it is in `clone`, in `unionWith` and in `getOrAdd`.
+struct Turned : IEquatable, IHashable, IClonable, IFormattable {
+    int at
+
+    Turned clone(read this) {
+        return Turned { at = this.at + 100 }
+    }
+
+    void format(read this, ref Formatter f) {
+        f.write($"<{this.at}>")
+    }
+}
+
+union Spot : IEquatable, IHashable, IClonable, IFormattable {
+    None
+    At(Turned turned)
+}
+
+struct Ticket : IEquatable, IHashable, IClonable, IDisposable, IFormattable {
+    int row
+    string name
+
+    // The tens of the row, and one name for all.
+    Ticket clone(read this) {
+        print($"copy {this}")
+        return Ticket { row = this.row / 10, name = "a copy of a ticket".clone() }
+    }
+
+    void dispose(ref this) {
+        print($"end {this}")
+    }
+
+    void format(read this, ref Formatter f) {
+        f.write($"{this.name} {this.row}")
+    }
+}
+
+struct Room : IClonable, IDisposable, IFormattable {
+    int number
+
+    Room clone(read this) {
+        print($"copy {this}")
+        return Room { number = this.number + 1000 }
+    }
+
+    void dispose(ref this) {
+        print($"end {this}")
+    }
+
+    void format(read this, ref Formatter f) {
+        f.write($"room {this.number}")
+    }
+}
+
+Turned turned(int at) {
+    return Turned { at = at }
+}
+
+Ticket ticket(int row) {
+    return Ticket { row = row, name = "ticket".clone() }
+}
+
+// Another key each, none equal to one that is there.
+void others() {
+    var set = HashSet<Turned> { turned(1), turned(2) }.clone()
+    print($"{set.contains(turned(1))} {set.contains(turned(101))} {set.remove(turned(102))} {set}")
+    var map = HashMap<Turned, int> { {turned(1), 1}, {turned(2), 2} }.clone()
+    print($"{map.contains(turned(1))} {map[turned(101)]} {map.contains(turned(102))} {map}")
+    var spots = HashSet<Spot> { Spot.None, Spot.At(turned(1)), Spot.At(turned(101)) }.clone()
+    print($"{spots.contains(Spot.At(turned(1)))} {spots.contains(Spot.At(turned(201)))} {spots.contains(Spot.None)} {spots}")
+    var rows = HashSet<List<Turned>> { List<Turned> { turned(1), turned(2) } }.clone()
+    print($"{rows.contains(List<Turned> { turned(1), turned(2) })} {rows.contains(List<Turned> { turned(101), turned(102) })}")
+    var pairs = HashSet<(int, Turned)> { (1, turned(1)) }.clone()
+    print($"{pairs.contains((1, turned(1)))} {pairs.contains((1, turned(101)))}")
+
+    // `unionWith` looks for each where the copies before it are in.
+    var both = HashSet<Turned> { turned(5) }
+    both.unionWith(HashSet<Turned> { turned(1), turned(5), turned(101) })
+    print($"{both.contains(turned(1))} {both.contains(turned(101))} {both}")
+
+    // `getOrAdd` looks for the key it is given, and keeps the copy.
+    var counts = HashMap<Turned, int>()
+    for _ in 0..3 {
+        var count = counts.getOrAdd(turned(1), 5)
+        count += 1
+    }
+    print($"{counts.contains(turned(1))} {counts}")
+    var lists = HashMap<List<Turned>, int>()
+    lists.add(List<Turned> { turned(1), turned(2) }, 5)
+    var row = List<Turned> { turned(1), turned(2), turned(3) }
+    var there = lists.getOrAdd(row[0..2], 6)
+    there += 1
+    var added = lists.getOrAdd(row[1..3], 7)
+    added += 1
+    print($"{lists.getOrAdd(row[1..3], 8)} {lists}")
+}
+
+// Many that are equal: each is there once, and once it is taken out it is gone.
+void equals() {
+    var tickets = HashSet<Ticket>()
+    for row in 10..13 {
+        _ = tickets.add(ticket(row))
+    }
+    _ = tickets.add(ticket(20))
+    print("a set")
+    var copy = tickets.clone()
+    print($"{copy.length()} {copy}")
+    print("a map")
+    var rooms = HashMap<Ticket, Room> { { ticket(10), Room { number = 1 } }, { ticket(11), Room { number = 2 } }, { ticket(20), Room { number = 3 } } }
+    var same = rooms.clone()
+    print($"{same.length()} {same}")
+    print("unionWith")
+    copy.unionWith(HashSet<Ticket> { ticket(12), ticket(30), ticket(31) })
+    print($"{copy.length()} {copy}")
+    print("getOrAdd")
+    print(same.getOrAdd(ticket(13), Room { number = 4 }).number)
+    print($"{same.length()} {same}")
+    print("remove")
+    var one = ticket(10).clone()
+    for _ in 0..2 {
+        print($"{copy.contains(one)} {copy.remove(one)} {copy.length()}")
+        print($"{same.contains(one)} {same.remove(one) is null} {same.length()}")
+    }
+    _ = copy.add(one)
+    print($"{copy.length()} {copy}")
+}
+
+// So do equal numbers that are written apart: the first stays.
+void numbers() {
+    var set = HashSet<decimal> { 1.5, 1.50, 2 }
+    print($"{set.add(1.500)} {set.add(2.0)} {set}")
+    set.unionWith(HashSet<decimal> { 2.00, 3 })
+    print(set)
+}
+
+void main() {
+    others()
+    equals()
+    numbers()
+}

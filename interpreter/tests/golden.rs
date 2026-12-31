@@ -3438,7 +3438,7 @@ fn a_table_is_copied_as_it_lies() {
         let copies: Vec<&str> = code.lines().filter(|line| line.starts_with("static sg_") && line.contains(" out.sip = a->sip;") && line.ends_with('}')).collect();
         let with = |part: &str| copies.iter().filter(|line| line.contains(part)).count();
         assert_eq!(copies.len(), 7, "{copies:?}");
-        assert_eq!(with(" sg_put_"), 1, "{copies:?}");
+        assert_eq!((with("(void)sg_add_"), with("sg_put_")), (1, 0), "{copies:?}");
         assert_eq!(with("sg_slots_copied("), 6, "{copies:?}");
         assert_eq!(with(" else memcpy(out.entries, a->entries, "), 3, "{copies:?}");
     }

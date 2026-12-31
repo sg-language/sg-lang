@@ -7429,22 +7429,28 @@ impl<'a> Emitter<'a> {
                 // The entries that are copied when a `clone` of the program panics are dropped as the panic unwinds: `out`
                 // has as many as were copied to the end.
                 //
-                // A key whose type writes its `clone` may be another key in the copy, so its table is filled anew.
+                // A key whose type writes its `clone` may be another key in the copy, so its table is filled anew; and one
+                // equal to a key that is in already is ended, the first stays, and the value under it is not copied.
                 Ty::Map(key, _) | Ty::Set(key) if self.clones_itself(key) => {
-                    let (key_c, key_copy) = (self.ctype(key, span)?, self.copy_at(key, "&a->entries[i].m_key", span)?);
-                    let (mut held, mut put, mut value_copied) = (String::new(), "key".to_string(), String::new());
-                    if let Ty::Map(_, value) = ty {
-                        if self.clones_itself(value) && !self.lost_mark(key).is_empty() {
-                            (held, put) = (self.lost_mark(key), self.move_of(key, "key"));
+                    let key_copy = self.copy_at(key, "&a->entries[i].m_key", span)?;
+                    let each = match ty {
+                        Ty::Map(_, value) => {
+                            let (key_c, value_c, value_copy) = (self.ctype(key, span)?, self.ctype(value, span)?, self.copy_at(value, "&a->entries[i].m_value", span)?);
+                            // A `clone` of the value that panics leaves the key to be ended.
+                            let (mut held, mut put, mut ended) = (String::new(), "key".to_string(), String::new());
+                            if self.clones_itself(value) && !self.lost_mark(key).is_empty() {
+                                (held, put) = (self.lost_mark(key), self.move_of(key, "key"));
+                            } else if self.droppable(key) {
+                                ended = self.item_drop(key, "key") + " ";
+                            }
+                            format!(
+                                "{held}{key_c} key = {key_copy}; if (sg_find_{name}(&out, sg_kof_{name}(&key)) >= 0) {{ {ended}continue; }} {value_c} value = {value_copy}; sg_put_{name}(&out, {put}, value);"
+                            )
                         }
-                        value_copied = format!("{} value = {}; ", self.ctype(value, span)?, self.copy_at(value, "&a->entries[i].m_value", span)?);
-                        put.push_str(", value");
-                    }
+                        _ => format!("(void)sg_add_{name}(&out, {key_copy});"),
+                    };
                     let (owned, given) = self.half_made(ty);
-                    let _ = write!(
-                        body,
-                        "{owned}{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) {{ {held}{key_c} key = {key_copy}; {value_copied}sg_put_{name}(&out, {put}); }} return {given};"
-                    );
+                    let _ = write!(body, "{owned}{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) {{ {each} }} return {given};");
                 }
                 // Any other key hashes in the copy as it did, so the slots are copied as they lie; made anew where they
                 // are many more than the entries need, as in a table of which most was taken out (choice 4629). The value
@@ -7999,7 +8005,9 @@ impl<'a> Emitter<'a> {
         let body = match what {
             "unionWith" => {
                 let copy = self.copy_at(key, "&b->entries[i].m_key", span)?;
-                format!("for (int64_t i = 0; i < b->len; i++) if (sg_find_{name}(a, sg_kof_{name}(&b->entries[i].m_key)) < 0) sg_put_{name}(a, {copy});")
+                // The copy a type makes by its own `clone` may be another item, one that is there too.
+                let put = if self.clones_itself(key) { "(void)sg_add" } else { "sg_put" };
+                format!("for (int64_t i = 0; i < b->len; i++) if (sg_find_{name}(a, sg_kof_{name}(&b->entries[i].m_key)) < 0) {put}_{name}(a, {copy});")
             }
             // Items whose end may panic end once each that goes is out, in the same order.
             "intersectWith" | "exceptWith" if self.end_may_panic(key) => {
@@ -8072,7 +8080,31 @@ impl<'a> Emitter<'a> {
             _ => format!("{key_c} const*"),
         };
         if what == "getOrAdd" {
+            let drop = if self.droppable(value) { self.drop_of(value, "value") } else { String::new() };
             // The key is only lent; if it has to be kept, the table keeps a copy.
+            //
+            // The copy a type makes by its own `clone` may be another key, one that is there too: that
+            // one stays, with its value. And that `clone` may panic: the value given is then ended.
+            if self.clones_itself(key) {
+                let (lent, at) = match &**key {
+                    Ty::List(item) => (format!("{key_c} lent = {{ .ptr = ({}*)key.ptr, .len = key.len, .cap = key.len }}; ", self.ctype(item, span)?), "&lent"),
+                    _ => (String::new(), "key"),
+                };
+                let copy = self.copy_at(key, at, span)?;
+                let ended = if self.droppable(key) { self.item_drop(key, "copy") + " " } else { String::new() };
+                let (mut held, mut put, mut left) = (String::new(), "value".to_string(), drop.clone());
+                if !self.lost_mark(value).is_empty() {
+                    (held, put, left) = (format!("{}{value_c} held = value; ", self.lost_mark(value)), self.move_of(value, "held"), String::new());
+                }
+                let _ = writeln!(
+                    self.glue,
+                    "static inline {value_c}* {helper}(sg_{name}* m, {given} key, {value_c} value) {{ int64_t entry = sg_find_{name}(m, key); \
+                     if (entry >= 0) {{ {drop} return &m->entries[entry].m_value; }} {held}{lent}{key_c} copy = {copy}; \
+                     entry = sg_find_{name}(m, sg_kof_{name}(&copy)); if (entry >= 0) {{ {ended}{left} return &m->entries[entry].m_value; }} \
+                     sg_put_{name}(m, copy, {put}); return &m->entries[m->len - 1].m_value; }}"
+                );
+                return Ok(helper);
+            }
             let copy = match &**key {
                 Ty::Int(_) | Ty::Bool | Ty::Char => "key".to_string(),
                 Ty::Str => "sg_clone(key)".to_string(),
@@ -8088,7 +8120,6 @@ impl<'a> Emitter<'a> {
                 // nothing, through its `clone` when it owns text, a list or more.
                 other => self.copy_at(other, "key", span)?,
             };
-            let drop = if self.droppable(value) { self.drop_of(value, "value") } else { String::new() };
             let _ = writeln!(
                 self.glue,
                 "static inline {value_c}* {helper}(sg_{name}* m, {given} key, {value_c} value) {{ int64_t entry = sg_find_{name}(m, key); \

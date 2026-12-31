@@ -1,0 +1,116 @@
+getOrAdd, no copy
+1
+guest 20 leaves
+room 2 ends
+guest 13 leaves
+a copy 2 leaves
+room 1 ends
+getOrAdd, half a list
+1
+guest 20 leaves
+guest 30 leaves
+a copy 4 leaves
+a copy 5 leaves
+room 2 ends
+guest 40 leaves
+guest 50 leaves
+guest 13 leaves
+a copy 2 leaves
+a copy 3 leaves
+room 1 ends
+unionWith, half
+guest 30 leaves
+guest 13 leaves
+guest 20 leaves
+a copy 3 leaves
+getOrAdd, twice
+1
+guest 70 leaves
+a copy 7 leaves
+room 2 ends
+guest 71 leaves
+a copy 7 leaves
+room 1 ends
+unionWith, twice
+a copy 7 leaves
+guest 70 leaves
+guest 71 leaves
+guest 30 leaves
+guest 20 leaves
+a copy 7 leaves
+clone, twice
+a copy 7 leaves
+a copy 2 leaves
+a copy 7 leaves
+guest 20 leaves
+guest 70 leaves
+guest 71 leaves
+guest 30 leaves
+clone with rooms, twice
+a copy 7 leaves
+a copy 2 leaves
+room 1001 ends
+a copy 7 leaves
+room 1002 ends
+guest 20 leaves
+room 1 ends
+guest 70 leaves
+room 2 ends
+guest 71 leaves
+room 3 ends
+panic: there is no other 13
+  --> panic_task_group_clone_key.sg:13:13
+ 13 |             panic("there is no other 13")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `addedNone` started here:
+  --> panic_task_group_clone_key.sg:105:14
+ 105 |     none.add(addedNone())
+     |              ^^^^^^^^^^^
+panic: there is no other 13
+  --> panic_task_group_clone_key.sg:13:13
+ 13 |             panic("there is no other 13")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `addedHalf` started here:
+  --> panic_task_group_clone_key.sg:109:14
+ 109 |     half.add(addedHalf())
+     |              ^^^^^^^^^^^
+panic: there is no other 13
+  --> panic_task_group_clone_key.sg:13:13
+ 13 |             panic("there is no other 13")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `unitedHalf` started here:
+  --> panic_task_group_clone_key.sg:113:16
+ 113 |     united.add(unitedHalf())
+     |                ^^^^^^^^^^^^
+panic: the copy of 7 leaves in anger
+  --> panic_task_group_clone_key.sg:28:17
+ 28 |                 panic("the copy of 7 leaves in anger")
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `addedTwice` started here:
+  --> panic_task_group_clone_key.sg:117:15
+ 117 |     twice.add(addedTwice())
+     |               ^^^^^^^^^^^^
+panic: the copy of 7 leaves in anger
+  --> panic_task_group_clone_key.sg:28:17
+ 28 |                 panic("the copy of 7 leaves in anger")
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `unitedTwice` started here:
+  --> panic_task_group_clone_key.sg:121:15
+ 121 |     again.add(unitedTwice())
+     |               ^^^^^^^^^^^^^
+panic: the copy of 7 leaves in anger
+  --> panic_task_group_clone_key.sg:28:17
+ 28 |                 panic("the copy of 7 leaves in anger")
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `clonedTwice` started here:
+  --> panic_task_group_clone_key.sg:125:16
+ 125 |     cloned.add(clonedTwice())
+     |                ^^^^^^^^^^^^^
+panic: the copy of 7 leaves in anger
+  --> panic_task_group_clone_key.sg:28:17
+ 28 |                 panic("the copy of 7 leaves in anger")
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `clonedTwiceWithRooms` started here:
+  --> panic_task_group_clone_key.sg:129:15
+ 129 |     rooms.add(clonedTwiceWithRooms())
+     |               ^^^^^^^^^^^^^^^^^^^^^^

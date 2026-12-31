@@ -2539,6 +2539,18 @@ impl<V> Table<V> {
         None
     }
 
+    /// Puts the value under a key that is not there; gives it back when the key is: what is there
+    /// stays.
+    fn add(&mut self, key: Key, value: V) -> Result<(), V> {
+        match self.index.contains_key(&key) {
+            true => Err(value),
+            false => {
+                self.insert(key, value);
+                Ok(())
+            }
+        }
+    }
+
     /// Takes the entry out; the last entry moves into its place.
     fn remove(&mut self, key: &Key) -> Option<V> {
         let at = self.index.remove(key)?;
@@ -2642,7 +2654,12 @@ fn between<'a>(parts: impl Iterator<Item = Cell>, separator: &'a str) -> Vec<Wri
 struct Copying {
     kind: CopyOf,
     from: CopyFrom,
+    /// The part that is copied next.
+    at: usize,
     made: Vec<Cell>,
+    /// Of a map or a set, the keys of the copies made, from the first that is copied after a
+    /// `clone` of the program was called: it may be another key than the one it is a copy of.
+    keys: Option<Table<()>>,
 }
 
 /// The values `Interp::cloned` is making, each a part of the one before it. When a `clone` of the program panics, what
@@ -2702,6 +2719,36 @@ impl CopyFrom {
 }
 
 impl Copying {
+    /// Puts the copy of the part at `at` among those made; `own` when a `clone` of the program
+    /// was called by then. The copy of a key that equals one made before is given back, to be let
+    /// go: the first stays, and the value under the other is not copied.
+    fn take(&mut self, part: Value, own: bool) -> Option<Value> {
+        let (width, is_key) = match self.kind {
+            CopyOf::Map(_) => (2, self.at.is_multiple_of(2)),
+            CopyOf::Set(_) => (1, true),
+            _ => (1, false),
+        };
+        self.at += 1;
+        if own && is_key {
+            let made = self.made.len() / width;
+            let keys = self.keys.get_or_insert_with(|| {
+                let same = match &self.kind {
+                    CopyOf::Map(entries) => entries.borrow().keys[..made].to_vec(),
+                    CopyOf::Set(items) => items.borrow().keys[..made].to_vec(),
+                    _ => unreachable!("only a map and a set have keys"),
+                };
+                let index = same.iter().cloned().zip(0..).collect();
+                Table { keys: same, held: vec![(); made], index }
+            });
+            if keys.add(key_of(&part), ()).is_err() {
+                self.at += width - 1;
+                return Some(part);
+            }
+        }
+        self.made.push(cell(part));
+        None
+    }
+
     /// The copy, its parts all made.
     fn finish(self) -> Value {
         let made = self.made;
@@ -2716,12 +2763,18 @@ impl Copying {
                 while let (Some(key), Some(item)) = (parts.next(), parts.next()) {
                     copies.push((taken(key), item));
                 }
-                let table = entries.borrow().with_held(copies);
+                let table = match self.keys {
+                    Some(keys) => keys.with_held(copies),
+                    None => entries.borrow().with_held(copies),
+                };
                 Value::Map(Rc::new(RefCell::new(table)))
             }
             CopyOf::Set(items) => {
                 let copies = made.into_iter().map(taken).collect();
-                let table = items.borrow().with_held(copies);
+                let table = match self.keys {
+                    Some(keys) => keys.with_held(copies),
+                    None => items.borrow().with_held(copies),
+                };
                 Value::Set(Rc::new(RefCell::new(table)))
             }
             CopyOf::Ptr => Value::Ptr(made.into_iter().next().expect("what it points to")),
@@ -2732,6 +2785,11 @@ impl Copying {
 /// Whether a value is copied as it is: it owns nothing, and its copy is the value itself.
 fn copied_as_it_is(value: &Value) -> bool {
     matches!(value, Value::Int(..) | Value::Float(..) | Value::Bool(_) | Value::Char(_) | Value::Str(_) | Value::Null)
+}
+
+/// Whether a value is items in a row, or a look at some.
+fn is_run(value: &Value) -> bool {
+    matches!(value, Value::List(_) | Value::Array(_) | Value::Slice(_) | Value::Bytes(..))
 }
 
 /// Whether a value, behind its borrows, is a struct or an enum: made of parts that the place it
@@ -3007,12 +3065,7 @@ fn part_key(value: &Value) -> Key {
 /// The key comes back when it is; it is written into the panic only then, as compiled code
 /// does (`sg_fail_*`), and not at every `add`.
 fn map_add(entries: &mut Entries, key: Value, value: Value) -> Result<(), Value> {
-    let under = key_of(&key);
-    if entries.contains_key(&under) {
-        return Err(key);
-    }
-    entries.insert(under, (key, cell(value)));
-    Ok(())
+    entries.add(key_of(&key), (key, cell(value))).map_err(|(key, _)| key)
 }
 
 /// The panic of a `map.add` whose key is already there, the key written as `shown`.
@@ -7182,6 +7235,14 @@ impl<'a, 'e> Interp<'a, 'e> {
         done
     }
 
+    /// Lets go of a value in the middle of the work of a method of the language: it ends before
+    /// the method goes on.
+    fn let_go_now(&mut self, value: Value) -> Res<()> {
+        let waited = waiting();
+        let_go(value);
+        self.method_let_go(waited)
+    }
+
     fn stmt_in(&mut self, stmt: &'a Stmt, frame: &mut Frame) -> Res<Flow> {
         match &stmt.kind {
             // A `$"..."` kept in a variable: what it names is looked at here, and it is
@@ -8287,7 +8348,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             let mut set = Table::new();
             for value in self.each_value(given.map(|item| &item.values[0]), frame)? {
                 let value = strip(value);
-                set.insert(key_of(&value), value);
+                _ = set.add(key_of(&value), value);
             }
             return Ok(Value::Set(Rc::new(RefCell::new(set))));
         }
@@ -10947,8 +11008,10 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn cloned(&mut self, value: &Value, span: Span) -> Res<Value> {
         let mut making = Making(Vec::new());
         let mut next = value.clone();
+        // Whether a `clone` of the program was called.
+        let mut own = false;
         loop {
-            let mut made = match self.copy_start(next, span)? {
+            let mut made = match self.copy_start(next, &mut own, span)? {
                 Ok(made) => made,
                 Err(copying) => match copying.from.part(0) {
                     Some(part) => {
@@ -10963,8 +11026,10 @@ impl<'a, 'e> Interp<'a, 'e> {
             // when it has no more, it is made and given to its own.
             loop {
                 let Some(top) = making.0.last_mut() else { return Ok(made) };
-                top.made.push(cell(made));
-                if let Some(part) = top.from.part(top.made.len()) {
+                if let Some(double) = top.take(made, own) {
+                    self.let_go_now(double)?;
+                }
+                if let Some(part) = top.from.part(top.at) {
                     next = part;
                     break;
                 }
@@ -10974,11 +11039,12 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     /// Where `cloned` starts on a value: the copy, when it is made at once, or the value to be
-    /// made of copies of its parts.
-    fn copy_start(&mut self, value: Value, span: Span) -> Res<Result<Value, Copying>> {
+    /// made of copies of its parts. `own` is set when a `clone` of the program makes it.
+    fn copy_start(&mut self, value: Value, own: &mut bool, span: Span) -> Res<Result<Value, Copying>> {
         let value = strip(value);
         if let Value::Struct(name, _) | Value::Enum(name, ..) = &value {
             if let Some(func) = self.methods.get(&**name).and_then(|methods| methods.get("clone")).copied() {
+                *own = true;
                 return Ok(Ok(self.call(func, Some(Value::Borrow(cell(value.clone()))), Vec::new(), span)?));
             }
         }
@@ -11003,7 +11069,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             Value::Ptr(inner) => (CopyOf::Ptr, CopyFrom::Cells(Rc::new(vec![inner]))),
             other => return Ok(Ok(other.clone())),
         };
-        Ok(Err(Copying { kind, from, made: Vec::new() }))
+        Ok(Err(Copying { kind, from, at: 0, made: Vec::new(), keys: None }))
     }
 
     /// `a.equals(b)`: the struct's own `equals`, or field by field. The pairs of parts left to
@@ -11359,14 +11425,22 @@ impl<'a, 'e> Interp<'a, 'e> {
                     return Ok(Value::Void);
                 }
                 match name {
+                    // Each is looked for where the copies before it are in, and one whose copy is
+                    // there already leaves what is there, as `add` does.
                     "unionWith" => {
-                        let missing: Vec<Value> = {
-                            let (here, there) = (items.borrow(), other.borrow());
-                            there.keys().zip(there.values()).filter(|(key, _)| !here.contains_key(key)).map(|(_, value)| value.clone()).collect()
-                        };
-                        for value in missing {
+                        for at in 0..other.borrow().len() {
+                            let value = {
+                                let there = other.borrow();
+                                if items.borrow().contains_key(&there.keys[at]) {
+                                    continue;
+                                }
+                                there.held[at].clone()
+                            };
                             let copy = self.cloned(&value, span)?;
-                            items.borrow_mut().insert(key_of(&copy), copy);
+                            let added = items.borrow_mut().add(key_of(&copy), copy);
+                            if let Err(double) = added {
+                                self.let_go_now(double)?;
+                            }
                         }
                     }
                     "intersectWith" => {
@@ -11511,26 +11585,28 @@ impl<'a, 'e> Interp<'a, 'e> {
                 *items.cells_mut() = sorted;
                 Ok(Value::Void)
             }
-            // A key looked up by a slice is put in as a list of its own (choice 1853), not as
-            // the cells of what the slice looks at.
-            (Value::Map(_), "getOrAdd") if matches!(args[0], Value::List(_) | Value::Array(_) | Value::Slice(_) | Value::Bytes(..)) => {
-                let given = cells_of(&args[0]);
-                let items = match given.is_bytes() {
-                    true => Value::List(given),
-                    false => Value::List(Items::of(given.cells().to_vec())),
-                };
-                args[0] = self.cloned(&items, span)?;
-                Ok(collection_method(recv, name, args))
-            }
-            // A struct or a union as a key is only lent too: a missing one goes in as a copy (2990),
-            // as compiled code puts it, so a list or a struct inside it is not the one the caller
-            // holds. Text and numbers are not changed in place and go in as they are.
-            (Value::Map(entries), "getOrAdd") if has_parts(&args[0]) => {
-                let under = key_of(&args[0]);
+            // A list, a struct or a union as a key is only lent: one that is not there goes in as a
+            // copy (1853, 2990), as compiled code puts it, so that what is inside it is not what the
+            // caller holds. A slice goes in as a list of its own. Text and numbers are not changed
+            // in place and go in as they are.
+            (Value::Map(entries), "getOrAdd") if is_run(&args[0]) || has_parts(&args[0]) => {
+                let mut under = key_of(&args[0]);
                 let missing = !entries.borrow().contains_key(&under);
                 if missing {
-                    let key = self.cloned(&args[0], span)?;
-                    entries.borrow_mut().insert(under.clone(), (key, cell(args.remove(1))));
+                    let given = match is_run(&args[0]) {
+                        true => {
+                            let items = cells_of(&args[0]);
+                            match items.is_bytes() {
+                                true => Value::List(items),
+                                false => Value::List(Items::of(items.cells().to_vec())),
+                            }
+                        }
+                        false => args[0].clone(),
+                    };
+                    let key = self.cloned(&given, span)?;
+                    // It may be another key than the one given, and there too: what is there stays.
+                    under = key_of(&key);
+                    _ = entries.borrow_mut().add(under.clone(), (key, cell(args.remove(1))));
                 }
                 Ok(Value::Borrow(entries.borrow().get(&under).expect("just put there").1.clone()))
             }
@@ -14589,7 +14665,7 @@ fn collection_method(recv: Value, name: &str, mut args: Vec<Value>) -> Value {
         }
         (Value::Set(items), "add") => {
             let value = args.remove(0);
-            Value::Bool(items.borrow_mut().insert(key_of(&value), value).is_none())
+            Value::Bool(items.borrow_mut().add(key_of(&value), value).is_ok())
         }
         (Value::Set(items), "contains") => Value::Bool(items.borrow().contains_key(&key_of(&args[0]))),
         (Value::Set(items), "remove") => Value::Bool(items.borrow_mut().remove(&key_of(&args[0])).is_some()),
