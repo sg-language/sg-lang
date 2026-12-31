@@ -1,0 +1,11 @@
+getOrAdd, no copy
+1
+guest 20 leaves
+panic: there is no other 13
+  --> panic_task_group_clone_key.sg:13:13
+ 13 |             panic("there is no other 13")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `addedNone` started here:
+  --> panic_task_group_clone_key.sg:105:14
+ 105 |     none.add(addedNone())
+     |              ^^^^^^^^^^^

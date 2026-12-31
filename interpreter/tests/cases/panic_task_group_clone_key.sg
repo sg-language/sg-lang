@@ -1,0 +1,131 @@
+// A key that `getOrAdd`, `unionWith` or `clone` copies by a `clone` of the program (choice 4631),
+// which panics, or whose copy equals one that is there and panics as it ends: as the task of the
+// `TaskGroup` unwinds, what was copied and the value that was given end once each.
+static locked bool Calm = false
+
+struct Guest : IEquatable, IHashable, IClonable, IDisposable {
+    int number
+    string name
+
+    // The tens of the number; there is no other 13.
+    Guest clone(read this) {
+        if this.number == 13 {
+            panic("there is no other 13")
+        }
+        return Guest { number = this.number / 10, name = "a copy".clone() }
+    }
+
+    void dispose(ref this) {
+        print($"{this.name} {this.number} leaves")
+        // Only the first copy of 7 that leaves: one more panic on the way out would end the program.
+        if this.number == 7 && this.name == "a copy" {
+            var angry = false
+            lock Calm as calm {
+                angry = !calm
+                calm = true
+            }
+            if angry {
+                panic("the copy of 7 leaves in anger")
+            }
+        }
+    }
+}
+
+struct Room : IClonable, IDisposable {
+    int number
+
+    Room clone(read this) {
+        return Room { number = this.number + 1000 }
+    }
+
+    void dispose(ref this) {
+        print($"room {this.number} ends")
+    }
+}
+
+Guest guest(int number) {
+    return Guest { number = number, name = "guest".clone() }
+}
+
+async void addedNone() {
+    var rooms = HashMap<Guest, Room>()
+    print(rooms.getOrAdd(guest(20), Room { number = 1 }).number)
+    print(rooms.getOrAdd(guest(13), Room { number = 2 }).number)
+}
+
+async void addedHalf() {
+    var rooms = HashMap<List<Guest>, Room>()
+    print(rooms.getOrAdd(List<Guest> { guest(20), guest(30) }, Room { number = 1 }).number)
+    print(rooms.getOrAdd(List<Guest> { guest(40), guest(50), guest(13) }, Room { number = 2 }).number)
+}
+
+async void unitedHalf() {
+    var guests = HashSet<Guest> { guest(20) }
+    guests.unionWith(HashSet<Guest> { guest(30), guest(13) })
+    print(guests.length())
+}
+
+async void addedTwice() {
+    lock Calm as calm {
+        calm = false
+    }
+    var rooms = HashMap<Guest, Room>()
+    print(rooms.getOrAdd(guest(70), Room { number = 1 }).number)
+    print(rooms.getOrAdd(guest(71), Room { number = 2 }).number)
+}
+
+async void unitedTwice() {
+    lock Calm as calm {
+        calm = false
+    }
+    var guests = HashSet<Guest> { guest(20) }
+    guests.unionWith(HashSet<Guest> { guest(70), guest(71), guest(30) })
+    print(guests.length())
+}
+
+async void clonedTwice() {
+    lock Calm as calm {
+        calm = false
+    }
+    var guests = HashSet<Guest> { guest(20), guest(70), guest(71), guest(30) }
+    print(guests.clone().length())
+}
+
+async void clonedTwiceWithRooms() {
+    lock Calm as calm {
+        calm = false
+    }
+    var rooms = HashMap<Guest, Room> { { guest(20), Room { number = 1 } }, { guest(70), Room { number = 2 } }, { guest(71), Room { number = 3 } } }
+    print(rooms.clone().length())
+}
+
+async void main() {
+    print("getOrAdd, no copy")
+    var none = TaskGroup()
+    none.add(addedNone())
+    await none.whenAll()
+    print("getOrAdd, half a list")
+    var half = TaskGroup()
+    half.add(addedHalf())
+    await half.whenAll()
+    print("unionWith, half")
+    var united = TaskGroup()
+    united.add(unitedHalf())
+    await united.whenAll()
+    print("getOrAdd, twice")
+    var twice = TaskGroup()
+    twice.add(addedTwice())
+    await twice.whenAll()
+    print("unionWith, twice")
+    var again = TaskGroup()
+    again.add(unitedTwice())
+    await again.whenAll()
+    print("clone, twice")
+    var cloned = TaskGroup()
+    cloned.add(clonedTwice())
+    await cloned.whenAll()
+    print("clone with rooms, twice")
+    var rooms = TaskGroup()
+    rooms.add(clonedTwiceWithRooms())
+    await rooms.whenAll()
+}
