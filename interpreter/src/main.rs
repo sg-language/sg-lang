@@ -879,7 +879,11 @@ fn main() -> ExitCode {
         if !matches!(rest.as_slice(), [] | ["--stdio"]) {
             return usage();
         }
-        let code = sg::lsp::serve(std::io::stdin().lock(), std::io::stdout());
+        #[cfg(own_memory)]
+        let at_rest = own_memory::give_back;
+        #[cfg(not(own_memory))]
+        let at_rest = || ();
+        let code = sg::lsp::serve(std::io::stdin().lock(), std::io::stdout(), at_rest);
         return ExitCode::from(code as u8);
     }
     let mut only = None;
@@ -1185,4 +1189,12 @@ fn input_waits() -> bool {
     #[cfg(windows)]
     let Ok(own) = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned() else { return true };
     !std::fs::File::from(own).metadata().is_ok_and(|meta| meta.is_file())
+}
+
+/// Where the tests run, `build.rs` had a C compiler that compiles for this very place, so an `sg` without the allocator it can bring
+/// is a mistake there (choice 4621).
+#[cfg(all(test, not(own_memory)))]
+#[test]
+fn sg_has_an_allocator_of_its_own() {
+    panic!("`build.rs` linked none in");
 }

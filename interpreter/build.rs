@@ -18,7 +18,7 @@
 //! do, which are part of this program and not of `sg` (choice 4590).
 //!
 //! It compiles the allocator a program built for release brings, with the C compiler that is here (`src/allocator.rs`), so that
-//! the first program `sg` builds does not wait for it (choice 4620).
+//! the first program `sg` builds does not wait for it (choice 4620), and gives it to `sg` itself too (choice 4621).
 
 #[path = "src/allocator.rs"]
 mod allocator;
@@ -68,13 +68,14 @@ fn main() {
     std_names(&root);
     system_names(&root);
     std_c_files();
-    mimalloc_files(&root, windows);
+    mimalloc_files(&root);
 }
 
 /// The C files of mimalloc in `src/runtime/mimalloc/` (choice 4067), each by its path from there
 /// and its text, for `src/mimalloc.rs`, in the order of the bytes of the paths.
-fn mimalloc_files(root: &str, windows: bool) {
+fn mimalloc_files(root: &str) {
     println!("cargo:rerun-if-changed=src/runtime/mimalloc");
+    println!("cargo:rerun-if-changed=src/own_memory.rs");
     let top = Path::new(root).join("src").join("runtime").join("mimalloc");
     let mut files: Vec<(String, String)> = Vec::new();
     let mut folders = vec![(top, String::new())];
@@ -106,9 +107,9 @@ fn mimalloc_files(root: &str, windows: bool) {
     match made {
         Ok((place, sum, library)) => {
             code.push_str(&format!("    Ready {{ place: {place:?}, sum: {sum:?}, library: include_bytes!({library:?}) }},\n"));
-            match for_sg(&place) {
-                true => own_memory(&library, windows),
-                false => println!("cargo:warning=`sg` takes its own memory from the system, since the C compiler `CC` names compiles for another place"),
+            match own_memory(root, &place, &library) {
+                Ok(words) => words.iter().for_each(|word| println!("cargo:{word}")),
+                Err(why) => println!("cargo:warning=`sg` takes its own memory from the system: {}", why.lines().collect::<Vec<_>>().join(" | ")),
             }
         }
         Err(why) => println!("cargo:warning=`sg` brings no allocator that is ready, so the first program it builds waits a second for one: {}", why.lines().collect::<Vec<_>>().join(" | ")),
@@ -137,13 +138,51 @@ fn for_sg(place: &str) -> bool {
     processor && system && place.contains("__SIZEOF_POINTER__=8") && !place.contains("__SANITIZE_")
 }
 
-/// Gives `sg` itself the allocator `library` (`src/own_memory.rs`, choice 4621).
-fn own_memory(library: &Path, windows: bool) {
-    println!("cargo:rustc-cfg=own_memory");
-    println!("cargo:rustc-link-search=native={}", library.parent().unwrap_or(library).display());
-    if windows {
+/// What gives `sg` itself the allocator `library`, made for `place` (`src/own_memory.rs`, choice 4621), as words for cargo: once a small
+/// program of Rust was linked with it in the same way, and ran. `sg` could not be built at all where that fails.
+fn own_memory(root: &str, place: &str, library: &Path) -> Result<Vec<String>, String> {
+    if !for_sg(place) {
+        return Err("the C compiler compiles for another place than Rust does".to_string());
+    }
+    let link: &[&str] = match (cfg!(windows), std::env::var("CARGO_CFG_TARGET_ENV").as_deref()) {
         // It is made for a program, which has C's library in it, and names that one to the linker; Rust links `sg` with the system's.
-        println!("cargo:rustc-link-arg-bins=/NODEFAULTLIB:libcmt");
+        (true, _) => &["/NODEFAULTLIB:libcmt"],
+        // Rust brings all else that a program with musl is linked with, and not what GCC's own code calls.
+        (_, Ok("musl")) => &["-lgcc"],
+        _ => &[],
+    };
+    let folder = library.parent().ok_or("the allocator is in no folder")?;
+    let tried = folder.join("tried");
+    if !tried.is_file() {
+        let trial = folder.join("trial");
+        let (source, program) = (trial.join("trial.rs"), trial.join(if cfg!(windows) { "trial.exe" } else { "trial" }));
+        let own = Path::new(root).join("src").join("own_memory.rs");
+        let text = format!("#[path = {own:?}]\nmod own_memory;\nfn main() {{\n    let words: Vec<String> = (0..99_999).map(|n| n.to_string()).collect();\n    assert!(words.concat().len() == 488_885);\n    own_memory::give_back();\n}}\n");
+        std::fs::create_dir_all(&trial).and_then(|()| std::fs::write(&source, text)).map_err(|error| format!("cannot write {}: {error}", source.display()))?;
+        let mut rustc = std::process::Command::new(std::env::var_os("RUSTC").unwrap_or("rustc".into()));
+        rustc.args(["--edition=2021", "--cap-lints=allow", "-o"]).arg(&program).arg("-L").arg(folder).arg(&source);
+        rustc.args(link.iter().map(|word| format!("-Clink-arg={word}")));
+        if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
+            let mut word = OsString::from("-Clinker=");
+            word.push(linker);
+            rustc.arg(word);
+        }
+        rustc.args(std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default().split('\x1f').filter(|flag| !flag.is_empty()));
+        run(&mut rustc).and_then(|_| run(&mut std::process::Command::new(&program)))?;
+        let _ = std::fs::remove_dir_all(&trial);
+        std::fs::write(&tried, "").map_err(|error| format!("cannot write {}: {error}", tried.display()))?;
+    }
+    let mut words = vec!["rustc-cfg=own_memory".to_string(), format!("rustc-link-search=native={}", folder.display())];
+    words.extend(link.iter().map(|word| format!("rustc-link-arg-bins={word}")));
+    Ok(words)
+}
+
+/// Runs `command`, and gives what it wrote, or what it said where it did not end well.
+fn run(command: &mut std::process::Command) -> Result<Vec<u8>, String> {
+    match command.stdin(std::process::Stdio::null()).output() {
+        Ok(output) if output.status.success() => Ok(output.stdout),
+        Ok(output) => Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))),
+        Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
     }
 }
 
@@ -157,11 +196,6 @@ fn ready(files: &[(&str, &str)], out: &Path) -> Result<(String, String, PathBuf)
         Err(_) => r"C:\Program Files\LLVM\bin\clang.exe".into(),
     };
     let compiler: OsString = std::env::var_os("CC").filter(|cc| !cc.is_empty()).unwrap_or_else(|| if cfg!(windows) { on_windows() } else { "cc".into() });
-    let run = |command: &mut std::process::Command| match command.stdin(std::process::Stdio::null()).output() {
-        Ok(output) if output.status.success() => Ok(output.stdout),
-        Ok(output) => Err(String::from_utf8_lossy(&output.stderr).lines().take(12).collect::<Vec<_>>().join("\n")),
-        Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
-    };
     let ask = |words: &[&str]| run(std::process::Command::new(&compiler).args(words)).map(|said| String::from_utf8_lossy(&said).into_owned());
     let place = allocator::place(&ask(&[allocator::OWN, allocator::NAMES].concat())?).ok_or("the C compiler does not say for which machine it compiles")?;
     let oldest = format!("-mmacosx-version-min={}.{}", allocator::OLDEST_MACOS / 10_000, allocator::OLDEST_MACOS / 100 % 100);

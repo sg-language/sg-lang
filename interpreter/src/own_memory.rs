@@ -14,11 +14,19 @@ extern "C" {
     fn mi_zalloc(size: usize) -> *mut c_void;
     fn mi_realloc(block: *mut c_void, size: usize) -> *mut c_void;
     fn mi_free(block: *mut c_void);
+    fn mi_collect(force: bool);
 }
 
 /// From here on a block is the system's, as in a program (`SG_LARGE` in `core.c`): its `realloc` makes a block longer where it lies
 /// or moves its pages, where mimalloc copies it each time it grows.
-const LARGE: usize = match option_env!("SG_OWN_LARGE") { Some(_) => usize::MAX, None => 1 << 18 };
+const LARGE: usize = 1 << 18;
+
+/// Gives the pages back to the system that hold no block. mimalloc does so by itself a second after they were let go of, but only while
+/// more is asked of it, and the language server may then do nothing for an hour.
+pub fn give_back() {
+    // SAFETY: it may be called on any thread, whatever the others do.
+    unsafe { mi_collect(true) }
+}
 
 struct Own;
 
@@ -65,3 +73,45 @@ unsafe impl GlobalAlloc for Own {
 
 #[global_allocator]
 static OWN: Own = Own;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Blocks of every size and alignment there may be, on both sides of `LARGE`: each as aligned as was asked, zeroed where that was
+    /// asked, and what it held still there when it has grown or shrunk from one allocator into the other.
+    #[test]
+    fn a_block_keeps_what_it_holds() {
+        let sizes = [1, 7, 8, 9, 16, 20, 24, 40, 48, 100, 1000, 4096, 70_000, LARGE - 1, LARGE, LARGE + 1, 3 * LARGE];
+        for align in [1, 2, 4, 8, 16, 32, 64, 4096] {
+            for (size, to) in sizes.iter().flat_map(|size| sizes.map(|to| (*size, to))) {
+                let layout = Layout::from_size_align(size, align).unwrap();
+                // SAFETY: each block is written and read within its layout, and given back with the one it was last given.
+                unsafe {
+                    let zeroed = OWN.alloc_zeroed(layout);
+                    assert!((0..size).all(|at| *zeroed.add(at) == 0), "{size} bytes at {align}");
+                    let block = OWN.alloc(layout);
+                    assert!(block as usize % align == 0 && zeroed as usize % align == 0, "{size} bytes at {align}");
+                    (0..size).for_each(|at| block.add(at).write(at as u8));
+                    let moved = OWN.realloc(block, layout, to);
+                    assert!(moved as usize % align == 0 && (0..size.min(to)).all(|at| *moved.add(at) == at as u8), "{size} bytes at {align} to {to}");
+                    OWN.dealloc(moved, Layout::from_size_align(to, align).unwrap());
+                    OWN.dealloc(zeroed, layout);
+                }
+            }
+        }
+        give_back();
+    }
+
+    /// The values of `sg` lie in mimalloc's blocks, and those it hands to C do not.
+    #[test]
+    fn a_value_lies_in_it() {
+        extern "C" {
+            fn mi_is_in_heap_region(block: *const c_void) -> bool;
+        }
+        let (small, large) = (Box::new([1_u64; 5]), vec![1_u8; LARGE]);
+        // SAFETY: it only looks where the address lies.
+        let is_in = |block: *const c_void| unsafe { mi_is_in_heap_region(block) };
+        assert!(is_in((&raw const *small).cast()) && !is_in(large.as_ptr().cast()));
+    }
+}
