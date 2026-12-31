@@ -47,6 +47,9 @@ use crate::text::{Lines, Shift};
 /// How long the text must stay as it is before it is checked.
 const QUIET: Duration = Duration::from_millis(300);
 
+/// How long the worker has had nothing to do before the memory it let go of goes back to the system.
+const REST: Duration = Duration::from_secs(1);
+
 /// The most bytes one message may have.
 const MAX_MESSAGE: usize = 64 << 20;
 /// The longest line of a header, its end included: `Content-Length` and `Content-Type` take
@@ -252,8 +255,9 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<String>, String> {
     String::from_utf8(body).map(Some).map_err(|_| "a message that is not UTF-8".to_string())
 }
 
-/// Serves until the editor says `exit` or closes the input. The exit code: 0 after `shutdown`.
-pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static) -> i32 {
+/// Serves until the editor says `exit` or closes the input. The exit code: 0 after `shutdown`. `at_rest` is called each time it has
+/// had nothing to do for a while.
+pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static, at_rest: fn()) -> i32 {
     // A file opened in an editor is no reason to reach the network: packages come from the
     // cache alone (choice 1591).
     crate::fetch::fetch_nothing();
@@ -262,7 +266,7 @@ pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static) -> i3
     let (changed, jobs) = mpsc::channel::<Job>();
     let checker = {
         let (state, out) = (state.clone(), out.clone());
-        std::thread::spawn(move || work(&jobs, &state, &out))
+        std::thread::spawn(move || work(&jobs, &state, &out, at_rest))
     };
     // The requests answered from the text alone, with no check (the parts that fold, the
     // layout), are answered on a thread of their own: a long text keeps no message waiting
@@ -441,25 +445,29 @@ fn answer_from_text(state: &Arc<Mutex<State>>, id: Json, method: &str, params: &
 
 /// The worker: the checks, each once the texts have been quiet for a while, and the requests
 /// answered from a check, in the order they came.
-fn work(jobs: &mpsc::Receiver<Job>, state: &Arc<Mutex<State>>, out: &Out) {
-    // Whether a change waits to be checked.
-    let mut unchecked = false;
+fn work(jobs: &mpsc::Receiver<Job>, state: &Arc<Mutex<State>>, out: &Out, at_rest: fn()) {
+    // Whether a change waits to be checked, and whether anything was done since the last rest.
+    let (mut unchecked, mut worked) = (false, false);
     loop {
-        let job = match unchecked {
+        let next = match (unchecked, worked) {
             // Changes that come close together are checked once.
-            true => match jobs.recv_timeout(QUIET) {
-                Ok(job) => job,
-                Err(RecvTimeoutError::Timeout) => {
-                    check_open(state, out);
-                    unchecked = false;
-                    continue;
-                }
-                Err(RecvTimeoutError::Disconnected) => return,
-            },
-            false => match jobs.recv() {
-                Ok(job) => job,
-                Err(_) => return,
-            },
+            (true, _) => jobs.recv_timeout(QUIET),
+            (false, true) => jobs.recv_timeout(REST),
+            (false, false) => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let job = match next {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) if unchecked => {
+                check_open(state, out);
+                (unchecked, worked) = (false, true);
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                at_rest();
+                worked = false;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
         };
         match job {
             Job::Changed => unchecked = true,
@@ -472,6 +480,7 @@ fn work(jobs: &mpsc::Receiver<Job>, state: &Arc<Mutex<State>>, out: &Out) {
                     unchecked = false;
                 }
                 answer(state, out, ask);
+                worked = true;
             }
         }
     }

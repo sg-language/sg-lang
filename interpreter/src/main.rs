@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 
 use sg::{end_if_closed, Stop};
 
+#[cfg(own_memory)]
+mod own_memory;
+
 /// A line of the tool's own on the standard error: a check's error, what it could not do. What
 /// it holds of a name or a path is written plain (`plain::message`): nothing of it drives the
 /// terminal, and a line after the first stands in. A pipe whose reader is gone ends the tool by
@@ -89,6 +92,8 @@ struct Machine {
     target: Option<String>,
     flags: Vec<String>,
     static_program: bool,
+    /// The cache takes a note of the build (`sg::unchanged`), of which a program that is made for one run has no use.
+    noted: bool,
 }
 
 /// Writes the program as C. Without `out` the C goes to the output; with it, the C compiler
@@ -96,6 +101,8 @@ struct Machine {
 /// optimises; otherwise a debug build, which checks. `made` with `Made::Tests`: the program that
 /// runs the `test` blocks instead of `main`; with a folder, those of every module in it.
 fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &Machine, dirs: &[PathBuf], only: Option<String>) -> ExitCode {
+    let began = std::time::SystemTime::now();
+    let asked = (machine.noted && out.is_some()).then(|| sg::unchanged::Asked::new(machine.static_program, &machine.flags));
     let mut sources = match sg::load(&os_path(path), made == Made::Tests) {
         Ok(sources) => sources,
         Err(error) => {
@@ -109,6 +116,14 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         if !keeps_test(&mut sources, name) {
             return ExitCode::from(2);
         }
+    }
+    // With nothing changed since the last build the program is there already (choice 4610).
+    let note = asked.zip(out.as_deref()).and_then(|(asked, out)| {
+        let how = [if release { "release" } else { "debug" }, if made == Made::Tests { "tests" } else { "program" }, if machine.static_program { "static" } else { "" }];
+        sg::unchanged::Build::of(asked, &sources, &os_path(&sg::cc::program_file(out)), &how, &machine.flags, began)
+    });
+    if note.as_ref().is_some_and(sg::unchanged::Build::stands) {
+        return ExitCode::SUCCESS;
     }
     let name = library_name(path);
     let emitted = match made {
@@ -286,7 +301,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     let holds_all = |ran: &std::io::Result<std::process::Output>| ran.as_ref().is_ok_and(|output| output.status.success()) && !sg::cc::asks_for_a_loader(&written);
     let on_linux = machine.static_program && cfg!(target_os = "linux");
     let mut without_allocator = None;
-    let (ran, ready) = loop {
+    let (ran, ready, units) = loop {
         let mut cc = std::process::Command::new(given.get_program());
         cc.args(given.get_args());
         // Each is from the cache, or made while the units are: those that did not change are from it too (choice 4561).
@@ -367,7 +382,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         match ran {
             Ok(ran) => {
                 built.iter().for_each(|built| end_if_closed(std::io::stderr().write_all(&built.said)));
-                break (ran, whole && built.is_some());
+                break (ran, whole && built.is_some(), built.map(|built| (built, besides)));
             }
             // What the cache had may be broken, or of another machine: it is made again, and this program in one text, which does without.
             Err(why) => {
@@ -386,6 +401,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
         Err(_) => String::new(),
     };
+    let quiet = said.is_empty() && without_allocator.is_none() && why_whole.is_none() && units.as_ref().is_some_and(|(units, _)| units.said.is_empty());
     let status = ran.map(|output| output.status);
     let fresh = std::fs::metadata(&written).and_then(|meta| meta.modified()).is_ok_and(|after| ready || before != Some(after));
     let cc_named = std::env::var("CC").is_ok_and(|cc| !cc.is_empty());
@@ -408,6 +424,10 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
         if let Some((what, why)) = why_whole {
             tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be {what}: {why}");
+        }
+        // What was said of a build is said again by the next one, which is then made whole.
+        if let (Some(note), Some((units, besides)), true) = (note, units, quiet) {
+            note.done(&sources, &units, &besides, &libs);
         }
     }
     let status = match (made, status) {
@@ -876,7 +896,11 @@ fn main() -> ExitCode {
         if !matches!(rest.as_slice(), [] | ["--stdio"]) {
             return usage();
         }
-        let code = sg::lsp::serve(std::io::stdin().lock(), std::io::stdout());
+        #[cfg(own_memory)]
+        let at_rest = own_memory::give_back;
+        #[cfg(not(own_memory))]
+        let at_rest = || ();
+        let code = sg::lsp::serve(std::io::stdin().lock(), std::io::stdout(), at_rest);
         return ExitCode::from(code as u8);
     }
     let mut only = None;
@@ -1069,6 +1093,7 @@ fn main() -> ExitCode {
                     }
                 }
             }
+            machine.noted = matches!(made, Made::Program | Made::Tests);
             return build(path, out, release, made, &machine, &dirs, only);
         }
         [..] if lead < args.len() => {
@@ -1182,4 +1207,12 @@ fn input_waits() -> bool {
     #[cfg(windows)]
     let Ok(own) = std::os::windows::io::AsHandle::as_handle(&std::io::stdin()).try_clone_to_owned() else { return true };
     !std::fs::File::from(own).metadata().is_ok_and(|meta| meta.is_file())
+}
+
+/// Where the tests run, `build.rs` had a C compiler that compiles for this very place, so an `sg` without the allocator it can bring
+/// is a mistake there (choice 4621).
+#[cfg(all(test, not(own_memory)))]
+#[test]
+fn sg_has_an_allocator_of_its_own() {
+    panic!("`build.rs` linked none in");
 }

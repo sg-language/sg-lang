@@ -80,7 +80,7 @@ the same way ([choices 4420](../../../design/decisions/2026-12-28.md#p-256-by-pr
 [4422](../../../design/decisions/2026-12-28.md#aes-gcm-on-arm64-by-proven-machine-code) and
 [4423](../../../design/decisions/2026-12-28.md#aes-gcm-on-x86-64-in-wide-registers)).
 
-Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release build, whose files are carried byte for
+Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release build and of `sg` itself, whose files are carried byte for
 byte too, and compiled on their own, most often where `sg` itself is built (`build.rs`), else by `src/cc.rs`. `mimalloc_pages.h` is SG's part of it: on Linux it is compiled in front of
 those files, and says which pages they ask the system for: huge ones only where a program fills them ([choice
 4436](../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)).

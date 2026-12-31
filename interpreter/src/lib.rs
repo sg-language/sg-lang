@@ -95,6 +95,7 @@ pub mod trust;
 pub mod types;
 pub mod unicode;
 pub mod unicode_tables;
+pub mod unchanged;
 pub mod units;
 pub mod unread;
 pub mod unwritten;
@@ -277,6 +278,7 @@ fn embeds(prog: &mut ast::Program, sources: &Sources) -> Result<(), Diag> {
                 .note("the program carries the bytes, and so does the C it is compiled from"));
         }
         let canonical = std::fs::canonicalize(&place).unwrap_or_else(|_| place.clone());
+        sources.embedded.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(std::path::absolute(&place).unwrap_or_else(|_| place.clone()));
         if let Some(bytes) = read.get(&canonical) {
             embed.bytes = Some(bytes.clone());
             continue;
