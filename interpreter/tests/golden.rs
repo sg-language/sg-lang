@@ -3308,6 +3308,62 @@ fn a_loop_that_adds_up_is_marked_for_gcc() {
     assert!(marked(&sg::emit_c(PROGRAM, "sums.sg", true).unwrap()).is_empty(), "a debug build marks none");
 }
 
+/// An `if` of a release build that only counts, in a loop that does not read the count, adds its number or 0 and leaves
+/// no branch (choice 4604). One the loop reads keeps its branch, a place that moves on above all: the next round would
+/// wait for the comparison of this one. So do a condition of two parts, whose second the branch spares, a value that is
+/// no number written there, an `else`, a fraction, and an `if` in no loop; and all of them in a debug build, which tests
+/// the sum.
+#[test]
+fn an_if_that_only_counts_has_no_branch() {
+    const PROGRAM: &str = "void main() {\n\
+            var text = \"a b  c\"\n\
+            nint at = 0\n\
+            int spaces = 0\n\
+            int down = 0\n\
+            int bytes = 0\n\
+            int others = 0\n\
+            int both = 0\n\
+            double part = 0.0\n\
+            while at < text.length() {\n\
+                if text[at] == ' ' {\n\
+                    spaces += 1\n\
+                }\n\
+                if text[at] > 'a' {\n\
+                    down -= 2\n\
+                }\n\
+                if text[at] == 'b' {\n\
+                    bytes += (int)text[at]\n\
+                }\n\
+                if text[at] > 'a' && text[at] % 7 == 1 {\n\
+                    both += 1\n\
+                }\n\
+                if text[at] == 'c' {\n\
+                    others += 1\n\
+                } else {\n\
+                    others += 3\n\
+                }\n\
+                if text[at] != 'z' {\n\
+                    part += 1.0\n\
+                }\n\
+                if text[at] != 'y' {\n\
+                    at += 1\n\
+                }\n\
+            }\n\
+            if at == 6 {\n\
+                spaces += 1\n\
+            }\n\
+            print($\"{at} {spaces} {down} {bytes} {others} {both} {part}\")\n\
+        }\n";
+    let chosen = |code: &str| code.lines().filter(|line| line.contains(" ? ") && line.trim_end().ends_with(" : 0);")).map(|line| line.trim().split(" = ").next().unwrap().to_string()).collect::<Vec<_>>();
+    let main = |code: &str| {
+        let from = &code[code.find("void f_main(void) {").expect("the function of `main`")..];
+        from[..from.find("\n}\n").expect("its end")].to_string()
+    };
+    let release = main(&sg::emit_c(PROGRAM, "counts.sg", false).unwrap());
+    assert_eq!(chosen(&release), ["v_spaces_1", "v_down_1"], "the two that only count, and no other");
+    assert!(chosen(&main(&sg::emit_c(PROGRAM, "counts.sg", true).unwrap())).is_empty(), "a debug build keeps every branch");
+}
+
 /// The digits of a `double` as every other processor finds them, by `sg_dragon` alone, which on these is asked only for
 /// what `sg_near_digits` leaves (choice 4380).
 #[test]
