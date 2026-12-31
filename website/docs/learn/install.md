@@ -25,7 +25,7 @@ cd sg-lang/interpreter
 cargo build --release
 ```
 
-The command is `target/release/sg`; put it on your `PATH`. The build uses the C compiler too, for the allocator that sg adds to
+The command is `target/release/sg`; put it on your `PATH`, and `sg --version` answers in a terminal. The build uses the C compiler too, for the allocator that sg adds to
 programs and uses itself. Without one it says so and goes on: `sg` is then slower, by about a fifth, and compiles the allocator with the
 first program you build for release. If you build
 your programs with a compiler you name in `CC`, name it here as well.
@@ -45,6 +45,7 @@ sg test hello.sg                 # runs its tests; --compiled runs them compiled
 sg emit-c hello.sg               # prints the C
 sg help read                     # the page of a word, with no network
 sg build --help                  # the page of a command
+sg --version                     # the version of sg
 ```
 
 A folder is a program too (`sg shop`): every `.sg` file in it, with the folders beside it as its modules.
