@@ -10019,7 +10019,7 @@ impl<'a> Emitter<'a> {
         // The call the panic came out of had a block of its own, which goes when this task ends: the
         // tasks that call held are waited for where they lie in it (`sg_left`).
         if apart {
-            text.push_str("    if (sg_f->sg_apart) sg_frame_left(*(void**)&sg_f->sg_u);\n");
+            text.push_str("    if (__builtin_expect(sg_f->sg_apart, 0)) sg_frame_left(*(void**)&sg_f->sg_u);\n");
         }
         text.push_str("}
 ");
