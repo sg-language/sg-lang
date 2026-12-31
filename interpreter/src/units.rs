@@ -1130,8 +1130,9 @@ struct Sizes {
     tiny: u32,
     /// Up to how much one whose address is used is.
     addressed: u32,
-    /// How far from a loop a function still counts as one the loop calls.
-    hot: u32,
+    /// How far from a loop a function still counts as one the loop calls, and how much one on the way there counts for at most: a
+    /// long one is gone through in each round as well, and so is what it calls.
+    hot: (u32, u32),
     /// Up to how long a function that one other calls stands in the unit of that one.
     near: usize,
     /// The same of a function made for the program that one of its own calls: an edit changes the caller and not it.
@@ -1146,7 +1147,7 @@ impl Sizes {
     /// As measured; without bodies of others where the build does not optimise (`lent`), which has no use for them.
     fn measured(lent: bool) -> Self {
         let weight = |most: u32| if lent { most } else { 0 };
-        Sizes { own_way: weight(400), way: weight(35), tiny: weight(6), addressed: weight(10), hot: 150, near: 20_000, beside: 500, own: (8_000, 60_000), std: (200_000, 400_000) }
+        Sizes { own_way: weight(400), way: weight(100), tiny: weight(6), addressed: weight(10), hot: (150, 80), near: 20_000, beside: 500, own: (8_000, 60_000), std: (200_000, 400_000) }
     }
 }
 
@@ -1275,6 +1276,8 @@ struct Need {
 const C_FILES: &str = "c-files";
 /// How the groups of the program's files of SG start.
 const OWN: &str = "own-";
+/// The group of the runtime.
+const RUNTIME: &str = "runtime";
 /// How the path of a file of `std` starts.
 const BUILT_IN: &str = "<built-in>";
 
@@ -1415,8 +1418,8 @@ impl<'t> Plan<'t> {
             quick: Vec::new(),
         };
         let reached = plan.reached();
-        plan.hot = plan.ways(|number| reached[number], sizes.hot).into_iter().map(|way| way != NONE).collect();
-        plan.ways = plan.ways(|number| reached[number] && plan.of_file[number], sizes.own_way);
+        plan.hot = plan.ways(|number| reached[number], sizes.hot.0, sizes.hot.1).into_iter().map(|way| way != NONE).collect();
+        plan.ways = plan.ways(|number| reached[number] && plan.of_file[number], sizes.own_way, u32::MAX);
         plan.warm = plan.warm();
         plan.quick = plan.quick();
         // What stands once. A constant whose address nothing takes is known in each unit.
@@ -1482,12 +1485,12 @@ impl<'t> Plan<'t> {
     }
 
     /// How much a round of a loop that waits for nothing goes through until it comes to the end of each function, for the loops of
-    /// the functions `reached` has: the weight of all on the shortest way there, itself with it. `NONE` for one that is further
-    /// than `most` and is not called by the loop itself.
-    fn ways(&self, reached: impl Fn(usize) -> bool, most: u32) -> Vec<u32> {
+    /// the functions `reached` has: the weight of all on the shortest way there, itself with it, each counted up to `each`. `NONE`
+    /// for one that is further than `most` and is not called by the loop itself.
+    fn ways(&self, reached: impl Fn(usize) -> bool, most: u32, each: u32) -> Vec<u32> {
         use std::cmp::Reverse;
         let text = self.text;
-        let weight = |number: u32| text.items[number as usize].weight;
+        let weight = |number: u32| text.items[number as usize].weight.min(each);
         let called = |names: &[u32]| names.iter().flat_map(|name| self.givers(*name)).copied().filter(|other| text.items[*other as usize].kind == Kind::Function && !text.items[*other as usize].cold).collect::<Vec<u32>>();
         let mut ways = vec![NONE; text.items.len()];
         let mut left = std::collections::BinaryHeap::new();
@@ -1585,28 +1588,18 @@ impl<'t> Plan<'t> {
                 }
             }
         }
-        // The group of each: the file it comes from, the module, or what it is made for. Its number stands for the unit of
-        // each until that is known.
-        let mut home: Vec<(bool, String)> = vec![(false, String::new()); text.items.len()];
-        let mut numbers: HashMap<(bool, String), u32> = HashMap::new();
-        for number in (0..text.items.len()).filter(|number| once[*number]) {
-            home[number] = self.group(number, before, mine[number], first_file);
-            let next = numbers.len() as u32;
-            self.unit[number] = *numbers.entry(home[number].clone()).or_insert(next);
-        }
+        // The group of each: the file it comes from, the module, or what it is made for.
         let mut groups: std::collections::BTreeMap<(bool, String, bool), Vec<u32>> = std::collections::BTreeMap::new();
         let mut follows: Vec<Vec<u32>> = vec![Vec::new(); text.items.len()];
         for (number, item) in text.items.iter().enumerate().filter(|(number, _)| once[*number]) {
             let size = (item.to - item.from) as usize;
             let by = caller[number];
-            // A function one other calls stands beside it, where the C compiler writes it into its caller; but not away from
-            // what it calls itself where that has to stay.
-            let leaves_some = || self.unit[number] != self.unit[by as usize] && self.called_beside(number_of(number)).iter().any(|other| caller[*other as usize] != number_of(number));
-            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (self.of_file[number] == self.of_file[by as usize] || (!self.of_file[number] && (self.hot[number] || size <= sizes.beside))) && !leaves_some() {
+            // A function one other calls stands beside it, where the C compiler writes it into its caller.
+            if item.kind == Kind::Function && !item.root && size <= sizes.near && by < MANY && once[by as usize] && text.items[by as usize].kind == Kind::Function && number < first_file && (by as usize) < first_file && (mine[by as usize] || !mine[number]) && !self.is_apart(number) && (self.quick[by as usize] || !self.quick[number]) && (self.of_file[number] == self.of_file[by as usize] || (!self.of_file[number] && (self.hot[number] || size <= sizes.beside))) {
                 follows[by as usize].push(number_of(number));
                 continue;
             }
-            let (own, name) = std::mem::take(&mut home[number]);
+            let (own, name) = self.group(number, before, mine[number], first_file);
             // The program's own C is one text, compiled as its writer expects of a release build.
             let quick = self.quick[number] || name == C_FILES;
             groups.entry((own, name, quick)).or_default().push(number_of(number));
@@ -1711,7 +1704,7 @@ impl<'t> Plan<'t> {
                 None if text.name(name).windows(4).any(|part| part == b"3std") => (false, "std-glue".to_string()),
                 // What the types of the language need (`List<int>`), which the next edit may ask for one more of.
                 None if number >= text.made.0 => (true, "made-glue".to_string()),
-                None => (false, "runtime".to_string()),
+                None => (false, RUNTIME.to_string()),
             },
         }
     }
@@ -1768,8 +1761,9 @@ impl<'t> Plan<'t> {
 
     /// The functions of other units whose bodies `unit` has: those its loops call, and those these call, as long as all that
     /// is on the way from the loop is not more than a limit, since only then may all of it be written into the loop. A loop
-    /// of the program's own has a wide one; from any other the way is counted from the unit on. A function that would have to call
-    /// what it has beside it where it stands is not among them: one call of it costs less than a copy with several in it.
+    /// of the program's own has a wide one; from any other the way is counted from the unit on, and from the function it is in where
+    /// that is lent itself: what is lent is to be as quick as where it stands. A function of the runtime that would have to call
+    /// what it has beside it there is not lent: one call of it costs less than a copy with several in it.
     fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
         let (text, sizes, held) = (self.text, self.sizes, &self.units[unit as usize]);
         // How much more may be on the way from each: the most by any way that leads to it.
@@ -1807,14 +1801,20 @@ impl<'t> Plan<'t> {
                     match found.entry(*other) {
                         std::collections::hash_map::Entry::Occupied(known) if *known.get() >= after => continue,
                         std::collections::hash_map::Entry::Occupied(mut known) => _ = known.insert(after),
-                        std::collections::hash_map::Entry::Vacant(new) => _ = new.insert(after),
+                        std::collections::hash_map::Entry::Vacant(new) => {
+                            new.insert(after);
+                            if !everywhere && !text.calls_in_loops(next).is_empty() {
+                                left.push_back((*other, false, sizes.way));
+                            }
+                        }
                     }
                     left.push_back((*other, true, after));
                 }
             }
         }
         let mut wanted: std::collections::HashSet<u32> = found.into_keys().filter(|number| self.unit[*number as usize] != NONE).collect();
-        let beside: Vec<(u32, Vec<u32>)> = wanted.iter().map(|number| (*number, self.called_beside(*number))).collect();
+        let of_runtime = |number: u32| self.units[self.unit[number as usize] as usize].name.starts_with(RUNTIME);
+        let beside: Vec<(u32, Vec<u32>)> = wanted.iter().filter(|number| of_runtime(**number)).map(|number| (*number, self.called_beside(*number))).collect();
         loop {
             let before = wanted.len();
             for (number, called) in &beside {
@@ -2324,7 +2324,7 @@ pub fn build(cc: &Command, code: &str, work: &Path, lent: bool) -> Result<Built,
         return Err(Not::Asked);
     }
     // A debugger and a sanitizer read the lines of SG; nothing else does.
-    let debugged = words.iter().any(|word| word.starts_with("-g") && word != "-g0" && !word.starts_with("-gno"));
+    let debugged = crate::cc::is_debugged(words.iter());
     let lines = debugged || words.iter().any(|word| word.starts_with("-fsanitize"));
     let compiler = cc.get_program().to_owned();
     let flags = crate::cc::compile_only(cc.get_args());
@@ -2665,20 +2665,21 @@ mod tests {
         for (body, usual) in [
             ("while (a()) { if (__builtin_expect(b == 0, 0)) stop(); c(); }", "a c"),
             ("if (__builtin_expect(b == ')', 0)) { x(\"a } \\\" b\"); if (c) y(); } else d();", "d"),
-            ("if (__builtin_expect(b, 0)) x = (pair){ y() }; d();", "d"),
+            ("if (__builtin_expect(!b, 0)) x = (pair){ y() }; d();", "d"),
             // Where the usual way leaves, the rest of the block is the other one, up to its end.
-            ("if (a()) { if (__builtin_expect(b, 1)) return c(); x(); { y(); } z(); } d();", "a c d"),
-            ("for (;;) { if (__builtin_expect(b, 1)) { a(); if (b) e(); continue; } x(); } d();", "a e d"),
-            ("if (__builtin_expect(b, 1)) return (pair){ a() }; x();", "a"),
-            ("if (__builtin_expect(b, 1)) { if (c) return; a(); } d();", "a d"),
-            ("if (__builtin_expect(b, 1)) a(); else if (c) x(); else { y(); } d();", "a d"),
-            ("if (__builtin_expect(b, 1)) a(); elsewhere(); d();", "a elsewhere d"),
-            ("f(__builtin_expect(b, 0) ? x(b ? y() : z()) : a(), c());", "f a c"),
-            ("f(__builtin_expect(b, 0) ? b ? x() : y() : a(), c());", "f a c"),
-            ("f(__builtin_expect(b, 1) ? a(\"?\") : b ? x() : y(), c());", "f a c"),
-            ("f((__builtin_expect(b, 1) ? a() : x()) + c());", "f a c"),
-            ("if (__builtin_expect(b, c)) a(); d();", "a d"),
-            ("while (__builtin_expect(b, 1)) a(); d();", "a d"),
+            ("if (a()) { if (__builtin_expect(b == c, 1)) return c(); x(); { y(); } z(); } d();", "a c d"),
+            ("for (;;) { if (__builtin_expect(b == c, 1)) { a(); if (b > 0) e(); continue; } x(); } d();", "a e d"),
+            // (A word before a parenthesis is read as a name that is called; there is no function `return`.)
+            ("if (__builtin_expect(b == c, 1)) return (pair){ a() }; x();", "return pair a"),
+            ("if (__builtin_expect(b == c, 1)) { if (c > 0) return; a(); } d();", "a d"),
+            ("if (__builtin_expect(b == c, 1)) a(); else if (c) x(); else { y(); } d();", "a d"),
+            ("if (__builtin_expect(b == c, 1)) a(); elsewhere(); d();", "a elsewhere d"),
+            ("f(__builtin_expect(b == c, 0) ? x(b ? y() : z()) : a(), c());", "f a c"),
+            ("f(__builtin_expect(b == c, 0) ? b ? x() : y() : a(), c());", "f a c"),
+            ("f(__builtin_expect(b == c, 1) ? a(\"?\") : b ? x() : y(), c());", "f a c"),
+            ("f((__builtin_expect(b == c, 1) ? a() : x()) + c());", "f a c"),
+            ("if (__builtin_expect(b == c, c > 0)) a(); d();", "a d"),
+            ("while (__builtin_expect(b == c, 1)) a(); d();", "a d"),
         ] {
             function(&format!("static void f(void) {{ {body} }}"), "f", |text, item| assert_eq!(said(text, text.calls(item)), usual, "{body}"));
         }
@@ -2717,26 +2718,67 @@ mod tests {
         }
     }
 
-    /// A copy that would have to call what the function has beside it where it stands is slower than one call of it there: a loop
-    /// has the bodies of both or of none.
+    /// The names `from` to `to` added up, which weigh as many as they are.
+    fn sum(from: u32, to: u32) -> String {
+        (from..to).map(|number| format!(" + b_{number}")).collect()
+    }
+
+    /// A copy of a function of the runtime that would have to call what it has beside it there is not made: a loop has the bodies of
+    /// both or of none. Any other function is lent as far as the way goes.
     #[test]
-    fn a_body_is_lent_with_what_it_calls_or_not_at_all() {
-        for (much, lent) in [(20, true), (390, false)] {
-            let sum: String = (0..much).map(|number| format!(" + b_{number}")).collect();
-            let units = parted(&format!(
-                "static long f_one(long a);\nstatic long f_reader(long a);\nstatic long f_digits(long a);\nstatic long f_plain(long a);\n\
-                 #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {{\n    for (long i = 0; i < a; i++) {{ a += f_reader(i); }}\n    return a;\n}}\n\
-                 #line 1 \"/x/b.sg\"\nstatic long f_reader(long a) {{\n    return f_digits(a) * f_digits(a + 1);\n}}\n\
-                 static long f_digits(long a) {{\n    for (long i = 0; i < 4; i++) {{ a = a * 10{sum}; }}\n    return a;\n}}\n\
-                 static long f_plain(long a) {{\n    return f_digits(a) + 1;\n}}\n\
-                 int main(void) {{\n    return (int)(f_one(3) + f_plain(4));\n}}\n"
-            ));
+    fn a_body_of_the_runtime_is_lent_with_what_it_calls_or_not_at_all() {
+        let reads = |much: u32| {
+            format!(
+                "static long NAME_digits(long a) {{\n    return a{};\n}}\nstatic long NAME_reader(long a) {{\n    return NAME_digits(a) * NAME_digits(a + 1){};\n}}\n",
+                sum(0, much),
+                sum(500, 510)
+            )
+        };
+        let rest = "#line 1 \"/x/a.sg\"\nstatic long f_one(long a) {\n    for (long i = 0; i < a; i++) { a += NAME_reader(i); }\n    return a;\n}\n\
+             #line 1 \"/x/main.sg\"\nstatic long f_plain(long a) {\n    return NAME_reader(a) + NAME_digits(a);\n}\n\
+             int main(void) {\n    return (int)(f_one(3) + f_plain(4));\n}\n";
+        for (much, name, file, lent) in [(20, "sg", "", (true, true)), (390, "sg", "", (false, false)), (390, "f", "#line 1 \"/x/b.sg\"\n", (true, false))] {
+            let units = parted(&format!("{file}{}{rest}", reads(much)).replace("NAME", name));
             let one = text_of(&units, "own-a.sg");
-            assert_eq!((one.contains("long f_reader(long a) {"), one.contains("long f_digits(long a) {")), (lent, lent), "{much}: {one}");
-            // `f_one` alone calls `f_reader`, which stays all the same with what it calls.
-            let home = text_of(&units, "own-b.sg-quick");
-            assert!(home.contains("long f_reader(long a) {") && home.contains("long f_digits(long a) {"), "{much}: {home}");
+            let has = |what: &str| one.contains(&format!("long {name}_{what}(long a) {{"));
+            assert_eq!((has("reader"), has("digits")), lent, "{much} {name}: {one}");
         }
+    }
+
+    /// A loop of a function that is lent has the bodies it would have where the function stands, however little is left on the way.
+    #[test]
+    fn a_loop_that_is_lent_has_the_bodies_it_calls() {
+        let units = parted(&format!(
+            "static long f_one(long a);\nstatic long f_reader(long a);\nstatic long f_same(long a);\nstatic long f_plain(long a);\n\
+             #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {{\n    for (long i = 0; i < a; i++) {{ a += f_reader(i); }}\n    return a;\n}}\n\
+             #line 1 \"/x/b.sg\"\nstatic long f_reader(long a) {{\n    while (f_same(a)) {{ a = a{}; }}\n    return a;\n}}\n\
+             #line 1 \"/x/c.sg\"\nstatic long f_same(long a) {{\n    return a{};\n}}\n\
+             #line 1 \"/x/main.sg\"\nstatic long f_plain(long a) {{\n    return f_reader(a) + f_same(a);\n}}\n\
+             int main(void) {{\n    return (int)(f_one(3) + f_plain(4));\n}}\n",
+            sum(0, 360),
+            sum(400, 460)
+        ));
+        let one = text_of(&units, "own-a.sg");
+        assert!(one.contains("long f_reader(long a) {") && one.contains("long f_same(long a) {"), "{one}");
+    }
+
+    /// What a loop calls is gone through in each of its rounds however long it is, and so is what that calls; what is further away
+    /// is not counted as called by the loop.
+    #[test]
+    fn a_long_function_on_the_way_counts_as_a_short_one() {
+        let units = parted(&format!(
+            "static long f_one(long a);\nstatic long f_long(long a);\nstatic long f_next(long a);\nstatic long f_last(long a);\n\
+             #line 1 \"/x/a.sg\"\nstatic long f_one(long a) {{\n    for (long i = 0; i < a; i++) {{ a += f_long(i); }}\n    return a;\n}}\n\
+             #line 1 \"/x/b.sg\"\nstatic long f_long(long a) {{\n    return f_next(a){};\n}}\n\
+             #line 1 \"/x/c.sg\"\nstatic long f_next(long a) {{\n    return f_last(a){};\n}}\n\
+             #line 1 \"/x/d.sg\"\nstatic long f_last(long a) {{\n    return a{};\n}}\n\
+             #line 1 \"/x/main.sg\"\nint main(void) {{\n    return (int)(f_one(3) + f_long(4) + f_next(5) + f_last(6));\n}}\n",
+            sum(0, 300),
+            sum(300, 350),
+            sum(400, 440)
+        ));
+        let quick: Vec<(&str, bool)> = units.iter().map(|unit| (unit.name.as_str(), unit.quick)).collect();
+        assert_eq!(quick, [("own-a.sg-quick.0", true), ("own-b.sg-quick.0", true), ("own-c.sg-quick.0", true), ("own-d.sg.0", false), ("own-main.sg.0", false)]);
     }
 
     /// A function that goes round a loop, or that a loop calls, is worth all the optimisation there is; the others are not.

@@ -342,7 +342,10 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
     let Some((text, _)) = after.split_once(STD_C_END) else { return Ok(false) };
     let compiler = cc.get_program().to_owned();
     let flags = compile_only(slowed(cc.get_args()).iter().map(|arg| arg.as_os_str()));
-    let source = format!("#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
+    // A check of theirs that fails says which file it stands in (`__FILE__`): in a program that goes to others that is no folder of
+    // whoever built it. A debugger asks for the file where it lies.
+    let named = if is_debugged(flags.iter().map(|flag| flag.to_string_lossy())) { "" } else { "#line 1 \"std.c\"\n" };
+    let source = format!("{named}#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
     let mut sum = made_with(&compiler, &flags)?;
     sum.update(source.as_bytes());
     let key = crate::sha256::hex(&sum.finish()[..16]);
@@ -356,6 +359,11 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
     })?;
     cc.arg("-DSG_STD_C_APART").arg(&object);
     Ok(true)
+}
+
+/// Whether a build with those flags of the C compiler is one for a debugger.
+pub(crate) fn is_debugged(mut flags: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    flags.any(|flag| flag.as_ref().starts_with("-g") && flag.as_ref() != "-g0" && !flag.as_ref().starts_with("-gno"))
 }
 
 /// The start of what a C compiler wrote.

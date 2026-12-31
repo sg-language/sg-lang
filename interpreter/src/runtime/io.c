@@ -962,7 +962,7 @@ static int sg_reader_fill(sg_reader* r) {
    `bad` when it is not), otherwise its bytes as they are (`readLineBytes`, choice 1840). */
 static int sg_read_line_any(sg_reader* r, sg_string* line, bool* more, int64_t* bad, bool now, bool text) {
 #if SG_NET
-    if (r->sock) return sg_sock_line(r, line, more, bad, now, text);
+    if (__builtin_expect(r->sock != NULL, 0)) return sg_sock_line(r, line, more, bad, now, text);
 #endif
     line->len = 0;
     int64_t start = r->done;
@@ -970,7 +970,7 @@ static int sg_read_line_any(sg_reader* r, sg_string* line, bool* more, int64_t* 
     /* The line lies whole in the block, from `first`: it is checked with the block. */
     int64_t first = -1;
     for (;;) {
-        if (r->at == r->len) {
+        if (__builtin_expect(r->at == r->len, 0)) {
             if (r->ended) break;
             if (now) return -2;
             int code = sg_reader_fill(r);
