@@ -177,6 +177,8 @@ than the system's in most of what programs do. sg brings it compiled, by the C c
 adds it only to a program that takes memory for its values. For another kind of C compiler, or with flags after `--` that change what
 it makes, sg compiles the allocator once, as it does the C above. On Linux a list or a text that grows past
 256 KB goes on in the memory of the C library, which makes it longer without a copy. The allocator of the C library is also that of a debug build, one with `-- -fsanitize=...`, a library, the C of `sg emit-c`, and raw memory (`Memory.allocate`).
+A program on the network gives memory back once a busy time is over: a second or two later the threads of its pool return the
+pages that hold no value to the system.
 The parts, one file of C each, are listed in
 [`interpreter/src/runtime/`](https://github.com/sg-language/sg-lang/blob/main/interpreter/src/runtime/README.md).
 
