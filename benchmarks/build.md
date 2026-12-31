@@ -51,7 +51,8 @@ On Arm:
   one that takes in packages, which Cargo compiles.
 - **After other programs**: the machine has built a program of 30 lines, a tool and a small server before. Go has all of its library by then. SG has the parts those three use, and compiles what this one is the first to use.
 - **After an edit** SG compiles the units the edit changed, mostly one, and links. Go compiles the package and links; Rust compiles the program, and what of its packages is generic with it.
-- **Nothing changed**: Go and Cargo look at the times and sums of the files and stop. SG checks the program again and writes its C before it sees that each unit is there. That is a fifth of a second for most, and almost two for the shop.
+- **Nothing changed**: Go and Cargo look at the times and sums of the files and stop. SG checked the program again and wrote its C before it saw that each unit was there. Since these numbers were taken it stops as well once it has read the sources,
+  [ahead of both](../design/decisions/2026-12-31.md#a-build-with-nothing-changed-ends-once-it-has-read-the-sources): in 3 ms for `nsieve` and 32 for the shop, where Go takes 50 and 75 and Rust 12 and 96 (a Xeon 6975P-C).
 
 ## Four programs, more closely
 
@@ -145,7 +146,6 @@ On Arm a program is laid out for pages of 64 KB by the linker of Linux, so the s
 | Case | What is seen | Why | What is done about it |
 |---|---|---|---|
 | A machine that has built other programs | 4.4 times Go on x86-64 and 4.2 on Arm, 1.80 s against 0.41 and 1.57 against 0.38; 0.4 of Rust | Go's library is compiled once, whole, in the first build that uses it, and Rust's comes compiled. SG compiles the parts a program is the first to use | Open: the library is to come compiled for the usual flags, so that no program waits for it |
-| Nothing changed | 0.20 s against 0.08 of Go and 0.03 of Rust; the shop 1.88 against 0.10 and 0.13 | SG has no list of the files a program was made of. It reads, checks and writes C, and only then finds every unit in its cache | Open: the sums of all that went into a program kept beside it |
 | After an edit, beside Go | 1.5 times Go on x86-64 and 1.7 on Arm, 0.33 s against 0.23 and 0.35 against 0.21; the shop 2.18 against 1.07 | The C compiler takes longer for one unit than Go for one package, and the rest is `sg` itself, which checks the whole program again | Open |
 | A program of 146,000 lines, from nothing | 28 times Go's time and 2.3 times Rust's on x86-64, 218 s against 7.7 and 94; 24 and 2.1 times on Arm, 181 s against 7.7 and 86 | One function in five sorts by an order of its own, and for each the C compiler is given the whole sort, with that order written into it: 7 KB of code and a sixth of a second, 2,000 times, three quarters of the time in all. Rust makes a copy for each as well; Go calls the order from one sort for all. The programs above have one such sort or none | Open: a copy that holds only what a sort is mostly in |
 | `backup` started with no build | 1.98 s against 0.19 of Go and 0.44 of Rust on x86-64 | `sg main.sg` interprets the program, and here it packs a file: compiled code does that some ten times as fast | Kept: a program with much to compute is built |

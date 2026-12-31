@@ -75,6 +75,14 @@ DESCRIPTION
      The C files of std, those of its cryptography, and the allocator of a
      release build are kept there in the same way.
 
+     Built again with nothing changed, a program is left where it lies, and
+     the build ends once it has read the sources. Changed is any file of the
+     program or of a package, a file of embed, a header or a library of C, a
+     flag, the C compiler, sg itself, and the program where -o put it: a build
+     that finds one of them another makes the program anew. A program built
+     with a flag for the linker after -- (-- -Wl,...) is linked by every
+     build.
+
      In one piece are compiled a build for a machine without an operating
      system (--freestanding), a static library on Windows and a debug build of
      one on macOS, and a program whose flags after -- ask the C compiler for a

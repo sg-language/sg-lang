@@ -6640,7 +6640,7 @@ fn cached(cache: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             match entry.file_type().unwrap().is_dir() && !name.starts_with("sha256-") {
-                true if folder == cache && name == "units" => {}
+                true if folder == cache && ["units", "built"].contains(&&*name) => {}
                 true => folders.push(path),
                 false => found.push(path),
             }
@@ -10267,6 +10267,148 @@ fn a_program_built_twice_is_the_same_file() {
     }
 }
 
+/// Choice 4610: a program that is built again with nothing changed is left where it lies, neither compiled nor linked; what it is made
+/// from is seen when it changes: a source, a file more in a module, a file of `embed`, a flag, and the program itself.
+#[test]
+fn a_build_with_nothing_changed_leaves_the_program() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_build_with_nothing_changed_leaves_the_program");
+    let app = dir.join("app");
+    std::fs::create_dir_all(app.join("shop")).unwrap();
+    write(&app, "main.sg", "use shop\n\nconst byte[] Note = embed(\"note.txt\")\n\nvoid main() {\n    print($\"{shop.price(3)} {Note[0]}\")\n}\n");
+    write(&app.join("shop"), "price.sg", "public long price(long count) {\n    return count * 3\n}\n");
+    let hour = std::time::Duration::from_secs(60 * 60);
+    // The time of a file that was written just now does not tell yet which one it is.
+    let note = |text: &str, hours: u32| {
+        let written = std::time::SystemTime::now() - hour * hours;
+        std::fs::File::options().write(true).open(write(&app, "note.txt", text)).unwrap().set_modified(written).unwrap();
+    };
+    note("a", 9);
+    let program = program(&dir, "built");
+    let written = || std::fs::metadata(&program).ok().and_then(|known| known.modified().ok());
+    // Whether the build wrote the program, and what that prints.
+    let build = |words: &[&str]| {
+        let before = written();
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "app", "-o", "built"]).args(words).env("SG_CACHE", dir.join("cache")).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert_eq!(ran(&built), (0, String::new(), String::new()), "{words:?}");
+        let (code, said, err) = ran(&Command::new(&program).finished());
+        assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
+        (written() != before, said.trim_end().to_string())
+    };
+    let is = |new: bool, said: &str| (new, said.to_string());
+    for level in [&[][..], &["--release"]] {
+        assert_eq!(build(level), is(true, "9 97"), "{level:?}");
+        assert_eq!(build(level), is(false, "9 97"), "{level:?}: nothing changed");
+        assert_eq!(build(level), is(false, "9 97"), "{level:?}: nothing changed since");
+    }
+    let level = &["--release"][..];
+    write(&app.join("shop"), "price.sg", "public long price(long count) {\n    return count * 4\n}\n");
+    assert_eq!(build(level), is(true, "12 97"), "an edit");
+    assert_eq!(build(level), is(false, "12 97"), "nothing since the edit");
+    write(&app.join("shop"), "more.sg", "public long more() {\n    return 1\n}\n");
+    assert_eq!(build(level), is(true, "12 97"), "a file more");
+    std::fs::remove_file(app.join("shop").join("more.sg")).unwrap();
+    assert_eq!(build(level), is(true, "12 97"), "a file less");
+    assert_eq!(build(level), is(false, "12 97"), "nothing since the file less");
+    // As long as the one before it, and another by its time.
+    note("b", 8);
+    assert_eq!(build(level), is(true, "12 98"), "another file of `embed`");
+    assert_eq!(build(level), is(false, "12 98"), "nothing since that file");
+    // One of now: what is written to it while a build reads it could have the same time.
+    note("c", 0);
+    assert_eq!(build(level), is(true, "12 99"), "a file of `embed` of now");
+    assert_eq!(build(level), is(true, "12 99"), "the same file, which is new yet");
+    note("c", 7);
+    assert_eq!(build(level), is(true, "12 99"), "the same file, an older one");
+    assert_eq!(build(level), is(false, "12 99"), "nothing since the older file");
+    assert_eq!(build(&["--release", "--", "-O1"]), is(true, "12 99"), "a flag");
+    assert_eq!(build(&["--release", "--", "-O1"]), is(false, "12 99"), "the same flag");
+    assert_eq!(build(level), is(true, "12 99"), "no flag");
+    std::fs::remove_file(&program).unwrap();
+    assert_eq!(build(level), is(true, "12 99"), "the program gone");
+    let bytes = std::fs::read(&program).unwrap();
+    std::fs::write(&program, [&bytes[..], b"more"].concat()).unwrap();
+    assert_eq!(build(level), is(true, "12 99"), "the program written over");
+    assert!(std::fs::read(&program).unwrap().len() == bytes.len());
+    // Another program that was put there is not this one.
+    let other = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "main.sg", "-o"]).arg(&program).env("SG_CACHE", dir.join("cache")).current_dir(write(&dir, "main.sg", HELLO).parent().unwrap()).stdin(Stdio::null()).finished();
+    assert_eq!(ran(&other), (0, String::new(), String::new()));
+    assert_eq!(build(level), is(true, "12 99"), "another program there");
+    assert_eq!(build(level), is(false, "12 99"), "nothing since the other program");
+    // Nothing is kept where others can write.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join("cache").join("built"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(build(level), is(true, "12 99"), "a cache others can write");
+    }
+}
+
+/// Choice 4610: the program's own C is seen too when it changes: its file, a header beside it, and a library in a folder of `-L`, also
+/// one that is found before the last one. What the C compiler said of a build is said again by the next.
+#[cfg(unix)]
+#[test]
+fn a_build_sees_that_the_c_of_a_program_changed() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_build_sees_that_the_c_of_a_program_changed");
+    let mut hours = 100;
+    let mut older = |path: &Path| {
+        hours -= 1;
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 60 * 60)).unwrap();
+    };
+    write(&dir, "main.sg", "extern \"./own.c\" {\n    int own()\n}\n\nextern \"score\" {\n    int score()\n}\n\nvoid main() {\n    print($\"{unsafe own()} {unsafe score()}\")\n}\n");
+    older(&write(&dir, "own.c", "#include \"own.h\"\nint own(void) { return OWN; }\n"));
+    older(&write(&dir, "own.h", "#define OWN 1\n"));
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let library = |number: u32, ending: &str| {
+        write(&dir, "score.c", &format!("int score(void) {{ return {number}; }}\n"));
+        let file = dir.join("lib").join(format!("libscore.{ending}"));
+        let _ = std::fs::remove_file(&file);
+        let words: &[&str] = if ending == "a" { &["-c"] } else { &["-shared"] };
+        let made = if ending == "a" { dir.join("score.o") } else { file.clone() };
+        assert!(Command::new("cc").args(words).args(["-fPIC", "-o"]).arg(&made).arg("score.c").current_dir(&dir).finished().status.success());
+        if ending == "a" {
+            assert!(Command::new("ar").arg("rcs").arg(&file).arg(&made).finished().status.success());
+        }
+        file
+    };
+    older(&library(5, "a"));
+    let program = program(&dir, "built");
+    let written = || std::fs::metadata(&program).ok().and_then(|known| known.modified().ok());
+    let build = || {
+        let before = written();
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "-L", "lib", "main.sg", "-o", "built"]).env("SG_CACHE", dir.join("cache")).current_dir(&dir).stdin(Stdio::null()).finished();
+        let (code, out, err) = ran(&built);
+        assert_eq!((code, out.as_str()), (0, ""), "{err}");
+        (written() != before, ran(&Command::new(&program).finished()).1.trim_end().to_string(), err)
+    };
+    let is = |new: bool, said: &str| (new, said.to_string(), String::new());
+    assert_eq!(build(), is(true, "1 5"));
+    assert_eq!(build(), is(false, "1 5"));
+    older(&write(&dir, "own.h", "#define OWN 2\n"));
+    assert_eq!(build(), is(true, "2 5"), "a header");
+    assert_eq!(build(), is(false, "2 5"));
+    older(&library(6, "a"));
+    assert_eq!(build(), is(true, "2 6"), "a library");
+    assert_eq!(build(), is(false, "2 6"));
+    // The shared one is taken before the other.
+    let shared = library(7, if cfg!(target_os = "macos") { "dylib" } else { "so" });
+    older(&shared);
+    assert_eq!(build(), is(true, "2 7"), "a library before the other");
+    assert_eq!(build(), is(false, "2 7"));
+    std::fs::remove_file(&shared).unwrap();
+    assert_eq!(build(), is(true, "2 6"), "a library less");
+    older(&write(&dir, "own.c", "#warning \"look here\"\nint own(void) { return 3; }\n"));
+    for round in ["a file of C", "the same again"] {
+        let (new, said, err) = build();
+        assert!(new && said == "3 6" && err.contains("look here"), "{round}: {new} {said} {err}");
+    }
+}
+
 /// Choice 4561: units are not taken from a cache others can write, nor left there: they are compiled for the build alone.
 #[cfg(unix)]
 #[test]
@@ -10314,6 +10456,8 @@ fn what_the_cache_has_that_does_not_link_is_made_again() {
         let (code, first, err) = build(words);
         assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
         assert!(broken() > 1, "{words:?}");
+        // One that is there would be left as it is (choice 4610).
+        let _ = std::fs::remove_file(program(&dir, "built"));
         // On Windows a static library is compiled in one text, which takes nothing from the cache, and so is one on macOS that a
         // debugger is to read.
         let whole = (cfg!(windows) || cfg!(target_os = "macos")) && words[0] == "--library";
