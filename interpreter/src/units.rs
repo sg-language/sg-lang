@@ -1,9 +1,9 @@
 //! A program's C compiled in units beside each other, each kept until its text changes (choice 4561).
 //!
 //! `sg` writes a program as one text of C, which one run of the C compiler takes on one core, all
-//! of it again after every edit. Here the text goes through the preprocessor, is parted into what
-//! stands at its top level (`scan`), and each function and each variable gets one unit it is
-//! compiled in (`Plan`): the functions of a file of the program in units of that file, those of a
+//! of it again after every edit. Here the macros are taken out of the text (`front.rs`, `macros.rs`),
+//! it is parted into what stands at its top level (`scan`), and each function and each variable gets
+//! one unit it is compiled in (`Plan`): the functions of a file of the program in units of that file, those of a
 //! module of `std` in units of that module, what is made for a type of the program (its drops, its
 //! lists) in units of their own. A unit holds besides what its functions need to be compiled: the
 //! types and the declarations. An object is kept under the sum of its unit's text, so an edit
