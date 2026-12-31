@@ -51,6 +51,11 @@ the best build of either.
   ([4556](../design/decisions/2026-12-30.md#a-character-of-a-text-steps-on-in-the-branch-of-its-length)), and English on
   Linux takes 0.95 to 1.17 times the best of Go and Rust, where it took 1.10 to 1.89.
 - **`mandelbrot`** (1.11 times Rust, 0.263 s against 0.237, and 8.4 MB against 5.0). **Why**: not looked into yet.
+- **Loops GCC does not see through, on Linux** (`fasta` 2.75 to 4.69 times Rust, `fannkuch-redux` 3.02 to 3.75 in time of the processor, `mandelbrot` 1.55 to 2.03; measured on 30 December 2026 on
+  [four servers](core.md#on-servers-with-linux)). **Why**: the C compiler: the same C compiled by Clang takes 0.66 to 0.90, 0.96 to 1.25 and 0.98 to 1.03. In `fasta` a loop counts the items that meet a condition; what GCC takes out of the
+  loop before leaves it two copies of the count, and it then gives up on doing several items at once. Candidate: `if` with nothing but a count in it written as an addition of the condition.
+- **A short list of plain items copied, on Linux** (`list-clone` with 1,000 numbers, 1.39 to 5.56). **Why**: our generated code: a loop that copies item by item. Candidate: one `memcpy`, 0.16 to 0.68 of the time on five
+  servers, which is Rust's.
 - **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
   allocator keeps the blocks a list left as it grew. In [a service that lives long](core.md#a-service-that-lives-long),
   which uses such blocks again, SG holds the least of all.
