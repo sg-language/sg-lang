@@ -37,12 +37,13 @@ void main() {
     count = unsafe snprintf(buffer.pointer(), 128, widened, (int)b, (double)f)
     print(string.fromUtf8(buffer[..(nint)count]) ?? "not text")
 
-    // A pointer, as an address: null is written by a variable of its type.
+    // A pointer, as an address: null is written by a variable of its type. Each library of C has a
+    // way of its own to show it.
     raw void none = null
     var pointer = CString.from("%p") ?? panic("no zero byte")
     count = unsafe snprintf(buffer.pointer(), 128, pointer, none)
     var shown = string.fromUtf8(buffer[..(nint)count]) ?? "not text"
-    print(shown == "0x0" || shown == "(nil)" || shown == "0000000000000000")
+    print(shown == "0x0" || shown == "(nil)" || shown == "0000000000000000" || shown == "0")
 
     // A `read CString` and a `raw byte` are one type of C, and each goes over as itself: the
     // text of the one, the address the other holds.

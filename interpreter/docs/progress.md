@@ -601,6 +601,8 @@ Slice 186 (1927-1934, 1940, 1942) built `sg build --static`, a program with musl
 aside: musl's `malloc` made a program that allocates much 1.5 to 10 times slower, 45 times on four threads, and the
 HTTP server a quarter slower; the work is on a branch of its own. Of it, 1932 is built: with musl or a glibc
 before 2.34 a started program gets no descriptor but 0, 1 and 2.
+The rest was built on 31 December ([1927 to 1942, 4606 to 4608](../../design/decisions/2026-12-31.md#a-program-with-nothing-beside-it-sg-build---static)):
+a release build has an allocator of its own by then, and a program with musl is as quick as one with glibc.
 
 Slice 187 (1935-1941) gives every build flags of C after `--`, after sg's own: most quietly, those that change
 fractional results, take a guard away or touch SG's runtime with a warning on every build, and those sg owns or

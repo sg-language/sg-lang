@@ -13,6 +13,7 @@ learn: ../docs/learn/book/14-building.md#debug-and-release-builds
 | `sg build file.sg`, `sg build folder` | a debug build of the program, named after the file without `.sg`, or after the folder |
 | `sg build path -o out` | the same, written to `out` |
 | `sg build path --release` | a release build: optimised, overflow wraps, no checks of a debug build |
+| `sg build path --static` | a program that needs no library of the system where it runs, C's own in it too, on Linux and Windows |
 | `sg build path --test` | the program that runs the tests, each in a process of its own; `./tests --only N` runs test N alone |
 | `sg build path --test --only "name"` | the program of the tests of that name alone, the first of them test 0: what a debugger starts, `./tests --only 0` |
 | `sg build path --library` | a static library C links, `libname.a` (`name.lib` on Windows), and its header `name.h` |
@@ -84,6 +85,17 @@ on the standard output.
 the program (its `rpath` on Linux and macOS), so the program finds them when it runs. On Windows the DLLs
 linked from those folders are copied beside the program.
 
+`--static` builds a program that needs nothing of the system it runs on. The usual one loads C's library when it
+starts, and on Linux it needs the version it was built with or a later one, so a program built on a new system may
+not start on an old one, nor on Alpine. A static program has C's library in it, musl: one file that runs on every
+Linux of its processor, and that can be all there is in the image of a container. It goes with `--release` and with
+`--test`. The C compiler has to be one that links musl: the one `CC` names, else `cc` where the system's own library is
+musl, as on Alpine, else `musl-gcc` (`apt install musl-tools`, `dnf install musl-gcc`). A library an `extern` block
+names has to be an archive built for musl (`libz.a`; on Alpine the packages that end in `-static`), and where there is
+none the build says which. On macOS, where every program loads the system's library, the flag is refused; on Windows
+every program has C's library in it anyway, and the flag refuses one that would load a DLL of an `extern` block. The
+licence of musl is among those [`sg help licenses`](sg-help-licenses.md) prints.
+
 The flags after `--` go to the C compiler on every kind of build, after sg's own, so the last one written
 wins: `-O2` over `-O3`, `-march=native`, `-flto`, `-g`, `-fsanitize=address`, `-l`, `-I`, `-Wl,`. Most go on
 quietly, unknown ones too. Some go on with a warning, written on every build: what changes fractional results
@@ -103,8 +115,8 @@ compiler refused is a mistake in sg, to be reported.
 
 The exit code is 0 when it is built; 1 when the checker refuses the program, or the C compiler cannot be run
 or does not build it; 2 when the command line is not one of the forms (a second path, a flag given twice, `-o`,
-`--target` or `--only` with nothing after it, `--target` without `--freestanding`, `--only` without `--test`), a
-path or a folder of `-L` or `-o` is not there, no test has the name `--only` gives, the output is a folder or a source, or a flag of C is refused.
+`--target` or `--only` with nothing after it, `--target` without `--freestanding`, `--only` without `--test`,
+`--static` with a library or `--freestanding`), `--static` is given on macOS, a path or a folder of `-L` or `-o` is not there, no test has the name `--only` gives, the output is a folder or a source, or a flag of C is refused.
 
 ## Examples
 
@@ -173,6 +185,32 @@ Hello, nobody.
 
 A folder is a program, with the folders under it as its modules. Built from the folder above, it would be
 named `greet`, which is the folder itself, so it is named with `-o`.
+
+### A program that is all there is in its image
+
+```sg file title="greeting/greeting.sg"
+void main() {
+    print("hello from an empty image")
+}
+```
+
+```dockerfile title="greeting/Dockerfile"
+FROM scratch
+COPY greeting /greeting
+ENTRYPOINT ["/greeting"]
+```
+
+On Linux, in the folder `greeting`:
+
+```bash
+sg build greeting.sg --release --static
+docker build --tag greeting .
+docker run --rm greeting
+```
+
+It prints `hello from an empty image`, from an image that holds one file. Such an image has no certificates of the
+authorities of the web, no time zones and no names of users either: a program that calls others over TLS needs
+`/etc/ssl/certs/ca-certificates.crt` copied into it, and one that shows the time of a place `/usr/share/zoneinfo`.
 
 ### The program of tests
 
@@ -440,6 +478,7 @@ error: -m32 in the C flags: it changes the size or the layout of C's types, whic
 ```text
 $ CC=nosuchcc sg build hello/hello.sg -o hi; echo $?
 error: cannot run the C compiler `nosuchcc`: No such file or directory (os error 2)
+  hint: `CC` names it
 1
 ```
 

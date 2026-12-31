@@ -22,7 +22,7 @@ The middle of the 57 programs (the geometric mean), on a server with x86-64 / on
 After an edit it takes half of Rust's time, and one and a half times Go's. A program of SG is a sixth of Go's in size and half of Rust's. Go is far ahead on a machine that has built other programs before:
 it keeps its whole library compiled, and SG only what those programs used ([where SG is behind](#where-sg-is-behind)).
 
-**Taken** on 31 December 2026, SG at `e604102c`. The machines are servers GitHub runs its jobs on, of 4 processors and 16 GB each, virtual and shared with others: Ubuntu 24.04, GCC 13.3.0, which compiles the C of SG.
+**Taken** on 31 December 2026, SG at `e604102c`, and for the four programs below at the change that brought `--static`. The machines are servers GitHub runs its jobs on, of 4 processors and 16 GB each, virtual and shared with others: Ubuntu 24.04, GCC 13.3.0, which compiles the C of SG.
 Go is 1.27.4 and Rust 1.99.1. The 57 programs were built in five parts, each on a server of its own, so **a column is not one machine**: on x86-64 an AMD EPYC 9V74 had two parts,
 an EPYC 7763, an EPYC 9V45 and an Intel Xeon Platinum 8573C one each, and on Arm a Neoverse N2 had all five. The four below were built on an EPYC 7763 and a Neoverse N2, the large one on an Intel Xeon 6975P-C and a Neoverse N2.
 Each was built once for each case (`--rounds 1`), so a single program may be off by a tenth; the four below were built three times from nothing and five times after an edit, and the middle one is shown.
@@ -61,12 +61,12 @@ x86-64 / Arm. [The trial](../trials/build.md#the-programs) says what each is. "W
 
 | | SG | Go | Rust |
 |---|---:|---:|---:|
-| From nothing, seconds | 2.39 / 1.37 | 5.04 / 3.31 | 0.16 / 0.18 |
-| the time of all its processors | 7.14 / 4.61 | 13.6 / 8.58 | 0.17 / 0.19 |
-| the memory it took, MB | 234 / 263 | 292 / 294 | 219 / 186 |
-| After an edit, seconds | 0.31 / 0.28 | 0.19 / 0.14 | 0.14 / 0.16 |
-| the same without optimising | 0.12 / 0.10 | 0.18 / 0.14 | 0.10 / 0.17 |
-| From an edit to the first answer, started as one does while writing | 0.38 / 0.36 | 0.12 / 0.10 | 0.12 / 0.18 |
+| From nothing, seconds | 2.26 / 1.89 | 5.04 / 4.05 | 0.16 / 0.22 |
+| the time of all its processors | 7.32 / 5.11 | 13.3 / 10.4 | 0.17 / 0.22 |
+| the memory it took, MB | 245 / 230 | 297 / 306 | 219 / 166 |
+| After an edit, seconds | 0.32 / 0.30 | 0.18 / 0.15 | 0.14 / 0.18 |
+| the same without optimising | 0.12 / 0.11 | 0.18 / 0.14 | 0.10 / 0.18 |
+| From an edit to the first answer, started as one does while writing | 0.39 / 0.37 | 0.12 / 0.12 | 0.12 / 0.21 |
 | The program, MB | 0.18 / 0.20 | 1.54 / 1.55 | 0.34 / 0.33 |
 | packed, MB | 0.09 / 0.10 | 1.44 / 1.33 | 0.19 / 0.18 |
 
@@ -74,53 +74,54 @@ x86-64 / Arm. [The trial](../trials/build.md#the-programs) says what each is. "W
 
 | | SG | Go | Rust |
 |---|---:|---:|---:|
-| From nothing, seconds | 5.92 / 3.51 | 7.20 / 4.54 | 11.7 / 8.72 |
-| the time of all its processors | 21.2 / 13.0 | 21.4 / 13.0 | 38.4 / 27.3 |
-| the memory it took, MB | 332 / 365 | 302 / 307 | 1,206 / 1,160 |
-| After an edit, seconds | 1.47 / 1.37 | 0.27 / 0.21 | 1.16 / 1.00 |
-| the same without optimising | 0.52 / 0.40 | 0.28 / 0.22 | 0.43 / 0.68 |
-| From an edit to the first answer, started as one does while writing | 2.02 / 1.80 | 0.20 / 0.17 | 0.46 / 0.71 |
-| The program, MB | 0.57 / 0.59 | 3.24 / 3.04 | 0.82 / 0.79 |
+| From nothing, seconds | 5.71 / 3.69 | 6.98 / 4.90 | 11.5 / 9.37 |
+| the time of all its processors | 20.9 / 13.6 | 20.7 / 13.9 | 37.3 / 29.4 |
+| the memory it took, MB | 343 / 370 | 298 / 312 | 1,217 / 1,154 |
+| After an edit, seconds | 1.44 / 1.46 | 0.27 / 0.24 | 1.13 / 1.11 |
+| the same without optimising | 0.52 / 0.42 | 0.27 / 0.23 | 0.41 / 0.70 |
+| From an edit to the first answer, started as one does while writing | 1.98 / 1.82 | 0.19 / 0.17 | 0.44 / 0.70 |
+| The program, MB | 0.58 / 0.59 | 3.24 / 3.04 | 0.82 / 0.79 |
 | packed, MB | 0.31 / 0.31 | 2.82 / 2.57 | 0.45 / 0.45 |
 
 **`web`**, a server of 300 lines over HTTP/1.1, HTTP/2 and TLS. Rust's have the profile their entries of HttpArena have, whole-program optimisation, with which SG's speed is compared as well:
 
-| | SG | Go net/http | Go fasthttp | Rust hyper | Rust actix-web |
-|---|---:|---:|---:|---:|---:|
-| From nothing, seconds | 14.5 / 8.65 | 13.4 / 8.18 | 17.3 / 10.3 | 75.2 / 59.9 | 80.7 / 56.3 |
-| the time of all its processors | 52.9 / 32.0 | 42.9 / 25.1 | 57.5 / 33.4 | 180 / 125 | 265 / 177 |
-| the memory it took, MB | 565 / 517 | 403 / 381 | 492 / 469 | 1,275 / 1,217 | 1,378 / 1,320 |
-| After an edit, seconds | 1.21 / 0.92 | 0.48 / 0.36 | 0.50 / 0.38 | 22.0 / 21.1 | 14.4 / 11.1 |
-| the same without optimising | 1.15 / 0.89 | 0.47 / 0.35 | 0.49 / 0.37 | 1.65 / 2.47 | 1.98 / 3.14 |
-| From an edit to the first answer, started as one does while writing | 1.62 / 1.67 | 0.35 / 0.26 | 0.37 / 0.28 | 1.77 / 2.43 | 2.15 / 3.15 |
-| The program, MB | 2.55 / 1.97 | 7.31 / 6.74 | 7.39 / 6.82 | 5.37 / 4.21 | 5.95 / 4.80 |
-| packed, MB | 1.20 / 1.03 | 5.93 / 5.39 | 6.03 / 5.49 | 2.33 / 2.19 | 2.70 / 2.61 |
+| | SG | SG --static | Go net/http | Go fasthttp | Rust hyper | Rust hyper, musl | Rust actix-web |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| From nothing, seconds | 14.6 / 9.44 | 14.9 / 9.51 | 13.1 / 8.51 | 16.7 / 11.2 | 73.9 / 62.4 | 72.9 / 63.2 | 79.5 / 60.2 |
+| the time of all its processors | 53.6 / 34.8 | 54.4 / 35.1 | 41.7 / 26.4 | 56.4 / 35.7 | 176 / 130 | 173 / 129 | 261 / 189 |
+| the memory it took, MB | 567 / 503 | 675 / 539 | 377 / 388 | 472 / 475 | 1,281 / 1,207 | 1,274 / 1,225 | 1,385 / 1,321 |
+| After an edit, seconds | 1.38 / 1.21 | 1.33 / 1.17 | 0.45 / 0.39 | 0.47 / 0.41 | 21.5 / 22.9 | 21.5 / 22.5 | 14.2 / 11.8 |
+| the same without optimising | 1.17 / 0.96 | 1.16 / 0.90 | 0.45 / 0.37 | 0.47 / 0.39 | 1.58 / 2.58 | 2.56 / 2.54 | 1.89 / 3.33 |
+| From an edit to the first answer, started as one does while writing | 0.49 / 0.38 | 0.49 / 0.38 | 0.33 / 0.28 | 0.35 / 0.29 | 1.64 / 2.56 | 2.64 / 2.54 | 1.98 / 3.37 |
+| The program, MB | 2.58 / 2.04 | 2.72 / 2.17 | 7.31 / 6.74 | 7.39 / 6.82 | 5.37 / 4.21 | 5.51 / 4.14 | 5.95 / 4.80 |
+| packed, MB | 1.22 / 1.05 | 1.31 / 1.15 | 5.93 / 5.39 | 6.03 / 5.49 | 2.33 / 2.19 | 2.43 / 2.25 | 2.70 / 2.61 |
 
 **`shop`**, a service of 2,130 lines with 50 endpoints on PostgreSQL:
 
 | | SG | Go | Rust |
 |---|---:|---:|---:|
-| From nothing, seconds | 27.4 / 16.6 | 18.9 / 11.2 | 104 / 69.9 |
-| the time of all its processors | 99.8 / 60.9 | 62.0 / 36.0 | 364 / 237 |
-| the memory it took, MB | 679 / 638 | 599 / 555 | 1,299 / 1,136 |
-| After an edit, seconds | 2.31 / 1.78 | 1.18 / 0.85 | 15.9 / 12.8 |
-| the same without optimising | 2.50 / 2.00 | 1.18 / 0.87 | 6.44 / 8.27 |
-| The program, MB | 5.03 / 4.00 | 12.4 / 11.5 | 10.5 / 8.99 |
-| packed, MB | 2.06 / 1.75 | 8.92 / 8.14 | 4.73 / 4.70 |
+| From nothing, seconds | 28.2 / 18.4 | 18.1 / 11.8 | 99.4 / 75.4 |
+| the time of all its processors | 103 / 67.2 | 60.4 / 37.9 | 350 / 254 |
+| the memory it took, MB | 676 / 627 | 576 / 605 | 1,299 / 1,166 |
+| After an edit, seconds | 2.26 / 2.01 | 1.13 / 0.97 | 15.1 / 14.4 |
+| the same without optimising | 2.55 / 2.19 | 1.14 / 0.94 | 6.06 / 8.66 |
+| The program, MB | 5.09 / 4.00 | 12.4 / 11.5 | 10.5 / 8.99 |
+| packed, MB | 2.08 / 1.79 | 8.92 / 8.14 | 4.73 / 4.70 |
 
 ### `web` on its way up
 
-| | SG | Go net/http | Go fasthttp | Rust hyper | Rust actix-web |
-|---|---:|---:|---:|---:|---:|
-| Started, until the first answer, ms | 2.35 / 1.62 | 3.16 / 2.13 | 3.39 / 2.36 | 2.00 / 1.62 | 4.17 / 3.09 |
-| the same with its files no longer in memory, ms | 12.3 / 9.77 | 18.8 / 18.5 | 19.2 / 18.9 | 12.9 / 12.6 | 16.2 / 15.0 |
-| The memory it holds then, MB | 5.98 / 5.41 | 6.12 / 5.95 | 6.87 / 6.91 | 4.60 / 3.81 | 22.3 / 19.6 |
-| of it its own alone, MB | 0.62 / 0.63 | 1.11 / 1.09 | 1.57 / 1.62 | 0.56 / 0.50 | 15.1 / 13.0 |
-| The image, MB | 30.5 / 40.5 | 10.7 / 9.90 | 10.9 / 10.1 | 33.9 / 43.6 | 34.9 / 44.7 |
-| the image packed, MB | 12.0 / 12.1 | 5.93 / 5.39 | 6.03 / 5.49 | 13.1 / 13.3 | 13.5 / 13.7 |
-| From `docker run` to the first answer, ms | 106 / 76.1 | 105 / 76.4 | 106 / 75.4 | 105 / 75.1 | 108 / 80.3 |
+| | SG | SG --static | Go net/http | Go fasthttp | Rust hyper | Rust hyper, musl | Rust actix-web |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Started, until the first answer, ms | 2.13 / 1.94 | 1.61 / 1.47 | 3.15 / 2.62 | 3.18 / 2.66 | 1.70 / 1.87 | 1.37 / 1.51 | 4.05 / 3.37 |
+| the same with its files no longer in memory, ms | 13.8 / 11.7 | 10.2 / 7.98 | 20.8 / 20.0 | 21.5 / 20.7 | 14.2 / 13.0 | 11.0 / 10.6 | 17.2 / 15.5 |
+| The memory it holds then, MB | 5.99 / 5.46 | 3.10 / 2.92 | 5.99 / 5.91 | 6.89 / 6.83 | 4.40 / 3.82 | 2.41 / 2.30 | 20.2 / 19.6 |
+| of it its own alone, MB | 0.61 / 0.62 | 0.49 / 0.49 | 1.11 / 1.10 | 1.58 / 1.61 | 0.56 / 0.50 | 0.45 / 0.27 | 13.0 / 13.0 |
+| The image, MB | 30.5 / 40.6 | 2.97 / 2.48 | 10.7 / 9.90 | 10.9 / 10.1 | 33.9 / 43.6 | 6.30 / 5.24 | 34.9 / 44.7 |
+| the image packed, MB | 12.0 / 12.1 | 1.31 / 1.15 | 5.93 / 5.40 | 6.03 / 5.49 | 13.1 / 13.3 | 2.43 / 2.25 | 13.5 / 13.7 |
+| From `docker run` to the first answer, ms | 102 / 90.1 | 99.1 / 80.4 | 102 / 83.7 | 102 / 82.3 | 108 / 82.5 | 99.6 / 81.2 | 107 / 84.5 |
 
 The image is the program on a base: nothing for Go, which needs nothing beside its program, and `distroless/cc`, which has the library of C, for Rust and SG. That base is 28 of the 30.5 MB of SG's image on x86-64.
+`sg build --static` and Cargo's target for musl put the library of C into the program, and that one stands on nothing too: it is then the smallest image of all, 0.28 and 0.25 of the size of Go's, and starts sooner for it, since no loader looks for libraries first.
 On Arm a program is laid out for pages of 64 KB by the linker of Linux, so the same code takes more room in its file there; packed it does not.
 
 ## A program of 146,000 lines
@@ -146,8 +147,8 @@ On Arm a program is laid out for pages of 64 KB by the linker of Linux, so the s
 | A machine that has built other programs | 4.4 times Go on x86-64 and 4.2 on Arm, 1.80 s against 0.41 and 1.57 against 0.38; 0.4 of Rust | Go's library is compiled once, whole, in the first build that uses it, and Rust's comes compiled. SG compiles the parts a program is the first to use | Open: the library is to come compiled for the usual flags, so that no program waits for it |
 | Nothing changed | 0.20 s against 0.08 of Go and 0.03 of Rust; the shop 1.88 against 0.10 and 0.13 | SG has no list of the files a program was made of. It reads, checks and writes C, and only then finds every unit in its cache | Open: the sums of all that went into a program kept beside it |
 | After an edit, beside Go | 1.5 times Go on x86-64 and 1.7 on Arm, 0.33 s against 0.23 and 0.35 against 0.21; the shop 2.18 against 1.07 | The C compiler takes longer for one unit than Go for one package, and the rest is `sg` itself, which checks the whole program again | Open |
-| A program of 146,000 lines, from nothing | 28 times Go's time and 2.3 times Rust's on x86-64, 218 s against 7.7 and 94; 24 and 2.1 times on Arm, 181 s against 7.7 and 86 | One function in five sorts by an order of its own, and for each the C compiler is given the whole sort, with that order written into it: 7 KB of code and a sixth of a second, 2,000 times, three quarters of the time in all. Rust makes a copy for each as well; Go calls the order from one sort for all. The programs above have one such sort or none | Open: a copy that holds only what a sort is mostly in |
-| `backup` started with no build | 2.02 s against 0.20 of Go and 0.46 of Rust on x86-64 | `sg main.sg` interprets the program, and here it packs a file: compiled code does that some ten times as fast | Kept: a program with much to compute is built |
+| A program of 146,000 lines, from nothing | 28 times Go's time and 2.3 times Rust's on x86-64, 218 s against 7.7 and 94; 24 and 2.1 times on Arm, 181 s against 7.7 and 86 | One function in five sorts by an order of its own, and for each the C compiler was given the whole sort, with that order written into it: 7 KB of code and a sixth of a second, 2,000 times, three quarters of the time in all. Rust makes a copy for each as well; Go calls the order from one sort for all. The programs above have one such sort or none | Half of a sort is there once for all orders since these numbers were taken, and one takes [half of that time](../design/decisions/2026-12-31.md#a-sort-is-compiled-in-half-the-time): a tenth of this program is built in 14 s in place of 26 on x86-64, and in 11 in place of 19 on Arm |
+| `backup` started with no build | 1.98 s against 0.19 of Go and 0.44 of Rust on x86-64 | `sg main.sg` interprets the program, and here it packs a file: compiled code does that some ten times as fast | Kept: a program with much to compute is built |
 
 ## Running it again
 

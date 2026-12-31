@@ -1,6 +1,6 @@
 ---
 title: Building programs
-description: Debug and release builds, the C that SG writes, what a program carries, libraries, the three systems, machines without an operating system, laying out the files, and the editor.
+description: Debug and release builds, the C that SG writes, what a program carries, a program that runs on every Linux, libraries, the three systems, machines without an operating system, laying out the files, and the editor.
 sidebar_position: 14
 ---
 
@@ -18,6 +18,7 @@ sg build main.sg                 # a debug build: ./main
 sg build main.sg -o tool         # the same, named tool
 sg build main.sg --release       # optimised
 sg build shop                    # a folder is a program too: ./shop
+sg build main.sg --static        # on Linux, a program that needs no library where it runs
 ```
 
 What a build writes never takes the place of a source: `sg build main.sg -o main.sg`, or an `-o` that names
@@ -153,7 +154,8 @@ longest unused go first once all of them take more than 1 GB.
 A compiled program carries a small runtime, written in C and compiled into it: only the parts the program uses.
 It is the C that `sg emit-c` shows after the `#include`s and before the program's own code, the same in every
 program that carries it. There is no collector in it and no interpreter, and nothing of SG is installed beside
-the program: a program is one file, which needs the C library of its system and what its `extern` blocks name.
+the program: a program is one file, which needs the C library of its system and what its `extern` blocks name,
+or nothing at all when it is [built with `--static`](#a-program-that-runs-on-every-linux---static).
 
 Every program has the core: texts, the checks and the message of a panic, the buffer of the output, and the
 start of `main` on a stack of 1 GB, with what is said when it overflows. The rest comes with what the program
@@ -191,6 +193,51 @@ of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 2 KB of
 runtime's data (the buffer of the output, 64 KB, takes room in memory once written, not in the file); of 64 KB on
 Linux on arm64, where C's program is about 66 KB too. The code of the allocator is about 90 KB of each program on macOS and
 82 KB on Linux, but not of the first two, which take no memory for a value.
+
+## A program that runs on every Linux: `--static`
+
+On Linux a program needs the C library of the system it runs on, and one as new as that of the system it was built
+on: a program built on Ubuntu 24.04 does not start on Debian 12, nor on Alpine, which has another C library.
+`sg build --static` puts the library into the program:
+
+```bash
+sg build server.sg --release --static
+```
+
+What comes out is one file that needs nothing. It runs on every Linux of the same processor, old or new, and it
+can be all there is in the image of a container:
+
+```dockerfile
+FROM scratch
+COPY server /server
+ENTRYPOINT ["/server"]
+```
+
+A web server of 300 lines, built both ways, on a machine with x86-64:
+
+| | On `gcr.io/distroless/cc` | `--static`, on nothing |
+|---|---:|---:|
+| The image | 30.5 MB | 3.0 MB |
+| The image packed, as it is pushed and pulled | 12.0 MB | 1.3 MB |
+| Started, until the first answer | 2.1 ms | 1.6 ms |
+| The memory it holds then | 6.0 MB | 3.1 MB |
+
+The library is musl, so the program is built with a C compiler that links musl. `sg` takes `musl-gcc` where it is
+installed (`apt install musl-tools` on Debian and Ubuntu, `dnf install musl-gcc` on Fedora), the system's own `cc` on
+Alpine, and the one `CC` names before either. In what it does the program is the same, but for this:
+
+- **A library that an `extern` block names has to be an archive built for musl**, `libsqlite3.a` for
+  `extern "sqlite3"`; on Alpine these are in the packages whose names end in `-static`. Where there is none, the build
+  names the library and the block and stops.
+- **It loads no library while it runs**, so C's `dlopen` finds nothing.
+- **An image that starts from nothing has none of the files of a system.** A program that calls others over TLS needs
+  the certificates of the authorities, `/etc/ssl/certs/ca-certificates.crt`, copied into it, and one that shows the time
+  of the place `TZ` names needs `/usr/share/zoneinfo`; without it the time is that of UTC.
+- **The name of a machine with as many dots as `ndots` says** (`/etc/resolv.conf`) is looked up as it is, and not
+  with the domains of `search` after it.
+
+`--static` goes with `--release` and with `--test`, not with a library or `--freestanding`. On macOS it is an error,
+since every program there loads the system's library. On Windows each program has C's library in it already.
 
 ## Giving a program to others
 

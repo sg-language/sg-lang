@@ -120,7 +120,7 @@ pub fn std_source_root(file: &Path) -> Option<PathBuf> {
 /// editor holds them, so that the calls only `std` may make are allowed and its files see what
 /// each other keep to themselves.
 pub fn load_std_over(folder: &Path, open: &HashMap<PathBuf, String>) -> Result<Sources, String> {
-    let mut sources = Sources { text: String::new(), files: Vec::new(), root: Some(folder.to_path_buf()), lib_dirs: Vec::new(), map: Arc::default(), packages: Vec::new(), name: STD_MODULE.to_string(), only_test: None };
+    let mut sources = Sources { text: String::new(), files: Vec::new(), root: Some(folder.to_path_buf()), lib_dirs: Vec::new(), static_program: false, map: Arc::default(), packages: Vec::new(), name: STD_MODULE.to_string(), only_test: None };
     let read = |file: &Path| match open.get(file) {
         Some(text) => Ok(text.clone()),
         None => crate::reading::source(file, Some(folder)),
@@ -684,6 +684,8 @@ pub struct Sources {
     root: Option<PathBuf>,
     /// The folders `-L` names (see `Program::lib_dirs`).
     pub lib_dirs: Vec<PathBuf>,
+    /// Whether the program is to need nothing of the system it runs on (see `Program::static_program`).
+    pub static_program: bool,
     /// How the program's own files write the names of modules.
     map: Arc<ModuleMap>,
     pub packages: Vec<Package>,
@@ -705,7 +707,7 @@ impl Sources {
     pub fn single(src: &str, path: &str) -> Sources {
         let file = SourceFile { path: path.to_string(), module: String::new(), start: 0, end: src.len(), tested: true, map: program_map(), lines: std::sync::OnceLock::new() };
         let name = Path::new(path).file_stem().map_or_else(|| "program".to_string(), |stem| stem.to_string_lossy().into_owned());
-        let mut sources = Sources { text: src.to_string(), files: vec![file], root: None, lib_dirs: Vec::new(), map: program_map(), packages: Vec::new(), name, only_test: None };
+        let mut sources = Sources { text: src.to_string(), files: vec![file], root: None, lib_dirs: Vec::new(), static_program: false, map: program_map(), packages: Vec::new(), name, only_test: None };
         sources.add_std();
         sources
     }
@@ -860,7 +862,7 @@ impl Sources {
             return None;
         }
         let files = self.files.iter().map(|file| SourceFile { path: file.path.clone(), module: file.module.clone(), map: file.map.clone(), start: file.start, end: file.end, tested: file.tested, lines: std::sync::OnceLock::new() }).collect();
-        let mut all = Sources { text: self.text.clone(), files, root: None, lib_dirs: self.lib_dirs.clone(), map: self.map.clone(), packages: Vec::new(), name: self.name.clone(), only_test: self.only_test.clone() };
+        let mut all = Sources { text: self.text.clone(), files, root: None, lib_dirs: self.lib_dirs.clone(), static_program: self.static_program, map: self.map.clone(), packages: Vec::new(), name: self.name.clone(), only_test: self.only_test.clone() };
         // Named as `load` names them: without `./` in front.
         let base = if root == Path::new(".") { PathBuf::new() } else { root.clone() };
         for module in modules {
@@ -1115,7 +1117,7 @@ pub fn load_over(path: &Path, every_module: bool, open: &HashMap<PathBuf, String
         Some(text) => Ok(text.clone()),
         None => crate::reading::source(path, within),
     };
-    let mut sources = Sources { text: String::new(), files: Vec::new(), root: None, lib_dirs: Vec::new(), map: program_map(), packages: Vec::new(), name: program_name(path), only_test: None };
+    let mut sources = Sources { text: String::new(), files: Vec::new(), root: None, lib_dirs: Vec::new(), static_program: false, map: program_map(), packages: Vec::new(), name: program_name(path), only_test: None };
     let (root, root_files) = if path.is_dir() {
         let files = sg_files(path);
         if files.is_empty() {
