@@ -1,0 +1,10 @@
+error: `words` cannot be changed here: `seen` borrows from it and is used again later
+  the loop comes round again, and `seen` still holds the borrow of the round before
+  --> error_borrowed_in_while_condition.sg:16:20
+ 16 |     while grow(ref words) && seen.add(Borrowed { item = words[words.length() - 1] }) {
+    |                    ^^^^^
+  `seen` borrowed it here:
+  --> error_borrowed_in_while_condition.sg:16:57
+ 16 |     while grow(ref words) && seen.add(Borrowed { item = words[words.length() - 1] }) {
+    |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: finish with `seen` before this line: a borrow ends at its last use

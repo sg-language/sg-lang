@@ -1,0 +1,20 @@
+// The condition of a `while` runs again before every round, so a borrow it leaves in a variable
+// from outside the loop is there when the next round changes what is borrowed.
+
+struct Borrowed<from source> : ICopyable, IEquatable, IHashable {
+    read string item
+}
+
+bool grow(ref List<string> words) {
+    words.add($"word {words.length()}".toString())
+    return words.length() < 8
+}
+
+void main() {
+    var words = List<string> { "one" }
+    var seen = HashSet<Borrowed>()
+    while grow(ref words) && seen.add(Borrowed { item = words[words.length() - 1] }) {
+        print(seen.length())
+    }
+    print(seen.length())
+}

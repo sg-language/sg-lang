@@ -17,7 +17,7 @@ bool put(shared locked List<int> numbers, int item) {
 }
 
 async void worker(shared locked List<int> numbers, int item) {
-    while !put(numbers, item) {
+    while !put(share numbers, item) {
         await Task.delay(1)
     }
 }
