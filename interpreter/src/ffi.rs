@@ -20,7 +20,8 @@
 //! time, and the C files of the program, which may change without a word of the wrappers.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use crate::quick::HashMap;
+use std::collections::BTreeSet;
 use std::ffi::{c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 

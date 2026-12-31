@@ -166,7 +166,7 @@
 //! computed before them in that statement (see `Emitter::head`); elsewhere they are an error
 //! that asks for a name.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::ast::*;
@@ -792,9 +792,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         aliases: prog.aliases.iter().map(|alias| (alias.name.as_str(), alias)).collect(),
         checked,
         debug: checked,
-        tag_words: HashSet::new(),
+        tag_words: HashSet::default(),
         locs: std::cell::RefCell::new(Vec::new()),
-        loc_hints: std::cell::RefCell::new(HashMap::new()),
+        loc_hints: std::cell::RefCell::new(HashMap::default()),
         widened: Vec::new(),
         sums: Vec::new(),
         temps: 0,
@@ -804,9 +804,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         waiting: None,
         keeping: None,
         frame_drops: std::cell::RefCell::new(Vec::new()),
-        quiet_drops: std::cell::RefCell::new(HashSet::new()),
-        asked: std::cell::RefCell::new(HashMap::new()),
-        cleaned: HashSet::new(),
+        quiet_drops: std::cell::RefCell::new(HashSet::default()),
+        asked: std::cell::RefCell::new(HashMap::default()),
+        cleaned: HashSet::default(),
         taker_panics: false,
         looks: false,
         layouts: &prog.value_layouts,
@@ -819,13 +819,13 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         types: String::new(),
         glue_protos: String::new(),
         glue: String::new(),
-        made: HashSet::new(),
-        sigs: HashMap::new(),
+        made: HashSet::default(),
+        sigs: HashMap::default(),
         ret: Ty::Void,
         maybe: 0,
         late: None,
-        kept_lines: HashMap::new(),
-        kept_places: HashMap::new(),
+        kept_lines: HashMap::default(),
+        kept_places: HashMap::default(),
         unwind: false,
         line: 0,
         lines: 0,
@@ -836,7 +836,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         in_test: false,
         test_at: Span::new(0, 0),
         late_types: String::new(),
-        laid_out: HashSet::new(),
+        laid_out: HashSet::default(),
         waiting_types: Vec::new(),
         unchecked: Vec::new(),
         counts: Vec::new(),
@@ -854,7 +854,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         funcs: prog.funcs.iter().filter(|func| !func.is_async && !func.yields && func.foreign.is_none() && !prog.left_out.contains(&func.name)).map(|func| func.name.as_str()).collect(),
         // An iterator function that waits is written as a copy for each loop, as one that does
         // not wait is, and has no task (choice 3044).
-        held_funcs: HashSet::new(),
+        held_funcs: HashSet::default(),
         asyncs: prog.funcs.iter().filter(|func| func.is_async && !func.yields).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
@@ -865,26 +865,26 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         stmt_waits: false,
         renamed: None,
         variadic: Default::default(),
-        async_methods: HashSet::new(),
+        async_methods: HashSet::default(),
         awaits: None,
-        iter_funcs: HashMap::new(),
+        iter_funcs: HashMap::default(),
         bodies: Vec::new(),
         bodies_in: 0,
-        locals_in: HashMap::new(),
-        given_in: HashSet::new(),
+        locals_in: HashMap::default(),
+        given_in: HashSet::default(),
         body_fns: Vec::new(),
         copy: None,
         copy_passes: false,
         copies: Vec::new(),
-        copies_asked: HashSet::new(),
+        copies_asked: HashSet::default(),
         iter_site: None,
-        all_funcs: HashMap::new(),
+        all_funcs: HashMap::default(),
         lambdas_in: 0,
         lent_copies: Vec::new(),
-        lent_asked: HashMap::new(),
+        lent_asked: HashMap::default(),
         lent_copy: None,
         lent_depth: 0,
-        bound: HashMap::new(),
+        bound: HashMap::default(),
         lent_called: None,
         lambda_base: 0,
         env_types: String::new(),
@@ -892,20 +892,20 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         side_bodies: String::new(),
         template_lasting: false,
         template_calls: String::new(),
-        bodies_leave: HashSet::new(),
-        body_names: HashMap::new(),
-        machine_copies: HashSet::new(),
-        machine_bodies: HashSet::new(),
+        bodies_leave: HashSet::default(),
+        body_names: HashMap::default(),
+        machine_copies: HashSet::default(),
+        machine_bodies: HashSet::default(),
         iter_machine: false,
         iter_frame: None,
         written_in: String::new(),
         ways: Vec::new(),
-        drop_places: std::cell::RefCell::new(HashMap::new()),
+        drop_places: std::cell::RefCell::new(HashMap::default()),
         frames: Vec::new(),
         closing: std::cell::RefCell::new(None),
         ending_starts: String::new(),
-        tracked: HashSet::new(),
-        show_places: HashMap::new(),
+        tracked: HashSet::default(),
+        show_places: HashMap::default(),
         at: false,
         site: None,
         written_stmts: prog.freestanding.then(Vec::new),
@@ -918,8 +918,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         windows: &prog.windows,
         hints: &prog.hints,
         windows_kept: prog.windows.iter().flat_map(|(key, checks)| std::iter::once(*key).chain(checks.iter().map(|check| check.other))).collect(),
-        windowing: HashSet::new(),
-        window_temps: HashMap::new(),
+        windowing: HashSet::default(),
+        window_temps: HashMap::default(),
         statics: prog.statics.iter().map(|decl| (decl.name.as_str(), decl)).collect(),
         statics_used: std::collections::BTreeSet::new(),
         interfaces: prog.interfaces.iter().map(|decl| (decl.name.as_str(), decl)).collect(),
@@ -1772,7 +1772,7 @@ fn c_functions(text: &str) -> Vec<(String, HashSet<String>)> {
             b'{' => {
                 if braces == 0 && closed {
                     if let Some(name) = named.take() {
-                        found.push((name, HashSet::new()));
+                        found.push((name, HashSet::default()));
                     }
                 }
                 braces += 1;
@@ -1807,11 +1807,11 @@ fn c_names(text: &str) -> HashSet<String> {
 /// statement of the program that calls one, or, inside `allocate` and `release`, a function of
 /// the program that does.
 fn freestanding_heap(heap: bool, runtime: &[&str], stmts: &[(Span, String, String)], bodies: &[(String, String, String)]) -> Res<()> {
-    let mut uses: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut uses: HashMap<String, HashSet<String>> = HashMap::default();
     for text in runtime {
         uses.extend(c_functions(text));
     }
-    let mut shown: HashMap<&str, &str> = HashMap::new();
+    let mut shown: HashMap<&str, &str> = HashMap::default();
     for (cname, name, body) in bodies {
         uses.insert(cname.clone(), c_names(body));
         shown.insert(cname, name);
@@ -2092,7 +2092,7 @@ fn nodebug_temps(code: &str) -> String {
     const MARK: &str = " SG_NODEBUG";
     let bytes = code.as_bytes();
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut out = String::with_capacity(code.len() + 256);
     let mut copied = 0;
     let mut at = 0;
@@ -2881,7 +2881,7 @@ fn method_cname(owner: &str, name: &str) -> String {
 /// but a letter or a digit as its code, and its place among the templates there. Two functions of
 /// one name, `test` blocks of two files, are told apart by a `x` more.
 fn template_names(templates: &[TemplateRecord]) -> Vec<String> {
-    let mut taken = HashSet::new();
+    let mut taken = HashSet::default();
     let name = |record: &TemplateRecord| {
         let mut name = String::new();
         for sign in record.within.0.chars() {
@@ -5753,7 +5753,7 @@ impl<'a> Emitter<'a> {
 
     /// Whether a value of the type `from` owns, at some depth, a value of the type named `name`.
     fn reaches(&self, from: &Ty, name: &str) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut left = self.owned_parts(from);
         while let Some(ty) = left.pop() {
             let ty = unpointed(&ty).clone();
@@ -6309,7 +6309,7 @@ impl<'a> Emitter<'a> {
         let ty = unpointed(ty);
         let (true, Some(name)) = (self.unwinds && self.droppable(ty), mangle(ty)) else { return false };
         self.once("ends", &name, || {
-            let (mut seen, mut left) = (HashSet::new(), vec![ty.clone()]);
+            let (mut seen, mut left) = (HashSet::default(), vec![ty.clone()]);
             while let Some(ty) = left.pop() {
                 match unpointed(&ty) {
                     Ty::Item => return true,
@@ -6379,7 +6379,7 @@ impl<'a> Emitter<'a> {
     fn ends_at_once(&self, ty: &Ty) -> bool {
         let Some(name) = mangle(unpointed(ty)) else { return false };
         self.once("at once", &name, || {
-            let (mut seen, mut left) = (HashSet::new(), vec![ty.clone()]);
+            let (mut seen, mut left) = (HashSet::default(), vec![ty.clone()]);
             while let Some(ty) = left.pop() {
                 match unpointed(&ty) {
                     Ty::Item => return true,
@@ -8410,7 +8410,7 @@ impl<'a> Emitter<'a> {
         }
         let Some(func) = decl.methods.iter().find(|func| func.name == "compare") else { return false };
         let [other] = &func.params[..] else { return false };
-        let mut kept: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut kept: HashMap<&str, Vec<&str>> = HashMap::default();
         let mut compared: Vec<&str> = Vec::new();
         for stmt in &func.body {
             let found = match &stmt.kind {
@@ -9239,7 +9239,7 @@ impl<'a> Emitter<'a> {
             let _ = write!(list, "{word} = {MOVED_TAG}, ");
             words.push(word);
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         if words.iter().any(|word| self.tag_words.contains(word) || !seen.insert(word.as_str())) {
             return plain.to_string();
         }
@@ -21643,7 +21643,7 @@ struct Inside {
 impl Inside {
     fn of(body: &str) -> Inside {
         let toks = c_tokens(body);
-        let mut made = Inside { spans: Vec::new(), names: HashSet::new() };
+        let mut made = Inside { spans: Vec::new(), names: HashSet::default() };
         // Whether each bracket that is open starts an expression with statements, and is no `(` or `[`.
         let mut stack: Vec<(bool, bool)> = Vec::new();
         let mut within = 0;
@@ -21925,7 +21925,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     let mut resumes = 0;
     // A mark in front of the declaration that comes next, and where each label stands.
     let mut mark: Option<(usize, usize, String)> = None;
-    let mut labels: HashMap<&str, usize> = HashMap::new();
+    let mut labels: HashMap<&str, usize> = HashMap::default();
     let mut at_start = true;
     let mut i = 0;
     while i < toks.len() {
@@ -22039,8 +22039,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     // may be taken (`&x`, `&(x)`, and `a & x` too, which is no address but is not told apart);
     // and the `return`s by which the function waits, each to the `;` that ends it: every one
     // but `return true`, which ends it.
-    let mut uses: HashMap<&str, Vec<usize>> = HashMap::new();
-    let mut addressed: HashSet<&str> = HashSet::new();
+    let mut uses: HashMap<&str, Vec<usize>> = HashMap::default();
+    let mut addressed: HashSet<&str> = HashSet::default();
     let mut waits: Vec<(usize, usize)> = Vec::new();
     for (index, &(tok, start, end)) in toks.iter().enumerate() {
         match tok {
@@ -22512,7 +22512,7 @@ mod tests {
         ];
         for (what, above, inside) in more {
             let after = of_std(&format!("{above}{}", server.replace(main, &format!("{main}{inside}"))));
-            let known: std::collections::HashSet<&str> = before.iter().map(|(name, _)| name.as_str()).collect();
+            let known: crate::quick::HashSet<&str> = before.iter().map(|(name, _)| name.as_str()).collect();
             let same: Vec<&(String, String)> = after.iter().filter(|(name, _)| known.contains(name.as_str())).collect();
             assert_eq!(same.len(), before.len(), "{what}: a function of std is gone");
             for (now, then) in same.into_iter().zip(&before) {
@@ -22597,7 +22597,7 @@ mod tests {
     return true;
 ";
         let params = [("int32_t", "v_n"), ("const char*", "sg_caller"), ("int32_t", "v_m")].map(|(ty, name)| (ty.to_string(), name.to_string()));
-        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &params, &["sg_caller".to_string(), "v_unused".to_string()], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         let kept: Vec<(&str, Kept)> = made.fields.iter().map(|field| (field.name.as_str(), field.kept)).collect();
         assert_eq!(
             kept,
@@ -22736,7 +22736,7 @@ mod tests {
     SG_RESUME(5); if (!poll(&e)) return false;
     return true;
 ";
-        let made = hoisted(body, &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted(body, &[], &[], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.resumes, 5);
         assert_eq!(
             made.start,
@@ -22761,7 +22761,7 @@ mod tests {
         assert_eq!(text.matches("sg_state").count(), 5, "{text}");
 
         // A `return` that waits with no place before it: each place writes itself.
-        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::new()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
+        let made = hoisted("    if (x) return false;\n    SG_RESUME(1); if (!poll(&a)) return false;\n    return true;\n", &[], &[], &HashSet::default()).unwrap_or_else(|at| panic!("not hoisted: {at}"));
         assert_eq!(made.text, "    if (x) return false;\n    sg_f->sg_state = 1; sg_r1:; if (!poll(&a)) return false;\n    return true;\n");
     }
 

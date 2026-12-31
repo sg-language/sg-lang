@@ -23,7 +23,7 @@
 //! call of C gives the block, as before. What another thread prints is not waited for: it may
 //! come after what C writes, as it may when it prints after the give.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::waits::walk_block;
@@ -43,7 +43,7 @@ pub struct Quiet {
 
 impl Quiet {
     pub fn find(prog: &Program) -> Quiet {
-        let mut bodies: HashMap<String, &Func> = HashMap::new();
+        let mut bodies: HashMap<String, &Func> = HashMap::default();
         for func in prog.funcs.iter().filter(|func| func.foreign.is_none()) {
             bodies.insert(func.name.clone(), func);
         }
@@ -60,8 +60,8 @@ impl Quiet {
             calls_c: bool,
             calls: Vec<String>,
         }
-        let mut seen: HashMap<&str, Seen> = HashMap::new();
-        let mut addressed: HashSet<String> = HashSet::new();
+        let mut seen: HashMap<&str, Seen> = HashMap::default();
+        let mut addressed: HashSet<String> = HashSet::default();
         for (name, func) in &bodies {
             // A `yield` runs the body of a loop, which the function does not know: as a call
             // through a function value does.

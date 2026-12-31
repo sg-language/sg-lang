@@ -13,7 +13,7 @@
 //! This module only finds the sums; `emit_c` writes the two copies. In a build without the tests it
 //! finds the `if`s that only count (`counts`), which `emit_c` writes without a branch.
 
-use std::collections::{HashMap, HashSet};
+use crate::quick::{HashMap, HashSet};
 
 use crate::ast::{BinOp, Block, Expr, ExprKind, IndexKind, InterpPart, Stmt, StmtKind, UnOp};
 use crate::types::{IntTy, Ty};
@@ -47,7 +47,7 @@ pub fn sums<'a>(body: &'a Block, var: &str, type_of: impl Fn(&str) -> Option<Int
         return Vec::new();
     }
     let mut found: Vec<Sum<'a>> = Vec::new();
-    let mut unbounded = HashSet::new();
+    let mut unbounded = HashSet::default();
     for &(name, stmt, op, value) in &scan.steps {
         if scan.bound.contains(name) || scan.spoiled.contains(name) || name == var {
             continue;
@@ -129,7 +129,7 @@ pub fn counts<'a>(round: &'a Stmt) -> Vec<&'a Stmt> {
     let mut found = Vec::new();
     // How many times the loop adds to each name, and how many times it names it: where the two
     // are the same, it does nothing else with it.
-    let (mut added, mut named) = (HashMap::new(), HashMap::new());
+    let (mut added, mut named) = (HashMap::default(), HashMap::default());
     each_stmt(body, &mut |stmt| {
         if let Some((name, _)) = step(stmt) {
             *added.entry(name).or_insert(0) += 1;

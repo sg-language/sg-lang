@@ -15,7 +15,7 @@ use crate::check::DECODE_ERROR;
 use crate::diag::Span;
 use crate::source::STD_MODULE;
 use crate::types::{IntTy, Ty};
-use std::collections::HashSet;
+use crate::quick::HashSet;
 
 /// How the name of the static that holds the names of a type ends: no name a program writes
 /// has `#`.

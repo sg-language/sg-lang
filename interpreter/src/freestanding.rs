@@ -9,7 +9,8 @@
 //! need one and that nothing calls are left out of the C (`Program::left_out`); a function the
 //! program writes is held to the rule whether it is called or not.
 
-use std::collections::{BTreeSet, HashMap};
+use crate::quick::HashMap;
+use std::collections::BTreeSet;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -251,7 +252,7 @@ pub(crate) fn hold(prog: &Program, declared: &[(Span, Ty)], rule: &Rule) -> Res<
 
     // Which functions of the language's own module need a system: those that do it
     // themselves, then those that call them, until nothing more is found.
-    let mut need: HashMap<String, Why> = HashMap::new();
+    let mut need: HashMap<String, Why> = HashMap::default();
     for (name, body, std) in &scans {
         if let (true, Some((_, what))) = (std, &body.itself) {
             need.insert(name.clone(), Why::Itself(what.clone()));
