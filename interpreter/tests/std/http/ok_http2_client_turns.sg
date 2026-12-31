@@ -126,7 +126,8 @@ async bool sends(shared HttpClient api, string base, int number) {
 }
 
 async void talk(string base, CancellationSource stop) {
-    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1 })
+    // No limit of time: a slow machine that interprets this takes more than a minute.
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1, timeout = 0 })
     var counts = new shared locked Counts { texts = 0, bigs = 0, echoes = 0, cut = 0, slow = 0, wrong = 0 }
     var tasks = List<Task<void>>()
     for i in 0..48 {
