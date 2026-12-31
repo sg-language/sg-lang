@@ -421,11 +421,18 @@ class Desk:
 
     def counted(self, server, run):
         """The same load twice, first for the time that does not count: what `run(seconds)` gives the second time, with the
-        processor for an answer and the most memory. `run` gives (its numbers, how many answers came, its share of its cores)."""
+        processor for an answer and the most memory. `run` gives (its numbers, how many answers came, its share of its cores).
+        Of many large answers at once none may be whole when the second of the check is over: it asks for longer then."""
         _, first, _ = run(self.warm)
-        before = server.used()
-        seen, answers, share = run(self.seconds)
-        return {**seen, "processor": (server.used() - before) * 1e6 / answers, "peak": server.holds("VmHWM"), "share": share, "answered": first + answers}
+        seconds = self.seconds
+        while True:
+            before = server.used()
+            seen, answers, share = run(seconds)
+            if answers:
+                return {**seen, "processor": (server.used() - before) * 1e6 / answers, "peak": server.holds("VmHWM"), "share": share, "answered": first + answers}
+            if not self.small or seconds > 10:
+                server.fail(f"gave no whole answer in {seconds:g} s")
+            seconds *= 2
 
     # -- `h2load`: each client sends the next request when the last is answered
 
@@ -536,11 +543,12 @@ class Desk:
 
 
 def read_h2load(text, server):
-    """(answers a second, answers) of what `h2load` wrote. One that failed or had another status than 2xx ends the run."""
+    """(answers a second, answers) of what `h2load` wrote. One that failed or had another status than 2xx ends the run; that there are
+    any is for `Desk.counted` to see to."""
     seen = json.loads(text)["measurements"]
     seen.pop("performance", None)
     bad = seen["requests"]["failed"] + seen["requests"]["errored"] + sum(n for kind, n in seen["status_codes"].items() if kind != "2xx")
-    if bad or not seen["requests"]["succeeded"]:
+    if bad:
         server.fail(f"left {bad} requests of h2load without the answer they were to have: {seen}")
     return seen["request_per_second"], seen["requests"]["succeeded"]
 
@@ -936,6 +944,12 @@ def self_test():
         def fail(self, why):
             raise AssertionError(why)
 
+        def used(self):
+            return 0
+
+        def holds(self, _):
+            return MB
+
     text = {"measurements": {"request_per_second": 500.0, "requests": {"succeeded": 1000, "failed": 0, "errored": 0},
                              "status_codes": {"2xx": 1000, "3xx": 0, "4xx": 0, "5xx": 0}}}
     assert read_h2load(json.dumps(text), Never()) == (500.0, 1000)
@@ -943,6 +957,15 @@ def self_test():
     with contextlib.suppress(AssertionError):
         read_h2load(json.dumps(text), Never())
         raise SystemExit("an answer of 500 is taken for one of 200")
+    # No whole answer in the first seconds: the check asks for longer, and a run that is measured ends.
+    desk, asked_for = Desk.__new__(Desk), []
+    desk.warm, desk.seconds, desk.small = 0.3, 1, True
+    late = lambda seconds: asked_for.append(seconds) or ({"rate": 1.0}, 5 if seconds > 2 else 0, 0.5)
+    assert desk.counted(Never(), late)["answered"] == 5 and asked_for == [0.3, 1, 2, 4], asked_for
+    desk.small = False
+    with contextlib.suppress(AssertionError):
+        desk.counted(Never(), late)
+        raise SystemExit("a run without an answer is measured")
     text = {"summary": {"requestsPerSec": 100.0}, "latencyPercentiles": {"p50": 0.001, "p99": 0.002, "p99.9": 0.004},
             "statusCodeDistribution": {"200": 900}, "errorDistribution": {"aborted due to deadline": 3}}
     assert read_oha(json.dumps(text), Never()) == ({"middle": 1000.0, "99%": 2000.0, "99.9%": 4000.0, "came": 100.0}, 900)

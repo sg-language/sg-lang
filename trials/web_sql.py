@@ -123,7 +123,7 @@ class Desk(web.Desk):
             if before is None:
                 return seen, answers, share
             spent, took = self.database.spent(quiet=False) - before, time.monotonic() - began
-            return {**seen, "database": spent * 1e6 / answers, "database_share": spent / took / self.database_cores}, answers, share
+            return {**seen, "database": spent * 1e6 / max(answers, 1), "database_share": spent / took / self.database_cores}, answers, share
         return super().counted(server, with_database)
 
 
