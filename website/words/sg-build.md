@@ -478,6 +478,7 @@ error: -m32 in the C flags: it changes the size or the layout of C's types, whic
 ```text
 $ CC=nosuchcc sg build hello/hello.sg -o hi; echo $?
 error: cannot run the C compiler `nosuchcc`: No such file or directory (os error 2)
+  hint: `CC` names it
 1
 ```
 

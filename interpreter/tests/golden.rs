@@ -304,7 +304,7 @@ fn warnings(stem: &str) -> Vec<String> {
 }
 
 /// gcc's warnings that are not true of the program they are listed with, and why.
-const GCC_SEES_WHAT_IS_NOT_THERE: [(&str, &str); 6] = [
+const GCC_SEES_WHAT_IS_NOT_THERE: [(&str, &str); 7] = [
     // `free` on the bytes of a constant text (`"y"`): a text is freed only when its capacity is
     // above 0, and a constant's is 0 (`SG_LIT`); gcc warns on the `free` behind the test. In
     // `ok_with` since `main` runs on a thread of its own (choice 1821), which changed what gcc
@@ -323,6 +323,9 @@ const GCC_SEES_WHAT_IS_NOT_THERE: [(&str, &str); 6] = [
     // The same read, in the server of the tests of `examples/curl`, into `buffer[0..length]` of a
     // 256-byte array: a longer window is a panic before the read, which gcc does not follow.
     ("curl", "stringop-overflow"),
+    // The name an `is` gives is set where the test of the `if` is true and read there alone. What the test made is dropped
+    // between the two, over which GCC 14 does not follow it at `-O1`, without the sanitizers.
+    ("ok_is_ends_in_order", "maybe-uninitialized"),
 ];
 
 /// Whether `cc` is gcc (clang says so in its version).
@@ -348,14 +351,18 @@ fn statically() -> bool {
     })
 }
 
-/// Whether the program that is read in `sources`, whose C is `code`, names a library of C this machine has no archive of for
-/// musl. `sg build --static` refuses it (`cli.rs`), so it is not built; that is said in the output.
-fn has_no_archive(name: &str, sources: &sg::Sources, code: &str, tests: bool) -> bool {
-    let lacks = statically() && !sg::emit_c::link_flags(code).is_empty() && sg::missing_library(sources, tests, false).is_some();
-    if lacks {
-        eprintln!("{name}: not built as a static program, there is no archive here of a library it names");
-    }
-    lacks
+/// Whether the program `name`, read in `sources`, whose C is `code`, is passed over where the programs are built static. One
+/// that names a library of C this machine has no archive of for musl is: `sg build --static` refuses it (`cli.rs`). So is the one
+/// that has C look up a function by its name while it runs. Which it is, is said in the output.
+fn not_static(name: &str, sources: &sg::Sources, code: &str, tests: bool) -> bool {
+    let why = match statically() {
+        false => return false,
+        true if name == "ok_c_callbacks.sg" => "it has no names for `dlsym` to look among",
+        true if !sg::emit_c::link_flags(code).is_empty() && sg::missing_library(sources, tests, false).is_some() => "there is no archive here of a library it names",
+        true => return false,
+    };
+    eprintln!("{name}: not built as a static program, {why}");
+    true
 }
 
 /// The C compiler of the tests: the one `sg build` uses (`cc` on Linux and macOS, Clang on
@@ -1498,7 +1505,7 @@ fn compiled() {
             }
         };
         done.failures.extend(compiled_after_all(&name));
-        if has_no_archive(&name, &sources, &code, false) {
+        if not_static(&name, &sources, &code, false) {
             return done;
         }
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
@@ -3491,7 +3498,7 @@ fn compiled_tests() {
             }
         };
         failures.extend(compiled_after_all(&name));
-        if has_no_archive(&name, &sources, &code, true) {
+        if not_static(&name, &sources, &code, true) {
             return (failures, false, alone);
         }
         let stem = path.file_stem().unwrap().to_string_lossy().into_owned();

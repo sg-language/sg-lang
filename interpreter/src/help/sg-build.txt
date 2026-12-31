@@ -521,6 +521,7 @@ MISTAKES IT TELLS
    A C compiler that cannot be run
          $ CC=nosuchcc sg build hello/hello.sg -o hi; echo $?
          error: cannot run the C compiler `nosuchcc`: No such file or directory (os error 2)
+           hint: `CC` names it
          1
 
          $ CC=false sg build hello/hello.sg -o hi; echo $?

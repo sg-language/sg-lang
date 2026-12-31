@@ -17,7 +17,7 @@ each case why it is there. Run from the repository's root:
 What the programs need is fetched before anything is timed. The builds are taken in turn, in an order that moves on each round, and the
 median is shown. Everything is done in `trials/target/build`, on a copy of each source.
 """
-import argparse, contextlib, json, os, pathlib, re, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, contextlib, json, os, pathlib, platform, re, shutil, signal, socket, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -26,8 +26,10 @@ ROOT = HERE.parent
 OUT = HERE / "target" / "build"
 SG = os.environ.get("SG_COMPILER") or str(ROOT / "interpreter" / "target" / "release" / "sg")
 LINUX = sys.platform.startswith("linux")
+# What Rust calls this machine where a program has musl in it.
+MUSL = f"{platform.machine()}-unknown-linux-musl"
 CASES = ["clean", "edit", "dev", "run", "size", "start", "cold", "idle", "image"]
-# A base for each language as its people take one: a program of Go needs nothing beside it, nor one of `sg build --static`; one of Rust or SG the library of C.
+# A base for each language as its people take one: a program of Go needs nothing beside it, one of Rust or SG the library of C, unless it was built with musl in it.
 IMAGES = {"go": "scratch", "rust": "gcr.io/distroless/cc-debian13", "sg": "gcr.io/distroless/cc-debian13"}
 
 
@@ -95,27 +97,27 @@ class Build:
             return [self.compiler, "build", str(self.main), "--release", *self.words, "-o", str(self.made), *(["--", *self.flags] if self.flags else [])]
         if self.language == "go":
             return ["go", "build", "-o", str(self.made), "."]
-        return ["cargo", "build", "--release", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept)]
+        return ["cargo", "build", "--release", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept), *self.words]
 
     def dev(self):
         if self.language == "sg":
             return [self.compiler, "build", str(self.main), *self.words, "-o", str(self.folder / "program-dev")]
         if self.language == "go":
             return self.release()
-        return ["cargo", "build", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept_dev)]
+        return ["cargo", "build", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept_dev), *self.words]
 
     def run(self, args):
         if self.language == "sg":
             return [self.compiler, str(self.main), *args]
         if self.language == "go":
             return ["go", "run", ".", *args]
-        return ["cargo", "run", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept_dev), "--", *args]
+        return ["cargo", "run", "--quiet", "--offline", "--locked", "--target-dir", str(self.kept_dev), *self.words, "--", *args]
 
     def take(self):
         """The program where the others have it."""
         if self.language == "rust":
             package = re.search(r'^name = "([^"]+)"', (self.source / "Cargo.toml").read_text(), re.M)[1]
-            made = [self.kept / "release" / name for name in (pathlib.Path(self.program).name, package)]
+            made = [self.kept / (MUSL if MUSL in self.words else "") / "release" / name for name in (pathlib.Path(self.program).name, package)]
             shutil.copy(next(path for path in made if path.exists()), self.made)
         return self.made
 
@@ -124,8 +126,10 @@ def programs(wanted, more):
     """The programs, from the smallest to the largest: {name: its builds}."""
     found = {}
     sgs = [("SG", None, (), ())] + more
-    # A server is what people put in an image alone, so `web` is built with musl in it as well (choice 1934).
-    static = [("SG --static", None, (), (), ("--static",))] if LINUX and (shutil.which("musl-gcc") or os.path.exists("/etc/alpine-release")) else []
+    # A server is what people put in an image alone, so `web` is built with musl in it as well (choice 1934), in Rust too where `rustup target add` gave its library.
+    has_musl = LINUX and (shutil.which("musl-gcc") or os.path.exists("/etc/alpine-release"))
+    static = [("SG --static", None, (), (), ("--static",))] if has_musl else []
+    rust_musl = has_musl and (pathlib.Path(subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True, check=True).stdout.strip()) / "lib" / "rustlib" / MUSL).is_dir()
 
     def add(program, sg, others, words=()):
         if program not in wanted:
@@ -146,6 +150,7 @@ def programs(wanted, more):
         [("Go net/http", "go", web / "go", "web.go", r"every += (100) \* time", ["{port}"]),
          ("Go fasthttp", "go", web / "go-fasthttp", "web.go", r"every += (100) \* time", ["{port}"]),
          ("Rust hyper", "rust", web / "rust-hyper", "src/main.rs", r"EVERY: Duration = Duration::from_millis\((100)\)", ["{port}"]),
+         *([("Rust hyper, musl", "rust", web / "rust-hyper", "src/main.rs", r"EVERY: Duration = Duration::from_millis\((100)\)", ["{port}"], None, (), (), ("--target", MUSL))] if rust_musl else []),
          ("Rust actix-web", "rust", web / "rust-actix", "src/main.rs", r"EVERY: Duration = Duration::from_millis\((100)\)", ["{port}"])])
     if "shop" in wanted:
         shop, words = shop_source()
@@ -386,7 +391,7 @@ def image(build, count):
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
     shutil.copy(build.made, folder / "program")
-    base = "scratch" if "--static" in build.words else IMAGES[build.language]
+    base = "scratch" if {"--static", MUSL} & set(build.words) else IMAGES[build.language]
     (folder / "Dockerfile").write_text(f"FROM {base}\nCOPY program /program\nUSER 65532:65532\nENTRYPOINT [\"/program\"]\n")
     tag = f"sg-build-{build.program}-{build.folder.name}"
     subprocess.run(["docker", "build", "--quiet", "--tag", tag, folder], check=True, stdout=subprocess.DEVNULL)

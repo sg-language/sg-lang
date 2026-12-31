@@ -187,7 +187,9 @@ jobs:
   # The tests in parts, each on a machine of its own, at once (choice 3756), from the file the job
   # `build` made: the golden tests (`tests/golden.rs`, the tests `compiled` and `golden`), the
   # programs of which `GOLDEN_SHARD` shares out among four parts, the longest first, one test after
-  # the other in each (their programs already keep the machine's threads busy); and every other
+  # the other in each (their programs already keep the machine's threads busy); the same tests in two
+  # parts with each program built as `sg build --static` builds it, with musl in it and without the
+  # sanitizers, which musl has none of (choice 1933); and every other
   # test, of every file of `tests` and of the library, in four groups of about the same time:
   # `cli.rs` with the lighter tests of the language server, two of the five tests over every file
   # of its examples with the two shortest (`complete` with `index` and `inlay`), the other two
@@ -202,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [golden 1/4, golden 2/4, golden 3/4, golden 4/4, others cli, others complete, others signature, others rest]
+        part: [golden 1/4, golden 2/4, golden 3/4, golden 4/4, static 1/2, static 2/2, others cli, others complete, others signature, others rest]
     defaults:
       run:
         working-directory: interpreter
@@ -219,15 +221,18 @@ jobs:
       # zlib, SQLite and curl are the libraries of the examples and tests. For the others too:
       # Clang and LLD build for the RISC-V machine and QEMU boots the kernel of `examples/kernel`
       # (`qemu-system-riscv` since Ubuntu 26.04, `ubuntu-latest` now; before, in `qemu-system-misc`)
-      # (`tests/kernel.rs`); `musl-gcc` builds a program with a C library that has no closefrom
-      # (`tests/cli.rs`); gdb runs a compiled program in the debugger (`tests/debugger.rs`). The
-      # golden tests build with GCC, the C compiler of the machine.
+      # (`tests/kernel.rs`); `musl-gcc` builds static programs (`tests/cli.rs`, `tests/musl.rs`);
+      # gdb runs a compiled program in the debugger (`tests/debugger.rs`). The
+      # golden tests build with GCC, the C compiler of the machine, and the static ones with
+      # `musl-gcc`, which calls it; Ubuntu has no archive of the three libraries for musl, so the
+      # programs that name one are passed over there, by name.
       - name: Tools
         run: |
           tools=(zlib1g-dev libsqlite3-dev libcurl4-openssl-dev)
-          if [ "${PART%% *}" = others ]; then
-            tools+=(clang lld qemu-system-riscv musl-tools gdb)
-          fi
+          case "${PART%% *}" in
+            others) tools+=(clang lld qemu-system-riscv musl-tools gdb) ;;
+            static) tools+=(musl-tools) ;;
+          esac
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends "${tools[@]}"
           cc --version
@@ -256,7 +261,10 @@ jobs:
       # takes a minute is named as it ends, and one that is killed), and run one after the other.
       - name: Tests
         run: |
-          read -r _ share <<< "$PART"
+          read -r kind share <<< "$PART"
+          if [ "$kind" = static ]; then
+            export SG_TEST_STATIC=1 SG_NO_SANITIZERS=1
+          fi
           from=(--archive-file "$RUNNER_TEMP/tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite)
           case "$share" in
             cli) cargo nextest run "${from[@]}" -E "$CLI" ;;

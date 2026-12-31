@@ -10232,8 +10232,9 @@ fn what_the_cache_has_that_does_not_link_is_made_again() {
         let (code, first, err) = build(words);
         assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
         assert!(broken() > 1, "{words:?}");
-        // On Windows a static library is compiled in one text, which takes nothing from the cache.
-        let whole = cfg!(windows) && words[0] == "--library";
+        // On Windows a static library is compiled in one text, which takes nothing from the cache, and so is one on macOS that a
+        // debugger is to read.
+        let whole = (cfg!(windows) || cfg!(target_os = "macos")) && words[0] == "--library";
         let (code, out, err) = build(words);
         assert!(code == 0 && out == first && (whole || err.starts_with("note: the program was compiled in one piece, which takes longer, since its parts could not be linked: ")), "{words:?}: {code} {err}");
         assert_eq!(build(words), (0, first, String::new()), "{words:?}");

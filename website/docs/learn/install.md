@@ -27,6 +27,10 @@ cargo build --release
 
 The command is `target/release/sg`; put it on your `PATH`.
 
+On Alpine, build it with Alpine's own Rust (`apk add cargo build-base`). The Rust that `rustup` installs makes an `sg`
+there that holds its C library itself, and such an `sg` cannot run a program with C in it in the interpreter, a server of
+`std.http` among them; `RUSTFLAGS="-C target-feature=-crt-static"` makes one that can.
+
 ## Use it
 
 ```bash
