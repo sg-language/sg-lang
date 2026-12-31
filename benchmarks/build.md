@@ -47,7 +47,7 @@ On Arm:
 | Tools and services that use several parts of the library, 11 | 4.13 / 6.34 / 15.9 | 3.11 / 0.74 / 15.9 | 0.59 / 0.29 / 1.59 | 0.35 / 0.07 / 0.04 | 0.73 / 4.28 / 1.70 |
 | The shop, 1 | 16.6 / 11.3 / 71.3 | 15.9 / 4.42 / 71.3 | 1.94 / 0.86 / 13.3 | 1.63 / 0.09 / 0.11 | 4.00 / 11.5 / 8.99 |
 
-- **From nothing** SG compiles what the program uses of its library, and so does Go; Rust's library comes compiled. The figures of SG here and below were taken when it compiled its allocator then too, which [comes ready](../design/decisions/2026-12-31.md#the-allocator-comes-ready) since: @@LESS4620@@. So Rust is ahead with a program of a few lines, and far behind with
+- **From nothing** SG compiles what the program uses of its library, and so does Go; Rust's library comes compiled. The figures of SG here and below were taken when it compiled its allocator then too, which [comes ready](../design/decisions/2026-12-31.md#the-allocator-comes-ready) since: a first build takes 1.4 to 1.7 s less on x86-64 for it, and 0.8 to 1.3 on Arm. So Rust is ahead with a program of a few lines, and far behind with
   one that takes in packages, which Cargo compiles.
 - **After other programs**: the machine has built a program of 30 lines, a tool and a small server before. Go has all of its library by then. SG has the parts those three use, and compiles what this one is the first to use.
 - **After an edit** SG compiles the units the edit changed, mostly one, and links. Go compiles the package and links; Rust compiles the program, and what of its packages is generic with it.
