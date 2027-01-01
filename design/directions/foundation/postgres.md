@@ -48,10 +48,12 @@ while the server works.
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
   kind is `DbValue.Other` with the name the server gives it, `inet`, `jsonb`, `integer[]` or an enum of the
-  program, asked once for each connection; the first command a connection meets a kind in is read to its end first,
-  since nothing can be asked while it runs (3946). A value of `Other` goes as the kind its name is, asked once for
-  each connection as well and kept from one owner of it to the next, so a program that changes `search_path` names
-  the schema too.
+  program. The driver has the names of the server's own kinds
+  ([4680](../../decisions/2027-01-01.md#the-driver-of-postgresql-has-the-names-of-the-servers-own-kinds)). The name
+  of any other, an enum of the program or a kind of an extension, it asks for once on each connection, and the first
+  command a connection meets one in is read to its end first, all its rows in memory, since nothing can be asked
+  while it runs (3946). A value of `Other` goes as the kind its name is, asked once for each connection as well and
+  kept from one owner of it to the next, so a program that changes `search_path` names the schema too.
 - **The session.** The connection's text is UTF-8, its moments are written in ISO, and its zone is UTC, set as it
   opens when the server says otherwise (3944): so a moment written into a `timestamp` keeps its time in UTC, and the
   server's casts between its two kinds of moment agree with how the driver reads them.
