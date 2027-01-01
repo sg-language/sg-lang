@@ -1858,15 +1858,19 @@ static sg_task* sg_ring_steal(sg_worker* w, sg_worker* from) {
         }
     }
 }
-/* The next task of the shared queue; with `more`, this thread's share of the rest goes on its
-   ring as well (the queue over the threads, half a ring at most). The task woken last goes first
-   (choice 4116), as the one in a thread's slot does, and three in a row at most. The look every 61
-   tasks (`more` false) is for those that wait long, and takes the oldest. */
-static sg_task* sg_pool_take_shared(sg_worker* w, bool more) {
+/* The next task of the shared queue; this thread's share of the rest (the queue over the threads) goes on its ring as
+   well, until that is half full, as a round of the loop fills it (`sg_loop_room`). The task woken last goes first
+   (choice 4116), as the one in a thread's slot does, and three in a row at most. The look every 61 tasks (`oldest`) is for
+   those that wait long. It takes its share where the program has the network, whose rounds keep the rings filled: with one
+   task at each look those here waited on. What was ready on the loop of a thread that one task held for 20 ms is put here
+   by the clock's thread, and of 400 connections about 60 had less than a quarter of the answers of the first (choice 4670).
+   Without the network a ring empties by itself, and one is taken: with shares of the oldest a tree of a million tasks held
+   a fifth more memory. */
+static sg_task* sg_pool_take_shared(sg_worker* w, bool oldest) {
     if (__atomic_load_n(&sg_pool.shared, __ATOMIC_ACQUIRE) == 0) return NULL;
     sg_mtx_lock(&sg_pool.lock);
     sg_task* job = sg_pool.newest;
-    if (job && (!sg_pool.first || (more && sg_pool.ahead < SG_LIFO_MOST))) {
+    if (job && (!sg_pool.first || (!oldest && sg_pool.ahead < SG_LIFO_MOST))) {
         sg_pool.newest = NULL;
         sg_pool.ahead = sg_pool.first ? sg_pool.ahead + 1 : 0;
     } else {
@@ -1875,13 +1879,10 @@ static sg_task* sg_pool_take_shared(sg_worker* w, bool more) {
         sg_pool.ahead = 0;
     }
     if (job) {
-        int64_t n = 1;
-        if (more) {
-            int64_t room = SG_RING - (int64_t)sg_ring_len(w);
-            n = __atomic_load_n(&sg_pool.shared, __ATOMIC_ACQUIRE) / __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE) + 1;
-            if (n > SG_RING / 2) n = SG_RING / 2;
-            if (n > room + 1) n = room + 1;
-        }
+        int64_t n = __atomic_load_n(&sg_pool.shared, __ATOMIC_ACQUIRE) / __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE) + 1;
+        int64_t room = SG_RING / 2 - (int64_t)sg_ring_len(w);
+        if (oldest && !__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) n = 1;
+        if (n > room) n = room;
         uint32_t tail = __atomic_load_n(&w->tail, __ATOMIC_RELAXED);
         for (int64_t i = 1; i < n && sg_pool.first; i++) {
             sg_task* t = sg_pool.first;
@@ -2035,7 +2036,7 @@ static sg_task* sg_pool_steal(sg_worker* w, bool* searching) {
         if (!job && __atomic_load_n(&from->slot, __ATOMIC_ACQUIRE)) job = __atomic_exchange_n(&from->slot, NULL, __ATOMIC_ACQ_REL);
         if (job) return job;
     }
-    return sg_pool_take_shared(w, true);
+    return sg_pool_take_shared(w, false);
 }
 /* A round of the loop of the network of thread `l` on this thread, unless another thread is in
    one: whether it was. The tasks it wakes go on this thread's ring, or from the clock's thread on
@@ -2278,10 +2279,10 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
    every 61 tasks. */
 static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
     sg_task* job = NULL;
-    if (tick % SG_POOL_EVERY == 0) job = sg_pool_take_shared(w, false);
+    if (tick % SG_POOL_EVERY == 0) job = sg_pool_take_shared(w, true);
     if (!job && __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE)) job = __atomic_exchange_n(&w->slot, NULL, __ATOMIC_ACQ_REL);
     if (!job) job = sg_ring_pop(w);
-    if (!job) job = sg_pool_take_shared(w, true);
+    if (!job) job = sg_pool_take_shared(w, false);
     return job;
 }
 #if SG_TURNS
