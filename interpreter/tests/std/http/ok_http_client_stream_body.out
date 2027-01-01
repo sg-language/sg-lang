@@ -6,6 +6,10 @@ one byte: 200 1 bytes in order, content-length 1, chunked false
 50 bytes said to be 100: a read or a write failed: invalid input
 150 bytes said to be 100: a read or a write failed: invalid input
 65,536 bytes said to be 65,535: a read or a write failed: invalid input
+200,000 bytes said to be 131,072: a read or a write failed: invalid input
+10 bytes said to be 0: a read or a write failed: invalid input
+5 bytes: 200 seen
+a PUT of 1 byte said to be 0: a read or a write failed: invalid input
 a stream that fails, in chunks: a read or a write failed: permission denied
 a stream that fails, with a length: a read or a write failed: permission denied
 a stream whose read is cancelled: the call was cancelled
@@ -16,3 +20,4 @@ a GET kept open: 200 0 bytes in order, content-length -, chunked false
 a POST of bytes after the server let the connection go: 200 1 bytes in order, content-length 1, chunked false
 then: 200 1000 bytes in order, content-length 1000, chunked false
 on the thread: 200 100000 bytes in order, content-length -, chunked true
+came whole: 5 bytes by POST
