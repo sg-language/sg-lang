@@ -37,8 +37,10 @@ public struct ConnectionContext {
     HttpConnectionFacts info
     // The connection, until the server takes it to serve it.
     ISplitStream*? stream
+    // The sources of `aborted`, which the client cancels too, and of the server's own end of the connection.
     CancellationSource source
-    // Cancelled when the connection closes: its client went, `abort` was called, or the server's time
+    CancellationSource ending
+    // Cancelled when the client closes its side of the connection, `abort` is called, or the server's time
     // to stop ran out.
     public CancellationToken aborted
 
@@ -67,6 +69,7 @@ public struct ConnectionContext {
     // Closes the connection: a link that refuses it, or one that cuts it while it is served. The
     // requests it has being served see `ctx.aborted` cancelled.
     public void abort(ref this) {
+        this.ending.cancel()
         this.source.cancel()
     }
 }
@@ -128,8 +131,9 @@ Result<shared HttpListenSetup, IoError> httpSetupOf(ListenOptions options, read 
 // read, is closed.
 async void httpServeChained<A>(shared HttpServerCore<A> core, ISplitStream* stream, shared HttpListenSetup setup, HttpConnectionFacts info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
     var given = stream
+    var ending = CancellationSource.linked(core.cut.token())
     if setup.proxy {
-        var limit = CancellationSource.linked(aborted.token())
+        var limit = CancellationSource.linked(ending.token())
         if core.options.connection.headTimeout > 0 {
             limit.cancelAfter(core.options.connection.headTimeout)
         }
@@ -149,7 +153,7 @@ async void httpServeChained<A>(shared HttpServerCore<A> core, ISplitStream* stre
         }
     }
     var token = aborted.token()
-    var conn = ConnectionContext { info = info, stream = given, source = aborted, aborted = token }
+    var conn = ConnectionContext { info = info, stream = given, source = aborted, ending = ending, aborted = token }
     var rest = HttpRest { core = share core, setup = share setup }
     var next = ConnectionNext { links = setup.links, at = 0, rest = rest }
     if await next.runAsync(ref conn) is Error(e) {
@@ -170,7 +174,8 @@ struct HttpRest<A> : IConnectionRest where A : IHttpApplication {
 
     async Result<void, IoError> runAsync(read this, ref ConnectionContext conn) {
         var stream = conn.stream.take() ?? return Ok()
-        if conn.source.token().isCancelled() {
+        var ending = conn.ending.token()
+        if ending.isCancelled() {
             _ = await stream.closeAsync()
             return Ok()
         }
@@ -178,9 +183,9 @@ struct HttpRest<A> : IConnectionRest where A : IHttpApplication {
         // Cancelled with the connection's, and by HTTP when it closes the connection itself.
         var serving = CancellationSource.linked(conn.source.token())
         match read this.setup.tls {
-            null => await httpServePlain(share this.core, stream, this.setup.protocols, info, serving, this.setup.logBytes)
+            null => await httpServePlain(share this.core, stream, this.setup.protocols, info, serving, ending, this.setup.logBytes)
             // A stream of one type, for TLS: with nothing read before it.
-            var tls => await httpSecure(share this.core, HttpPrefixed { first = List<byte>(), at = 0, inner = stream }, share tls, info, serving, this.setup.logBytes)
+            var tls => await httpSecure(share this.core, HttpPrefixed { first = List<byte>(), at = 0, inner = stream }, share tls, info, serving, ending, this.setup.logBytes)
         }
         return Ok()
     }

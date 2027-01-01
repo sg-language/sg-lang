@@ -2,27 +2,27 @@ HTTP/1 on to HTTP/1
   20000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
   20000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
   20000 bytes, count: 200 passed on: 20000 bytes; then 200 passed on: 5 bytes
-  30000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
-  30000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
-  30000000 bytes, count: 200 passed on: 30000000 bytes; then 200 passed on: 5 bytes
+  12000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
+  12000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
+  2000000 bytes, count: 200 passed on: 2000000 bytes; then 200 passed on: 5 bytes
 HTTP/1 on to HTTP/2
   20000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
   20000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
   20000 bytes, count: 200 passed on: 20000 bytes; then 200 passed on: 5 bytes
-  30000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
-  30000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
-  30000000 bytes, count: 200 passed on: 30000000 bytes; then 200 passed on: 5 bytes
+  12000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
+  12000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
+  2000000 bytes, count: 200 passed on: 2000000 bytes; then 200 passed on: 5 bytes
 HTTP/2 on to HTTP/1
   20000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
   20000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
   20000 bytes, count: 200 passed on: 20000 bytes; then 200 passed on: 5 bytes
-  30000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
-  30000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
-  30000000 bytes, count: 200 passed on: 30000000 bytes; then 200 passed on: 5 bytes
+  12000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
+  12000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
+  2000000 bytes, count: 200 passed on: 2000000 bytes; then 200 passed on: 5 bytes
 HTTP/2 on to HTTP/2
   20000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
   20000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
   20000 bytes, count: 200 passed on: 20000 bytes; then 200 passed on: 5 bytes
-  30000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
-  30000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
-  30000000 bytes, count: 200 passed on: 30000000 bytes; then 200 passed on: 5 bytes
+  12000000 bytes, refuse: 413 passed on: not read; then 200 passed on: 5 bytes
+  12000000 bytes, part: 403 passed on: read in part; then 200 passed on: 5 bytes
+  2000000 bytes, count: 200 passed on: 2000000 bytes; then 200 passed on: 5 bytes

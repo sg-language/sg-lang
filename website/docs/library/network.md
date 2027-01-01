@@ -51,7 +51,7 @@ clients may call in the same moment needs a larger number there; nothing is set 
 | `Result<void, IoError> setNoDelay(read this, bool on)` | Whether a small send goes out at once (`TCP_NODELAY`), as on every connection when it is made; `false` asks for Nagle's wait |
 | `Result<void, IoError> setKeepAlive(read this, Duration? idle)` | After `idle` with no byte either way, the system asks whether the other side is still there, and again as often; `null` turns it off |
 | `SocketAddress localAddress(read this)` | The address of this side |
-| `Result<SocketAddress, IoError> remoteAddress(read this)` | The address of the other side; `ConnectionReset` once it has broken the connection off |
+| `Result<SocketAddress, IoError> remoteAddress(read this)` | The address of the other side; once it has broken the connection off, `ConnectionReset` on macOS and Windows, which no longer know it |
 
 In an async function, awaited, each with a token that may come last:
 

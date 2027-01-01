@@ -614,7 +614,14 @@ const PROGRAM_SECONDS: u64 = 180;
 /// What a started program wrote and how it ended, as `wait_with_output` gives them, but a program
 /// that runs longer than `PROGRAM_SECONDS` is killed: the test then fails, and says which, in
 /// place of waiting for ever (a lost wake-up of the pool hung `compiled_small_pools` on Linux).
-fn wait_within(mut child: std::process::Child, label: &str) -> std::process::Output {
+fn wait_within(child: std::process::Child, label: &str) -> std::process::Output {
+    wait_or_end(child, label, |child| {
+        let _ = child.kill();
+    })
+}
+
+/// The same, with what ends a program that runs too long.
+fn wait_or_end(mut child: std::process::Child, label: &str, end: impl Fn(&mut std::process::Child)) -> std::process::Output {
     use std::io::Read;
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -635,7 +642,7 @@ fn wait_within(mut child: std::process::Child, label: &str) -> std::process::Out
             break status;
         }
         if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
+            end(&mut child);
             hung = true;
             break child.wait().unwrap();
         }
@@ -986,11 +993,22 @@ fn with_slashes(text: &str) -> String {
 /// `leaks` tool runs the plain program: where the sanitizer does not look, and where it saw a leak,
 /// since there it takes for leaks what the libraries of the system keep for a thread (the tables of
 /// CoreFoundation, the blocks of libdispatch), which it does not see are held, and the tool does:
-/// there a leak is one both saw. A tool that cannot be run is an error, not a pass.
+/// there a leak is one both saw. A tool that cannot be run is an error, not a pass. Neither runs
+/// longer than `PROGRAM_SECONDS`, and the tool is ended with the program it started, which would go
+/// on without it.
 fn left_behind(plain: &Path, sanitized: &Path, args: &[&str], input: &Path) -> Option<String> {
     let stdin = || std::fs::File::open(input).map_or_else(|_| std::process::Stdio::null(), std::process::Stdio::from);
+    let within = |command: &mut std::process::Command, end: fn(&mut std::process::Child)| {
+        let child = command.args(args).stdin(stdin()).env("PATH", tool_path()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+        Ok::<_, std::io::Error>(wait_or_end(child, &format!("{} looked at for leaks", plain.display()), end))
+    };
     let by_the_tool = || {
-        let run = match std::process::Command::new("leaks").arg("--atExit").arg("--").arg(plain).args(args).stdin(stdin()).env("PATH", tool_path()).output() {
+        let mut tool = std::process::Command::new("leaks");
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut tool, 0);
+        let run = match within(tool.arg("--atExit").arg("--").arg(plain), |tool| {
+            let _ = std::process::Command::new("kill").args(["-9", "--", &format!("-{}", tool.id())]).status();
+        }) {
             Ok(run) => run,
             Err(error) => return Some(format!("the `leaks` tool could not be run: {error}")),
         };
@@ -1005,7 +1023,9 @@ fn left_behind(plain: &Path, sanitized: &Path, args: &[&str], input: &Path) -> O
     if !leak_sanitizer() {
         return by_the_tool();
     }
-    let run = match std::process::Command::new(sanitized).args(args).stdin(stdin()).env("ASAN_OPTIONS", "detect_leaks=1").env("PATH", tool_path()).output() {
+    let run = match within(std::process::Command::new(sanitized).env("ASAN_OPTIONS", "detect_leaks=1"), |program| {
+        let _ = program.kill();
+    }) {
         Ok(run) => run,
         Err(error) => return Some(format!("the sanitized program could not be run: {error}")),
     };

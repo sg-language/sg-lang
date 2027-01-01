@@ -57,13 +57,35 @@ async string textOf(HttpAnswer answer) {
     }
 }
 
+// No limit of time here, nor in the server: nothing is about it, and the machine that runs the tests may be a slow one.
 shared HttpClient clientOf(HttpProtocols protocols) {
-    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols })
+    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols, timeout = 0 })
 }
+
+// The same letter again and again, never held whole.
+struct Letters : IHttpBodyStream {
+    string some
+    nint left
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = this.left.min(buffer.length()).min(this.some.length())
+        buffer[..n].copyFrom(this.some.asBytes()[..n])
+        this.left -= n
+        return Ok(n)
+    }
+}
+
+// More than two connections hold of a body that nobody reads; and one that is read to its end, longer than the windows of HTTP/2.
+const nint Long = 12000000
+const nint Read = 2000000
 
 async string asked(read shared HttpClient api, read string url, nint size) {
     var request = HttpRequestMessage(HttpMethod.Put, Url.parse(url) ?? panic("a url"))
-    request.body = HttpBody.Bytes(List<byte>.repeat('x', size))
+    if size >= Read {
+        request.body = HttpBody.Stream(new Letters { some = "x".repeat(65536), left = size }, size)
+    } else {
+        request.body = HttpBody.Bytes(List<byte>.repeat('x', size))
+    }
     match await api.sendAsync(request, CancellationToken.None) {
         Ok(answer) => {
             var status = answer.status()
@@ -79,8 +101,9 @@ async void asking(List<int> ports, CancellationSource stop) {
             var api = clientOf(from == 0 ? HttpProtocols.Http1 : HttpProtocols.Http2)
             var front = $"http://127.0.0.1:{ports[from]}/pass/{ports[to]}/{to}".toString()
             print($"HTTP/{from + 1} on to HTTP/{to + 1}")
-            for size in (List<nint> { 20000, 30000000 }) {
+            for most in (List<nint> { 20000, Long }) {
                 for path in (List<string> { "refuse", "part", "count" }) {
+                    var size = path == "count" ? most.min(Read) : most
                     var first = await asked(api, $"{front}/{path}".toString(), size)
                     var next = await asked(api, $"{front}/count".toString(), 5)
                     print($"  {size} bytes, {path}: {first}; then {next}")
@@ -95,7 +118,8 @@ async Result<void, IoError> main() {
     var clients = List<shared HttpClient>()
     clients.add(clientOf(HttpProtocols.Http1))
     clients.add(clientOf(HttpProtocols.Http2))
-    var server = HttpServer(Front { clients = clients }, HttpServerOptions { stopOnSignals = false })
+    var options = HttpOptions { headTimeout = 0, minBodyRate = 0, minAnswerRate = 0 }
+    var server = HttpServer(Front { clients = clients }, HttpServerOptions { connection = options, stopOnSignals = false })
     try server.listen("127.0.0.1:0")
     try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
     var ports = List<int>()

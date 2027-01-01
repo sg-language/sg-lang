@@ -160,8 +160,9 @@ public struct HttpServer<A> where A : IHttpApplication {
         return this.core.counts.refused.load()
     }
 
-    // How many requests were left unanswered because their client went, as nginx counts its 499
-    // (choice 3436).
+    // How many requests had their client close its side of the connection before the answer was whole,
+    // as nginx counts its 499 (choice 4688). One that closed its sending side alone is counted too,
+    // and may have read the answer: no one can tell it from one that went.
     public long abortedRequests(read this) {
         return this.core.counts.aborted.load()
     }
@@ -254,7 +255,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         var aborted = CancellationSource.linked(this.core.cut.token())
         ISplitStream* whole = new HttpWhole { inner = new stream }
         if setup.plain() && setup.tls is null {
-            await httpServePlain(share this.core, whole, setup.protocols, info, aborted, false)
+            await httpServePlain(share this.core, whole, setup.protocols, info, aborted, this.core.cut.token(), false)
             return
         }
         HttpSlot<A>? none = null
@@ -286,7 +287,7 @@ struct HttpServerCounts {
     long limit
     atomic long open
     atomic long refused
-    // The requests whose client went before they were answered.
+    // The requests whose client closed before their answer was whole.
     atomic long aborted
     // The connections of HTTP/2 a bound against an attack ended.
     atomic long abusive
@@ -467,32 +468,36 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
 // beside the listener's, which takes the next connection at once, and a thread with nothing to do
 // takes it, as Go's `go` and the thread pool under Kestrel hand one over (choices 3465, 4547).
 async void httpServeTaken<A>(shared HttpServerCore<A> core, ISplitStream* stream, HttpProtocols protocols, HttpConnectionFacts info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
-    await httpServePlain(share core, stream, protocols, info, aborted, false)
+    await httpServePlain(share core, stream, protocols, info, aborted, core.cut.token(), false)
     _ = slot
 }
 
 // Serves a connection without TLS in the versions of HTTP it may speak: HTTP/2 alone by prior
 // knowledge, or the one its first 24 bytes tell when both (choice 3510). HTTP/1.1 reads and writes it
-// in turns, HTTP/2 splits it (choice 4640). Its bytes are logged when `logBytes`.
-async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream, HttpProtocols protocols, HttpConnectionFacts info, CancellationSource aborted, bool logBytes) where A : IHttpApplication {
+// in turns, HTTP/2 splits it (choice 4640). Its bytes are logged when `logBytes`. `ending`: cancelled when the
+// server ends the connection, as the stop's time runs out or a link aborts it, where `aborted` is cancelled by
+// the client too, whose bytes are still read to their end.
+async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream, HttpProtocols protocols, HttpConnectionFacts info, CancellationSource aborted, CancellationToken ending, bool logBytes) where A : IHttpApplication {
     if !protocols.has(HttpProtocols.Http2) {
-        await httpServe(share core, httpLogged(HttpStream { inner = stream }, info.number, logBytes), new shared info, new shared aborted, null, Random.fromSystem(), null)
+        await httpServe(share core, httpLogged(HttpStream { inner = stream }, info.number, logBytes), new shared info, new shared aborted, ending, null, Random.fromSystem(), null)
         return
     }
     if !protocols.has(HttpProtocols.Http1) {
-        await http2Serve(share core, httpLoggedHalves(stream.split(), info.number, logBytes), info, aborted)
+        await http2Serve(share core, httpLoggedHalves(stream.split(), info.number, logBytes), info, ending)
         return
     }
     var first = List<byte>()
     var preface = Http2Preface.asBytes()
-    var limit = CancellationSource.linked(aborted.token())
+    var limit = CancellationSource.linked(ending)
     if core.options.connection.headTimeout > 0 {
         limit.cancelAfter(core.options.connection.headTimeout)
     }
-    var buffer = byte[24]
+    // All that came is taken, and not the preface alone, so that it is there when the connection writes first
+    // (`http2Writing`).
+    var buffer = List<byte>.repeat(0, HttpFirstBytes)
     while first.length() < preface.length() && first[..] == preface[..first.length()] {
         nint n = 0
-        match await stream.readBytesAsync(ref buffer[..preface.length() - first.length()], limit.token()) {
+        match await stream.readBytesAsync(ref buffer[..], limit.token()) {
             Ok(count) => n = count
             Error(_) => {}
         }
@@ -502,34 +507,37 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream
         }
         first.addAll(buffer[..n])
     }
+    buffer = List<byte>()
+    var overHttp2 = first.length() >= preface.length() && first[..preface.length()] == preface
     // Read once more by what serves the connection, so that the log has them too.
     var whole = new HttpPrefixed { first = first, at = 0, inner = stream }
-    if whole.first[..] == preface {
-        await http2Serve(share core, httpLoggedHalves(whole.split(), info.number, logBytes), info, aborted)
+    if overHttp2 {
+        await http2Serve(share core, httpLoggedHalves(whole.split(), info.number, logBytes), info, ending)
         return
     }
-    await httpServe(share core, httpLogged(HttpStream { inner = whole }, info.number, logBytes), new shared info, new shared aborted, null, Random.fromSystem(), null)
+    await httpServe(share core, httpLogged(HttpStream { inner = whole }, info.number, logBytes), new shared info, new shared aborted, ending, null, Random.fromSystem(), null)
 }
 
 // Serves a connection of a listener of HTTPS: the handshake of TLS in the connection's own task,
 // within 10 seconds and until the stop's time runs out, then its requests (choice 3501). A
 // handshake that fails closes the connection.
 async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionFacts info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication where S : ISplitStream {
-    await httpSecure(share core, stream, share options, info, aborted, false)
+    await httpSecure(share core, stream, share options, info, aborted, core.cut.token(), false)
     _ = slot
 }
 
-// The handshake of TLS, then the requests over it, their bytes logged when `logBytes`.
-async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionFacts info, CancellationSource aborted, bool logBytes) where A : IHttpApplication where S : ISplitStream {
-    var limit = CancellationSource.linked(aborted.token())
+// The handshake of TLS, then the requests over it, their bytes logged when `logBytes`; `ending` as for
+// `httpServePlain`.
+async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionFacts info, CancellationSource aborted, CancellationToken ending, bool logBytes) where A : IHttpApplication where S : ISplitStream {
+    var limit = CancellationSource.linked(ending)
     limit.cancelAfter(HttpHandshakeMilliseconds)
     match await TlsStream.acceptAsync(stream, options, limit.token()) {
         Ok(tls) => {
             info.secured = tls.info()
             if (tls.protocol() ?? "") == "h2" {
-                await http2Serve(share core, httpLoggedHalves(tls.split(), info.number, logBytes), info, aborted)
+                await http2Serve(share core, httpLoggedHalves(tls.split(), info.number, logBytes), info, ending)
             } else {
-                await httpServe(share core, httpLogged(HttpStream { inner = new tls }, info.number, logBytes), new shared info, new shared aborted, null, Random.fromSystem(), null)
+                await httpServe(share core, httpLogged(HttpStream { inner = new tls }, info.number, logBytes), new shared info, new shared aborted, ending, null, Random.fromSystem(), null)
             }
         }
         // The server's own fault, which no client can tell it of (choice 4033).
@@ -546,12 +554,14 @@ const int HttpHandshakeMilliseconds = 10000
 const nint HttpRequestsPerTurn = 16
 
 // Serves the requests of one connection, one context for them all. `aborted` is cancelled when
-// the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
-// limit or a read or write that fails closes the connection, and when the stop's time runs out
-// (proposal 16): the connection then closes, and the request is not answered (choice 3437).
-// `pipe`: the stream is one of HTTP/2, which brings one request, whose head is `head`; both `null`
-// over HTTP/1. `random` makes the identifiers of the traces of requests that bring none.
-async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared HttpConnectionFacts info, shared CancellationSource aborted, Http2Pipe? pipe, Random random, HttpGivenHead? head) where A : IHttpApplication {
+// the client closes its side (the loop of the network tells of a listener's connection, choice 3433),
+// when a limit or a read or write that fails closes the connection, and when the server ends it
+// (`ending`, proposal 16). Each request that came whole is served all the same, and its answer
+// written (choice 4688): a client that closed its sending side alone reads it, and one that went is
+// known by the write that fails, after which those it sent behind that one are served too. `pipe`: the
+// stream is one of HTTP/2, which brings one request, whose head is `head`; both `null` over HTTP/1.
+// `random` makes the identifiers of the traces of requests that bring none.
+async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared HttpConnectionFacts info, shared CancellationSource aborted, CancellationToken ending, Http2Pipe? pipe, Random random, HttpGivenHead? head) where A : IHttpApplication {
     var overHttp2 = pipe is not null
     var options = core.options.connection
     var writing = HttpWriting.create(options, overHttp2)
@@ -564,7 +574,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared
     }
     bool secured = info.secured is not null
     var cell = new shared checked HttpCell {
-        stream = stream, writing = writing, inApp = false, abortion = share aborted, cut = core.cut.token(), byServer = false, pipe = pipe
+        stream = stream, writing = writing, inApp = false, abortion = share aborted, cut = core.cut.token(), ending = ending, closed = false, early = false, pipe = pipe
     }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
@@ -579,12 +589,6 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared
             came = await ctx.request.reading.receiveHeadAsync(ref c.stream, ref c.writing, CancellationToken.None)
         }
         if came is not Ok(true) {
-            break
-        }
-        // A client gone before its request is served, with the request: the application is not
-        // asked.
-        if aborted.isCancelled() && !core.cut.token().isCancelled() {
-            httpCountAborted(share core, ref ctx)
             break
         }
         ctx.request.found()
@@ -624,13 +628,14 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared
                 done = c.writing.setTrailers(ctx.response.trailers)
             }
             go = await c.ended(done)
+            if c.early {
+                _ = core.counts.aborted.fetchAdd(1)
+                c.early = false
+            }
         }
         // What the request kept is the request's: the next one of the connection finds none of it.
         if !ctx.items.isEmpty() {
             ctx.items.clear()
-        }
-        if aborted.isCancelled() {
-            httpCountAborted(share core, ref ctx)
         }
         if !go || overHttp2 {
             break
@@ -653,25 +658,15 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared
         if overHttp2 {
             return
         }
-        if sent && !aborted.isCancelled() && !core.cut.token().isCancelled() {
+        if sent && !c.gone() && !core.cut.token().isCancelled() {
             await ctx.request.reading.lingerUnreadAsync(ref c.stream, ref c.writing)
         }
-        if secured && sent && !aborted.isCancelled() {
+        if secured && sent && !c.gone() {
             // Over HTTPS the end of what the server sends is said (`CloseNotify`), as a client
             // that reads to the end asks, within a second.
             var limit = CancellationSource()
             limit.cancelAfter(1000)
             _ = await c.stream.closeSendingAsync(limit.token())
-        }
-    }
-}
-
-// A request whose `aborted` was cancelled, counted when its client went before its answer was
-// whole: not when a limit of the server or its stop closed the connection.
-void httpCountAborted<A>(shared HttpServerCore<A> core, ref HttpContext ctx) where A : IHttpApplication {
-    ref ctx.response.cell as c {
-        if !c.byServer && !core.cut.token().isCancelled() && c.writing.answer != HttpAnswerState.Answered {
-            _ = core.counts.aborted.fetchAdd(1)
         }
     }
 }
@@ -684,18 +679,34 @@ struct HttpCell : IDisposable {
     // The application is serving a request.
     bool inApp
     // The source of `ctx.aborted`; the server's `cut`, which cancels it when the stop's time has
-    // run out; `byServer` when a limit cancelled it.
+    // run out; `ending`, cancelled then too, and when a link of the connection aborts it.
     shared CancellationSource abortion
     CancellationToken cut
-    bool byServer
+    CancellationToken ending
+    // Nothing more is read or written: a read or a write failed, a limit closed the connection, or the
+    // program did.
+    bool closed
+    // The client closed its side before the answer of this request was whole (`abortedRequests()`).
+    bool early
     // The stream of HTTP/2 the request came on, for `ctx.abort()` to reset; `null` over HTTP/1.
     Http2Pipe? pipe
 
-    // Whether the request is not to be answered: its client went, or the connection was closed.
-    // A request the stop's time ran out for may still be answered in the second it is given
-    // (proposal 20).
+    // Whether nothing more is read or written. A request the stop's time ran out for may still be
+    // answered in the second it is given (proposal 20), and one whose client closed its side is.
     bool gone(read this) {
-        return this.abortion.isCancelled() && (!this.cut.isCancelled() || !this.writing.open)
+        return this.closed || (this.ending.isCancelled() && !this.cut.isCancelled())
+    }
+
+    // Whether the client closed its side: what it sent has come, and the end of it, so that no read waits. It
+    // went, or reads the answer still.
+    bool left(read this) {
+        return this.abortion.isCancelled() && !this.closed && !this.cut.isCancelled()
+    }
+
+    // Cancelled once an answer has nowhere to go, for the reads of what it is made from: as the server ends the
+    // connection, or the client its stream of HTTP/2. Over HTTP/1.1 a client that closed its side may read on.
+    CancellationToken answerToken(read this) {
+        return this.pipe is null ? this.ending.clone() : this.abortion.token()
     }
 
     // After a read or a write: one that found the connection broken cancels `ctx.aborted`, as
@@ -703,23 +714,34 @@ struct HttpCell : IDisposable {
     // connection's.
     void after(ref this, read Result<void, IoError> done) {
         if done is Error(e) {
-            this.failed(e)
+            this.failed(e, true)
         } else if this.writing.cut {
-            this.cancel(true)
+            this.cancel()
         }
     }
 
-    void failed(ref this, read IoError e) {
-        if this.writing.cut {
-            this.cancel(true)
-        } else if e != IoError.InvalidInput {
-            this.cancel(false)
+    // `unanswered`: the answer was not whole for the client when it went.
+    void failed(ref this, read IoError e, bool unanswered) {
+        if !this.writing.cut && e == IoError.InvalidInput {
+            return
         }
+        this.early = this.early || (unanswered && !this.writing.cut && !this.cut.isCancelled())
+        if this.writing.mute && !this.writing.cut {
+            this.abortion.cancel()
+        } else {
+            this.cancel()
+        }
+    }
+
+    // After the last write of an answer the server ends itself: whether the connection goes on.
+    bool wentOut(ref this, Result<void, IoError> done) {
+        this.after(done)
+        return done is Ok && this.writing.open
     }
 
     // Cuts the connection, as `ctx.abort()` says.
     void cutAnswer(ref this) {
-        this.cancel(true)
+        this.cancel()
         this.writing.keep = false
         var pipe = ref this.pipe
         if pipe is not null {
@@ -744,9 +766,9 @@ struct HttpCell : IDisposable {
         }
         var sent = await this.writing.sendFileAsync(ref this.stream, ref source, most, CancellationToken.None)
         if sent is Error(e) {
-            this.failed(e)
+            this.failed(e, true)
         } else if this.writing.cut {
-            this.cancel(true)
+            this.cancel()
         }
         return sent
     }
@@ -761,11 +783,10 @@ struct HttpCell : IDisposable {
         return done
     }
 
-    void cancel(ref this, bool byServer) {
-        if !this.abortion.isCancelled() {
-            this.byServer = byServer
-            this.abortion.cancel()
-        }
+    // Closes the connection: `ctx.aborted` is cancelled, and nothing more is read or written.
+    void cancel(ref this) {
+        this.abortion.cancel()
+        this.closed = true
         this.writing.open = false
     }
 
@@ -778,15 +799,32 @@ struct HttpCell : IDisposable {
             this.writing.open = false
             return false
         }
+        var go = this.writing.mute || await this.finishAsync(done)
+        if this.writing.mute {
+            // Nobody reads this answer, or the next: on to what the client asked before it went.
+            this.writing.answer = HttpAnswerState.Answered
+            return this.writing.open && this.writing.keep
+        }
+        return go
+    }
+
+    async bool finishAsync(ref this, Result<void, IoError> done) {
+        if this.writing.answer != HttpAnswerState.Answered && this.left() {
+            this.early = true
+        }
         var empty = List<byte>()
         if done is Error(e) {
             if this.writing.answer == HttpAnswerState.NotBegun {
-                HttpLog.error($"the application gave an error before it answered: {e}")
+                // One that let the work go because its client closed, as `ctx.aborted` asks, did not fail.
+                if !(e is Cancelled(_)) || !this.left() {
+                    HttpLog.error($"the application gave an error before it answered: {e}")
+                }
                 if !this.writing.open {
                     return false
                 }
                 this.writing.extra.clear()
-                return await this.writing.respondAsync(ref this.stream, 500, "", empty, CancellationToken.None) is Ok && this.writing.open
+                var failure = await this.writing.respondAsync(ref this.stream, 500, "", empty, CancellationToken.None)
+                return this.wentOut(failure)
             }
             if this.writing.answer.begun() {
                 this.writing.open = false
@@ -800,10 +838,12 @@ struct HttpCell : IDisposable {
             return false
         }
         if this.writing.answer == HttpAnswerState.NotBegun {
-            return await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None) is Ok && this.writing.open
+            var whole = await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None)
+            return this.wentOut(whole)
         }
         if this.writing.answer.begun() {
-            return await this.writing.endAsync(ref this.stream, CancellationToken.None) is Ok && this.writing.open
+            var end = await this.writing.endAsync(ref this.stream, CancellationToken.None)
+            return this.wentOut(end)
         }
         return this.writing.open
     }
@@ -833,10 +873,12 @@ public struct HttpContext {
     // What the server counts, as `HttpServer` reads it (choice 3475): an application answers its
     // own `/stats` with it.
     public HttpServerCounters server
-    // Cancelled when the request is not to be served any longer: the server stopped and its time
-    // ran out. A link may put here a token it cancels sooner, made with
-    // `CancellationSource.linked(ctx.aborted)`, as a link of timeouts does; each request starts with
-    // the server's own (choice 3853).
+    // Cancelled when no one may be waiting for the answer any longer: the client closed its side of the
+    // connection, a limit closed it, or the server stopped and its time ran out. It ends what is given it;
+    // the request is served on, and its answer written, since the client may have closed its sending side
+    // alone (choice 4688): work that is to be done once it was asked for is not given it. A link may put here
+    // a token it cancels sooner, made with `CancellationSource.linked(ctx.aborted)`, as a link of timeouts
+    // does; each request starts with the server's own (choice 3853).
     public CancellationToken aborted
     // Cancelled when the server begins to stop: an answer that goes on as long as its client stays
     // ends then.
@@ -855,7 +897,8 @@ public struct HttpContext {
     // (choice 3595): `aborted` is cancelled, nothing more is read or sent, and the request is not
     // answered; an answer begun is cut. Over HTTP/1.1 the connection closes once the application
     // returns; over HTTP/2 its stream alone is reset at once (`INTERNAL_ERROR`), as Kestrel's
-    // `Abort`. Not counted in `abortedRequests()`: the client did not go.
+    // `Abort`. So ends a request given up because `aborted` was cancelled too: one that returns with no
+    // answer is answered 200. Not counted in `abortedRequests()`.
     public void abort(ref this) {
         ref this.request.cell as c {
             c.cutAnswer()
@@ -877,7 +920,7 @@ public struct HttpServerCounters {
         return this.counts.refused.load()
     }
 
-    // How many requests were left unanswered because their client went.
+    // How many requests had their client close its side before the answer was whole.
     public long abortedRequests(read this) {
         return this.counts.aborted.load()
     }
@@ -1169,9 +1212,10 @@ public struct HttpServerRequest {
     // begun, chunks that break HTTP `InvalidData`; a body slower than its rate gives `Cancelled` and
     // is answered 408 when no answer has begun, a
     // client that closed before its end `ConnectionReset`; each closes the connection and cancels
-    // `ctx.aborted`. What is not read of it is let go of before the next request. A program that
-    // wants the whole body reads it into a list of its own. The reader begins at the start of the body:
-    // a panic once a byte of it was read, unless it is kept (`keepBody`).
+    // `ctx.aborted`. A body that came whole is read whole, also when its client has closed by then and
+    // the reads are given `ctx.aborted`. What is not read of it is let go of before the next request. A
+    // program that wants the whole body reads it into a list of its own. The reader begins at the start
+    // of the body: a panic once a byte of it was read, unless it is kept (`keepBody`).
     public HttpBodyReader bodyReader(ref this) from this {
         this.reading.fromStart()
         return HttpBodyReader { request = ref this, at = 0 }
@@ -1295,13 +1339,14 @@ public struct HttpServerRequest {
                     await this.reading.lingerAsync(ref c.stream, ref c.writing, HttpLingerQuiet, CancellationToken.None)
                 }
             }
-            c.cancel(true)
+            c.cancel()
         }
     }
 
     // Reads bytes of the body into `buffer`, for a reader that stands at `at`: the next of the
     // connection, or what was kept. A reader that went further than the body was read is given what
-    // comes there, and the bytes before it are kept too.
+    // comes there, and the bytes before it are kept too. What the client sent before it closed its side is
+    // given whatever `token` says, `ctx.aborted` being cancelled by that close: no such read waits.
     async Result<nint, IoError> readPartAsync(ref this, long at, ref byte[] buffer, read CancellationToken token) {
         while true {
             var kept = this.reading.keptAt(at, ref buffer)
@@ -1312,16 +1357,20 @@ public struct HttpServerRequest {
                 if c.gone() {
                     return Error(IoError.Cancelled(Cancelled {}))
                 }
+                var open = c.writing.open
                 var got = await this.reading.readPartAsync(ref c.stream, ref c.writing, ref buffer, token)
+                if got is Error(Cancelled(_)) && token.isCancelled() && c.left() && c.writing.open == open {
+                    got = await this.reading.readPartAsync(ref c.stream, ref c.writing, ref buffer, CancellationToken.None)
+                }
                 if got is Error(e) {
                     if e is Cancelled(_) && token.isCancelled() && c.writing.open {
                         // The caller's token: the connection stays as it was.
                     } else if e == IoError.TooLong || e == IoError.InvalidData || e is Cancelled(_) {
                         // A limit closed the connection: the size or the rate of the body, or chunks
                         // that break HTTP.
-                        c.cancel(true)
+                        c.cancel()
                     } else {
-                        c.failed(e)
+                        c.failed(e, c.writing.answer != HttpAnswerState.Answered)
                     }
                 }
                 if this.reading.keptMost < 0 {
@@ -1475,6 +1524,7 @@ public struct HttpServerResponse {
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
             }
+            c.early = c.left()
             var done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
             c.after(done)
             return done
@@ -1547,18 +1597,19 @@ public struct HttpServerResponse {
     // whole, and one that has fewer leaves the answer owing the rest, which `endAsync` cuts. A source
     // that ends before `length` bytes came is `InvalidInput`. A file goes from the system straight to
     // the connection on Linux and macOS, unless the answer is in chunks, over TLS or HTTP/2, or has
-    // filters; what does not goes through a block of 64 KB at most. Reads of the source end when the
-    // client goes, and an answer to `HEAD` reads nothing. More than the answer owes is a panic.
+    // filters; what does not goes through a block of 64 KB at most. Reads of the source end with the
+    // first write that finds the client gone, and an answer to `HEAD` reads nothing. More than the answer
+    // owes is a panic.
     public async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null) {
         var filtered = this.filters.length() > 0
         var copy = HttpCopy.of(null, -1)
-        var aborted = CancellationToken.None
+        var ending = CancellationToken.None
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             copy = c.writing.copying(length, filtered ? this.owed : c.writing.owes())
-            aborted = c.abortion.token()
+            ending = c.answerToken()
         }
         copy.bySystem = copy.bySystem && !filtered
         // The connection is not held while the source is read: it may be the body of this request.
@@ -1576,7 +1627,7 @@ public struct HttpServerResponse {
                     continue
                 }
             }
-            var n = try await copy.nextAsync(ref source, known, aborted)
+            var n = try await copy.nextAsync(ref source, known, ending)
             if n > 0 {
                 try await this.writeAsync(copy.block[0..n])
             }
@@ -1601,6 +1652,7 @@ public struct HttpServerResponse {
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
             }
+            c.early = c.left()
             var done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
             c.after(done)
             return done
@@ -1775,7 +1827,7 @@ public struct HttpServerResponse {
 //         return Ok(Written {})
 //     }
 //
-// A client that has gone makes the next event `IoError.Cancelled`, and the stream ends there.
+// Once a client has gone, one of the next events is an error of the connection, and the stream ends there.
 public struct HttpEvents<from response> {
     ref HttpServerResponse response
 

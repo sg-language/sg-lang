@@ -44,7 +44,7 @@ server's own; only the status is held.
 | `GET /gen?bytes=&seed=` | 200, `application/octet-stream` in chunks, with no length: `bytes` (1 GB at most) of the generator from `seed` |
 | `GET /slow?ms=` | 200, `{"slept": ms}`, after `ms` (60,000 at most) |
 | `GET /wait?id=&ms=` | 200 and the item as soon as there is one of that id; 204 when there is none after `ms` (60,000 at most) |
-| `GET /stats` | 200, `{"requests": n, "items": n, "blobs": n, "refused": n, "aborted": n}`: the requests served, this one with them; what is stored; the connections refused, the limit reached; and the requests left unanswered because their client went (choice 3468) |
+| `GET /stats` | 200, `{"requests": n, "items": n, "blobs": n, "refused": n, "aborted": n}`: the requests served, this one with them; what is stored; the connections refused, the limit reached; and the requests whose client went before its answer was whole (choice 3468) |
 
 Each server counts `refused` and `aborted` its own way: SG's reads what `HttpServer` counts, through `ctx.server`
 (choice 3475); Go's `net/http` and Rust's hyper keep no limit of connections and refuse none, and their servers

@@ -294,6 +294,47 @@ Result<void, IoError> main() {
     }
 }
 
+/// A connection whose client sent what it had and broke it off before it was taken: Linux still gives its bytes, and its address by
+/// another name than `getpeername`, so that the server of HTTP serves what it asked (choice 4688). Interpreted and compiled, over v4
+/// and v6.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_broken_off_before_it_was_taken_has_its_address_and_its_bytes() {
+    let dir = work("a_connection_broken_off_before_it_was_taken");
+    let program = "extern {
+    int setsockopt(int socket, int level, int name, ref long value, uint length)
+}
+
+// Sends, and breaks the connection off.
+async Result<SocketAddress, IoError> leaves(string address) {
+    var client = try await TcpStream.connectAsync(address)
+    try await client.writeBytesAsync(\"all of it\".asBytes())
+    // `SO_LINGER` with no time to linger makes the close a reset. Each socket of the program is told, and one of them is this one.
+    for socket in 3..64 {
+        long now = 1
+        _ = unsafe setsockopt(socket, 1, 13, ref now, 8)
+    }
+    return Ok(client.localAddress())
+}
+
+async Result<void, IoError> main() {
+    for host in (List<string> { \"127.0.0.1\", \"[::1]\" }) {
+        var listener = try TcpListener.bind($\"{host}:0\".toString())
+        var from = try await leaves($\"{host}:{listener.port()}\".toString())
+        await Task.delay(50)
+        var taken = try await listener.acceptAsync()
+        var bytes = byte[32](0)
+        print($\"{(try taken.remoteAddress()) == from} {try await taken.readBytesAsync(ref bytes[..])}\")
+    }
+    return Ok()
+}
+";
+    for (mut command, way) in both_ways(&dir, &[("broken", program)]) {
+        let out = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "true 9\ntrue 9\n", "{way}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 /// Every connection of TCP sends a small piece at once (`TCP_NODELAY`, 1966), the one a listener takes as well as the one
 /// its client made; on Linux it has that from the listener (choice 4676). Looked at in each socket of the program that is
 /// connected, interpreted and compiled.
@@ -6717,7 +6758,8 @@ fn the_servers_stand() {
         // The server's 256 descriptors are outnumbered on macOS too.
         (format!("fds --conns {} --rounds 2", if linux { 1000 } else { 400 }), ""),
         (format!("reset --conns {} --at-once 500 --rounds 2", n(10000)), ""),
-        (format!("half --conns {} --at-once 500 --rounds 2", n(10000)), ""),
+        // Each of them is answered in full, as the client closed its sending half alone (choice 4688).
+        (format!("half --whole --conns {} --at-once 500 --rounds 2", n(10000)), ""),
         (format!("split --conns {} --at-once 200 --rounds 2", n(1000)), ""),
         (format!("trickle --conns {} --at-once 500 --rounds 2", n(1000)), ""),
         ("noread --conns 100 --rounds 2".to_string(), ""),

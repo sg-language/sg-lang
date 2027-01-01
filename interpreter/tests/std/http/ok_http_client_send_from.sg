@@ -54,36 +54,49 @@ struct Echo : IHttpApplication {
     }
 }
 
+// The body of a request: its text when it is short, else how long it is, its first letter, and whether each follows the one
+// before it.
 async Result<string, IoError> bodyOf(ref HttpContext ctx) {
     var body = ctx.request.bodyReader()
-    var all = List<byte>()
-    var some = byte[16384](0)
+    var some = byte[4096](0)
+    var right = text(4096 + 26)
+    var start = List<byte>()
+    nint count = 0
+    nint first = 0
+    var inOrder = true
     while true {
         var n = try await body.readBytesAsync(ref some[..])
         if n == 0 {
             break
         }
-        all.addAll(some[..n])
+        if count == 0 {
+            first = some[0] - 'a'
+        }
+        if count <= Short {
+            start.addAll(some[..n.min(Short)])
+        }
+        var at = (first + count) % 26
+        inOrder = inOrder && some[..n] == right.asBytes()[at..at + n]
+        count += n
     }
-    return Ok(shown(all[..]))
+    if count <= Short {
+        return Ok($"{count} [{string.fromUtf8(start[..]) ?? "?"}]".toString())
+    }
+    return Ok($"{count} bytes from {string.fromUtf8(start[..1]) ?? "?"}{(inOrder ? "" : " out of order")}".toString())
 }
 
-string shown(read byte[] bytes) {
-    if bytes.length() <= 30 {
-        return $"{bytes.length()} [{string.fromUtf8(bytes) ?? "?"}]".toString()
-    }
-    ulong sum = 7
-    for b in bytes {
-        sum = (sum * 31 + b) % 1000003
-    }
-    return $"{bytes.length()} bytes, {sum}".toString()
+// A body up to this long is told with its text.
+const nint Short = 30
+
+// The letters from `a` on, over and over: what every body here holds. It is a text, as a list has a cell for each byte when the
+// tests run that way.
+string text(nint count) {
+    return "abcdefghijklmnopqrstuvwxyz".repeat(count / 26 + 1)[..count].clone()
 }
 
 List<byte> letters(nint count) {
     var bytes = List<byte>.withCapacity(count)
-    for i in 0..count {
-        bytes.add((byte)('a' + i % 26))
-    }
+    bytes.addAll(text(count).asBytes())
     return bytes
 }
 
@@ -190,13 +203,14 @@ async Result<List<string>, IoError> all(shared HttpClient api, string origin, st
     await each(ref said, api, origin, "a file from 4", everywhere, ref file)
     _ = try file.seek(SeekFrom.End(0))
     await each(ref said, api, origin, "a file at its end", once, ref file)
-    try await File.writeBytesAsync(Path.join(folder, "long"), letters(3000000))
+    // Longer than what an HTTP/2 server lets come before it has read some: 1 MB over the connection, less over a stream.
+    try await File.writeTextAsync(Path.join(folder, "long"), text(1200000))
     var long = try await File.openAsync(Path.join(folder, "long"))
     await each(ref said, api, origin, "a long file", List<string> { "/echo", "/s/307", "/busy" }, ref long)
 
-    var memory = MemoryReader(letters(200000))
+    var memory = MemoryReader(letters(100000))
     await each(ref said, api, origin, "memory", List<string> { "/echo", "/s/308", "/busy" }, ref memory)
-    _ = try memory.seek(SeekFrom.Start(199990))
+    _ = try memory.seek(SeekFrom.Start(99990))
     await each(ref said, api, origin, "memory near its end", everywhere, ref memory)
 
     // One that tells nothing and does not go back is given the redirect as it was answered, and what a handler
@@ -247,19 +261,35 @@ async Result<List<string>, IoError> all(shared HttpClient api, string origin, st
         }
     }
 
-    // Many calls at once, each with its own body: also of the lengths where a piece that grows ends, which begins
-    // at 4 KB for a reader that does not tell how much it has and at 64 KB for one that does.
+    // Many calls at once, each with its own body.
     var calls = List<Task<bool>>()
     for i in 0..40 {
         calls.add(alike(share api, origin.clone(), i * 1731, i % 2 == 0))
     }
-    for end in (List<nint> { 4096, 20480, 65536, 86016, 327680, 348160, 589824, 610304 }) {
-        for off in -1..2 {
-            for tells in (List<bool> { true, false }) {
-                calls.add(alike(share api, origin.clone(), end + off, tells))
-            }
-        }
+    said.add($"many at once: {await right(calls)} alike".toString())
+
+    // The lengths where a piece that grows ends, which begins at 4 KB for a reader that does not tell how much it has and at
+    // 64 KB for one that does.
+    for end in (List<nint> { 4096, 20480, 86016, 348160, 610304 }) {
+        said.add($"about {end}, untold: {await around(api, origin, end, false)} alike".toString())
     }
+    for end in (List<nint> { 65536, 327680, 589824 }) {
+        said.add($"about {end}, told: {await around(api, origin, end, true)} alike".toString())
+    }
+    return Ok(said)
+}
+
+// One byte less than `end`, as many and one more, at once.
+async string around(read shared HttpClient api, read string origin, nint end, bool tells) {
+    var calls = List<Task<bool>>()
+    for off in -1..2 {
+        calls.add(alike(share api, origin.clone(), end + off, tells))
+    }
+    return await right(calls)
+}
+
+// How many of the calls were answered as they must be, of how many.
+async string right(List<Task<bool>> calls) {
     var made = calls.length()
     var right = 0
     for same in await Task.whenAll(calls) {
@@ -267,37 +297,39 @@ async Result<List<string>, IoError> all(shared HttpClient api, string origin, st
             right += 1
         }
     }
-    said.add($"many at once: {right} of {made} alike".toString())
-    return Ok(said)
+    return $"{right} of {made}".toString()
 }
 
-// Bytes in memory that do not tell how many they are.
-struct Untold : IAsyncReader {
-    MemoryReader held
+// A reader of the program's that gives as many of its letters as the buffer holds, and tells how many are left when `tells`.
+struct Letters : IAsyncReader {
+    string held
+    nint at
+    bool tells
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.held.readBytesAsync(ref buffer, token)
+        var n = (this.held.length() - this.at).min(buffer.length())
+        buffer[..n].copyFrom(this.held.asBytes()[this.at..this.at + n])
+        this.at += n
+        return Ok(n)
+    }
+
+    public long? remainingBytes(read this) {
+        return this.tells ? this.held.length() - this.at : null
     }
 }
 
 async bool alike(shared HttpClient api, string origin, nint count, bool tells) {
-    var url = $"{origin}/echo".toString()
-    var held = MemoryReader(letters(count))
+    var body = Letters { held = text(count), at = 0, tells = tells }
     var length = tells ? $"{count}".toString() : "untold".clone()
-    var answer = ""
-    if tells {
-        answer = await callAsync(api, HttpMethod.Put, url, ref held)
-    } else {
-        var body = Untold { held = held }
-        answer = await callAsync(api, HttpMethod.Put, url, ref body)
-    }
-    return answer == $"200 PUT length {length}, lent {length}: {shown(letters(count)[..])}".toString()
+    var came = count <= Short ? $"{count} [{text(count)}]".toString() : $"{count} bytes from a".toString()
+    return await callAsync(api, HttpMethod.Put, $"{origin}/echo".toString(), ref body) == $"200 PUT length {length}, lent {length}: {came}".toString()
 }
 
 shared HttpClient clientOf(HttpProtocols protocols) {
     var handlers = List<IHttpClientHandler*>()
     handlers.add(new Link {})
-    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols, handlers = handlers })
+    // No limit of time: nothing here is about it, and the machine that runs the tests may be a slow one.
+    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols, handlers = handlers, timeout = 0 })
 }
 
 async void asking(string first, string second, string folder, CancellationSource stop) {

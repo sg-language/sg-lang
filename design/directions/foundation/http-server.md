@@ -18,8 +18,9 @@ them, each with its own grace; a number of connections past the system's held to
 wait given its time by the rate, without the heartbeat of proposal 9, which waits for the measurements. The third is
 two: the first built the token of proposal 16 ([choices 3433 to
 3437](../../decisions/2026-12-13.md#the-client-that-goes)), told by the loop of the network for a listener's
-connection, Windows asking its driver for the close rather than posting a read of no bytes; a client that closes its
-sending half is gone, and one gone is not answered. The second built the body as a stream (proposal 17, [as
+connection, Windows asking its driver for the close rather than posting a read of no bytes; a request that came whole
+is served and answered whether or not its client has closed by then ([choice
+4688](../../decisions/2027-01-01.md#a-request-that-came-whole-is-served-though-its-client-has-gone)). The second built the body as a stream (proposal 17, [as
 built](../../decisions/2026-12-13.md#the-body-as-a-stream)), its limit set for each request, held to the rate alone,
 the data of a chunk given where it lies. Proposals 6 and 11 wait for the measurements before the preview. The other
 proposals stand as written.*
@@ -306,12 +307,15 @@ program.
     A request whose token was cancelled by its client is not answered: the connection is closed, and the request
     is counted as nginx counts its 499 ("client closed request"). The bytes of a pipelined next request waiting
     in the socket are no hang-up. A client that closes only its side of sending after a request, which few do, is
-    taken as gone, as nginx takes it. On Windows a read of no bytes, posted while the request is served, ends
+    taken as gone, as nginx takes it. *Changed on 1 January 2027 ([choice
+    4688](../../decisions/2027-01-01.md#a-request-that-came-whole-is-served-though-its-client-has-gone)): the token is
+    cancelled as before, and the request is served and answered, as Go does it, since one that came whole and was not
+    given to the application was lost with nothing said.* On Windows a read of no bytes, posted while the request is served, ends
     when the client goes; when the bytes of a next request already wait, it ends for them, and a hang-up behind
     them is seen when the request is answered.
 
     It costs a request nothing: the connection makes one source when it starts, linked once to the server's, and
-    a connection whose client has gone has no request after it, so the source is never made again. A test holds a
+    the requests that came before its client closed are served with it as it is, so the source is never made again. A test holds a
     request in a wait of 10 s, closes its client, and sees the wait end with `Cancelled` within milliseconds, on
     the three systems and under the sanitizers.
 

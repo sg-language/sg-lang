@@ -1,0 +1,11 @@
+HTTP/1.1: 40 sent, 40 called, 40 bodies whole
+five behind each other: 50 sent, 50 called, 50 bodies whole
+who closed the sending side alone: 10 of 10 answered
+theirs: 10 sent, 10 called, 10 bodies whole
+a listener of both versions: 40 sent, 40 called, 40 bodies whole
+HTTP/2: 100 sent, 100 called, 100 bodies whole
+a listener of HTTP/2 alone: 100 sent, 100 called, 100 bodies whole
+the client speaks first: true, true
+HTTP/2, each taken back: 5 sent, 5 called, 5 bodies whole
+HTTPS: 5 sent, 5 called, 5 bodies whole
+a socket of the machine: 40 sent, 40 called, 40 bodies whole

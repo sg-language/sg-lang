@@ -190,7 +190,7 @@ not found
 | `async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {})`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, as a listener with `options` serves one: its name, TLS, its versions of HTTP, the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), its links and the log of its bytes; ends when the connection ends. Over HTTP/2 such a stream is read and written in turn, where a socket is read while it is written to: its other end must read while it writes, and no time of a write is held against a body. It is not counted against `maxConnections`; a panic for options of TLS that `listen` would refuse |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
-| `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
+| `long abortedRequests(read this)` | How many requests had their client close its side of the connection, or break it off, before the answer was whole |
 | `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
 The listeners keep as many connections open at once as the process may open files, less 64 for its own files,
@@ -206,20 +206,32 @@ and a request being served ends as it would, its answer saying `connection: clos
 token `ctx.aborted` of each request left is cancelled, and a second later what is still open is let go: each of
 its waits ends with `Cancelled`. A second signal ends the program.
 
-When a client goes while its request is served, closing the connection, or only its sending half, or breaking it
-off, `ctx.aborted` is cancelled within milliseconds: a program gives it to every call it makes for the request (a
-query, a call of another service, `Task.delay(ms, ctx.aborted)`), and each ends at its next wait with `Cancelled`,
-letting go of what it held. The server sees the close of a listener's connection as it happens, also behind the
-bytes of a next request; for a stream given to `serveConnectionAsync`, a read or a write that fails tells it. A
-request whose client went is not answered: the answer's calls write nothing and give `Cancelled`, an application
-that returns `Ok` is answered nothing, the connection closes, and the request is counted in `abortedRequests()`. A
-limit that closes the connection (a body too slow or too large, an answer not taken in) cancels `ctx.aborted` too,
-and is not counted.
+Every request that came whole is given to the application, also when its client has closed by then: one that sends
+its request and goes at once, and those it sent behind it on the same connection. Their bodies are read to the end.
+On Windows the system lets go of what the server has not read yet when a client breaks its connection off, or when one
+that has closed is written to, so that of many requests sent together and left the later ones may not come.
+
+When a client closes its side of the connection while its request is served, or breaks it off, `ctx.aborted` is
+cancelled within milliseconds. A program gives it to the calls whose result only that client wants (a query, a call
+of another service, `Task.delay(ms, ctx.aborted)`), and each ends at its next wait with `Cancelled`, letting go of
+what it held. What is to be done once it was asked for, such as storing an order, is not given it. The server sees
+the close of a listener's connection as it happens, also behind the bytes of a next request; for a stream given to
+`serveConnectionAsync`, a read or a write that fails tells it.
+
+The answer is written all the same: over HTTP/1.1 a client may close its sending side alone and wait for it. A client
+that has gone is found out by a write that fails, mostly the second, which gives the error of the connection
+(`ConnectionReset`); nothing is written after it. Over HTTP/2 the end of what a client sends ends the connection, and
+its answers go nowhere. `abortedRequests()` counts the requests whose client closed before the answer was whole, also
+those of a client that closed its sending side alone and was answered. An application that gives a request up because
+`ctx.aborted` was cancelled ends it with `ctx.abort()`: one that returns with no answer is answered 200. A limit that
+closes the connection (a body too slow or too large, an answer not taken in) cancels `ctx.aborted` too, and is not
+counted; the answer's calls then give `Cancelled`.
 
 An application that returns `Ok` with no answer is answered 200 with no body, with the headers and the cookies it
 set, or the status of its [redirect](#redirects), unless a limit closed the connection (a body too slow, answered 408), and one that began an answer and did
 not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
-in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request; once an answer is begun,
+in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request, but for the `Cancelled` of
+a call that ended because the client closed; once an answer is begun,
 the connection is cut where it stands, so that the client does not take half an answer for a whole one. A panic
 ends the task of its connection alone: the request is answered 500 with `connection: close` when no answer was
 begun, as the task unwinds, and the other connections are served on; the program then ends with 1, as it does
@@ -411,7 +423,7 @@ ConnectionContext conn, read ConnectionNext next) }`: a link of the chain of a c
 | `long id(read this)` | The number of the connection, the one `ctx.connection.id()` gives its requests |
 | `read string listener(read this)` | The listener's name |
 | `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, as the PROXY header gave them or as the socket has them; `null` for a connection of a socket of the machine or of `serveConnectionAsync` |
-| `CancellationToken aborted` | A field: cancelled when the connection closes, its client gone, `abort` called or the stop's time run out |
+| `CancellationToken aborted` | A field: cancelled when the client closes its side of the connection, `abort` is called, or the stop's time has run out |
 | `void abort(ref this)` | Closes the connection; its requests being served see `ctx.aborted` cancelled |
 
 ## `ConnectionNext`
@@ -612,14 +624,14 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerResponse response` | The answer |
 | `HttpConnectionInfo connection` | The connection the request came on |
 | `HttpServerCounters server` | What the server counts, as [`HttpServer`](#httpserver) gives it: an application answers its own `/stats` with it |
-| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out. A link may put here a token it cancels sooner, made with `CancellationSource.linked(ctx.aborted)`, as a link of timeouts does; each request starts with the server's own |
+| `CancellationToken aborted` | Cancelled when no one may be waiting for the answer any longer: its client [closed its side of the connection](#httpserver), a limit closed it, or the server stopped and its time ran out. A link may put here a token it cancels sooner, made with `CancellationSource.linked(ctx.aborted)`, as a link of timeouts does; each request starts with the server's own |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
 
 | Signature | What it does |
 |---|---|
-| `void abort(ref this)` | Cuts the connection on purpose, for a client that sends what the program will not read on: `aborted` is cancelled, nothing more is read or sent, and the request is not answered; an answer begun is cut. Over HTTP/1.1 the connection closes once the application returns; over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`. Not counted in `abortedRequests()` |
+| `void abort(ref this)` | Cuts the connection on purpose, for a client that sends what the program will not read on: `aborted` is cancelled, nothing more is read or sent, and the request is not answered; an answer begun is cut. Also for a request the program gives up because `aborted` was cancelled. Over HTTP/1.1 the connection closes once the application returns; over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`. Not counted in `abortedRequests()` |
 
 ## `HttpServerRequest`
 
@@ -1166,7 +1178,7 @@ On Linux and macOS a file goes from the system straight to the connection (`send
 the program: over HTTP/1.1 without TLS, for an answer that has a length or lasts until the connection closes, and
 without filters. What is sent otherwise goes through a block of 64 KB at most, and the next is read once the client
 has taken the last, so a slow client costs no more memory than a quick one. An answer to `HEAD` reads nothing of its
-source, and the reads end when the client goes. A file that is written over or cut short where it lies before the
+source, and the reads end with the first write that finds the client gone. A file that is written over or cut short where it lies before the
 client has all of it may arrive with its new bytes: put a new version in its place with `File.replace`
 ([From one stream to another](./files.md#from-one-stream-to-another)).
 
@@ -1317,7 +1329,7 @@ public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
 ```
 
 Nothing is sent while there is no event, as in .NET: a client that a proxy cut off for being quiet connects again,
-as a browser's `EventSource` does by itself. A client that has gone makes the next event an error of the
+as a browser's `EventSource` does by itself. Once a client has gone, one of the next events is an error of the
 connection, and the stream ends there; an application that waits on `ctx.stopping` ends as the server stops, its
 last chunk sent. `events()` once the answer has begun is a panic.
 
@@ -1386,7 +1398,7 @@ What the server counts while it serves, read through `ctx.server`.
 |---|---|
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
-| `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
+| `long abortedRequests(read this)` | How many requests had their client close its side of the connection, or break it off, before the answer was whole |
 | `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
 ## `HttpConnection`
@@ -1860,7 +1872,9 @@ struct Passing : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         ctx.request.setMaxBodyBytes(null)
         var body = ctx.request.bodyReader()
-        match await this.client.sendFromAsync(HttpRequestMessage(HttpMethod.Put, this.store.clone()), ref body, ctx.aborted) {
+        // Not `ctx.aborted`: an upload that came whole is stored, also when its client has closed by then.
+        var token = CancellationToken.None
+        match await this.client.sendFromAsync(HttpRequestMessage(HttpMethod.Put, this.store.clone()), ref body, token) {
             Ok(answer) => {
                 try await ctx.response.beginAsync(answer.status(), "text/plain", answer.remainingBytes())
                 try await ctx.response.writeFromAsync(ref answer)

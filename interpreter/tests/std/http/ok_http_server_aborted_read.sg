@@ -28,8 +28,7 @@ struct Reader : IHttpApplication {
     }
 }
 
-// Sends half the body, and closes a moment after the server read it, while it waits for the rest:
-// a request whose client closed before the server took it is not given to the application.
+// Sends half the body, and closes a moment after the server read it, while it waits for the rest.
 async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
     for _ in 0..5 {
         var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
