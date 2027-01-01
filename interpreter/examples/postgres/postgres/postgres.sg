@@ -10,11 +10,12 @@
 // `ChunkRows`. The server runs a command before it says whether it gives rows: one run with
 // `executeAsync` that gives them has them let go of, and a reader of one that gives none has no rows
 // (choice 3945). A column is read by its kind; a kind no variant of `DbValue` is, `inet`, `jsonb`,
-// `integer[]` or an enum of the program, is `DbValue.Other` with the name the server gives it, asked
-// the first time a connection meets it, the rows of that command read to their end first (choice
-// 3946). The zone of a connection is UTC, in which a `timestamp` is read (choice 3944). A batch goes in
-// libpq's pipeline mode, each command a statement with its values apart and one sync after the last
-// (choice 3966). A wait a token cancels asks the server to stop the command, and its answer, which
+// `integer[]` or an enum of the program, is `DbValue.Other` with the name the server gives it. The
+// driver knows the names of the server's own kinds (choice 4680); one of the program or of an extension
+// is asked for the first time a connection meets it, the rows of that command read to their end first
+// (choice 3946). The zone of a connection is UTC, in which a `timestamp` is read (choice 3944). A batch
+// goes in libpq's pipeline mode, each command a statement with its values apart and one sync after the
+// last (choice 3966). A wait a token cancels asks the server to stop the command, and its answer, which
 // comes all the same, is read before the next command; a server that does not take the request in half a
 // second loses the connection (choice 4515).
 //
@@ -328,6 +329,112 @@ bool mapped(uint kind) {
     return kind == BoolKind || kind == BytesKind || kind == CharKind || kind == NameKind || kind == Int8Kind || kind == Int2Kind ||
         kind == Int4Kind || kind == TextKind || kind == Float4Kind || kind == Float8Kind || kind == BpcharKind || kind == VarcharKind ||
         kind == DateKind || kind == TimeKind || kind == TimestampKind || kind == TimestamptzKind || kind == NumericKind || kind == UuidKind
+}
+
+// The name the server gives a kind of its own that no variant of `DbValue` holds: those the manual gives
+// for a column, and their arrays, whose numbers are those of every version (choice 4680). `null` for any
+// other, which the server is asked: a kind of the program or of an extension, or one of its insides.
+string? ownName(uint kind) {
+    return match kind {
+        26 => "oid"
+        114 => "json"
+        142 => "xml"
+        143 => "xml[]"
+        199 => "json[]"
+        600 => "point"
+        601 => "lseg"
+        602 => "path"
+        603 => "box"
+        604 => "polygon"
+        628 => "line"
+        629 => "line[]"
+        650 => "cidr"
+        651 => "cidr[]"
+        718 => "circle"
+        719 => "circle[]"
+        774 => "macaddr8"
+        775 => "macaddr8[]"
+        790 => "money"
+        791 => "money[]"
+        829 => "macaddr"
+        869 => "inet"
+        1000 => "boolean[]"
+        1001 => "bytea[]"
+        1002 => "\"char\"[]"
+        1003 => "name[]"
+        1005 => "smallint[]"
+        1007 => "integer[]"
+        1009 => "text[]"
+        1014 => "character[]"
+        1015 => "character varying[]"
+        1016 => "bigint[]"
+        1017 => "point[]"
+        1018 => "lseg[]"
+        1019 => "path[]"
+        1020 => "box[]"
+        1021 => "real[]"
+        1022 => "double precision[]"
+        1027 => "polygon[]"
+        1028 => "oid[]"
+        1040 => "macaddr[]"
+        1041 => "inet[]"
+        1115 => "timestamp without time zone[]"
+        1182 => "date[]"
+        1183 => "time without time zone[]"
+        1185 => "timestamp with time zone[]"
+        1186 => "interval"
+        1187 => "interval[]"
+        1231 => "numeric[]"
+        1263 => "cstring[]"
+        1266 => "time with time zone"
+        1270 => "time with time zone[]"
+        1560 => "bit"
+        1561 => "bit[]"
+        1562 => "bit varying"
+        1563 => "bit varying[]"
+        2205 => "regclass"
+        2206 => "regtype"
+        2210 => "regclass[]"
+        2211 => "regtype[]"
+        2951 => "uuid[]"
+        3220 => "pg_lsn"
+        3221 => "pg_lsn[]"
+        3614 => "tsvector"
+        3615 => "tsquery"
+        3643 => "tsvector[]"
+        3645 => "tsquery[]"
+        3802 => "jsonb"
+        3807 => "jsonb[]"
+        3904 => "int4range"
+        3905 => "int4range[]"
+        3906 => "numrange"
+        3907 => "numrange[]"
+        3908 => "tsrange"
+        3909 => "tsrange[]"
+        3910 => "tstzrange"
+        3911 => "tstzrange[]"
+        3912 => "daterange"
+        3913 => "daterange[]"
+        3926 => "int8range"
+        3927 => "int8range[]"
+        4072 => "jsonpath"
+        4073 => "jsonpath[]"
+        4451 => "int4multirange"
+        4532 => "nummultirange"
+        4533 => "tsmultirange"
+        4534 => "tstzmultirange"
+        4535 => "datemultirange"
+        4536 => "int8multirange"
+        5038 => "pg_snapshot"
+        5039 => "pg_snapshot[]"
+        6150 => "int4multirange[]"
+        6151 => "nummultirange[]"
+        6152 => "tsmultirange[]"
+        6153 => "tstzmultirange[]"
+        6155 => "datemultirange[]"
+        6157 => "int8multirange[]"
+        _ => null
+    }
 }
 
 // The values of a command as libpq takes them: the kind of each, its bytes, how many, and whether they
@@ -1359,7 +1466,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Asks the server the names of the kinds of the columns of the result read now, and of the results
-    // after it, that the connection has not met (choice 3946). libpq gives only their numbers, and
+    // after it, that are not the server's own and that the connection has not met (choices 3946 and
+    // 4680). libpq gives only their numbers, and
     // nothing can be asked while the command runs: the rest of its results is read first, and kept,
     // those of a batch to its sync, the end of each of its commands kept as a `null`. In a transaction
     // an error ended the server answers no question, and a kind keeps its number.
@@ -1404,8 +1512,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return Ok()
     }
 
-    // Adds to `wanted` the kinds of the columns of `result` that have no name kept.
-    void unnamed(read this, ref List<uint> wanted, raw PGresult result) {
+    // Adds to `wanted` the kinds of the columns of `result` that have no name kept and are not the server's
+    // own, whose names are kept here.
+    void unnamed(ref this, ref List<uint> wanted, raw PGresult result) {
         var status = unsafe PQresultStatus(result)
         if status != TuplesChunk && status != TuplesOk {
             return
@@ -1413,8 +1522,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         int count = unsafe PQnfields(result)
         for column in 0..count {
             var kind = unsafe PQftype(result, column)
-            if !mapped(kind) && !this.named.contains(kind) && wanted.indexOf(kind) is null {
-                wanted.add(kind)
+            if mapped(kind) || this.named.contains(kind) || wanted.indexOf(kind) is not null {
+                continue
+            }
+            match ownName(kind) {
+                null => wanted.add(kind)
+                var name => this.named.add(kind, name)
             }
         }
     }

@@ -606,6 +606,12 @@ long as the connection is open, in a pool from one owner to the next. A program 
 a schema for each customer, names such a kind with its schema, `shop.mood`: another schema may have a `mood` too, and
 the server refuses a value of the wrong one.
 
+It asks for the name of a kind it reads too, when the program or an extension made it, as `mood` is: the server sends
+only a number. Nothing can be asked while a command runs, so the first answer with such a kind in it that a
+connection gets is read to its end, all its rows in memory, before the program has the first row; those after it
+come row by row. `jsonb`, `integer[]`, `interval` and the other kinds the server has of its own it knows by name, and
+their rows come one by one from the start.
+
 ```sg
 // As the package of a driver of PostgreSQL writes it.
 struct Inet : IEncodable, IDecodable, IFormattable {

@@ -236,15 +236,17 @@ async Result<void, DbError> others() {
         Error(Statement(failure)) => assert(failure.code == "42704")
         _ => panic("a kind the server has not")
     }
-    // A command whose kinds a new connection has not met is read to its end first, and its rows
-    // come as they are.
+    // A command with a kind of the program that a connection has not met is read to its end first, and
+    // its rows come as they are.
     var fresh = try await connect()
-    var nets = fresh.reader($"select ('10.0.' || g / 256 || '.' || g % 256)::inet, g from generate_series(1, 2500) g")
+    _ = try await fresh.executeAsync($"create type pg_temp.size as enum ('small', 'large')", token)
+    var sizes = fresh.reader($"select (array['small', 'large'])[1 + g % 2]::pg_temp.size, g, '10.0.0.0/8'::inet from generate_series(1, 2500) g")
     long count = 0
-    while try await nets.nextAsync(token) {
+    while try await sizes.nextAsync(token) {
         count += 1
-        assert(nets.value(0) is Other(found) && found.type == "inet")
-        assert(nets.value(1) is Integer(g) && g == count)
+        assert(sizes.value(0) is Other(found) && found.type.endsWith("size") && found.text == (count % 2 == 0 ? "small" : "large"))
+        assert(sizes.value(1) is Integer(g) && g == count)
+        assert(sizes.value(2) is Other(net) && net.type == "inet")
     }
     assert(count == 2500)
     try await fresh.closeAsync()
@@ -254,6 +256,139 @@ async Result<void, DbError> others() {
 
 test "a kind the driver has no variant for is Other, with the name the server gives it" {
     try others().wait()
+}
+
+// A value of a kind of the server's own, by the name the server gives the kind. `null` for one of its
+// insides, and for a kind that came after these tests.
+string? sample(read string name, read string form) {
+    if form == "range" {
+        return "empty"
+    }
+    if form == "array" || form == "multirange" {
+        return "{}"
+    }
+    return match name {
+        "oid" => "26"
+        "json" => "{\"a\": 1}"
+        "xml" => "<a/>"
+        "point" => "(1,2)"
+        "lseg" => "[(0,0),(1,1)]"
+        "path" => "((0,0),(1,1))"
+        "box" => "(1,1),(0,0)"
+        "polygon" => "((0,0),(1,1))"
+        "line" => "{1,-1,0}"
+        "cidr" => "10.0.0.0/8"
+        "circle" => "<(0,0),1>"
+        "macaddr8" => "08:00:2b:01:02:03:04:05"
+        "money" => "12.50"
+        "macaddr" => "08:00:2b:01:02:03"
+        "inet" => "10.0.0.1"
+        "interval" => "1 day 02:00:00"
+        "time with time zone" => "12:00:00+03"
+        "bit" => "1"
+        "bit varying" => "101"
+        "regclass" => "pg_type"
+        "regtype" => "integer"
+        "pg_lsn" => "16/B374D848"
+        "tsvector" => "'a' 'b'"
+        "tsquery" => "'a' & 'b'"
+        "jsonb" => "{\"a\": 1}"
+        "jsonpath" => "$.\"a\""
+        "pg_snapshot" => "10:20:10"
+        _ => null
+    }
+}
+
+// The driver knows the names of the server's own kinds (choice 4680), and asks for the others: each is
+// what `format_type` gives, and a value goes back as its kind by that name.
+async Result<void, DbError> ownKinds() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var kinds = try await db.queryAsync<Kind>($"""
+        select format_type(oid, null) as name,
+            case when typtype = 'r' then 'range' when typtype = 'm' then 'multirange' when typelem <> 0 and typlen = -1 and typsubscript = 'array_subscript_handler'::regproc then 'array' else 'one' end as form
+        from pg_type where oid < 16384 and typnamespace = 'pg_catalog'::regnamespace and typtype in ('b', 'r', 'm') and typrelid = 0
+            and typcategory <> 'Z' and typname not in ('int2vector', 'oidvector')
+        order by oid
+        """, token)
+    var names = List<string>()
+    var command = string.withCapacity(16384)
+    command.write("select ")
+    for kind in kinds {
+        match sample(kind.name, kind.form) {
+            null => {}
+            var text => {
+                var quoted = text.replaceAll("'", "''")
+                if names.length() > 0 {
+                    command.write(", ")
+                }
+                command.write($"'{quoted}'::{kind.name}, format('%s', '{quoted}'::{kind.name})")
+                names.add(kind.name.clone())
+            }
+        }
+    }
+    assert(names.length() >= 100)
+    var row = db.reader(SqlText.trusted(command))
+    assert(try await row.nextAsync(token))
+    var values = List<DbValue>()
+    for at in 0..names.length() {
+        var text = try row.get<string>(2 * at + 1)
+        match row.value(2 * at) {
+            Other(found) => {
+                if found.type != names[at] || found.text != text {
+                    panic($"{found.type} {found.text} where {names[at]} {text} was asked")
+                }
+            }
+            var other => panic($"{names[at]} came as {other}")
+        }
+        values.add(row.value(2 * at).clone())
+    }
+    assert(!try await row.nextAsync(token))
+    for at in 0..names.length() {
+        var back = try await db.queryValueAsync<string>($"select pg_typeof({values[at]})::text", token)
+        if back != names[at] {
+            panic($"{names[at]} went back as {back}")
+        }
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+struct Kind : IDecodable {
+    string name
+    string form
+}
+
+test "each kind of the server's own has the name the server gives it, and goes back by it" {
+    try ownKinds().wait()
+}
+
+// The first row of a command with kinds of the server's own is there while the server still works on
+// the last, on a connection that never met them: nothing is asked, so nothing is read to its end first.
+async Result<void, DbError> namedAtOnce() {
+    var db = try await connect()
+    var limit = CancellationSource.after(20000)
+    var rows = db.reader($"""
+        select jsonb_build_object('n', n), array[n], interval '1 day', case when n = 2500 then pg_sleep(60)::text end
+        from generate_series(1, 3000) n
+        """)
+    assert(try await rows.nextAsync(limit.token()))
+    assert(rows.value(0) is Other(made) && made.type == "jsonb" && made.text == "{\"n\": 1}")
+    assert(rows.value(1) is Other(list) && list.type == "integer[]" && list.text == "{1}")
+    assert(rows.value(2) is Other(day) && day.type == "interval" && day.text == "1 day")
+    for _ in 1..2000 {
+        assert(try await rows.nextAsync(limit.token()))
+    }
+    // The third part of the rows ends when the server wakes: the wait for it is stopped, and the command.
+    var soon = CancellationSource.after(200)
+    assert(await rows.nextAsync(soon.token()) is Error(Cancelled))
+    assert(try await db.queryValueAsync<long>($"select {7}", CancellationToken.None) == 7)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "the rows of a kind of the server's own come while the server still works, also the first time" {
+    try namedAtOnce().wait()
 }
 
 struct Item : IDecodable {
@@ -1119,10 +1254,11 @@ async Result<void, DbError> batchedTogether() {
     var changed = try await db.executeBatchAsync(commands, token)
     assert(changed == List<long> { 1, 1, 1, 2, 2500, 1 })
     assert(try await db.queryAsync<string>($"select title from jobs order by id", token) == List<string> { "job 1", "job 2!" })
-    // A reader of a batch: the rows of each command in parts, and a kind the driver has no variant
-    // for, whose name is asked once the rest of the batch is read.
+    // A reader of a batch: the rows of each command in parts, and a kind of the program, whose name is
+    // asked once the rest of the batch is read.
+    _ = try await db.executeAsync($"create type pg_temp.mood as enum ('sad', 'happy')", token)
     var rows = db.batchReader(List<SqlText> {
-        $"select g from generate_series(1, {2500}) g", $"select {"10.0.0.0/24"}::inet", $"insert into jobs values ({5}, {"job 5"})", $"select count(*) from jobs"
+        $"select g from generate_series(1, {2500}) g", $"select {"happy"}::pg_temp.mood, {"10.0.0.0/24"}::inet", $"insert into jobs values ({5}, {"job 5"})", $"select count(*) from jobs"
     })
     long sum = 0
     while try await rows.nextAsync(token) {
@@ -1130,10 +1266,8 @@ async Result<void, DbError> batchedTogether() {
     }
     assert(sum == 2500 * 2501 / 2)
     assert(try await rows.nextResultAsync(token) && try await rows.nextAsync(token))
-    match rows.value(0) {
-        Other(other) => assert(other.type == "inet" && other.text == "10.0.0.0/24")
-        _ => panic("an inet read as another kind")
-    }
+    assert(rows.value(0) is Other(mood) && mood.type.endsWith("mood") && mood.text == "happy")
+    assert(rows.value(1) is Other(net) && net.type == "inet" && net.text == "10.0.0.0/24")
     assert(try await rows.nextResultAsync(token) && !try await rows.nextAsync(token) && rows.columns() == 0)
     assert(try await rows.nextResultAsync(token) && try await rows.nextAsync(token) && try rows.get<long>(0) == 3)
     assert(!try await rows.nextResultAsync(token))
@@ -1143,7 +1277,7 @@ async Result<void, DbError> batchedTogether() {
     return Ok()
 }
 
-test "a batch goes in one trip, its rows in parts, and a kind of the server's own is named" {
+test "a batch goes in one trip, its rows in parts, and a kind of the program is named" {
     try batchedTogether().wait()
 }
 
