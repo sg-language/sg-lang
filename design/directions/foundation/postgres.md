@@ -49,11 +49,12 @@ while the server works.
 - **The form of the rows.** The first rows of a statement kept come as texts, and say the kinds of its columns.
   Where the driver reads each of them from PostgreSQL's own bytes to the value it reads from its text, the rows
   come as bytes from the second run on ([4681](../../decisions/2027-01-01.md#rows-of-postgresql-come-as-its-own-bytes)):
-  the server writes no number and no moment out, and the driver reads none back. libpq asks for all the columns of
-  an answer in one form, so a `float4`, a `"char"` or a kind of `Other` among them, but for JSON
-  ([4686](../../decisions/2027-01-01.md#json-of-postgresql-comes-as-its-own-bytes-too)), keeps it in texts. The
-  statement of a reader, whose rows may be millions in one run, is prepared and asked what its columns are in a trip
-  of its own before it first runs on a connection, and its rows come as bytes from the start
+  the server writes no number and no moment out, and the driver reads none back, but for a `numeric` of more digits
+  than a `long` holds ([4693](../../decisions/2027-01-01.md#a-numeric-is-a-decimal-with-no-text-between)). libpq
+  asks for all the columns of an answer in one form, so a `float4`, a `"char"` or a kind of `Other` among them, but
+  for JSON ([4686](../../decisions/2027-01-01.md#json-of-postgresql-comes-as-its-own-bytes-too)), keeps it in texts.
+  The statement of a reader, whose rows may be millions in one run, is prepared and asked what its columns are in a
+  trip of its own before it first runs on a connection, and its rows come as bytes from the start
   ([4690](../../decisions/2027-01-01.md#the-rows-of-a-reader-come-as-bytes-from-the-start)).
 - **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`

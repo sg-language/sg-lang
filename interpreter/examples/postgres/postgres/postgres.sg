@@ -684,8 +684,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     List<uint> kinds
     List<DbValue> row
     bool live
-    // Whether the values of the result read now are the server's own bytes, and the text a `numeric` of
-    // it is written into, its memory kept from one to the next.
+    // Whether the values of the result read now are the server's own bytes, and the text a long `numeric`
+    // of it is written into, its memory kept from one to the next.
     bool bytes = false
     string digits = ""
     // The names of kinds the server gave, by their numbers, and the numbers of kinds a value of the
@@ -1952,6 +1952,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             }
             this.row[place] = DbValue.Time(DateTime.fromUnixSeconds(0).plus(Duration.fromMicroseconds(since + MicrosTo2000)))
         } else if kind == NumericKind {
+            if this.keepShort(place, bytes) {
+                return Ok()
+            }
             var text = this.digits.replace("")
             text.clear()
             if !writeNumeric(bytes, ref text) {
@@ -2000,6 +2003,38 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return Ok()
     }
 
+    // Puts the number a `numeric` is at its place in `row`, made of its bytes where all it shows fits in a
+    // `long`, as an amount of money does (choice 4693). `false` for any other, and for bytes that are no
+    // `numeric`: `writeNumeric` reads them.
+    bool keepShort(ref this, nint place, read byte[] bytes) {
+        if bytes.length() < 8 {
+            return false
+        }
+        int count = ushort.fromBigEndian(bytes[0..2])
+        int weight = short.fromBigEndian(bytes[2..4])
+        int sign = ushort.fromBigEndian(bytes[4..6])
+        int decimals = ushort.fromBigEndian(bytes[6..8])
+        if bytes.length() != 8 + 2 * (nint)count || sign >= 0xC000 || decimals > 16 {
+            return false
+        }
+        // A `long` holds four digits of base 10,000, and five whose first is below 900.
+        int groups = (decimals + 3) / 4
+        int shown = weight + 1 + groups
+        if shown > 5 || shown == 5 && digitAt(bytes, 0, count) >= 900 {
+            return false
+        }
+        long number = 0
+        for at in 0..shown {
+            number = number * 10000 + digitAt(bytes, at, count)
+        }
+        // The last of them may have more decimals than are shown.
+        for _ in decimals..4 * groups {
+            number /= 10
+        }
+        this.row[place] = DbValue.Decimal((decimal)(sign == 0 ? number : -number) * Places[decimals])
+        return true
+    }
+
     // The error of a value whose bytes are none of its kind.
     DbError unread(read this, nint place) {
         return refused($"the column {this.names[place]} holds bytes the driver cannot read".toString())
@@ -2010,6 +2045,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         var message = $"the column {column} holds {text}, which {holder} does not hold".toString()
         return DbError.Read(new DbReadFailure { column = column.clone(), code = DecodeError.OutOfRange, message = message })
     }
+}
+
+// 1 at each place after the point: a whole number times the one at `n` has `n` decimals.
+const decimal[17] Places = {
+    1, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001, 0.0000001, 0.00000001, 0.000000001, 0.0000000001, 0.00000000001,
+    0.000000000001, 0.0000000000001, 0.00000000000001, 0.000000000000001, 0.0000000000000001
 }
 
 // Writes into `into` the text the server gives a `numeric`, from its bytes: how many digits of base
