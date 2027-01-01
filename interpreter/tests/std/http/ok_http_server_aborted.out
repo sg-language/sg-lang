@@ -3,7 +3,7 @@
 the client that closed its sending half was answered: true
 /first: waited false, soon true, answered true
 /second: waited false, soon true, answered true
-/unix: waited false, soon true, answered false
+/unix: waited false, soon true
 /body: whole false, aborted true
 answered: true
 aborted requests: 5
