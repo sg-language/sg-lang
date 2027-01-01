@@ -129,7 +129,7 @@ struct Log : IConnection {
 
 Result<long, DbError> refusedOrOne(read string text) {
     if text.startsWith("insert dup") {
-        return Error(DbError.Constraint(DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
+        return Error(DbError.Constraint(new DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
     }
     return Ok(text.startsWith("select") ? 0 : 1)
 }

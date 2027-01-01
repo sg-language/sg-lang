@@ -23,7 +23,7 @@ struct LateDriver : IDriver {
             there = p.there
         }
         if !there {
-            return Error(DbError.CannotConnect(DbFailure { message = $"nobody listens at {address}".toString(), code = "", transient = true }))
+            return Error(DbError.CannotConnect(new DbFailure { message = $"nobody listens at {address}".toString(), code = "", transient = true }))
         }
         return Ok(new Late { number = number, row = false, held = DbValue.Null })
     }

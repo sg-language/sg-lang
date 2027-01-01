@@ -416,21 +416,24 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     ```sg
     public open union DbError {
         NoDriver(string scheme)            // not the address, which may hold a password (choice 4026)
-        CannotConnect(DbFailure failure)
-        Statement(DbFailure failure)       // the text, a type, a value
-        Constraint(DbFailure failure)      // unique, foreign key, not null, check: the name of the rule
-        Conflict(DbFailure failure)        // serialization, deadlock: may work again
+        CannotConnect(DbFailure* failure)
+        Statement(DbFailure* failure)      // the text, a type, a value
+        Constraint(DbFailure* failure)     // unique, foreign key, not null, check: the name of the rule
+        Conflict(DbFailure* failure)       // serialization, deadlock: may work again
         Cancelled                          // the token, or the time of the command
         PoolTimeout
-        Lost(DbFailure failure)            // the connection broke
+        Lost(DbFailure* failure)           // the connection broke
         Io(IoError cause)
+        Read(DbReadFailure* failure)       // a value of a row, or a field of a struct with no column
     }
     ```
 
     *Its being `open` was decided before the part started ([choice
     3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a `DbError` outside `std` ends
     with `_`, so a variant a later version adds breaks no program, and what a variant may come to carry more of goes
-    in a struct, `DbFailure` ([choice 3149](../../decisions/2026-12-08.md#growing-without-breaking)). A `DbFailure`
+    in a struct, `DbFailure` ([choice 3149](../../decisions/2026-12-08.md#growing-without-breaking)). It stands on
+    the heap, made with `new`, so that the answer of each call for a row stays small ([choice
+    4668](../../decisions/2027-01-01.md#what-an-error-of-a-database-carries-stands-on-the-heap)). A `DbFailure`
     holds the database's code (SQLSTATE: `23505` for a unique key), the name of the rule, the table and the column
     when the database gives them, and its message; SQLite gives its extended code. `isTransient()` says whether
     trying again may work. A program turns `Constraint` with the name of its rule into the 409 it means, and

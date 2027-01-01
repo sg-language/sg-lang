@@ -35,7 +35,7 @@ struct SlowDriver : IDriver {
         }
         if address == "slow:refusing" && number == 2 {
             print($"  #{number} refused")
-            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+            return Error(DbError.CannotConnect(new DbFailure { message = "too many connections", code = "53300", transient = true }))
         }
         print($"  #{number} opened")
         return Ok(new Slow { number = number, quiet = false, broken = false, none = DbValue.Null })
@@ -56,7 +56,7 @@ struct HastyDriver : IDriver {
             return Error(DbError.Cancelled)
         }
         if number % 7 == 0 {
-            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+            return Error(DbError.CannotConnect(new DbFailure { message = "too many connections", code = "53300", transient = true }))
         }
         return Ok(new Slow { number = number, quiet = true, broken = false, none = DbValue.Null })
     }

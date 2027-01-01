@@ -20,7 +20,7 @@ struct LineDriver : IDriver {
             print($"  #{number} {(address == "line:refusing" && number == 2 ? "refused" : "opened")}")
         }
         if address == "line:refusing" && number == 2 {
-            return Error(DbError.CannotConnect(DbFailure { message = "too many connections", code = "53300", transient = true }))
+            return Error(DbError.CannotConnect(new DbFailure { message = "too many connections", code = "53300", transient = true }))
         }
         return Ok(new Told { number = number, quiet = quiet, broken = false, none = DbValue.Null })
     }

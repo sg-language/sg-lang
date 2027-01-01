@@ -642,8 +642,9 @@ inet: 10.0.0.0/24
 
 ## `DbFailure`
 
-What the database said when it refused. A driver writes it as a literal with what its database gives, so a field
-a later version adds takes its default there.
+What the database said when it refused. A [`DbError`](#dberror) holds it as a `DbFailure*`, and a program reads its
+fields from there: `failure.code`. A driver makes one with `new DbFailure { ... }` and what its database gives, so a
+field a later version adds takes its default there.
 
 | Field | What it holds |
 |---|---|
@@ -663,22 +664,23 @@ An open union, the same for every driver: a `match` on it outside `std` ends wit
 | Variant | When |
 |---|---|
 | `NoDriver(string scheme)` | No driver given to `openAsync` takes the address: what stands before its first `:`, or the empty text when that is not a letter and then letters, digits, `+`, `-` and `.`. The address, which may hold a password, is in no part of the error |
-| `CannotConnect(DbFailure failure)` | The database could not be reached, or refused the connection |
-| `Statement(DbFailure failure)` | The command could not run: its text, a value, or what it met while it ran |
-| `Constraint(DbFailure failure)` | A rule of a table refused a row: a unique key, a foreign key, a `not null`, a check |
-| `Conflict(DbFailure failure)` | The database ended the command for a conflict with another, which a second try may not meet: a failure of serialization, a deadlock, a database another connection holds |
+| `CannotConnect(DbFailure* failure)` | The database could not be reached, or refused the connection |
+| `Statement(DbFailure* failure)` | The command could not run: its text, a value, or what it met while it ran |
+| `Constraint(DbFailure* failure)` | A rule of a table refused a row: a unique key, a foreign key, a `not null`, a check |
+| `Conflict(DbFailure* failure)` | The database ended the command for a conflict with another, which a second try may not meet: a failure of serialization, a deadlock, a database another connection holds |
 | `Cancelled` | The token was cancelled before the command ended |
 | `PoolTimeout` | No connection of a pool came free in time |
-| `Lost(DbFailure failure)` | The connection broke while it was used |
+| `Lost(DbFailure* failure)` | The connection broke while it was used |
 | `Io(IoError cause)` | The system failed under the driver: a full disk, an error of a file |
-| `Read(DbReadFailure failure)` | A value of a row could not be read as the type asked for: a column of another kind, a null where the type is not a `T?`, a number its type does not hold, a field of a struct with no column |
+| `Read(DbReadFailure* failure)` | A value of a row could not be read as the type asked for: a column of another kind, a null where the type is not a `T?`, a number its type does not hold, a field of a struct with no column |
 
 A program turns a `Constraint` with the name of its rule into the answer it means, a 409 for a duplicate, and
 answers 500 for the rest with nothing of it in the answer.
 
 ## `DbReadFailure`
 
-What a value of a row could not be read as. `print` writes the message.
+What a value of a row could not be read as, a `DbReadFailure*` in the [`DbError`](#dberror). `print` writes the
+message.
 
 | Field | What it holds |
 |---|---|
@@ -737,7 +739,7 @@ struct Notes : IConnection {
             return Error(DbError.Cancelled)
         }
         if command.values().length() != 1 {
-            return Error(DbError.Statement(DbFailure { message = $"a note is one value, {command.values().length()} were given".toString() }))
+            return Error(DbError.Statement(new DbFailure { message = $"a note is one value, {command.values().length()} were given".toString() }))
         }
         this.lines.add(command.values()[0].clone())
         return Ok(1)

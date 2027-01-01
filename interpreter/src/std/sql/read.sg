@@ -303,12 +303,12 @@ struct DbRowReader<from source> : IDecoder {
 
     // What the decoder found first, or what `code` says when it found nothing: a code of a `decode`
     // written by hand.
-    DbReadFailure failure(read this, DecodeError code) {
+    DbReadFailure* failure(read this, DecodeError code) {
         var found = read this.found
         if found is not null {
-            return found.clone()
+            return new found.clone()
         }
-        return DbReadFailure { column = this.columnName(), code = code, message = $"the column {this.columnName()}: {code}".toString() }
+        return new DbReadFailure { column = this.columnName(), code = code, message = $"the column {this.columnName()}: {code}".toString() }
     }
 
     string columnName(read this) {

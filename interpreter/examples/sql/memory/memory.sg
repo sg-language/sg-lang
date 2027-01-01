@@ -23,7 +23,7 @@ public struct MemoryDriver : IDriver {
             return Error(DbError.Cancelled)
         }
         if address != "memory:" {
-            return Error(DbError.CannotConnect(DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
+            return Error(DbError.CannotConnect(new DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
         }
         return Ok(new MemoryConnection {
             tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, changes = 0, later = List<Answer>(),
@@ -162,7 +162,7 @@ struct MemoryConnection : IConnection {
                 }
                 for i in 0..values.length() {
                     if columns[i].required && values[i] is Null {
-                        return Error(DbError.Constraint(DbFailure {
+                        return Error(DbError.Constraint(new DbFailure {
                             message = $"NOT NULL constraint failed: {name}.{columns[i].name}".toString(),
                             code = "23502",
                             table = name.clone(),

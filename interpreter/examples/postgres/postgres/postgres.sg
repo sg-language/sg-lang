@@ -172,12 +172,12 @@ public struct PostgresDriver : IDriver {
 }
 
 DbError cannotConnect(read string message) {
-    return DbError.CannotConnect(DbFailure { message = message.clone() })
+    return DbError.CannotConnect(new DbFailure { message = message.clone() })
 }
 
 // A statement that cannot run, said by the driver and not by the server.
 DbError refused(read string message) {
-    return DbError.Statement(DbFailure { message = message.clone() })
+    return DbError.Statement(new DbFailure { message = message.clone() })
 }
 
 // The text of C at `p`, or an empty one for none.
@@ -208,7 +208,7 @@ export void postgresNotice(raw void data, raw byte message) {}
 // Waits until a socket of libpq is ready the way libpq asks.
 async Result<SocketReady, DbError> waitOn(int socket, SocketReady wanted, read CancellationToken token) {
     if socket < 0 {
-        return Error(DbError.Lost(DbFailure { message = "libpq has no socket open" }))
+        return Error(DbError.Lost(new DbFailure { message = "libpq has no socket open" }))
     }
     match await SystemSocket.waitAsync((long)socket, wanted, token) {
         Ok(ready) => return Ok(ready)
@@ -228,7 +228,7 @@ DbError failureOf(raw PGconn conn, raw PGresult result) {
         return refused("a COPY with the program, which this driver does not do")
     }
     var message = errorField(result, FieldMessage) ?? textAt(unsafe PQresultErrorMessage(result))
-    var failure = DbFailure { message = message.trimEnd().clone(), code = errorField(result, FieldCode) ?? "" }
+    var failure = new DbFailure { message = message.trimEnd().clone(), code = errorField(result, FieldCode) ?? "" }
     failure.rule = errorField(result, FieldRule)
     failure.table = errorField(result, FieldTable)
     failure.column = errorField(result, FieldColumn)
@@ -680,7 +680,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             // libpq takes no COPY in pipeline mode, and one the server ran would end the batch only
             // when its result is reached, its transaction committed: it is refused before any goes.
             if isCopy(command.pieces()[0]) {
-                var refusal = DbFailure { message = "a COPY in a batch, which libpq's pipeline mode does not take" }
+                var refusal = new DbFailure { message = "a COPY in a batch, which libpq's pipeline mode does not take" }
                 refusal.command = at
                 return Error(DbError.Statement(refusal))
             }
@@ -1540,7 +1540,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
 
     // The connection broke: what libpq says of it.
     DbError lost(read this) {
-        return DbError.Lost(DbFailure { message = lastText(this.conn) })
+        return DbError.Lost(new DbFailure { message = lastText(this.conn) })
     }
 
     // Reads the row `at` of the part read now into `row`. What libpq lends is copied: its bytes are
@@ -1645,7 +1645,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     DbError outOfRange(read this, nint place, read string text, read string holder) {
         var column = read this.names[place]
         var message = $"the column {column} holds {text}, which {holder} does not hold".toString()
-        return DbError.Read(DbReadFailure { column = column.clone(), code = DecodeError.OutOfRange, message = message })
+        return DbError.Read(new DbReadFailure { column = column.clone(), code = DecodeError.OutOfRange, message = message })
     }
 }
 

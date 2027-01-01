@@ -11,7 +11,7 @@ async bool refused(ref DbConnection db, SqlText command) {
 }
 
 // The failure of a command the driver refused.
-async DbFailure failureOf(ref DbConnection db, SqlText command) {
+async DbFailure* failureOf(ref DbConnection db, SqlText command) {
     match await db.executeAsync(command, CancellationToken.None) {
         Error(Statement(failure)) => return failure
         _ => panic("a command that ran")
