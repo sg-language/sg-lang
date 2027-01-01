@@ -3690,6 +3690,14 @@ fn compiled_with_the_turns_looked_at() {
     compiled_with("SG_TURNS_HELD", &cases, "turns-held");
 }
 
+/// The ring of io_uring may wake a task for a socket of C that has nothing for it (choice 4672): the kernel puts a byte
+/// into a socket before it tells whoever waits there, and one read in between is told of to the next wait. That comes once
+/// in some hundred million waits; built with the pauses, every wait to read is woken so at once, and has to go on waiting.
+#[test]
+fn compiled_with_a_ring_that_wakes_in_vain() {
+    compiled_with("SG_PAUSE_WAKES", &[library_root().join("net/ok_net_socket_wait.sg")], "wakes-in-vain");
+}
+
 /// Builds each of `cases` with `-D` and `define`, words the runtime they carry looks for (none where it is empty), and
 /// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
