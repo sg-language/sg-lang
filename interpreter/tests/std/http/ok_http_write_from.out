@@ -1,0 +1,41 @@
+big: HTTP/1.1 200 OK, content-length: 300000: 300000 bytes, the file's: true
+whole: 0 left in the file
+small: HTTP/1.1 200 OK, content-length: 5000: 5000 bytes, the file's: true
+whole: 0 left in the file
+empty: HTTP/1.1 200 OK, content-length: 0: 0 bytes, the file's: true
+whole: 0 left in the file
+HEAD: HTTP/1.1 200 OK, content-length: 300000: 0 bytes
+whole: 300000 left in the file
+chunks: HTTP/1.1 200 OK, transfer-encoding: chunked: the file's: true
+until the close: HTTP/1.1 200 OK: the file's: true
+part: HTTP/1.1 200 OK, content-length: 200000: the file's: true
+part: 99990 left in the file
+joined: HTTP/1.1 200 OK, content-length: 310006: as sent: true
+echo: HTTP/1.1 200 OK, content-length: 300000: as sent: true
+echo: 300000, then 0
+echo: HTTP/1.1 200 OK, transfer-encoding: chunked: hello there
+echo: unknown, then 0
+filter: HTTP/1.1 200 OK, content-length: 300003: through it: true
+filter-chunks: HTTP/1.1 200 OK, transfer-encoding: chunked: through it: true
+filter-more: : 0 bytes
+filter-more: invalid input
+more: : 0 bytes
+more: invalid input
+more-told-late: HTTP/1.1 200 OK, content-length: 5000: 4000 bytes
+more, told late: invalid input
+none-and-more: : 0 bytes
+none, and more: invalid input
+fewer: HTTP/1.1 200 OK, content-length: 5001: 5000 bytes
+fewer: ok
+fewer, its end: invalid input
+short: HTTP/1.1 200 OK, content-length: 5001: 5000 bytes
+short: invalid input
+grown: : 0 bytes
+grown: invalid input
+grown?exact=1: HTTP/1.1 200 OK, content-length: 5000: 5000 bytes
+grown, exact: ok
+late: true, aborted: true
+late: true, aborted: true
+after them: HTTP/1.1 200 OK, content-length: 5004: 5004 bytes
+whole: 0 left in the file
+stopped

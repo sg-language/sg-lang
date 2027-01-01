@@ -203,7 +203,9 @@ p99 is near a second, for a reason not looked into (the rival's, not SG's to men
 The third server of the lane serves the files under a folder over HTTP/1.1: GET and HEAD, `index.html`, ranges,
 `If-Modified-Since`, 404 and 403 (choices 1861-1872, [`trials/server/files`](../trials/server/files/README.md)).
 SG, Rust, Zig and C send a body in pieces of 64 KB read into the program; C with `sendfile` and nginx, which
-sends with `sendfile` as it is usually run, are beside them, as what that copy costs. The files lie on a volume
+sends with `sendfile` as it is usually run, are beside them, as what that copy costs. (Since 1 January 2027 the
+system sends SG's files by itself too, [choice 4675](../design/decisions/2027-01-01.md#a-writer-takes-what-a-reader-has);
+these numbers are from before it.) The files lie on a volume
 of xfs in the system's cache, read into it before each case. One run of each case, 24 November 2026; the median of three will replace them; nginx's column is of 25 November, after its room for connections was set to 4,096
 from 100,000, which it lays out when it starts and which had cost it 175 MB and up to a quarter of its answers. A
 cell gives the answers a second (or the bytes of the body a second, for one client), the p99 and the most memory

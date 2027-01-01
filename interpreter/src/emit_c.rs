@@ -43,8 +43,8 @@
 //! `PROCESS_PIPES_RUNTIME` and the async wait in `PROCESS_ASYNC_RUNTIME`), and so are the datagrams
 //! of `UdpSocket` and the addresses of `SocketAddress`, whose sockets are C (see `UDP_RUNTIME`, the
 //! async calls on the loop of the network in `NET_ASYNC_RUNTIME`, and a lookup on a thread in
-//! `UDP_ASYNC_RUNTIME`), and the wait for a socket a function of C keeps (`SOCKET_WAIT_RUNTIME`). An
-//! async method is
+//! `UDP_ASYNC_RUNTIME`), and the wait for a socket a function of C keeps (`SOCKET_WAIT_RUNTIME`), and
+//! a file the system itself sends to a connection (`SEND_FILE_RUNTIME`). An async method is
 //! an async function with `this` in front of its parameters. A function of the module takes the
 //! place of its call as one more parameter, so a panic inside it is shown at the program's line
 //! (see `Emitter::tracked`), and so does the helper that writes a value as text when the
@@ -242,7 +242,7 @@ const C_LIBRARY: &[&str] = &[
 const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, SORT_RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, ZONE_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
-    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, URING_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
+    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, SEND_FILE_RUNTIME, URING_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
@@ -612,6 +612,11 @@ const TRUST_RUNTIME: &str = concat!("\n", include_str!("runtime/trust.c"));
 /// `connectAsync`, and a cancel leaves it to the thread. After `NET_ASYNC_RUNTIME`.
 const UDP_ASYNC_RUNTIME: &str = concat!("\n", include_str!("runtime/udp_async.c"));
 const SOCKET_WAIT_RUNTIME: &str = concat!("\n", include_str!("runtime/socket_wait.c"));
+
+/// `System.sendFileAsync` under `writeFromAsync`: a file the system itself sends to a connection
+/// (`sendfile`). Its code is there where a file and a connection may meet (`SG_SEND_FILE`); any other
+/// program is told that nothing was sent. After `NET_ASYNC_RUNTIME`.
+const SEND_FILE_RUNTIME: &str = concat!("\n", include_str!("runtime/send_file.c"));
 
 /// The network for async tasks: each thread of the pool has a loop, epoll (Linux), kqueue (macOS)
 /// or AFD on an I/O completion port (Windows), waits on it when it has nothing to do, and wakes the
@@ -1437,6 +1442,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("socket wait") {
         out.push_str(SOCKET_WAIT_RUNTIME);
+    }
+    if emitter.made.contains("send file") {
+        let _ = writeln!(out, "\n#define SG_SEND_FILE {}", u8::from(emitter.made.contains("files meet sockets")));
+        out.push_str(SEND_FILE_RUNTIME);
     }
     if emitter.made.contains("trust") {
         out.push_str(TRUST_RUNTIME);
@@ -5901,6 +5910,42 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// Writes what `System.sendFileAsync` starts with (choice 4675), once every table is known: the
+    /// connection behind the writer and the file behind the source, each told by the table of its type
+    /// for the contract, which no other type has. A program that makes a writer of no connection, or a
+    /// source of no file, has nothing of what sends one (`SG_SEND_FILE`).
+    fn send_file_written(&mut self) {
+        if !self.made.contains("send file") {
+            return;
+        }
+        let behind = |interface: &str, of: &[Ty], gives: &str, name: &str| {
+            let to = mangle(&Ty::Interface(interface.to_string())).expect("an interface has a C name");
+            let tables: Vec<String> = of
+                .iter()
+                .map(|ty| format!("sg_tab_{}_{to}", mangle(ty).expect("a stream has a C name")))
+                .filter(|table| self.made.contains(table))
+                .map(|table| format!("{name}.table == &{table}"))
+                .collect();
+            let found = match tables.is_empty() {
+                true => "NULL".to_string(),
+                false => format!("({} ? ({gives}*){name}.at : NULL)", tables.join(" || ")),
+            };
+            (to, found, !tables.is_empty())
+        };
+        let (writer, socket, sockets) = behind("std.IAsyncWriter", &[Ty::Socket(Net::Tcp), Ty::Socket(Net::Unix)], "sg_socket", "writer");
+        let (source, file, files) = behind("std.IAsyncReader", &[Ty::Reader(false)], "sg_reader", "source");
+        let (socket, file) = match sockets && files {
+            true => (socket, file),
+            false => ("NULL".to_string(), "NULL".to_string()),
+        };
+        if sockets && files {
+            self.made.insert("files meet sockets".to_string());
+        }
+        let head = format!("static inline void sg_file_send_to(sg_file_send* x, sg_{writer} writer, const uint8_t* before, int64_t len, sg_{source} source, int64_t most, sg_cancel* token, const char* loc)");
+        let _ = writeln!(self.glue_protos, "{head};");
+        let _ = writeln!(self.glue, "{head} {{ (void)writer; (void)source; sg_file_send_start(x, {socket}, before, len, {file}, most, token, loc); }}");
+    }
+
     /// Writes, once every body is written, what the values of interfaces need (choice 2928).
     /// For each interface the code holds a value of: its table type, which is the size and the
     /// alignment of the type behind a value, what drops it (at once, and as a step of the list
@@ -6071,6 +6116,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.glue_protos, "static const sg_T_{to} sg_tab_{of}_{to};");
             let _ = writeln!(self.glue, "static const sg_T_{to} sg_tab_{of}_{to} = {{ sizeof({target}), _Alignof({target}), sg_td_{of}, sg_ts_{of}, {shown}{entries}{under} }};");
         }
+        self.send_file_written();
         // The table of each type kept in an `Items`: how a value of it is dropped. Its last
         // word is what the checker wrote of the type, so no two tables hold the same bytes and
         // none is folded into another: their addresses tell the types apart.
@@ -15545,6 +15591,7 @@ impl<'a> Emitter<'a> {
                     failed("sg_io_error(code)")
                 ),
             ),
+            SystemCall::ReaderLeft => ("sg_system_reader_left", vec![Ty::Read(Box::new(Ty::Reader(false)))], "return sg_reader_left(a0);".to_string()),
             SystemCall::Status => (
                 "sg_system_status",
                 vec![text(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Long)))))],
@@ -15842,6 +15889,7 @@ impl<'a> Emitter<'a> {
             | SystemCall::UdpSendAsync
             | SystemCall::UdpReceiveAsync
             | SystemCall::SocketWaitAsync
+            | SystemCall::SendFileAsync
             | SystemCall::LookupAsync
             | SystemCall::TrustAsync
             | SystemCall::SignalNextAsync
@@ -16907,6 +16955,30 @@ impl<'a> Emitter<'a> {
                 self.pre.push(format!("if (!sg_ready_wait_ready(&{wait})) return false;"));
                 result(self, format!(
                     "({wait}.state == SG_CANCELLED ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }} : {wait}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_error({wait}.code) }} }} : ({gives}){{ .tag = 0, .u.v0 = {{ sg_ready_got(&{wait}) }} }})"
+                ))
+            }
+            // `await System.sendFileAsync(ref writer, before, ref source, most, token)` (choice 4675):
+            // which stream lies behind each of the two is told by its table, once every table is
+            // known (`send_file_written`).
+            ExprKind::Method { args, callee: Callee::System(SystemCall::SendFileAsync), .. } => {
+                self.made.extend(["send file", "tasks"].map(str::to_string));
+                self.io_error(inner.span)?;
+                let gives = self.ctype(&expr.ty, expr.span)?;
+                let (send, loc) = (self.temp(), self.loc(inner.span));
+                let mut given = Vec::new();
+                for arg in &args[..3] {
+                    let (value, ctype, temp) = (self.value(arg)?, self.ctype(&arg.ty, arg.span)?, self.temp());
+                    self.pre.push(format!("{ctype} {temp} = {value};"));
+                    given.push(temp);
+                }
+                let most = self.value_as(&args[3], &Ty::Int(IntTy::Long))?;
+                let token = format!("(*{})", self.value(&args[4])?);
+                let [writer, before, source] = &given[..] else { unreachable!("three are given") };
+                self.pre.push(format!("sg_file_send {send}; sg_file_send_to(&{send}, {writer}, {before}.ptr, {before}.len, {source}, {most}, {token}, {loc});"));
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!sg_file_send_ready(&{send})) return false;"));
+                result(self, format!(
+                    "({send}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ {send}.code == SG_CUT ? sg_io_cancelled() : sg_io_error({send}.code) }} }} : ({gives}){{ .tag = 0, .u.v0 = {{ {send}.sent }} }})"
                 ))
             }
             // `await System.lookupAsync(host, ref bits, token)`: the name is looked up on a thread

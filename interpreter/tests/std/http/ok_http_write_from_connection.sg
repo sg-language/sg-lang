@@ -1,0 +1,177 @@
+// `writeFromAsync` on the two sides of a connection (choice 4675), with no server and no pool over them: the
+// body of a request and of an answer taken from a file, whole and a number of its bytes at a time, with a
+// length and in chunks, beside parts written by hand; the reader of a request's body and the connection an
+// answer comes on are sources themselves. A source that has more than the body owes is `InvalidInput` before
+// the last of it goes, so the remote never takes the body for whole; one that ends before the number asked of
+// it is `InvalidInput` too, and a body that still owes is `InvalidInput` at its end. A token that is cancelled
+// ends the copy, and nothing is read of the source of a body whose answer came before it.
+
+// Bytes that say where they lie, so that one lost, doubled or moved is seen.
+List<byte> pattern(nint size) {
+    var bytes = List<byte>.withCapacity(size)
+    for i in 0..size {
+        bytes.add((byte)((i * 7 + i / 251) % 256))
+    }
+    return bytes
+}
+
+string told(long? count) {
+    if count is null {
+        return "unknown"
+    }
+    return $"{count}".toString()
+}
+
+// Serves one connection until it ends; what it sees of the requests goes to `told`.
+async Result<void, IoError> serve(TcpStream stream, string path) {
+    var conn = HttpConnection(stream)
+    var kind = "application/octet-stream"
+    while try await conn.receiveHeadAsync() {
+        var target = conn.request().target().clone()
+        if target == "/store" {
+            var kept = MemoryWriter()
+            var body = conn.bodyReader()
+            var known = told(body.remainingBytes())
+            if await kept.writeFromAsync(ref body) is Error(e) {
+                print($"  the server: {known} told, {kept.take().length()} came, then {e}")
+                break
+            }
+            var bytes = kept.take()
+            var want = pattern(300000)
+            var said = $"{known} told, {bytes.length()} came, alike {bytes == want}, with parts by hand {bytes.length() == 300008 && bytes[4..300004] == want[..]}".toString()
+            try await conn.respondAsync(200, "text/plain", said.asBytes())
+            continue
+        }
+        if target == "/early" {
+            // An answer before the body, which is not read.
+            try await conn.respondAsync(413, "text/plain", "too much".asBytes())
+            continue
+        }
+        var file = try await File.openAsync(path)
+        if target == "/file" {
+            try await conn.beginAsync(200, kind, file.remainingBytes())
+            try await conn.writeFromAsync(ref file)
+            try await conn.endAsync()
+        } else if target == "/halves" {
+            try await conn.beginAsync(200, kind)
+            try await conn.writeFromAsync(ref file, 100000)
+            try await conn.writeFromAsync(ref file, 0)
+            try await conn.writeFromAsync(ref file)
+            try await conn.endAsync()
+        } else if target == "/cancelled" {
+            var source = CancellationSource()
+            source.cancel()
+            try await conn.beginAsync(200, kind, file.remainingBytes())
+            if await conn.writeFromAsync(ref file, null, source.token()) is Error(e) {
+                print($"  a cancelled token: {e}, left in the file: {told(file.remainingBytes())}")
+            }
+            var memory = MemoryReader(pattern(10))
+            if await conn.writeFromAsync(ref memory, null, source.token()) is Error(e) {
+                print($"  and from memory: {e}")
+            }
+            break
+        }
+    }
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+Url at(read string path) {
+    Url base = $"http://127.0.0.1/"
+    var relative = Url.parse(path) ?? panic("a path")
+    return base.resolve(relative)
+}
+
+// The answer that came, its body read by `readBytesAsync` of the connection, into memory.
+async Result<List<byte>, HttpClientError> answered(ref HttpClientConnection<TcpStream> conn) {
+    try await conn.receiveHeadAsync(CancellationToken.None)
+    var known = told(conn.remainingBytes())
+    var kept = MemoryWriter()
+    if await kept.writeFromAsync(ref conn) is Error(e) {
+        print($"  {conn.answer().status()}, {known} told, {kept.take().length()} came, then {e}")
+        return Ok(List<byte>())
+    }
+    print($"  {conn.answer().status()}, {known} told, then {told(conn.remainingBytes())}")
+    return Ok(kept.take())
+}
+
+async Result<void, HttpClientError> talk(TcpStream stream, string path, string want) {
+    var conn = HttpClientConnection(stream)
+    var token = CancellationToken.None
+    var file = (await File.openAsync(path)) ?? panic("the file")
+    print($"{want}:")
+    if want == "a file as the body" {
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), file.remainingBytes(), token)
+        try await conn.writeFromAsync(ref file, null, token)
+        try await conn.endAsync(token)
+        print($"  {string.fromUtf8(try await answered(ref conn)) ?? "?"}")
+        // The same connection carries the next one, in numbers of bytes and in chunks.
+        _ = file.seek(SeekFrom.Start(0))
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), 300008, token)
+        try await conn.writeAsync("head".asBytes(), token)
+        try await conn.writeFromAsync(ref file, 100000, token)
+        try await conn.writeFromAsync(ref file, 200000, token)
+        try await conn.writeAsync("tail".asBytes(), token)
+        try await conn.endAsync(token)
+        print($"  {string.fromUtf8(try await answered(ref conn)) ?? "?"}")
+        _ = file.seek(SeekFrom.Start(0))
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), null, token)
+        try await conn.writeAsync("head".asBytes(), token)
+        try await conn.writeFromAsync(ref file, null, token)
+        try await conn.writeAsync("tail".asBytes(), token)
+        try await conn.endAsync(token)
+        print($"  {string.fromUtf8(try await answered(ref conn)) ?? "?"}")
+    } else if want == "an answer from a file" {
+        for target in (List<string> { "/file", "/halves" }) {
+            _ = try await conn.sendAsync(HttpMethod.Get, at(target), HttpHeaders(), "".asBytes(), token)
+            print($"  alike: {try await answered(ref conn) == pattern(300000)}")
+        }
+    } else if want == "a file with more than the body owes" {
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), 299999, token)
+        if await conn.writeFromAsync(ref file, null, token) is Error(e) {
+            print($"  {e}, left in the file: {told(file.remainingBytes())}")
+        }
+    } else if want == "a file with less" {
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), 300001, token)
+        try await conn.writeFromAsync(ref file, null, token)
+        if await conn.endAsync(token) is Error(e) {
+            print($"  at its end: {e}")
+        }
+    } else if want == "a file that ends before the number asked of it" {
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/store"), HttpHeaders(), null, token)
+        if await conn.writeFromAsync(ref file, 300001, token) is Error(e) {
+            print($"  {e}")
+        }
+    } else if want == "an answer before the body" {
+        // The body waits for the word of the remote (`expect: 100-continue`), and its answer is that word.
+        _ = try await conn.beginAsync(HttpMethod.Put, at("/early"), HttpHeaders(), null, token)
+        try await conn.writeFromAsync(ref file, null, token)
+        try await conn.endAsync(token)
+        print($"  left in the file: {told(file.remainingBytes())}")
+        print($"  {string.fromUtf8(try await answered(ref conn)) ?? "?"}")
+    } else {
+        _ = try await conn.sendAsync(HttpMethod.Get, at("/cancelled"), HttpHeaders(), "".asBytes(), token)
+        _ = await answered(ref conn)
+    }
+    _ = await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "some")
+    try await File.writeBytesAsync(path, pattern(300000))
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    for want in (List<string> { "a file as the body", "an answer from a file", "a file with more than the body owes", "a file with less", "a file that ends before the number asked of it", "an answer before the body", "a cancelled token" }) {
+        var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+        var server = serve(try await listener.acceptAsync(), path.clone())
+        if await talk(client, path.clone(), want.clone()) is Error(e) {
+            print($"  the client: {e}")
+        }
+        if await server is Error(e) {
+            print($"  the server: {e}")
+        }
+    }
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}

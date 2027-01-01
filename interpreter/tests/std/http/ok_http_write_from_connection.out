@@ -1,0 +1,27 @@
+a file as the body:
+  200, 62 told, then 0
+  300000 told, 300000 came, alike true, with parts by hand false
+  200, 62 told, then 0
+  300008 told, 300008 came, alike false, with parts by hand true
+  200, 63 told, then 0
+  unknown told, 300008 came, alike false, with parts by hand true
+an answer from a file:
+  200, 300000 told, then 0
+  alike: true
+  200, unknown told, then 0
+  alike: true
+a file with more than the body owes:
+  a read or a write failed: invalid input, left in the file: 300000
+a file with less:
+  at its end: a read or a write failed: invalid input
+  the server: 300001 told, 300000 came, then connection reset
+a file that ends before the number asked of it:
+  a read or a write failed: invalid input
+  the server: unknown told, 300000 came, then connection reset
+an answer before the body:
+  left in the file: 300000
+  413, 8 told, then 0
+  too much
+a cancelled token:
+  a cancelled token: cancelled, left in the file: 300000
+  and from memory: cancelled

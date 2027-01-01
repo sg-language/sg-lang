@@ -833,7 +833,8 @@ An item of a list of RFC 9110 with its weight, as [`weighed`](#httpserverrequest
 ## `HttpBodyReader`
 
 `IAsyncReader`: `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken
-token = None)` reads bytes of the body into `buffer`, at least one while there are more, and 0 at its end.
+token = None)` reads bytes of the body into `buffer`, at least one while there are more, and 0 at its end;
+`long? remainingBytes(read this)` is how many are still to come, `null` for a body in chunks.
 `ctx.request.bodyReader()` gives one, lent from the request.
 
 ## Forms and files
@@ -976,6 +977,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `HttpHeaders headers` | The headers of the answer, a public field, sent as it begins and empty again for the next request; one the connection writes itself (`content-length`, `transfer-encoding`, `connection`, `date`) is `InvalidInput` then |
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one. Under the [filters](#ianswerfilter) of the answer, each goes through them, and `respondAsync` is a begin, a part and an end |
+| `async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null)` | A part of the answer taken from a stream: all `source` has, or exactly `length` bytes of it ([An answer from a stream](#an-answer-from-a-stream)) |
 | `void addFilter(ref this, IAnswerFilter* filter)` | Gives the answer a [filter](#ianswerfilter) inside those given before it, so that it sees the answer first: a link gives one before it calls the next, and sees what the rest writes. A panic once the answer has begun: the filter would see a body whose head it did not |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `HttpEvents events(ref this) from this` | The writer of a [stream of events](#a-stream-of-events), lent from the answer, which begins with its first event; a panic once the answer has begun |
@@ -990,6 +992,88 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
 gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
 for may still be answered in the second it is given.
+
+### An answer from a stream
+
+`writeFromAsync` takes a part of the answer from any [`IAsyncReader`](./files.md#the-contracts-of-a-stream): a file,
+bytes in memory, the answer of another server, the body of the same request. The source says how much it has with
+`remainingBytes()`, which is the length the answer is begun with; a source that does not say gives `null`, and the
+answer goes in chunks. No number is written by hand:
+
+```sg
+struct Films : IHttpApplication {
+    string path
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var film = try await File.openRegularAsync(this.path)
+        try await ctx.response.beginAsync(200, "video/mp4", film.remainingBytes())
+        try await ctx.response.writeFromAsync(ref film)
+        return await ctx.response.endAsync()
+    }
+}
+
+// Asks for the film and keeps it in a file as it comes, then stops the server, so that the example ends.
+async Result<void, IoError> download(int port, CancellationSource stop) {
+    var client = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var url = Url.parse($"http://127.0.0.1:{port}/film".toString()) ?? panic("not an address")
+    match await client.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None) {
+        Ok(answer) => {
+            print($"{answer.status()}, {answer.remainingBytes() ?? 0} bytes to come")
+            var copy = try await File.createAsync("copy.mp4")
+            try await copy.writeFromAsync(ref answer)
+            try await copy.closeAsync()
+            try await answer.closeAsync()
+        }
+        Error(e) => print(e)
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    try await File.writeBytesAsync("film.mp4", List<byte>.repeat(7, 1000000))
+    var server = HttpServer(Films { path = "film.mp4" }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = download(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    print(try await File.readBytesAsync("copy.mp4") == try await File.readBytesAsync("film.mp4"))
+    try await File.deleteAsync("film.mp4")
+    try await File.deleteAsync("copy.mp4")
+    return Ok()
+}
+```
+
+```text
+200, 1000000 bytes to come
+true
+```
+
+The answer of another server is given on the same way, its length with it: `beginAsync(answer.status(), type,
+answer.remainingBytes())`, then `writeFromAsync(ref answer)`.
+
+An answer begun with a length takes from the source what it still owes, and its client never takes a wrong body for a
+whole one:
+
+| The source | What happens |
+|---|---|
+| has more than the answer owes | `InvalidInput` before the last of it goes. Nothing goes of a source that says so; of one that does not say, the last piece waits until its end is seen |
+| has less | The answer owes the rest: another part may follow, and `endAsync` without one is `InvalidInput` and closes the connection |
+| fails | Its error, which the application gives back: the connection is closed, and the client sees the answer cut |
+
+`writeFromAsync(ref source, length)` writes exactly `length` bytes and leaves the rest in the source: one part of a
+file after a `seek`, or a file that may grow while it is sent. A source that ends before them is `InvalidInput`, and
+more than the answer owes is a panic, as a part written by hand is.
+
+On Linux and macOS a file goes from the system straight to the connection (`sendfile`), without its bytes coming into
+the program: over HTTP/1.1 without TLS, for an answer that has a length or lasts until the connection closes, and
+without filters. What is sent otherwise goes through a block of 64 KB at most, and the next is read once the client
+has taken the last, so a slow client costs no more memory than a quick one. An answer to `HEAD` reads nothing of its
+source, and the reads end when the client goes. A file that is written over or cut short where it lies before the
+client has all of it may arrive with its new bytes: put a new version in its place with `File.replace`
+([From one stream to another](./files.md#from-one-stream-to-another)).
 
 ## Cookies
 
@@ -1222,6 +1306,7 @@ What the server counts while it serves, read through `ctx.server`.
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body, read CancellationToken token = None)` | Answers with a body of known length; `contentType` empty writes none; `InvalidInput` for a type with a line break |
 | `async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null, read CancellationToken token = None)` | Starts an answer sent in parts: of `length` bytes with `content-length`, or, without it, in chunks, or for HTTP/1.0 until the connection closes |
 | `async Result<void, IoError> writeAsync(ref this, read byte[] part, read CancellationToken token = None)` | A part of it; an empty part sends nothing |
+| `async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null, read CancellationToken token = None)` | A part of it taken from a stream, as the answer of [`HttpServer`](#an-answer-from-a-stream) takes one |
 | `async Result<void, IoError> endAsync(ref this, read CancellationToken token = None)` | Ends it; `InvalidInput` for an answer begun with a length and not all sent, after the connection is closed |
 | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = None)` | Sends the answers that wait for the next request (see below) |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request being served is answered: an answer not begun yet says `connection: close`, and the next `receiveHeadAsync` gives `false`; called after the answer, the connection ends without waiting for another request |
@@ -1842,6 +1927,7 @@ closed, as it is when a task that holds the answer panics under a `TaskGroup`.
 | `read Url url(read this)` | The address that answered, after the redirects; an answer a handler made with no address takes the request's as the handler gives it back, and is a panic before |
 | `read HttpHeaders headers(read this)` | The headers, their names in lower case; a value that is not UTF-8 is empty |
 | `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream, opened when it came compressed; 0 at its end |
+| `long? remainingBytes(read this)` | How many bytes of the body are still to come: what `content-length` said, less what was read; `null` for a body in chunks, one that lasts until the connection closes, and one that is opened as it is read |
 | `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the `maxBodyBytes` of the client's connections (`TooLarge` past it), 4 MB for an answer no client gave |
 | `readAllTextAsync(this, token)`, `readAllText(this)` | The whole body as UTF-8; `Io(InvalidText(position))` when it is not |
 | `readJsonAsync<T>(this, token)`, `readJson<T>(this)` | The whole body read as a `T`; a status that is not 2xx is `Status` |
@@ -2027,11 +2113,13 @@ It prints:
 | `async Result<bool, HttpClientError> sendAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, read byte[] body, read CancellationToken token)` | Sends a request with its body, which may be empty: `true` once it is sent, `false` when the connection carries no more requests, and nothing is sent |
 | `async Result<bool, HttpClientError> beginAsync(ref this, read HttpMethod method, read Url url, read HttpHeaders headers, long? length, read CancellationToken token)` | Starts a request whose body is sent in parts: of `length` bytes with `content-length`, or, with `null`, in chunks |
 | `async Result<void, HttpClientError> writeAsync(ref this, read byte[] part, read CancellationToken token)` | A part of it; an empty part sends nothing |
+| `async Result<void, HttpClientError> writeFromAsync(ref this, ref IAsyncReader source, long? length, read CancellationToken token)` | A part of it taken from a stream: all `source` has, or, with a number, exactly so many bytes of it; its rules are [the answer's](#an-answer-from-a-stream), its `InvalidInput` and the errors of the source being `Io`. Once the server has answered, nothing more is read of the source |
 | `async Result<void, HttpClientError> endAsync(ref this, read CancellationToken token)` | Ends it and sends what waits; `Io(InvalidInput)` for a body begun with a length and not all sent |
 | `async Result<void, HttpClientError> receiveHeadAsync(ref this, read CancellationToken token)` | Reads the head of the answer, past answers of 1xx |
 | `HttpAnswerHead<S> answer(read this)` | The head of the answer, where it lies, until the next request is sent; a panic when there is none |
 | `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = None)` | Reads bytes of the body, 0 at its end, as an [`IAsyncReader`](./files.md#the-contracts-of-a-stream) does; a failure is an `IoError`, and `error()` tells it whole |
 | `async Result<void, HttpClientError> receiveBodyAsync(ref this, read CancellationToken token)` | Reads the body whole, `maxBodyBytes` at most |
+| `long? remainingBytes(read this)` | How many bytes of the body of the answer are still to come, `null` for one in chunks or that lasts until the connection closes |
 | `read byte[] body(read this)` | The body `receiveBodyAsync` read |
 | `HttpClientError? error(read this)` | The failure that ended the connection, which every call after it gives again; `null` while there is none |
 | `void closeAfterAnswer(ref this)` | The next request says `connection: close`, and none is sent after its answer |
@@ -2221,4 +2309,4 @@ writes the token.
 ## Not here yet
 
 For the client: tickets of TLS and a certificate of the client, trying again,
-and bodies in Brotli and zstd. For the server: `sendfile`, a form read into a struct, and WebSocket.
+and bodies in Brotli and zstd. For the server: a form read into a struct, and WebSocket.

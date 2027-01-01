@@ -1,0 +1,16 @@
+HTTP/1.1 /own: 200, 300000 told, 300000 came, alike true
+HTTP/1.1 /sized: 200, 300000 told, 300000 came, alike true
+HTTP/1.1 /chunks: 200, unknown told, 300000 came, alike true
+HTTP/1.1 /back: 200, 300000 told, 300000 came, alike true
+HTTP/1.1 /keep: unknown told, 300000 kept, alike true
+HTTPS /own: 200, 300000 told, 300000 came, alike true
+HTTPS /sized: 200, 300000 told, 300000 came, alike true
+HTTPS /chunks: 200, unknown told, 300000 came, alike true
+HTTPS /back: 200, 300000 told, 300000 came, alike true
+HTTPS /keep: unknown told, 300000 kept, alike true
+HTTP/2 /own: 200, 300000 told, 300000 came, alike true
+HTTP/2 /sized: 200, 300000 told, 300000 came, alike true
+HTTP/2 /chunks: 200, unknown told, 300000 came, alike true
+HTTP/2 /back: 200, 300000 told, 300000 came, alike true
+HTTP/2 /keep: unknown told, 300000 kept, alike true
+stopped

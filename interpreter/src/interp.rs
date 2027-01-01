@@ -2151,6 +2151,29 @@ impl Reader {
     fn is_stdin(&self) -> bool {
         self.file.is_none() && self.net.is_none() && self.pipe.is_none()
     }
+
+    /// How many bytes it has still to give (choice 4675), as `sg_reader_left` counts them: `None` for
+    /// what has no size, and for a file that gives more than it says it holds, as those of `/proc`.
+    fn left(&mut self) -> Option<u64> {
+        use std::io::Seek;
+        let file = self.file.as_mut()?;
+        let held = file.buffer().len() as u64;
+        let info = file.file.metadata().ok()?;
+        let next = match file.place {
+            Some(at) => at,
+            None => file.file.stream_position().ok()?,
+        };
+        if next < info.len() {
+            return Some(info.len() - next + held);
+        }
+        let mut more = [0];
+        let more = crate::sys::read_at(&file.file, &mut more, next).ok()?;
+        if more > 0 && file.place.is_none() {
+            // On Windows a read at a place moves where the file stands.
+            let _ = file.file.seek(std::io::SeekFrom::Start(next));
+        }
+        (more == 0).then_some(held)
+    }
 }
 
 /// The end of a pipe, or of a terminal, of a program `System.start` started, read as the input
@@ -11866,6 +11889,18 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::TrustAsync {
             return self.trust(args, frame);
         }
+        // Nothing is sent here: the function of `std` that asks reads the source and writes it.
+        if call == SystemCall::SendFileAsync {
+            for arg in args {
+                self.expr(arg, frame)?;
+            }
+            return Ok(self.ended_task(ok(Value::Int(IntTy::Long, -1)), args[0].span));
+        }
+        if call == SystemCall::ReaderLeft {
+            let Value::Reader(reader) = owned(self.expr(&args[0], frame)?) else { unreachable!("the checker makes it a reader") };
+            let left = reader.borrow_mut().left();
+            return Ok(Value::Int(IntTy::Long, left.map_or(-1, i128::from)));
+        }
         let mut values = Vec::new();
         for (at, arg) in args.iter().enumerate() {
             let value = self.expr(arg, frame)?;
@@ -12581,6 +12616,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             SystemCall::Executable
             | SystemCall::Unmap
             | SystemCall::ReaderStatus
+            | SystemCall::ReaderLeft
+            | SystemCall::SendFileAsync
             | SystemCall::Run
             | SystemCall::Start
             | SystemCall::Wait

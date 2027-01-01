@@ -1,0 +1,188 @@
+// `writeFromAsync` of every writer (choice 4675): all a source has, or exactly so many bytes of it. A file to
+// a connection over TCP and over a Unix socket, which the system sends by itself, and every other two, which
+// are read and written: a file to a file, memory to memory, a writer and a reader of the program's own, one that
+// does not say how much it has, and a connection to a file. What was read of a file before is not sent again,
+// and what its reader has read ahead comes first. `remainingBytes` is what a source says it still has. A
+// source that ends before the bytes asked of it is `InvalidInput`.
+
+// Bytes that say where they lie, so that one lost, doubled or moved is seen.
+List<byte> pattern(nint size) {
+    var bytes = List<byte>.repeat(0, size)
+    for i in 0..size {
+        bytes[i] = (byte)((i * 7 + i / 251) % 256)
+    }
+    return bytes
+}
+
+string told(long? left) {
+    if left is null {
+        return "unknown"
+    }
+    return $"{left}".toString()
+}
+
+string leftOf(read IAsyncReader source) {
+    return told(source.remainingBytes())
+}
+
+// Gives its bytes a thousand at a time, and does not say how many it has.
+struct Drip : IAsyncReader {
+    MemoryReader held
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var most = buffer.length().min(1000)
+        return await this.held.readBytesAsync(ref buffer[..most], token)
+    }
+}
+
+// Counts what it is given, and how many times.
+struct Counted : IAsyncWriter {
+    List<byte> bytes
+    int writes
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        this.bytes.addAll(bytes)
+        this.writes += 1
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+// Reads a connection to its end and says how many bytes came and whether they are those of `want`.
+async string taken<R>(R source, List<byte> want) where R : IAsyncReader, ISendable {
+    var got = List<byte>()
+    var block = List<byte>.repeat(0, 100000)
+    while true {
+        match await source.readBytesAsync(ref block[..]) {
+            Ok(0) => break
+            Ok(n) => got.addAll(block[0..n])
+            Error(e) => return $"{e} after {got.length()}".toString()
+        }
+    }
+    return $"{got.length()} bytes, alike: {got == want}".toString()
+}
+
+// The file at `path` after a few bytes of the program's own, through the contract.
+async Result<void, IoError> send(ref IStream out, read string path, long? length) {
+    var file = try await File.openAsync(path)
+    try await out.writeBytesAsync("head".asBytes())
+    try await out.writeFromAsync(ref file, length)
+    try await out.closeSendingAsync()
+    print($"  left in the file: {told(file.remainingBytes())}")
+    return Ok()
+}
+
+async Result<void, IoError> overSockets(read string folder) {
+    var path = Path.join(folder, "some")
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    for size in (List<nint> { 0, 1, 4095, 32767, 32768, 65536, 1048577, 5000000 }) {
+        try await File.writeBytesAsync(path, pattern(size))
+        var out = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+        var want = List<byte>()
+        want.addAll("head".asBytes())
+        want.addAll(pattern(size))
+        var reading = taken(try await listener.acceptAsync(), want)
+        try await send(ref out, path, null)
+        print($"{size} over TCP: {await reading}")
+    }
+    // A number of its bytes, and none of them, over a local connection.
+    var local = try UnixListener.bind(Path.join(folder, "s"))
+    for length in (List<long> { 3000000, 0 }) {
+        var out = try await UnixStream.connectAsync(Path.join(folder, "s"))
+        var want = List<byte>()
+        want.addAll("head".asBytes())
+        want.addAll(pattern(5000000)[..(nint)length])
+        var reading = taken(try await local.acceptAsync(), want)
+        try await send(ref out, path, length)
+        print($"{length} of it over a local connection: {await reading}")
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    try await overSockets(folder)
+    var all = pattern(5000000)
+
+    // What was read before is not written again, and what the reader has read ahead comes first.
+    var file = try await File.openAsync(Path.join(folder, "some"))
+    var head = byte[10](0)
+    _ = try await file.readBytesAsync(ref head[..])
+    print($"after 10: {told(file.remainingBytes())}")
+    var kept = MemoryWriter()
+    try await kept.writeFromAsync(ref file, 100)
+    print($"after 100 more: {told(file.remainingBytes())}, alike: {kept.take()[..] == all[10..110]}")
+    _ = try file.seek(SeekFrom.End(-5))
+    print($"five from the end: {told(file.remainingBytes())}")
+    _ = try file.seek(SeekFrom.End(5))
+    print($"past the end: {told(file.remainingBytes())}")
+
+    // A file to a file.
+    _ = try file.seek(SeekFrom.Start(4900000))
+    var copy = try await File.createAsync(Path.join(folder, "copy"))
+    try await copy.writeFromAsync(ref file)
+    try await copy.closeAsync()
+    print($"the last of it in a file: {(try await File.readBytesAsync(Path.join(folder, "copy")))[..] == all[4900000..]}")
+
+    // A reader that does not say what it has, and a writer of the program's own.
+    var drip = Drip { held = MemoryReader(pattern(10000)) }
+    var counted = Counted { bytes = List<byte>(), writes = 0 }
+    try await counted.writeFromAsync(ref drip, 2500)
+    print($"2500 of a reader that does not say: {counted.bytes[..] == all[..2500]}, in {counted.writes} writes, {told(drip.remainingBytes())} left")
+    try await counted.writeFromAsync(ref drip)
+    print($"the rest: {counted.bytes[..] == all[..10000]}, in {counted.writes} writes")
+    var memory = MemoryReader(pattern(300))
+    print($"memory: {told(memory.remainingBytes())}")
+    try await counted.writeFromAsync(ref memory)
+    print($"memory: {told(memory.remainingBytes())}, written in all: {counted.bytes.length()}")
+    _ = await counted.closeAsync()
+
+    // A connection to a file: it does not say what is still to come, and ends with its other side.
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var out = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var far = try await listener.acceptAsync()
+    try await out.writeBytesAsync(all[..70000])
+    try out.closeSending()
+    var received = try await File.createAsync(Path.join(folder, "received"))
+    print($"a connection: {leftOf(far)}")
+    try await received.writeFromAsync(ref far, 20000)
+    try await received.writeFromAsync(ref far)
+    try await received.closeAsync()
+    print($"all it gave in a file: {(try await File.readBytesAsync(Path.join(folder, "received")))[..] == all[..70000]}")
+
+    // A source that ends before the bytes asked of it.
+    _ = try file.seek(SeekFrom.End(-20))
+    var some = MemoryWriter()
+    var short = await some.writeFromAsync(ref file, 21)
+    var written = some.take().length()
+    if short is Error(e) {
+        print($"21 of 20: {e}, {written} written")
+    }
+    drip = Drip { held = MemoryReader(pattern(20)) }
+    var again = MemoryWriter()
+    short = await again.writeFromAsync(ref drip, 21)
+    written = again.take().length()
+    if short is Error(e) {
+        print($"21 of 20 that do not say: {e}, {written} written")
+    }
+
+    // A file the system makes as it is read says nothing of its size, and is read to its end.
+    if OperatingSystem.isLinux() {
+        var made = try await File.openAsync("/proc/self/maps")
+        var lines = MemoryWriter()
+        var known = told(made.remainingBytes())
+        try await lines.writeFromAsync(ref made)
+        print($"a file the system makes: {known}, all of it: {lines.take().length() > 1000}")
+    } else {
+        print("a file the system makes: unknown, all of it: true")
+    }
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}

@@ -241,8 +241,8 @@ async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<
             files += 1
             match await File.openRegularAsync(path, token) {
                 Ok(opened) => {
-                    IHttpBodyStream* file = new HttpFilePiece { reader = opened }
-                    try await httpCopyAsync(ref conn, ref file, size, token)
+                    var file = opened
+                    try await conn.copyAsync(ref file, HttpCopy.body(size), token)
                 }
                 Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
                 Error(e) => return Error(HttpClientError.Io(e))
@@ -250,7 +250,7 @@ async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<
         }
         if ref parts.pieces[i] is Stream(reader, length) {
             taken = true
-            try await httpCopyAsync(ref conn, ref reader, length, token)
+            try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
         }
     }
     if !conn.sendBroke {
@@ -258,13 +258,4 @@ async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<
         try await conn.writeAsync(end[..], token)
     }
     return await conn.endAsync(token)
-}
-
-// A file of a part, read as a stream of a body is.
-struct HttpFilePiece : IHttpBodyStream {
-    StreamReader reader
-
-    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.reader.readBytesAsync(ref buffer, token)
-    }
 }

@@ -1,0 +1,10 @@
+// A number of bytes below 0 is a mistake of the program (choice 4675).
+
+async Result<void, IoError> main() {
+    var source = MemoryReader(List<byte>.repeat('a', 3))
+    var kept = MemoryWriter()
+    long length = -1
+    try await kept.writeFromAsync(ref source, length)
+    _ = kept.take()
+    return Ok()
+}

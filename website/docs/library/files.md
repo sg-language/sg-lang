@@ -209,6 +209,7 @@ In an async function, awaited, each giving what the call without `Async` gives (
 | `File.createAsync(read string path)`, `File.openAppendAsync(read string path)`, `File.openWriteAsync(read string path)`, `File.openUpdateAsync(read string path)` | What `create`, `openAppend`, `openWrite` and `openUpdate` give |
 | `writeAsync<T>(ref this, read T value) where T : IFormattable`, `writeLineAsync<T>(ref this, read T value) where T : IFormattable`, `writeBytesAsync(ref this, read byte[] bytes)`, `writePiecesAsync(ref this, read List<read byte[]> pieces)` | What `write`, `writeLine`, `writeBytes` and `writePieces` give |
 | `flushAsync(ref this)`, `closeAsync(this)`, `seekAsync(ref this, SeekFrom to)` | What `flush`, `close` and `seek` give |
+| `writeFromAsync(ref this, ref IAsyncReader source, long? length = null)` | Writes all that `source` has, or exactly `length` bytes of it ([From one stream to another](#from-one-stream-to-another)) |
 | `syncDataAsync(ref this)`, `syncAsync(ref this)`, `setLengthAsync(ref this, long length)` | What `syncData`, `sync` and `setLength` give, on a thread that may wait for the disk |
 | `unlockAsync(ref this)` | What `unlock` gives, the block written on a thread first |
 
@@ -396,6 +397,7 @@ line 2
 | `consume(ref this, nint n)` | Gives out the first `n` bytes of the block; more than it holds is a panic |
 | `Result<long, IoError> seek(ref this, SeekFrom to)` | Moves, inside its block when it can; gives the new place |
 | `Result<long, IoError> position(read this)` | Where the next read starts; nothing moves (see [One file, read and written](#one-file-read-and-written)) |
+| `long? remainingBytes(read this)` | How many bytes of the file are still to be read; `null` for the input, a pipe, a connection and a file the system makes as it is read (those of `/proc`), which do not say |
 | `Result<FileInfo, IoError> info(read this)` | What the system knows of the file it reads, asked of the open file |
 | `bool isTerminal(read this)` | Whether it reads from a terminal (see [below](#stdin-stdout-and-stderr)) |
 
@@ -696,9 +698,11 @@ methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decom
 | | `Result<void, IoError> flush(ref this)` | What the writer still holds goes on |
 | | `Result<void, IoError> close(this)` | The same, and the writer ends; how it went is told |
 | `IAsyncReader` | `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)` | What `readBytes` does, without holding the thread |
+| | `long? remainingBytes(read this)` | How many bytes are still to come, `null` for a reader that does not say. It is written with a body that gives `null`, so a reader of a program writes it only when it knows |
 | `IAsyncWriter : IClosable` | `async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)` | What `writeBytes` does, without holding the thread |
 | | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `flush` does, the same way |
 | | `async Result<void, IoError> closeAsync(this)` | What `close` does, the same way; closing is not cancelled, so it takes no token |
+| | `async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None)` | Writes all that `source` has, or exactly `length` bytes of it ([From one stream to another](#from-one-stream-to-another)). It is written with its body, so every writer has it |
 | `ISeekableReader : IReader` | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place and gives it, as [`seek`](#streamreader) does; a place before the start is `InvalidInput` |
 | `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter, ISendable` | `Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces)` | The bytes of every piece in turn, as one write of them all would be; a connection sends them with one call of the system (`writev`), without copying them into one buffer first |
 | | `async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None)` | What `writePieces` does, without holding the thread |
@@ -772,6 +776,59 @@ READ THROUGH A CONTRACT
 is an `IWriter` as every `StreamWriter` is. `Capitals` owns the reader it wraps through the contract, so it
 wraps a file here and would wrap any other reader.
 
+### From one stream to another
+
+In an async function `writeFromAsync` writes what a reader has into any writer: a file to a connection, a
+connection to a file, the answer of a server to the disk, a file through a compressor. Without a length it writes
+all there is; with one, exactly that many bytes, and the rest stays in the source.
+
+```sg
+async Result<void, IoError> main() {
+    try await File.writeTextAsync("from.txt", "first line\nsecond line\nthird line\n")
+    var from = try await File.openAsync("from.txt")
+    print(from.remainingBytes() ?? 0)
+
+    // Eleven bytes of it, and then the rest.
+    var first = try await File.createAsync("first.txt")
+    try await first.writeFromAsync(ref from, 11)
+    try await first.closeAsync()
+    print(from.remainingBytes() ?? 0)
+    var rest = MemoryWriter()
+    try await rest.writeFromAsync(ref from)
+
+    print(try await File.readTextAsync("first.txt"))
+    print(string.fromUtf8(rest.take()) ?? "not text")
+    try await File.deleteAsync("from.txt")
+    try await File.deleteAsync("first.txt")
+    return Ok()
+}
+```
+
+```text
+34
+23
+first line
+
+second line
+third line
+
+```
+
+A source that ends before `length` bytes came is `InvalidInput`; what came of it is written. What a reader has
+read ahead into its block comes first, so a file whose first line was read goes on from its second. A source of
+known length is read in pieces of 64 KB at most; one that does not say begins with 4 KB, and takes more as it
+gives more.
+
+On Linux and macOS the system sends a file to a [`TcpStream`](./network.md#tcpstream) or a
+[`UnixStream`](./network.md#unixstream) by itself (`sendfile`): its bytes go from the cache of the disk to the
+connection and never come into the program. A disk that has to be waited for is waited for on a thread of input and
+output, as in every async read. Nothing in the program says so: the same call copies what the system cannot send.
+
+What is on its way is then the file itself and no copy of it, until the other side has it, which may be after the
+call has come back. A file that is written over or cut short where it lies before that may arrive with its new bytes,
+or with zeros behind the cut. Write a new version beside the file and put it in its place with `File.replace`: whoever
+is being sent the old one still gets all of it.
+
 ### Bytes in memory
 
 `MemoryReader` and `MemoryWriter` are streams of bytes in memory, so what reads and writes a file reads and
@@ -783,6 +840,7 @@ lies.
 | `MemoryReader(List<byte> bytes)` | A reader of `bytes`, which it owns; an `IReader`, an `IAsyncReader` and an `ISeekableReader` |
 | `Result<nint, IoError> readBytes(ref this, ref byte[] buffer)` | What is left, as much as the buffer holds; 0 at the end |
 | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place; one past the end is taken, and reads there give 0 |
+| `long? remainingBytes(read this)` | How many bytes are left, never `null` |
 | `MemoryWriter()` | A writer into memory; an `IWriter` and an `IAsyncWriter`. Writing never fails |
 | `List<byte> take(this)` | The bytes written; the writer ends, which closes it |
 

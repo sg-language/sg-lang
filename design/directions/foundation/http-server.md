@@ -61,7 +61,7 @@ at least as fast as the fastest rival, written on the same protocol layer that S
   connections has none; one that writes `TaskGroup(n)` leaves those past it in the queue of the listener, where a
   client waits until its own time runs out.
 - A body larger than the block of the connection cannot be read as a stream, and a file is sent by reading it
-  into the program (no `sendfile`). The connections of one listener are taken by one task, on the loop of one
+  into the program (by the system itself since [choice 4675](../../decisions/2027-01-01.md#a-writer-takes-what-a-reader-has)). The connections of one listener are taken by one task, on the loop of one
   thread, which hands each to a thread with nothing to do and takes the next at once (choice 3465). A connection
   lets the others of its thread go first after 16 requests in a row (choice 3691).
 - Under it, each thread of the pool waits on a loop of the network of its own (choices 1708 to 1714), and a panic
@@ -325,8 +325,9 @@ program.
     range, when nothing changes its bytes on the way (no TLS but the kernel's, no compression): Kestrel's
     `SendFileAsync`. The static files of [`http-middleware.md`](http-middleware.md#files) send through it. Files of 1 MB and more are already
     sent at C's rate; the system's call saves the copy into the program, and the processor's time it costs. *Built
-    with the measurements of the files before the preview ([choice 3818](../../decisions/2026-12-20.md#the-files)):
-    the static files and `FileAnswer` copy pieces of 64 KB until then.*
+    on 1 January 2027 on Linux and macOS, with no call of its own ([choice 4675](../../decisions/2027-01-01.md#a-writer-takes-what-a-reader-has)):
+    `ctx.response.writeFromAsync(ref file)` takes a part of the answer from any stream, and the system sends it
+    when it is a file. A range is the same after a `seek`, with its length.*
 
 19. **The headers every request is asked for are found as the head is read.** `host`, `content-length`,
     `transfer-encoding`, `connection`, `expect`, `content-type`, `accept`, `accept-encoding`, `authorization`,

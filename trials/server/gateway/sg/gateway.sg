@@ -234,21 +234,13 @@ async Result<void, IoError> give(ref HttpContext ctx, HttpAnswer answer) {
         return await ctx.response.respondAsync(status, type, "".asBytes())
     }
     try await ctx.response.beginAsync(answer.status(), type, length)
-    // No larger than the answer, where its length is told.
-    var buffer = List<byte>.repeat(0, (nint)(length ?? PieceBytes).clamp(1, PieceBytes))
-    while true {
-        match await answer.readBytesAsync(ref buffer[..], ctx.aborted) {
-            Ok(0) => break
-            Ok(n) => try await ctx.response.writeAsync(buffer[0..n])
-            Error(_) => {
-                // What was given on is not the whole answer, and the client is to see that.
-                ctx.abort()
-                _ = await answer.closeAsync()
-                return Ok()
-            }
-        }
-    }
+    var given = await ctx.response.writeFromAsync(ref answer)
     _ = await answer.closeAsync()
+    if given is Error(_) {
+        // What was given on is not the whole answer, and the client is to see that.
+        ctx.abort()
+        return Ok()
+    }
     return await ctx.response.endAsync()
 }
 

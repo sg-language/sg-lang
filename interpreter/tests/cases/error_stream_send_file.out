@@ -1,0 +1,5 @@
+error: `TcpStream` has no method `sendFileAsync`
+  --> error_stream_send_file.sg:7:19
+ 7 |     try await out.sendFileAsync(ref file)
+   |                   ^^^^^^^^^^^^^
+  hint: `writeFromAsync`

@@ -318,6 +318,19 @@ public struct HttpConnection<S> : IClosable where S : IStream {
         return this.writing.write(ref this.stream, part)
     }
 
+    // Sends a part of the answer `beginAsync` started from a stream, without the program holding it
+    // (choice 4675): all `source` has, or exactly `length` bytes of it, and the rest stays in the
+    // source. An answer begun with a length takes as many as it still owes, its length being that of
+    // the source, `file.remainingBytes()`: a source that has more is `InvalidInput`, told before the
+    // last of them goes, so that no client takes the answer for whole, and one that has fewer leaves
+    // the answer owing the rest, which `endAsync` cuts. A source that ends before `length` bytes came
+    // is `InvalidInput`. A file goes from the system straight to the connection on Linux and macOS,
+    // unless the answer is in chunks; any other source goes through a block of 64 KB at most. An
+    // answer to `HEAD` reads nothing. More than the answer owes is a panic.
+    public async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None) {
+        return await this.writing.writeFromAsync(ref this.stream, ref source, length, token)
+    }
+
     // Ends the answer `beginAsync` started; `InvalidInput` for one begun with a length that was
     // not all sent, after what was sent goes out and the connection closes.
     public async Result<void, IoError> endAsync(ref this, read CancellationToken token = CancellationToken.None) {
@@ -352,6 +365,11 @@ public struct HttpConnectionBodyReader<from conn, S> : IReader, IAsyncReader whe
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
         return this.conn.reading.readPart(ref this.conn.stream, ref this.conn.writing, ref buffer)
+    }
+
+    // What is still to come of a body whose length the request said; `null` for one in chunks.
+    public long? remainingBytes(read this) {
+        return this.conn.reading.remaining()
     }
 }
 
@@ -491,6 +509,17 @@ struct HttpReading {
 
     bool hasBody(read this) {
         return this.bodyKind != HttpBodyKind.NoBody
+    }
+
+    // The bytes of the body still to be read; `null` for one in chunks before its end.
+    long? remaining(read this) {
+        if this.bodyKind == HttpBodyKind.NoBody || this.bodyRead {
+            return 0
+        }
+        if this.bodyKind == HttpBodyKind.InChunks {
+            return null
+        }
+        return this.streamed ? this.left : this.bodyLength
     }
 
     nint httpHeaderAt(read this, nint i) {
@@ -1737,6 +1766,46 @@ struct HttpWriting {
         return this.sendOrHold(ref stream)
     }
 
+    // As `conn.writeFromAsync` says.
+    async Result<void, IoError> writeFromAsync<T>(ref this, ref T stream, ref IAsyncReader source, long? length, read CancellationToken token) where T : IStream {
+        var copy = this.copying(length, this.owes())
+        // A connection a limit closed is given nothing more, and nothing more is read for it.
+        while this.open {
+            var known = try copy.look(source)
+            if copy.over {
+                break
+            }
+            if copy.asks(known) && copy.went(try await this.sendFileAsync(ref stream, ref source, known, token)) {
+                continue
+            }
+            var n = try await copy.nextAsync(ref source, known, token)
+            if n > 0 {
+                try await this.writeAsync(ref stream, copy.block[0..n], token)
+            }
+        }
+        return Ok()
+    }
+
+    // What the answer begun still owes of its length; -1 for one without a length.
+    long owes(read this) {
+        return this.answer == HttpAnswerState.OfLength ? this.owed : -1
+    }
+
+    // A copy of a source into the answer begun, of `length` bytes or of what it `owes`; what the
+    // program does wrong is a panic, as for `writeAsync`. The chunks of an answer say how long they
+    // are before their bytes go, which the system does not know of what it sends.
+    HttpCopy copying(read this, long? length, long owes) {
+        if !this.answer.begun() {
+            panic("`writeFromAsync` sends a part of an answer `beginAsync` began")
+        }
+        var copy = HttpCopy.of(length, owes)
+        copy.bySystem = this.answer != HttpAnswerState.InChunks
+        if this.isHead {
+            copy.over = true
+        }
+        return copy
+    }
+
     async Result<void, IoError> endAsync<T>(ref this, ref T stream, read CancellationToken token) where T : IStream {
         var cut = this.writeEnd()
         if !cut && this.holds() {
@@ -2099,6 +2168,56 @@ struct HttpWriting {
         }
     }
 
+    // What waits and then some of the file behind `source`, `most` bytes of it at most, sent by the
+    // system itself: what `httpSendFileAsync` gives. It comes back once the client took some, so that
+    // each of these waits has the time of one piece, as those of `sendWithAsync` have.
+    async Result<long, IoError> sendFileAsync<T>(ref this, ref T stream, ref IAsyncReader source, long most, read CancellationToken token) where T : IStream {
+        long waits = this.out.length()
+        var due = httpRateWait(this.sentBytes + waits + most.min(HttpRatePiece), this.sentWaited, this.rate(), this.options.answerRateGrace)
+        if due < 0 {
+            this.emptyOut()
+            this.open = false
+            this.cut = true
+            return Ok(0)
+        }
+        var began = Instant.now()
+        Result<long, IoError> sent = Ok(0)
+        if due == 0 || !token.canBeCancelled() {
+            var mine = due == 0 ? token.clone() : this.armed((int)due)
+            sent = await httpSendFileAsync(ref stream, this.out[..], ref source, most, mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            linked.cancelAfter((int)due)
+            sent = await httpSendFileAsync(ref stream, this.out[..], ref source, most, linked.token())
+        }
+        match sent {
+            Ok(n) => {
+                if n >= 0 {
+                    this.emptyOut()
+                    this.sentBytes += waits + n
+                    this.sentWaited += began.elapsed().milliseconds()
+                    if this.answer == HttpAnswerState.OfLength {
+                        this.owed -= n
+                    }
+                }
+                return Ok(n)
+            }
+            Error(Cancelled(c)) => {
+                this.emptyOut()
+                if token.isCancelled() {
+                    return Error(IoError.Cancelled(c))
+                }
+                this.open = false
+                this.cut = true
+                return Ok(0)
+            }
+            Error(e) => {
+                this.emptyOut()
+                return Error(e)
+            }
+        }
+    }
+
     async Result<void, IoError> writeOut<T>(read this, ref T stream, read byte[] part, read CancellationToken token) where T : IStream {
         if part.length() == 0 {
             return await stream.writeBytesAsync(this.out, token)
@@ -2128,6 +2247,156 @@ struct HttpWriting {
         this.limit = made
         return token
     }
+}
+
+// ---- a part taken from a stream
+
+// What `writeFromAsync` still takes of its source (choice 4675), for an answer and for the body of a
+// request. The source is looked at and read apart from the connection its bytes go to, since it may
+// be the body of the very request that is answered.
+struct HttpCopy {
+    // The bytes still to come; -1 for all there are.
+    long left
+    // A source that ends before they came is `InvalidInput`.
+    bool exact
+    // A source that has more of them is `InvalidInput`, told before the last of them is given: over
+    // HTTP/1.1 a body is whole for the other side once its length has come (choice 4677).
+    bool whole
+    // Nothing more is taken.
+    bool over
+    // The system may send some of it itself (`httpSendFileAsync`).
+    bool bySystem
+    List<byte> block
+    // The most bytes of the next piece of a source that does not say how many it has, which grows with
+    // each piece that is full: a short one takes no large block.
+    nint ask
+
+    // A copy of `length` bytes, and without it of the `owes` bytes the message still owes, or of all
+    // there are where it has no length (-1).
+    HttpCopy of(long? length, long owes) {
+        var copy = HttpCopy { left = owes, exact = false, whole = owes >= 0, over = false, bySystem = true, block = List<byte>(), ask = HttpCopyFirst }
+        if length is not null {
+            long size = length
+            if size < 0 {
+                panic($"`writeFromAsync` writes 0 bytes or more, not {size}")
+            }
+            if owes >= 0 && size > owes {
+                panic($"a part of {size} bytes where the length leaves {owes}")
+            }
+            copy.left = size
+            copy.exact = true
+            copy.whole = false
+            copy.over = size == 0
+        }
+        return copy
+    }
+
+    // A copy of a body a program gave with its length (`HttpBody.Stream`): as many bytes, fewer or more
+    // being `InvalidInput`; all there are for one without.
+    HttpCopy body(long? length) {
+        var copy = HttpCopy.of(length, -1)
+        copy.whole = length is not null
+        copy.over = false
+        return copy
+    }
+
+    // How many of the bytes still to come the source says it has: 0 for one that does not say, and
+    // `over` once it says that none are left. Where the program gave the length, it is taken as it is,
+    // and the system is not asked for the size of a file: the read of a source that ends before it tells.
+    Result<long, IoError> look(ref this, read IAsyncReader source) {
+        if this.over {
+            return Ok(0)
+        }
+        if this.exact && !this.whole {
+            return Ok(this.left)
+        }
+        var known = source.remainingBytes() ?? return Ok(0)
+        if (this.whole && known > this.left) || (this.exact && known == 0 && this.left > 0) {
+            return Error(IoError.InvalidInput)
+        }
+        if known == 0 {
+            this.over = true
+        }
+        return Ok(this.left >= 0 ? known.min(this.left) : known)
+    }
+
+    // Reads the next piece into `block`: how many bytes, 0 once nothing more is to come. `known` is
+    // what `look` gave. The last piece of a source that does not say what it has waits for the read
+    // that tells its end.
+    async Result<nint, IoError> nextAsync(ref this, ref IAsyncReader source, long known, read CancellationToken token) {
+        long most = this.left >= 0 ? this.left : this.ask
+        if known > 0 {
+            most = known
+        }
+        var room = (nint)most.min(HttpCopyPiece).max(1)
+        if room > this.block.length() {
+            this.block = List<byte>.repeat(0, room)
+        }
+        var n = try await source.readBytesAsync(ref this.block[0..room], token)
+        if n == 0 {
+            this.over = true
+            return this.exact && this.left > 0 ? Error(IoError.InvalidInput) : Ok(0)
+        }
+        if this.whole && known == 0 && n >= this.left {
+            var more = byte[1](0)
+            if this.left == 0 || try await source.readBytesAsync(ref more[..], token) > 0 {
+                return Error(IoError.InvalidInput)
+            }
+        }
+        if n == this.ask && this.ask < HttpCopyPiece {
+            this.ask *= 4
+        }
+        this.took(n)
+        return Ok(n)
+    }
+
+    // Whether the system is asked for the next piece, `known` being what `look` gave. A small one is read
+    // and goes with what waits, for which no time has to be taken first.
+    bool asks(read this, long known) {
+        return this.bySystem && known >= HttpSystemLeast
+    }
+
+    // Counts bytes that were read, or sent by the system.
+    void took(ref this, long n) {
+        if this.left > 0 {
+            this.left -= n
+            this.over = this.left == 0
+        }
+    }
+
+    // Whether the system sent some of the source, as `httpSendFileAsync` gives it; it is not asked
+    // again where it never will.
+    bool went(ref this, long sent) {
+        if sent > 0 {
+            this.took(sent)
+            return true
+        }
+        if sent == -1 {
+            this.bySystem = false
+        }
+        return false
+    }
+}
+
+// The piece a source is read and sent in, and the first of one that does not say how much it has.
+const nint HttpCopyPiece = 65536
+const nint HttpCopyFirst = 4096
+// The least of a file the system is asked to send, as `SG_FILE_LEAST` in `runtime/send_file.c` has it.
+const long HttpSystemLeast = 32768
+
+// `before` and then some of the file behind `source`, `most` bytes of it at most, sent by the system
+// itself (`System.sendFileAsync`): how many of the file went, once some did; 0 when `before` went and
+// the file gave nothing; -1 with nothing sent where it never will, since the stream is not a
+// connection as the system has it or the source no file; -2 where the source has read bytes that come
+// first.
+async Result<long, IoError> httpSendFileAsync<T>(ref T stream, read byte[] before, ref IAsyncReader source, long most, read CancellationToken token) where T : IStream {
+    Result<long, IoError> sent = Ok(-1)
+    if System.typeIs<T, HttpStream>() {
+        sent = await System.sendFileAsync(ref stream.inner, before, ref source, most, token)
+    } else {
+        sent = await System.sendFileAsync(ref stream, before, ref source, most, token)
+    }
+    return sent
 }
 
 // A stream of the program's own, or of a listener, as one type: what `IConnector` or TCP gave

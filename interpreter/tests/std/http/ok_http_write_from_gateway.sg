@@ -1,0 +1,193 @@
+// A server that gives on what another one answered, and files of its own, with `writeFromAsync` (choice 4675):
+// over HTTP/1.1, over HTTPS and over HTTP/2, whose bytes no system sends by itself. The answer of `HttpClient`
+// says how much it has when its server did, so the one given on has the same length, and goes in chunks when it
+// did not; the body of a request is given back as it comes, or kept in a file; the client writes each answer to
+// a file as it is read.
+// The certificate and its key are those `tests/std/tls/server.sh` made, given on the input.
+
+// Bytes that say where they lie, so that one lost, doubled or moved is seen.
+List<byte> pattern(nint size) {
+    var bytes = List<byte>.withCapacity(size)
+    for i in 0..size {
+        bytes.add((byte)((i * 7 + i / 251) % 256))
+    }
+    return bytes
+}
+
+string told(long? count) {
+    if count is null {
+        return "unknown"
+    }
+    return $"{count}".toString()
+}
+
+// The server behind: a body with its length, and one in chunks.
+struct Behind : IHttpApplication {
+    string path
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var file = try await File.openRegularAsync(this.path)
+        var sized = ctx.request.query("sized") is not null
+        try await ctx.response.beginAsync(200, "application/octet-stream", sized ? file.remainingBytes() : null)
+        try await ctx.response.writeFromAsync(ref file)
+        return await ctx.response.endAsync()
+    }
+}
+
+struct Gateway : IHttpApplication {
+    string path
+    string behind
+    HttpClient client
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var kind = "application/octet-stream"
+        var path = ctx.request.path().clone()
+        if path == "/own" {
+            var file = try await File.openRegularAsync(this.path)
+            try await ctx.response.beginAsync(200, kind, file.remainingBytes())
+            try await ctx.response.writeFromAsync(ref file)
+            return await ctx.response.endAsync()
+        }
+        if path == "/keep" {
+            // A body written to a file as it comes, in chunks here: the client waits with it until the
+            // application reads (`100 Continue`), so an answer begun before would leave it unsent.
+            var body = ctx.request.bodyReader()
+            var known = told(body.remainingBytes())
+            var kept = $"{this.path}.kept".toString()
+            var file = try await File.createAsync(kept)
+            try await file.writeFromAsync(ref body)
+            try await file.closeAsync()
+            var bytes = try await File.readBytesAsync(kept)
+            return await ctx.response.respondAsync(200, "text/plain", $"{known} told, {bytes.length()} kept, alike {bytes == pattern(300000)}".toString().asBytes())
+        }
+        if path == "/back" {
+            var body = ctx.request.bodyReader()
+            try await ctx.response.beginAsync(200, kind, body.remainingBytes())
+            try await ctx.response.writeFromAsync(ref body)
+            return await ctx.response.endAsync()
+        }
+        var url = Url.parse($"{this.behind}{(path == "/sized" ? "?sized=1" : "")}".toString()) ?? panic("an address")
+        match await this.client.sendAsync(HttpRequestMessage(HttpMethod.Get, url), ctx.aborted) {
+            Ok(answer) => {
+                try await ctx.response.beginAsync(answer.status(), kind, answer.remainingBytes())
+                try await ctx.response.writeFromAsync(ref answer)
+                try await answer.closeAsync()
+                return await ctx.response.endAsync()
+            }
+            Error(e) => return await ctx.response.respondAsync(502, "text/plain", $"{e}".toString().asBytes())
+        }
+    }
+}
+
+// Asks for `path`, writes the answer to a file as it comes, and says what came.
+async Result<string, HttpClientError> asked(read HttpClient client, read string address, read string path, HttpBody body, string into) {
+    var request = HttpRequestMessage(path == "/back" ? HttpMethod.Post : HttpMethod.Get, Url.parse($"{address}{path}".toString()) ?? panic("an address"))
+    request.body = body
+    var answer = try await client.sendAsync(request, CancellationToken.None)
+    var known = told(answer.remainingBytes())
+    var want = pattern(300000)
+    var file = await File.createAsync(into) ?? panic("the file")
+    var done = await file.writeFromAsync(ref answer)
+    var status = answer.status()
+    _ = await answer.closeAsync()
+    _ = await file.closeAsync()
+    if done is Error(e) {
+        return Ok($"{status}, {known} told, then {e}".toString())
+    }
+    var bytes = await File.readBytesAsync(into) ?? List<byte>()
+    return Ok($"{status}, {known} told, {bytes.length()} came, alike {bytes == want}".toString())
+}
+
+async Result<void, IoError> serving(HttpServer<Behind> server, CancellationToken token) {
+    return await server.runAsync(token)
+}
+
+HttpClient over(HttpProtocols protocols, read string root) {
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false, protocols = protocols }
+    options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
+    return HttpClient(options)
+}
+
+async void clients(int plain, int secure, string root, string into, CancellationSource stop) {
+    for way in (List<string> { "HTTP/1.1", "HTTPS", "HTTP/2" }) {
+        var client = over(way == "HTTP/2" ? HttpProtocols.Http2 : HttpProtocols.Http1, root)
+        var address = way == "HTTP/1.1" ? $"http://127.0.0.1:{plain}".toString() : $"https://127.0.0.1:{secure}".toString()
+        for path in (List<string> { "/own", "/sized", "/chunks", "/back" }) {
+            var body = path == "/back" ? HttpBody.Bytes(pattern(300000)) : HttpBody.None
+            match await asked(client, address, path, body, into.clone()) {
+                Ok(said) => print($"{way} {path}: {said}")
+                Error(e) => print($"{way} {path}: {e}")
+            }
+        }
+        var stream = new MemoryBody { held = MemoryReader(pattern(300000)) }
+        var request = HttpRequestMessage(HttpMethod.Put, Url.parse($"{address}/keep".toString()) ?? panic("an address"))
+        request.body = HttpBody.Stream(stream, null)
+        match await client.sendAsync(request, CancellationToken.None) {
+            Ok(answer) => print($"{way} /keep: {await answer.readAllTextAsync(CancellationToken.None) ?? "?"}")
+            Error(e) => print($"{way} /keep: {e}")
+        }
+    }
+    stop.cancel()
+}
+
+// Bytes in memory as the body of a request, which does not say how many it has.
+struct MemoryBody : IHttpBodyStream {
+    MemoryReader held
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.held.readBytesAsync(ref buffer, token)
+    }
+}
+
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "some")
+    try await File.writeBytesAsync(path, pattern(300000))
+    var stop = CancellationSource()
+    var token = stop.token()
+
+    var behind = HttpServer(Behind { path = path.clone() }, HttpServerOptions { stopOnSignals = false })
+    try behind.listen("127.0.0.1:0")
+    var address = $"http://127.0.0.1:{behind.ports()[0]}/".toString()
+    var behindRuns = serving(behind, token.clone())
+
+    var certificate = match TlsCertificate.create(Certificate.fromPem(pems["p256"]) ?? panic("the chain"), keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    var gateway = HttpServer(Gateway { path = path.clone(), behind = address, client = over(HttpProtocols.Http1, pems["root"]) }, HttpServerOptions { stopOnSignals = false })
+    try gateway.listen("127.0.0.1:0")
+    try gateway.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    var ports = gateway.ports()
+    var asking = clients(ports[0], ports[1], pems["root"].clone(), Path.join(folder, "into"), stop)
+    try await gateway.runAsync(token)
+    await asking
+    try await behindRuns
+    try await Directory.deleteAllAsync(folder)
+    print("stopped")
+    return Ok()
+}

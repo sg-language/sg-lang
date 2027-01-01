@@ -161,9 +161,9 @@ which needs no token.
 8. **A file is sent as a server of files sends it:** its type by its extension (a table of the common ones,
    without a charset as ASP.NET Core's; `application/octet-stream` otherwise, never guessed from the bytes),
    always with `nosniff`; `etag` and `last-modified`, answered 304 to `if-none-match` and `if-modified-since`; a
-   range of it (`range`, 206, 416), as `FileAnswer` sends one (choices 3744 and 3745), in pieces of 64 KB:
-   `sendfile` ([part 5, proposal 18](http-server.md#what-the-application-is-given)) comes with the measurements of
-   the files (choice 3818); `index.html` for a folder, a path to it without its slash sent there with 308, and no
+   range of it (`range`, 206, 416), as `FileAnswer` sends one (choices 3744 and 3745), taken from the file with
+   `writeFromAsync`, which the system sends by itself ([part 5, proposal 18](http-server.md#what-the-application-is-given),
+   [choice 4675](../../decisions/2027-01-01.md#a-writer-takes-what-a-reader-has)); `index.html` for a folder, a path to it without its slash sent there with 308, and no
    list of a folder ever; names starting with `.` hidden; a file compressed beforehand beside it (`app.js.br`,
    `app.js.gz`) sent when the client takes it, which costs nothing while serving, and not when it is older than
    the file; `cache-control` from the route's options, `StaticFiles { cacheControl = ... }`, `no-cache` unless
@@ -474,8 +474,8 @@ take up before the preview. That a link allocates nothing on a request it does n
   proposal 17](http-framework.md#the-pipeline)) and its test: the forwarded headers on a connection from no
   proxy, CORS without `Origin`, the protection on a `GET`, a limiter's partition found and counted. Each is
   measured on the table of HTTP, alone and with `useDefaults()`; the defaults together at most 2% of an answer.
-- **Files** against nginx and the server of files of the trials, by size, with and without `sendfile`, which is
-  built then ([choice 3818](../../decisions/2026-12-20.md#the-files)).
+- **Files** against nginx and the server of files of the trials, by size, sent by the system itself
+  ([choice 4675](../../decisions/2027-01-01.md#a-writer-takes-what-a-reader-has)).
 - **Limits on rate** at a million partitions: the memory, the time to find one, and counts that stay exact with
   every thread counting.
 - **The cache** filled by one request while a thousand wait, and its ceiling of memory held.
@@ -492,7 +492,7 @@ take up before the preview. That a link allocates nothing on a request it does n
    log of requests, health. *The places and their check, the forwarded headers, the host, the path base, the
    networks, HTTPS and HSTS, the headers of security, the log of requests, health and `useDefaults` built on 19
    December 2026: the slice is done.*
-2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818); the
+2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818, built as 4675); the
    fuzzers take the folders of `files` with the library of tests, as they serve a connection without the start of
    a run that opens them (choice 3822).*
 3. **Cross-origin:** CORS, and the protection against requests from other sites. *Built on 20 December 2026: the

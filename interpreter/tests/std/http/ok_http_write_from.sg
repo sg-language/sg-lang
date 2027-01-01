@@ -1,0 +1,377 @@
+// A part of an answer taken from a stream (`writeFromAsync`, choice 4675): a file, bytes in memory, the
+// body of the request itself, and a stream that does not say how much it has; whole, and a number of
+// bytes of it; of a length, in chunks, until the close, through a filter, and to a `HEAD`. A source that
+// has more than the answer owes is `InvalidInput` before the client has the last of it, and one that has
+// less leaves the answer owing: the client sees both cut. A client that does not take the file in time
+// is let go of, and one that goes away in its middle ends nothing but its own request.
+
+// Bytes that say where they lie, so that one lost, doubled or moved is seen.
+List<byte> pattern(nint size) {
+    var bytes = List<byte>.withCapacity(size)
+    for i in 0..size {
+        bytes.add((byte)((i * 7 + i / 251) % 256))
+    }
+    return bytes
+}
+
+// Gives its bytes a thousand at a time, and does not say how many it has.
+struct Drip : IAsyncReader {
+    MemoryReader held
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var most = buffer.length().min(1000)
+        return await this.held.readBytesAsync(ref buffer[..most], token)
+    }
+}
+
+// Adds one to each byte, and a mark of three bytes at the end; the length is told.
+struct Next : IAnswerFilter {
+    public void starting(ref this, ref AnswerHead head) {
+        var length = head.length
+        if length is not null {
+            head.length = length + 3
+        }
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        var changed = List<byte>.withCapacity(part.length())
+        for b in part {
+            changed.add(b == 255 ? 0 : b + 1)
+        }
+        return await to.writeAsync(changed[..])
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        return await to.writeAsync("end".asBytes())
+    }
+}
+
+string left(long? count) {
+    if count is null {
+        return "unknown"
+    }
+    return $"{count}".toString()
+}
+
+struct Files : IHttpApplication {
+    string folder
+    Sender<string> told
+
+    async void tell(read this, string line) {
+        _ = await this.told.sendAsync(line)
+    }
+
+    // A file of `big` bytes as it is, and the other ways to send it and its parts.
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        var name = ctx.request.query("file") ?? "big"
+        var kind = "application/octet-stream"
+        var file = try await File.openRegularAsync(Path.join(this.folder, name))
+        long size = file.remainingBytes() ?? -1
+        if path == "/whole" {
+            try await ctx.response.beginAsync(200, kind, size)
+            try await ctx.response.writeFromAsync(ref file)
+            await this.tell($"whole: {left(file.remainingBytes())} left in the file".toString())
+            return await ctx.response.endAsync()
+        }
+        if path == "/chunks" {
+            try await ctx.response.beginAsync(200, kind)
+            try await ctx.response.writeFromAsync(ref file)
+            return await ctx.response.endAsync()
+        }
+        if path == "/part" {
+            // What the reader has read already is not sent, and what its block holds is.
+            var first = byte[10](0)
+            _ = try await file.readBytesAsync(ref first[..])
+            try await ctx.response.beginAsync(200, kind, 200000)
+            try await ctx.response.writeFromAsync(ref file, 200000)
+            await this.tell($"part: {left(file.remainingBytes())} left in the file".toString())
+            return await ctx.response.endAsync()
+        }
+        if path == "/joined" {
+            var memory = MemoryReader(pattern(5000))
+            var drip = Drip { held = MemoryReader(pattern(5000)) }
+            try await ctx.response.beginAsync(200, kind, size + 10006)
+            try await ctx.response.writeAsync("one".asBytes())
+            try await ctx.response.writeFromAsync(ref file)
+            try await ctx.response.writeFromAsync(ref memory)
+            try await ctx.response.writeAsync("two".asBytes())
+            try await ctx.response.writeFromAsync(ref drip)
+            return await ctx.response.endAsync()
+        }
+        if path == "/echo" {
+            var body = ctx.request.bodyReader()
+            var known = body.remainingBytes()
+            try await ctx.response.beginAsync(200, kind, known)
+            try await ctx.response.writeFromAsync(ref body)
+            await this.tell($"echo: {left(known)}, then {left(body.remainingBytes())}".toString())
+            return await ctx.response.endAsync()
+        }
+        if path == "/filter" {
+            ctx.response.addFilter(new Next {})
+            try await ctx.response.beginAsync(200, kind, size)
+            try await ctx.response.writeFromAsync(ref file)
+            return await ctx.response.endAsync()
+        }
+        if path == "/filter-chunks" {
+            // Parts by hand and from a file go through the filter alike, and nothing is owed.
+            ctx.response.addFilter(new Next {})
+            try await ctx.response.beginAsync(200, kind)
+            try await ctx.response.writeAsync("one".asBytes())
+            try await ctx.response.writeFromAsync(ref file)
+            return await ctx.response.endAsync()
+        }
+        if path == "/filter-more" {
+            ctx.response.addFilter(new Next {})
+            try await ctx.response.beginAsync(200, kind, size - 1)
+            return await this.tried("filter-more", await ctx.response.writeFromAsync(ref file))
+        }
+        if path == "/more" {
+            // Nothing of a file known to be too long is sent.
+            try await ctx.response.beginAsync(200, kind, size - 1)
+            return await this.tried("more", await ctx.response.writeFromAsync(ref file))
+        }
+        if path == "/more-told-late" {
+            var drip = Drip { held = MemoryReader(pattern(5001)) }
+            try await ctx.response.beginAsync(200, kind, 5000)
+            return await this.tried("more, told late", await ctx.response.writeFromAsync(ref drip))
+        }
+        if path == "/none-and-more" {
+            var drip = Drip { held = MemoryReader(pattern(1)) }
+            try await ctx.response.beginAsync(200, kind, 0)
+            return await this.tried("none, and more", await ctx.response.writeFromAsync(ref drip))
+        }
+        if path == "/fewer" {
+            try await ctx.response.beginAsync(200, kind, size + 1)
+            _ = await this.tried("fewer", await ctx.response.writeFromAsync(ref file))
+            return await this.tried("fewer, its end", await ctx.response.endAsync())
+        }
+        if path == "/short" {
+            try await ctx.response.beginAsync(200, kind, size + 1)
+            return await this.tried("short", await ctx.response.writeFromAsync(ref file, size + 1))
+        }
+        if path == "/grown" {
+            // The file grows once its size was asked: a number of its bytes is sent as it was asked for.
+            var exact = ctx.request.query("exact") is not null
+            try await ctx.response.beginAsync(200, kind, size)
+            var more = try await File.openAppendAsync(Path.join(this.folder, name))
+            try await more.writeAsync("more")
+            try await more.closeAsync()
+            var done = await ctx.response.writeFromAsync(ref file, exact ? size : null)
+            _ = await this.tried(exact ? "grown, exact" : "grown", done)
+            return exact ? await ctx.response.endAsync() : Error(IoError.InvalidInput)
+        }
+        if path == "/late" {
+            // The file is longer than what its client takes in the time it has.
+            var done = await ctx.response.beginAsync(200, kind, size)
+            if done is Ok {
+                done = await ctx.response.writeFromAsync(ref file)
+            }
+            await this.tell($"late: {done is Error(_)}, aborted: {ctx.aborted.isCancelled()}".toString())
+            return done
+        }
+        return await ctx.response.respondAsync(404, "", "".asBytes())
+    }
+
+    async Result<void, IoError> tried(read this, read string what, Result<void, IoError> done) {
+        if done is Error(e) {
+            await this.tell($"{what}: {e}".toString())
+        } else {
+            await this.tell($"{what}: ok".toString())
+        }
+        return done
+    }
+}
+
+// The lines of the head of an answer but `date`, and its body, read until the server closes.
+async (string, List<byte>) asked(int port, read string head, read byte[] body) {
+    var all = List<byte>()
+    match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
+        Ok(stream) => {
+            var conn = stream
+            _ = await conn.writeBytesAsync(head.asBytes())
+            _ = await conn.writeBytesAsync(body)
+            var buffer = List<byte>.repeat(0, 65536)
+            while true {
+                match await conn.readBytesAsync(ref buffer[..]) {
+                    Ok(0) => break
+                    Ok(n) => all.addAll(buffer[..n])
+                    // Cut with bytes of the request unread, which the client may hear as a reset.
+                    Error(_) => break
+                }
+            }
+        }
+        Error(e) => print($"the client: {e}")
+    }
+    var lines = List<string>()
+    nint at = 0
+    while at < all.length() {
+        var end = at
+        while end < all.length() && all[end] != '\n' {
+            end += 1
+        }
+        if end - at <= 1 {
+            at = end + 1
+            break
+        }
+        var line = string.fromUtf8(all[at..end - 1]) ?? "?"
+        if !line.startsWith("date:") && !line.startsWith("content-type:") && !line.startsWith("connection:") {
+            lines.add(line.clone())
+        }
+        at = end + 1
+    }
+    var rest = List<byte>()
+    if at < all.length() {
+        rest.addAll(all[at..])
+    }
+    return (string.join(", ", lines), rest)
+}
+
+string request(read string line, nint length = 0) {
+    var body = length > 0 ? $"content-length: {length}\r\n".toString() : ""
+    return $"{line}\r\nhost: x\r\nconnection: close\r\n{body}\r\n".toString()
+}
+
+// A body sent in chunks, put together; empty when one is broken.
+List<byte> unchunked(read byte[] body) {
+    var whole = List<byte>()
+    nint at = 0
+    while at < body.length() {
+        nint size = 0
+        while body[at] != '\r' {
+            size = size * 16 + ("0123456789abcdef".asBytes().indexOf(body[at]) ?? 0)
+            at += 1
+        }
+        at += 2
+        if size == 0 {
+            return whole
+        }
+        whole.addAll(body[at..at + size])
+        at += size + 2
+    }
+    return List<byte>()
+}
+
+async void asking(int port, string folder, Channel<string> heard, CancellationSource stop) {
+    var big = pattern(300000)
+    for name in (List<string> { "big", "small", "empty" }) {
+        var (head, body) = await asked(port, request($"GET /whole?file={name} HTTP/1.1".toString()), "".asBytes())
+        var want = name == "big" ? 300000 : name == "small" ? 5000 : 0
+        print($"{name}: {head}: {body.length()} bytes, the file's: {body == pattern(want)}")
+        print(await heard.receiveAsync() ?? "")
+    }
+    var (head, none) = await asked(port, request("HEAD /whole HTTP/1.1"), "".asBytes())
+    print($"HEAD: {head}: {none.length()} bytes")
+    print(await heard.receiveAsync() ?? "")
+    var (chunks, pieces) = await asked(port, request("GET /chunks HTTP/1.1"), "".asBytes())
+    print($"chunks: {chunks}: the file's: {unchunked(pieces) == big}")
+    var (closed, until) = await asked(port, request("GET /chunks HTTP/1.0"), "".asBytes())
+    print($"until the close: {closed}: the file's: {until == big}")
+    var (partHead, part) = await asked(port, request("GET /part HTTP/1.1"), "".asBytes())
+    print($"part: {partHead}: the file's: {part[..] == big[10..200010]}")
+    print(await heard.receiveAsync() ?? "")
+    var (joinedHead, joined) = await asked(port, request("GET /joined HTTP/1.1"), "".asBytes())
+    var want = List<byte>()
+    want.addAll("one".asBytes())
+    want.addAll(big)
+    want.addAll(pattern(5000))
+    want.addAll("two".asBytes())
+    want.addAll(pattern(5000))
+    print($"joined: {joinedHead}: as sent: {joined == want}")
+
+    var (echoHead, echo) = await asked(port, request("POST /echo HTTP/1.1", 300000), big)
+    print($"echo: {echoHead}: as sent: {echo == big}")
+    print(await heard.receiveAsync() ?? "")
+    var (inChunks, echoed) = await asked(port, "POST /echo HTTP/1.1\r\nhost: x\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n", "5\r\nhello\r\n6\r\n there\r\n0\r\n\r\n".asBytes())
+    print($"echo: {inChunks}: {string.fromUtf8(unchunked(echoed)) ?? "?"}")
+    print(await heard.receiveAsync() ?? "")
+
+    var (filterHead, filtered) = await asked(port, request("GET /filter HTTP/1.1"), "".asBytes())
+    want.clear()
+    for b in big {
+        want.add(b == 255 ? 0 : b + 1)
+    }
+    want.addAll("end".asBytes())
+    print($"filter: {filterHead}: through it: {filtered == want}")
+    var (mixedHead, mixed) = await asked(port, request("GET /filter-chunks HTTP/1.1"), "".asBytes())
+    var after = List<byte>()
+    after.addAll("pof".asBytes())
+    after.addAll(want)
+    print($"filter-chunks: {mixedHead}: through it: {unchunked(mixed) == after}")
+
+    // What the client sees of an answer whose source did not have what its length said.
+    for name in (List<string> { "filter-more", "more", "more-told-late", "none-and-more", "fewer", "short", "grown", "grown?exact=1" }) {
+        if await File.writeBytesAsync(Path.join(folder, "small"), pattern(5000)) is Error(e) {
+            print($"the file was not written: {e}")
+        }
+        var (cut, some) = await asked(port, request($"GET /{name}{(name.contains("?") ? "&" : "?")}file=small HTTP/1.1".toString()), "".asBytes())
+        print($"{name}: {cut}: {some.length()} bytes")
+        print(await heard.receiveAsync() ?? "")
+        if name == "fewer" {
+            print(await heard.receiveAsync() ?? "")
+        }
+    }
+    stop.cancel()
+}
+
+// A client that takes `most` bytes of a large file, then waits for `heard` when it `stays`, and goes.
+async void leaving(int port, nint most, bool stays, read Channel<string> heard) {
+    match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
+        Ok(stream) => {
+            var conn = stream
+            _ = await conn.writeBytesAsync(request("GET /late?file=huge HTTP/1.1").asBytes())
+            var some = List<byte>.repeat(0, most)
+            _ = await conn.readBytesAsync(ref some[..])
+            if stays {
+                print(await heard.receiveAsync() ?? "")
+            }
+        }
+        Error(e) => print($"the client: {e}")
+    }
+}
+
+async void leavingBoth(int port, Channel<string> heard, CancellationSource stop) {
+    await leaving(port, 0, true, heard)
+    await leaving(port, 1000, false, heard)
+    print(await heard.receiveAsync() ?? "")
+    var (head, body) = await asked(port, request("GET /whole?file=small HTTP/1.1"), "".asBytes())
+    print($"after them: {head}: {body.length()} bytes")
+    print(await heard.receiveAsync() ?? "")
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    try await File.writeBytesAsync(Path.join(folder, "big"), pattern(300000))
+    try await File.writeBytesAsync(Path.join(folder, "small"), pattern(5000))
+    try await File.writeBytesAsync(Path.join(folder, "empty"), List<byte>())
+    var huge = try await File.createAsync(Path.join(folder, "huge"))
+    try await huge.setLengthAsync(64000000)
+    try await huge.closeAsync()
+
+    var heard = Channel<string>(8)
+    var server = HttpServer(Files { folder = folder.clone(), told = heard.sender() }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], folder.clone(), heard, stop)
+    try await server.runAsync(token)
+    await client
+
+    var heardLate = Channel<string>(8)
+    var strict = HttpServerOptions { stopOnSignals = false, connection = HttpOptions { minAnswerRate = 100000000, answerRateGrace = 300 } }
+    var limited = HttpServer(Files { folder = folder.clone(), told = heardLate.sender() }, strict)
+    try limited.listen("127.0.0.1:0")
+    var limitedStop = CancellationSource()
+    var limitedToken = limitedStop.token()
+    var goes = leavingBoth(limited.ports()[0], heardLate, limitedStop)
+    try await limited.runAsync(limitedToken)
+    await goes
+    try await Directory.deleteAllAsync(folder)
+    print("stopped")
+    return Ok()
+}

@@ -38,7 +38,7 @@ int? none(int n) {
 
 async int slow(int n) {
     var held = open($"slow {n}".toString())
-    await Task.delay(5)
+    await Task.delay(50)
     return n + held.size()
 }
 

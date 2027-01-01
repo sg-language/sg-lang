@@ -736,6 +736,20 @@ struct HttpCell : IDisposable {
         return done
     }
 
+    // Some of a file sent by the system, a part of an answer begun in parts.
+    async Result<long, IoError> sendFileAsync(ref this, ref IAsyncReader source, long most) {
+        if this.gone() {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        var sent = await this.writing.sendFileAsync(ref this.stream, ref source, most, CancellationToken.None)
+        if sent is Error(e) {
+            this.failed(e)
+        } else if this.writing.cut {
+            this.cancel(true)
+        }
+        return sent
+    }
+
     // Sends what is written of the answer now, as `flushAsync` says.
     async Result<void, IoError> sendNowAsync(ref this) {
         if this.gone() {
@@ -1357,6 +1371,11 @@ public struct HttpBodyReader<from request> : IAsyncReader {
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         return await this.request.readPartAsync(ref buffer, token)
     }
+
+    // What is still to come of a body whose length the request said; `null` for one in chunks.
+    public long? remainingBytes(read this) {
+        return this.request.reading.remaining()
+    }
 }
 
 // The answer: its headers, set before it begins, and its body whole or in parts. Its calls take no
@@ -1375,6 +1394,9 @@ public struct HttpServerResponse {
     // The status `redirect` or `redirectAway` asked for, which the answer of no body is sent with
     // when the application returns without one begun; 0 for none.
     int redirected
+    // With filters, what is still to be written of the length the answer was begun with, -1 for one
+    // without: theirs may be another.
+    long owed = -1
 
     // Answers with a body of known length; `contentType` empty writes no `content-type`. An answer
     // with filters is begun with the length, written in one part and ended, so that a filter may
@@ -1418,6 +1440,7 @@ public struct HttpServerResponse {
     // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
         if this.filters.length() > 0 {
+            this.owed = length ?? -1
             var head = this.filtersStarting(status, contentType, length)
             return await this.beginPlainAsync(head.status, head.contentType, head.length)
         }
@@ -1456,10 +1479,63 @@ public struct HttpServerResponse {
             sink.depth = sink.filters.length()
             var done = await sink.writeAsync(part)
             this.filters = sink.filters
+            if this.owed > 0 {
+                this.owed -= this.owed.min(part.length())
+            }
             return this.afterFilters(done)
         }
         ref this.cell as c {
             return await c.sendPartAsync(part)
+        }
+    }
+
+    // Sends a part of the answer `beginAsync` started from a stream, without the program holding it
+    // (choice 4675): all `source` has, or exactly `length` bytes of it, and the rest stays in the
+    // source. The source is a file, bytes in memory, the answer of another server, or the body of
+    // this request:
+    //
+    //     var file = try await File.openRegularAsync(path)
+    //     try await ctx.response.beginAsync(200, "video/mp4", file.remainingBytes())
+    //     try await ctx.response.writeFromAsync(ref file)
+    //
+    // An answer begun with a length takes as many as it still owes: a source that has more is
+    // `InvalidInput`, told before the last of them goes, so that no client takes the answer for
+    // whole, and one that has fewer leaves the answer owing the rest, which `endAsync` cuts. A source
+    // that ends before `length` bytes came is `InvalidInput`. A file goes from the system straight to
+    // the connection on Linux and macOS, unless the answer is in chunks, over TLS or HTTP/2, or has
+    // filters; what does not goes through a block of 64 KB at most. Reads of the source end when the
+    // client goes, and an answer to `HEAD` reads nothing. More than the answer owes is a panic.
+    public async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null) {
+        var filtered = this.filters.length() > 0
+        var copy = HttpCopy.of(null, -1)
+        var aborted = CancellationToken.None
+        ref this.cell as c {
+            if c.gone() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+            copy = c.writing.copying(length, filtered ? this.owed : c.writing.owes())
+            aborted = c.abortion.token()
+        }
+        copy.bySystem = copy.bySystem && !filtered
+        // The connection is not held while the source is read: it may be the body of this request.
+        while true {
+            var known = try copy.look(source)
+            if copy.over {
+                return Ok()
+            }
+            if copy.asks(known) {
+                long sent = 0
+                ref this.cell as c {
+                    sent = try await c.sendFileAsync(ref source, known)
+                }
+                if copy.went(sent) {
+                    continue
+                }
+            }
+            var n = try await copy.nextAsync(ref source, known, aborted)
+            if n > 0 {
+                try await this.writeAsync(copy.block[0..n])
+            }
         }
     }
 
