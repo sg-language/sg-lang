@@ -1,0 +1,13 @@
+use _first       // in the column of the two that come after it
+use alpha        // the second
+use alpha.inner  // the third
+use beta
+use zeta  // the last
+
+use gamma  // after an empty line
+// Not of a `use` line: it stays where it is.
+use alder  // a column of two
+use delta  // after alder
+
+void main() {  // and no line of code moves
+}

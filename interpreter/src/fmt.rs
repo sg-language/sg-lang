@@ -713,29 +713,61 @@ fn laid_out(src: &str, settings: &Settings, unused: &[Span]) -> Result<(Vec<Piec
         (next < rows.len()).then_some((next, gap))
     };
 
-    // The comments at the ends of lines: one column for the lines in a row that have one.
-    let mut columns: Vec<usize> = vec![0; rows.len()];
-    let has = |row: &Row| row.comment.is_some() && !row.toks.is_empty() && row.first == row.last;
+    // Which row is written in the place of each: itself, but for the `use` lines of a run, which
+    // are put in order. `runs` has the first and the last place of each run.
+    let mut placed: Vec<usize> = (0..rows.len()).collect();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut at = 0;
     while at < rows.len() {
-        if !has(&rows[at]) || gone[at] {
+        if !settings.sort_uses || skipped(at) || !is_use(&rows[at]) {
+            at += 1;
+            continue;
+        }
+        let mut places = vec![at];
+        while let Some((next, false)) = next_after(*places.last().expect("a row")) {
+            if !is_use(&rows[next]) {
+                break;
+            }
+            places.push(next);
+        }
+        let mut lines = places.clone();
+        lines.sort_by_key(|row| (&codes[*row], &rows[*row].comment));
+        for (place, row) in places.iter().zip(lines) {
+            placed[*place] = row;
+        }
+        let last = *places.last().expect("a row");
+        runs.push((at, last));
+        at = last + 1;
+    }
+
+    // The comments at the ends of lines: one column for the lines in a row that have one, as
+    // they are written.
+    let mut columns: Vec<usize> = vec![0; rows.len()];
+    let has = |place: usize| {
+        let row = &rows[placed[place]];
+        row.comment.is_some() && !row.toks.is_empty() && row.first == row.last
+    };
+    let mut at = 0;
+    while at < rows.len() {
+        if !has(at) || gone[at] {
             at += 1;
             continue;
         }
         let mut run = vec![at];
         if settings.align_comments {
             while let Some((next, false)) = next_after(*run.last().expect("a row")) {
-                if !has(&rows[next]) {
+                if !has(next) {
                     break;
                 }
                 run.push(next);
             }
         }
+        at = run.last().expect("a row") + 1;
+        let run: Vec<usize> = run.iter().map(|place| placed[*place]).collect();
         let column = run.iter().map(|row| width(&indent_text(settings, steps[*row])) + width(&codes[*row])).max().unwrap_or(0) + settings.comment_gap as usize;
         for row in &run {
             columns[*row] = column;
         }
-        at = run.last().expect("a row") + 1;
     }
 
     // Each row written whole.
@@ -766,6 +798,7 @@ fn laid_out(src: &str, settings: &Settings, unused: &[Span]) -> Result<(Vec<Piec
 
     // The pieces: a run of empty lines is one, a run of `use` lines is one, each other row one.
     let mut pieces: Vec<Piece> = Vec::new();
+    let mut runs = runs.into_iter().peekable();
     let mut at = 0;
     while at < rows.len() {
         if skipped(at) {
@@ -777,18 +810,8 @@ fn laid_out(src: &str, settings: &Settings, unused: &[Span]) -> Result<(Vec<Piec
             at = end;
             continue;
         }
-        if settings.sort_uses && is_use(&rows[at]) {
-            let mut run = vec![at];
-            while let Some((next, false)) = next_after(*run.last().expect("a row")) {
-                if !is_use(&rows[next]) {
-                    break;
-                }
-                run.push(next);
-            }
-            let last = *run.last().expect("a row");
-            let mut lines: Vec<&String> = run.iter().map(|row| &written[*row]).collect();
-            lines.sort_by(|a, b| a.trim_start().cmp(b.trim_start()));
-            let text: String = lines.iter().map(|line| format!("{line}{newline}")).collect();
+        if let Some((_, last)) = runs.next_if(|(first, _)| *first == at) {
+            let text: String = (at..=last).filter(|place| !skipped(*place)).map(|place| format!("{}{newline}", written[placed[place]])).collect();
             pieces.push(Piece { first: rows[at].first, last: rows[last].last + 1, text });
             at = last + 1;
             continue;
@@ -1003,14 +1026,29 @@ fn check_same(before: &str, after: &str, unused: &[Span], closes: &[usize]) -> R
         let span = old_kept.get(at).or(old_kept.last()).map_or(whole, |(_, span)| *span);
         return mistake("the tokens", span);
     }
-    let comments = |src: &str, tokens: &[Token], drop: bool| -> Vec<String> {
+    // Each comment, one at the end of a `use` line with that line, which it goes with: as in `uses_in_order`, those of a run of
+    // such lines are put in one order.
+    let comments = |src: &str, tokens: &[Token], drop: bool| -> Vec<(String, String)> {
         let lines = lines_of(src);
         let tokens: Vec<Token> = tokens.iter().filter(|token| token.tok != Tok::Newline).cloned().collect();
-        rows_of(src, &lines, &tokens)
-            .into_iter()
-            .filter(|row| !drop || !gone_lines.iter().any(|line| (row.first..=row.last).contains(line)))
-            .filter_map(|row| row.comment)
-            .collect()
+        let mut found: Vec<(String, String)> = Vec::new();
+        // Where the run of `use` lines starts in `found`. An empty line does not end it.
+        let mut run = 0;
+        for row in rows_of(src, &lines, &tokens).into_iter().filter(|row| !row.is_blank()) {
+            if drop && gone_lines.iter().any(|line| (row.first..=row.last).contains(line)) {
+                continue;
+            }
+            let of_row = &tokens[row.toks];
+            if of_row.first().is_some_and(|token| token.tok == Tok::Use) {
+                found.extend(row.comment.map(|comment| (of_row.iter().map(|token| format!("{:?} ", token.tok)).collect(), comment)));
+                continue;
+            }
+            found[run..].sort();
+            found.extend(row.comment.map(|comment| (String::new(), comment)));
+            run = found.len();
+        }
+        found[run..].sort();
+        found
     };
     if comments(before, &old, true) != comments(after, &new, false) {
         return mistake("a comment", whole);
