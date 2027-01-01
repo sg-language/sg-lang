@@ -200,7 +200,11 @@ class Client:
         for at in range(0, len(ask.body), 65536):
             if select.select([connection.sock], [], [], 0)[0]:
                 return
-            connection.send(ask.body[at:at + 65536])
+            try:
+                connection.send(ask.body[at:at + 65536])
+            except (ConnectionError, ssl.SSLError):
+                # The server closed between the look and the send: what it answered before that is still here to read.
+                return
 
 
 class Shop:
