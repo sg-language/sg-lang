@@ -201,8 +201,12 @@ allows when it is more. Past the limit a connection is taken and closed at once,
 can try elsewhere instead of waiting in the listener's queue, and it is counted.
 
 When it is told to stop, the server cancels `ctx.stopping` and goes on taking and serving for `drainDelay`, for a
-balancer to send it no more; then its listeners close, a connection that waits for a request is closed at once,
-and a request being served ends as it would, its answer saying `connection: close`. After `shutdownTimeout` the
+balancer to send it no more; then its listeners close, a connection that waits for a request is closed,
+and a request being served ends as it would, its answer saying `connection: close`. What was sent before then
+is served: the listeners first take the connections that wait in their queues, and a connection that waits for a
+request is read once more, each until nothing has come for 20 ms. A connection that has not yet said what it
+speaks (a PROXY header, a handshake of TLS, the first bytes on a listener of both versions) has a second for it,
+so one that sends nothing does not hold the stop. After `shutdownTimeout` the
 token `ctx.aborted` of each request left is cancelled, and a second later what is still open is let go: each of
 its waits ends with `Cancelled`. A second signal ends the program.
 
@@ -265,7 +269,7 @@ after any task of a group panicked.
 ## HTTPS
 
 A listener whose options name `tls` speaks TLS 1.3, or 1.2 as its `lowest` allows, before HTTP: each connection's handshake runs in its own task,
-within 10 seconds and cancelled when the server stops, and the time of its head is counted after it. Options with
+within 10 seconds and within one once the server stops, and the time of its head is counted after it. Options with
 no certificate and no [source of them](./tls.md#a-certificate-as-its-name-is-asked-for) are `InvalidInput` from `listen`; what
 a source fails with is written in the log. The protocols of ALPN are those `protocols` allows when the options name none, `h2` before
 `http/1.1`, so that a client that offers both speaks [HTTP/2](#http2); a client that offers protocols and none of
@@ -1519,9 +1523,10 @@ whole form.
 still be sending (414, 431, 413); were the connection closed on bytes it has not read, the system would send a reset, which
 can take the answer away from the client, so the module closes its sending side after the answer (`closeSending`
 of [`IStream`](./files.md#the-contracts-of-a-stream)), which tells the client the answer has ended, reads what
-comes and lets it go, however much it is, until the client stops for 100 ms or 2 s have passed, and then closes, as
-nginx does and RFC 9112 asks. After a 408 a pause does not end it, only the client's close or the 2 s ([`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
-epilogue or the last chunk among it, is let go of the same way. A client that reads the answer only once it has sent
+comes and lets it go, however much it is, until the client closes or 2 s have passed, and then closes, as
+nginx does and RFC 9112 asks. A pause does not end it: the packets of a client far away come with more between them,
+and one refused for being slow pauses too (408, [`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
+epilogue or the last chunk among it, is let go of the same way, but ends once nothing has come for 100 ms. A client that reads the answer only once it has sent
 its whole body may still lose it to the reset when it sends for longer than that, as such a client does with any server.
 
 ## `HttpOptions`

@@ -5428,11 +5428,12 @@ fn compiled_count_looks_again() {
 
 /// A connection that hangs up, and a program that ends because it did (`tests/runtime/hangs_up.sg`, choice 4524). The
 /// thread of the loop of the network that sees the close cancels the source the server gave it for that, which wakes the
-/// page, and lets the source go after the cancel. The C is made to wait 10 ms between the two, as a thread taken off its
-/// core there does, so the program ends while that thread still holds the source: one block more than the runtime keeps.
-/// The count at the end finds it, looks again and finds none, in each of five runs. Built to look once
-/// (`-DSG_COUNT_AGAIN_NS=0`), as the count did, the same program is told to have left a block in at least one run of
-/// five: so programs of HTTP ended five times, four of them on CI, and never when they were run again.
+/// page, and lets the source go after the cancel. The C is made to wait 50 ms between the two, as a thread taken off its
+/// core there does and longer than the 20 ms a server takes to stop, so the program ends while that thread still holds
+/// the source: one block more than the runtime keeps. The count at the end finds it, looks again and finds none, in each
+/// of five runs. Built to look once (`-DSG_COUNT_AGAIN_NS=0`), as the count did, the same program is told to have left a
+/// block in at least one run of five: so programs of HTTP ended five times, four of them on CI, and never when they were
+/// run again.
 #[test]
 fn compiled_hang_up_as_the_program_ends() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -5443,7 +5444,7 @@ fn compiled_hang_up_as_the_program_ends() {
     std::fs::create_dir_all(&work).unwrap();
     let source = std::fs::read_to_string(root.join("tests/runtime/hangs_up.sg")).unwrap();
     let code = sg::emit_c(&source, "hangs_up.sg", true).unwrap();
-    let (lets_go, waits) = ("    sg_cancel_now(hang);\n    sg_cancel_less(hang);\n", "    sg_cancel_now(hang);\n    sg_count_pause(10000000);\n    sg_cancel_less(hang);\n");
+    let (lets_go, waits) = ("    sg_cancel_now(hang);\n    sg_cancel_less(hang);\n", "    sg_cancel_now(hang);\n    sg_count_pause(50000000);\n    sg_cancel_less(hang);\n");
     assert_eq!(code.matches(lets_go).count(), 1, "the place where the thread of the loop lets go of the source it cancelled is not in the C");
     let code = code.replacen(lets_go, waits, 1);
     let c_file = work.join("hangs_up.c");
@@ -5468,7 +5469,7 @@ fn compiled_hang_up_as_the_program_ends() {
                 return Some(format!("--- hangs_up ({label}), run {round}, {}\n{out}{said}", exit_line(run.status.code())));
             }
         }
-        (flag.is_some() && told == 0).then(|| format!("--- hangs_up ({label}): the thread of the loop held the source for 10 ms after the program went on, and one look never found it in five runs: this test would not see the count stop looking again"))
+        (flag.is_some() && told == 0).then(|| format!("--- hangs_up ({label}): the thread of the loop held the source for 50 ms after the program went on, and one look never found it in five runs: this test would not see the count stop looking again"))
     })
     .into_iter()
     .flatten()
