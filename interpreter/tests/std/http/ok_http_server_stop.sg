@@ -4,7 +4,8 @@
 // `connection: close`; after `shutdownTimeout`, `ctx.aborted` of a request still served is
 // cancelled. While the server drains it still takes connections and serves them. A request sent before the
 // stop is served, whether the server had read of it or not, or had even taken its connection; and a
-// connection that sends nothing holds the stop for a second at most (choice 4691).
+// connection that sends nothing holds the stop for a second at most (choice 4691). So does one of HTTP/2
+// whose client reads nothing, and one whose client reads to the end is not waited for (choice 4694).
 
 struct Waiter : IHttpApplication {
     Sender<string> told
@@ -191,6 +192,59 @@ async Result<bool, IoError> stopsAtOnce(ListenOptions options, string first) {
     return Ok(asked.elapsed().milliseconds() < 5000)
 }
 
+// The preface of HTTP/2 and an empty `SETTINGS`, and the answer to the `PING` that goes behind the first
+// `GOAWAY` of a stop.
+const string Http2Hello = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\u{4}\0\0\0\0\0"
+const string Http2Ping = "\0\0\u{8}\u{6}\0\0\0\0\0sg-stop!"
+const string Http2PingAnswer = "\0\0\u{8}\u{6}\u{1}\0\0\0\0sg-stop!"
+
+// A client of HTTP/2 that answers that `PING` and closes at the end of what the server sends, not at its last
+// `GOAWAY`; when it told the server to stop.
+async Result<Instant, IoError> readsToTheEnd(int port, CancellationSource stop) {
+    var (conn, asked) = try await silent(port, stop, Http2Hello)
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Ok(asked)
+        }
+        got.addAll(buffer[0..n])
+        if got.indexOf(Http2Ping.asBytes()) is not null {
+            try await conn.writeBytesAsync(Http2PingAnswer.asBytes())
+            got.clear()
+        }
+    }
+}
+
+// Whether a server with one connection of HTTP/2, on which nothing was asked, stops before it would have waited
+// 2 s for its client: at once where the client `reads`, after the second of the `PING` where it does not. A
+// busy machine can make a stop late, so it is tried up to five times.
+async Result<bool, IoError> http2Stops(bool reads) {
+    for _ in 0..5 {
+        var server = HttpServer(Waiter { told = Channel<string>(1).sender(), go = Channel<int>(1) }, HttpServerOptions { stopOnSignals = false })
+        try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+        var stop = CancellationSource()
+        var token = stop.token()
+        if reads {
+            var asking = readsToTheEnd(server.ports()[0], stop)
+            try await server.runAsync(token)
+            if (try await asking).elapsed().milliseconds() < 1500 {
+                return Ok(true)
+            }
+        } else {
+            var asking = silent(server.ports()[0], stop, Http2Hello)
+            try await server.runAsync(token)
+            var (conn, asked) = try await asking
+            _ = conn
+            if asked.elapsed().milliseconds() < 2500 {
+                return Ok(true)
+            }
+        }
+    }
+    return Ok(false)
+}
+
 async Result<void, IoError> main() {
     var told = Channel<string>(4)
     var go = Channel<int>(1)
@@ -221,5 +275,6 @@ async Result<void, IoError> main() {
     print($"HTTP/1.1, nothing sent: {try await stopsAtOnce(ListenOptions {}, "")}")
     print($"both versions, nothing sent: {try await stopsAtOnce(ListenOptions { protocols = both }, "")}")
     print($"a PROXY header, the half of it sent: {try await stopsAtOnce(ListenOptions { proxyProtocol = true }, "PROXY TCP4 ")}")
+    print($"HTTP/2, a client that reads to the end: {try await http2Stops(true)}, one that reads nothing: {try await http2Stops(false)}")
     return Ok()
 }

@@ -1555,19 +1555,19 @@ struct HttpReading {
             }
         }
         if status == 408 || status == 413 || status == 414 || status == 431 {
-            // Who sends slowly, or from far away, pauses: a pause is not its end (choices 4502 and 4692).
-            await this.lingerAsync(ref stream, ref writing, HttpLingerMost, token)
+            await this.lingerAsync(ref stream, ref writing, token)
         }
         return Ok()
     }
 
-    // A client refused while it still sends (a head or a body too large or too slow), or answered before its
-    // body was read to its end, would have its answer lost to the reset that closing on bytes not
-    // read sends. The sending side is closed first (choice 3463), so that the client reads the end
-    // of the answer and stops, as RFC 9112 section 9.6 asks; then what it sends is read and let go
-    // of, however much it is (choice 4639), until it closes or stops for `quiet` milliseconds, for
-    // `HttpLingerMost` at most, as nginx's lingering close does.
-    async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, int quiet, read CancellationToken token) where T : IStream {
+    // A client refused while it still sends (a head or a body too large or too slow, a form that is
+    // broken), or answered before its body was read to its end, would have its answer lost to the
+    // reset that closing on bytes not read sends. The sending side is closed first (choice 3463), so
+    // that the client reads the end of the answer and stops, as RFC 9112 section 9.6 asks; then what
+    // it sends is read and let go of, however much it is (choice 4639), until it closes, for
+    // `HttpLingerMost` at most. A pause is not its end (choice 4694): who sends slowly, or from far
+    // away, pauses.
+    async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, read CancellationToken token) where T : IStream {
         if await stream.closeSendingAsync(token) is Error(_) {
             return
         }
@@ -1586,7 +1586,7 @@ struct HttpReading {
                 this.start = 0
             }
             this.filled = base
-            match await this.fillAsync(ref stream, ref writing, left < quiet ? (int)left : quiet, false, token) {
+            match await this.fillAsync(ref stream, ref writing, (int)left, false, token) {
                 Ok(true) => {}
                 _ => return
             }
@@ -1596,11 +1596,10 @@ struct HttpReading {
     // Before a connection closes after an answer: a body not read to its end, a multipart's
     // epilogue or the last chunk among it, would be left in the socket, whose reset on closing can
     // take the answer from the client before it reads it (Windows drops what it has not read). It
-    // is read and let go of for a moment first, as Go's server waits after a body it did not read
-    // (choice 3454); a refusal lingers on its own.
+    // is read and let go of first (choice 3454), as after a refusal, which lingers on its own.
     async void lingerUnreadAsync<T>(ref this, ref T stream, ref HttpWriting writing) where T : IStream {
         if this.headStop > 0 && this.bodyKind != HttpBodyKind.NoBody && !this.bodyRead && writing.answer == HttpAnswerState.Answered && writing.refusedWith is null {
-            await this.lingerAsync(ref stream, ref writing, HttpLingerQuiet, CancellationToken.None)
+            await this.lingerAsync(ref stream, ref writing, CancellationToken.None)
         }
     }
 
@@ -2646,10 +2645,7 @@ const nint HttpLeastRoom = 1024
 const nint HttpHeldBytes = 65536
 // A part of an answer at least this large is sent as it lies, not copied into the block (`writeAsync`).
 const nint HttpDirectBytes = 16384
-// How long a client may go on sending after the last answer (see `lingerAsync`): one refused while it sends
-// for the second, one whose body was not read to its end until it has sent nothing for the first, and for
-// the second at most.
-const int HttpLingerQuiet = 100
+// How long a client may go on sending after the last answer (see `lingerAsync`), unless it closes before.
 const int HttpLingerMost = 2000
 // How long a listener is given for one more connection once the server stops, and a connection that waits for
 // a request for one more: what was sent before the client could know of the stop is served (choice 4691).

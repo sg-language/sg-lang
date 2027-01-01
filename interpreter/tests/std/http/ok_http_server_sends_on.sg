@@ -1,14 +1,20 @@
 // What a client sends on after its answer is read and let go of, however much it is (choice 4639): a
 // client that was slow to look for the answer, or never looks, is not broken off while it sends. So
-// it is after a body past its limit, known by its length or only as its chunks come, after a body
-// the program did not read, and after the `GOAWAY` of HTTP/2. A client that never stops is let go
-// of after 2 s. After a 413, 414 or 431 a pause is not its end either (choice 4692): the packets of a
-// client far away come with more between them.
+// it is after a body past its limit, known by its length or only as its chunks come, and after a body
+// the program did not read. After the last `GOAWAY` of HTTP/2 so much is read as the windows let a client
+// send (choice 4695), and one that sends on past them is not broken off at once. A client that never stops
+// is let go of after 2 s. A pause is not its end (choices 4692 and 4694): the packets of a client far away
+// come with more between them.
 
 struct Refusing : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         if ctx.request.path() == "/unread" {
             return await ctx.response.respondAsync(200, "text/plain", "not read".asBytes())
+        }
+        if ctx.request.path() == "/form" {
+            if !try await ctx.request.receiveFormAsync() {
+                return Ok()
+            }
         }
         var body = ctx.request.bodyReader()
         var buffer = byte[4096](0)
@@ -19,7 +25,6 @@ struct Refusing : IHttpApplication {
 }
 
 const nint PieceBytes = 65536
-const int Pieces = 128
 
 // A connection whose client sent `head` and read its answer as far as `answer`.
 async Result<TcpStream, IoError> answered(int port, read string head, read string answer) {
@@ -37,11 +42,11 @@ async Result<TcpStream, IoError> answered(int port, read string head, read strin
     return Ok(conn)
 }
 
-// Sends 8 MB after the answer, ends its side, and reads until the server ends its own.
-async Result<void, IoError> sendOn(int port, read string head, read string answer) {
+// Sends `pieces` of 64 KB after the answer, ends its side, and reads until the server ends its own.
+async Result<void, IoError> sendOn(int port, read string head, read string answer, int pieces) {
     var conn = try await answered(port, head, answer)
     var piece = List<byte>.repeat('x', PieceBytes)
-    for _ in 0..Pieces {
+    for _ in 0..pieces {
         try await conn.writeBytesAsync(piece[..])
     }
     try conn.closeSending()
@@ -51,11 +56,11 @@ async Result<void, IoError> sendOn(int port, read string head, read string answe
     return Ok()
 }
 
-// Whether the 8 MB were taken. After a body not read, and after `GOAWAY`, the server also ends once nothing has
-// come for 100 ms, which a busy machine can make of a client that does not pause: it is tried up to ten times.
-async bool taken(int port, read string head, read string answer) {
-    for _ in 0..10 {
-        if await sendOn(port, head, answer) is Ok {
+// Whether they were taken: 8 MB unless said. The server ends after 2 s, which a busy machine can need for them:
+// it is tried up to five times.
+async bool taken(int port, read string head, read string answer, int pieces = 128) {
+    for _ in 0..5 {
+        if await sendOn(port, head, answer, pieces) is Ok {
             return true
         }
     }
@@ -103,6 +108,23 @@ async Result<bool, IoError> letGo(int port, string head, string answer) {
 const string WrongFrame = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\u{4}\0\0\0\0\0\0\0\u{1}\0\0\0\0\0\0x"
 const string GoAway = "\0\0\u{8}\u{7}\0\0\0\0\0"
 
+// What a client sends that goes on without a pause after the `GOAWAY`, and for how long it can.
+struct Flood {
+    long bytes
+    long milliseconds
+}
+
+async Result<Flood, IoError> flood(int port) {
+    var conn = try await answered(port, WrongFrame, GoAway)
+    var piece = List<byte>.repeat('x', PieceBytes)
+    long bytes = 0
+    var started = Instant.now()
+    while started.elapsed().milliseconds() < 30000 && await conn.writeBytesAsync(piece[..]) is Ok {
+        bytes += PieceBytes
+    }
+    return Ok(Flood { bytes = bytes, milliseconds = started.elapsed().milliseconds() })
+}
+
 async Result<void, IoError> asking(int port, CancellationSource stop) {
     var length = "POST /read HTTP/1.1\r\nhost: x\r\ncontent-length: 8388608\r\n\r\n"
     var chunks = $"POST /read HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n900000\r\n{"x".repeat(200000)}".toString()
@@ -111,17 +133,27 @@ async Result<void, IoError> asking(int port, CancellationSource stop) {
     print($"a body past its limit by its length, 8 MB more taken: {await taken(port, length, "413")}".toString())
     print($"a body past its limit by its chunks, 8 MB more taken: {await taken(port, chunks, "413")}".toString())
     print($"a body the program did not read, 8 MB taken: {await taken(port, unread, "not read")}".toString())
-    print($"after GOAWAY, 8 MB more taken: {await taken(port, WrongFrame, GoAway)}".toString())
+    print($"after GOAWAY, the 1 MB of its window taken: {await taken(port, WrongFrame, GoAway, 16)}".toString())
 
     var line = $"GET /{"x".repeat(9000)}".toString()
     var header = $"GET / HTTP/1.1\r\nhost: x\r\nlong: {"x".repeat(40000)}".toString()
-    var apart = List<Task<bool>> { pauses(port, length.clone(), "413"), pauses(port, chunks, "413"), pauses(port, line, "414"), pauses(port, header, "431") }
+    var form = "POST /form HTTP/1.1\r\nhost: x\r\ncontent-type: text/plain\r\ncontent-length: 4000\r\n\r\n"
+    var apart = List<Task<bool>> {
+        pauses(port, length.clone(), "413"), pauses(port, chunks, "413"), pauses(port, line, "414"), pauses(port, header, "431"),
+        pauses(port, unread, "not read"), pauses(port, form, "415"), pauses(port, WrongFrame, GoAway)
+    }
     var kept = await Task.whenAll(apart)
     print($"pauses of 300 ms after 413: {kept[0]}, by its chunks: {kept[1]}, after 414: {kept[2]}, after 431: {kept[3]}".toString())
+    print($"pauses of 300 ms after a body not read: {kept[4]}, after a form of another type: {kept[5]}, after GOAWAY: {kept[6]}".toString())
 
     var first = letGo(port, length, "413")
     var second = letGo(port, WrongFrame, GoAway)
+    var third = flood(port)
     print($"a client that never stops is let go of after 413: {try await first}, after GOAWAY: {try await second}".toString())
+    // What the buffers of the system hold comes on top of what the server reads, some megabytes; read without
+    // a bound it was thousands.
+    var sent = try await third
+    print($"one that never pauses after GOAWAY is waited for: {sent.milliseconds >= 1500 && sent.milliseconds < 30000}, little of it read: {sent.bytes < 67108864}".toString())
     stop.cancel()
     return Ok()
 }
