@@ -683,6 +683,18 @@ async Result<void, DbError> keptAfterChange() {
     assert(try await namesOf(ref db, $"select * from jobs where id = {1}") == List<string> { "id" })
     _ = try await db.executeAsync($"alter table jobs add column title text", token)
     assert(try await namesOf(ref db, $"select * from jobs where id = {1}") == List<string> { "id", "title" })
+    // A table made again under its name gives the kinds of its columns now.
+    for kind in (List<string> { "boolean", "integer", "boolean" }) {
+        _ = try await db.executeAsync(SqlText.trusted($"create table flags (on_air {kind})".toString()), token)
+        _ = try await db.executeAsync($"insert into flags values (1)", token)
+        for _ in 0..2 {
+            var rows = db.reader($"select on_air from flags where on_air = {1}")
+            assert(try await rows.nextAsync(token))
+            assert(kind == "boolean" ? rows.value(0) is Bool(_) : rows.value(0) is Integer(_))
+            assert(!try await rows.nextAsync(token) && rows.columns() == 1 && rows.name(0) == "on_air")
+        }
+        _ = try await db.executeAsync($"drop table flags", token)
+    }
     try await db.closeAsync()
     return Ok()
 }
@@ -709,6 +721,19 @@ async Result<void, DbError> keptAtMost(int statements) {
     // A reader of a text of several statements, not kept, reads each.
     var rows = db.reader($"select {1}; select {2}")
     assert(try await rows.nextAsync(token) && try await rows.nextResultAsync(token) && try await rows.nextAsync(token))
+    // More statements than are kept, each run again after the ones that took its place: each gives its
+    // own columns and its own values, and keeps the names after its last row.
+    for round in 0..3 {
+        for name in (List<string> { "a", "b", "c", "d" }) {
+            var columns = SqlText.trusted($"select id as {name}".toString())
+            var found = db.reader($"{columns} from jobs where id = {4}")
+            assert(try await found.nextAsync(token) && found.name(0) == name)
+            assert(try found.get<long>(0) == 4)
+            assert(!try await found.nextAsync(token) && found.columns() == 1 && found.name(0) == name)
+        }
+        _ = try await db.executeAsync($"update jobs set title = {$"round {round}".toString()} where id = {4}", token)
+    }
+    assert(try await db.queryFirstAsync<string>($"select title from jobs where id = {4}", token) == "round 2")
     try await db.closeAsync()
     return Ok()
 }
@@ -716,6 +741,8 @@ async Result<void, DbError> keptAtMost(int statements) {
 test "a connection keeps the statements of its number and none at 0, and runs the same" {
     try keptAtMost(0).wait()
     try keptAtMost(1).wait()
+    try keptAtMost(2).wait()
+    try keptAtMost(3).wait()
     try keptAtMost(256).wait()
 }
 

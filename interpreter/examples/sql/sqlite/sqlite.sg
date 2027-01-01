@@ -14,6 +14,7 @@
 extern "sqlite3" {
     struct sqlite3
     struct sqlite3_stmt
+    struct sqlite3_value
     int sqlite3_threadsafe()
     int sqlite3_open_v2(read CString filename, ref raw sqlite3 db, int flags, raw byte vfs)
     int sqlite3_close_v2(raw sqlite3 db)
@@ -30,6 +31,7 @@ extern "sqlite3" {
     int sqlite3_finalize(raw sqlite3_stmt statement)
     int sqlite3_step(raw sqlite3_stmt statement)
     int sqlite3_reset(raw sqlite3_stmt statement)
+    int sqlite3_stmt_status(raw sqlite3_stmt statement, int op, int reset)
     int sqlite3_clear_bindings(raw sqlite3_stmt statement)
     int sqlite3_bind_parameter_count(raw sqlite3_stmt statement)
     raw byte sqlite3_bind_parameter_name(raw sqlite3_stmt statement, int index)
@@ -42,12 +44,13 @@ extern "sqlite3" {
     int sqlite3_column_count(raw sqlite3_stmt statement)
     raw byte sqlite3_column_name(raw sqlite3_stmt statement, int column)
     raw byte sqlite3_column_decltype(raw sqlite3_stmt statement, int column)
-    int sqlite3_column_type(raw sqlite3_stmt statement, int column)
-    long sqlite3_column_int64(raw sqlite3_stmt statement, int column)
-    double sqlite3_column_double(raw sqlite3_stmt statement, int column)
-    raw byte sqlite3_column_text(raw sqlite3_stmt statement, int column)
-    raw byte sqlite3_column_blob(raw sqlite3_stmt statement, int column)
-    int sqlite3_column_bytes(raw sqlite3_stmt statement, int column)
+    raw sqlite3_value sqlite3_column_value(raw sqlite3_stmt statement, int column)
+    int sqlite3_value_type(raw sqlite3_value value)
+    long sqlite3_value_int64(raw sqlite3_value value)
+    double sqlite3_value_double(raw sqlite3_value value)
+    raw byte sqlite3_value_text(raw sqlite3_value value)
+    raw byte sqlite3_value_blob(raw sqlite3_value value)
+    int sqlite3_value_bytes(raw sqlite3_value value)
 }
 
 public struct SqliteDriver : IDriver {
@@ -105,8 +108,8 @@ public struct SqliteDriver : IDriver {
             return Error(cannotConnect(message, code))
         }
         return Ok(new SqliteConnection {
-            db = db, statements = HashMap<string, Cached>(), limit = this.statements < 0 ? 0 : (nint)this.statements, runs = 0,
-            reading = null, readingText = "", names = List<string>(), declared = List<Declared>(),
+            db = db, statements = List<Kept> { unknown(null) }, placed = HashMap<string, nint>(),
+            limit = this.statements < 0 ? 0 : (nint)this.statements, runs = 0, reading = null, current = -1,
             row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>(), batch = List<SqlText>(),
             batching = false, own = false, changes = 0, readOnly = false
         })
@@ -203,11 +206,50 @@ string textOf(read List<string> pieces) {
     return text
 }
 
-// A statement a connection keeps, ready to run again, and when it last ran, counted in statements
-// run on the connection.
-struct Cached {
+// A statement a connection keeps, ready to run again, with what is known of it since it was prepared.
+struct Kept {
     raw sqlite3_stmt statement
+    // When it last ran, counted in statements run on the connection.
     long used
+    // How many places for a value it has, or -1 when one of them was written in the text itself.
+    nint places
+    // The names of its columns, and what the type each was declared with says of it, as they were when
+    // SQLite had prepared it again `again` times, -1 while they were not read.
+    List<string> names
+    List<Declared> declared
+    int again
+}
+
+// A statement just prepared, whose columns were not read.
+Kept unknown(raw sqlite3_stmt statement) {
+    return Kept { statement = statement, used = 0, places = statement == null ? 0 : placesOf(statement), names = List<string>(), declared = List<Declared>(), again = -1 }
+}
+
+// Reads the columns of a statement SQLite has prepared again `again` times.
+void readColumns(ref Kept kept, int again) {
+    kept.names.clear()
+    kept.declared.clear()
+    for i in 0..unsafe sqlite3_column_count(kept.statement) {
+        var name = unsafe string.fromCString(sqlite3_column_name(kept.statement, i)) ?? "?"
+        kept.names.add(name.clone())
+        kept.declared.add(declaredOf(kept.statement, i))
+    }
+    kept.again = again
+}
+
+// How many places for a value a statement has, or -1 when one of them is none that `textOf` wrote: a
+// place written in the text itself, `?` or `:name`.
+nint placesOf(raw sqlite3_stmt statement) {
+    nint count = unsafe sqlite3_bind_parameter_count(statement)
+    for i in 1..count + 1 {
+        // A place written `?` has no name.
+        var named = unsafe sqlite3_bind_parameter_name(statement, (int)i)
+        var name = named == null ? "" : unsafe string.fromCString(named) ?? ""
+        if name != $"?{i}".toString() {
+            return -1
+        }
+    }
+    return count
 }
 
 // The first statement of a text, and what follows it: nothing, a comment, or statements more.
@@ -309,17 +351,12 @@ Split splitAt(read List<string> pieces, nint consumed) {
     return Split { used = pieces.length() - 1, from = consumed - pieceStart }
 }
 
-// Binds the first `used` of `values` to the places `textOf` wrote for them. A place written in the text
-// itself (`?`, `:name`) is refused: a value goes into the `$"..."` of the command, never into its text.
-Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read List<DbValue> values, nint used) {
-    nint wanted = unsafe sqlite3_bind_parameter_count(statement)
-    for i in 1..wanted + 1 {
-        // A place written `?` has no name.
-        var named = unsafe sqlite3_bind_parameter_name(statement, (int)i)
-        var name = named == null ? "" : unsafe string.fromCString(named) ?? ""
-        if i > used || name != $"?{i}".toString() {
-            return Error(refused("a place for a value written in the text: a value goes into the `$\"...\"` of the command"))
-        }
+// Binds the first `used` of `values` to the places `textOf` wrote for them, `places` of them in the
+// statement. A place written in the text itself (`?`, `:name`) is refused: a value goes into the
+// `$"..."` of the command, never into its text.
+Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, nint places, read List<DbValue> values, nint used) {
+    if places < 0 || places > used {
+        return Error(refused("a place for a value written in the text: a value goes into the `$\"...\"` of the command"))
     }
     for i in 0..used {
         var code = bind(statement, (int)i + 1, values[i])
@@ -402,7 +439,7 @@ int bindText(raw sqlite3_stmt statement, int index, read string text) {
 // texts, so a column declared `boolean` gives a `bool` for its 1 and its 0, one declared `datetime` or
 // `timestamp` a moment for a text that is one, one declared `date` a `Date` and one declared `time` a
 // `TimeOfDay` for a text that is one. Any other value of theirs is given as it is.
-enum Declared : IEquatable {
+enum Declared : ICopyable, IEquatable {
     Plain
     Boolean
     Moment
@@ -461,21 +498,21 @@ DateTime? momentOf(read string text) {
 // SQLite's own lock, which SQLite allows when no two threads use a connection at once.
 struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     raw sqlite3 db
-    // The statements prepared, by their texts, ready to run again, `limit` at most: a loop that runs
-    // one insert a million times prepares it once. How many ran says which was used least long ago.
-    HashMap<string, Cached> statements
+    // The statements prepared, ready to run again, and where that of a text is among them, `limit` at
+    // most: a loop that runs one insert a million times prepares it once. How many ran says which was
+    // used least long ago. The first place is for a statement of no text, let go of once it ran: one of
+    // a text of several, and every one with `limit` 0.
+    List<Kept> statements
+    HashMap<string, nint> placed
     nint limit
     long runs
-    // The statement of the query read now, `null` once its last row was read, and its text when it is
-    // kept after; the names of its columns, kept after that, and what the type of each was declared
-    // says of it.
+    // The statement of the query read now, `null` once its last row was read, and where among
+    // `statements` it is, whose columns are told after that too: -1 for a command that gives none.
     raw sqlite3_stmt reading
-    string readingText
+    nint current
     // What the first step of the statement read now gave, taken before its columns, which
     // `nextAsync` takes in place of a step of its own: 0 once it has.
     int stepped = 0
-    List<string> names
-    List<Declared> declared
     // A value for each column, those of the row `nextAsync` stopped at while `live` is true. They are
     // kept from row to row: a text is written over the text of the row before it, which takes no
     // memory once the longest one was read.
@@ -499,19 +536,16 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        var text = textOf(command.pieces())
-        var statement = this.take(text)
-        if statement == null {
-            statement = try prepareOne(this.db, text)
-        }
+        var at = try this.only(command.pieces())
+        var statement = this.statements[at].statement
         if unsafe sqlite3_column_count(statement) != 0 {
-            this.giveBack(text, statement)
+            this.giveBack(at)
             return Error(refused("a statement that gives rows: run it with a reader"))
         }
-        match bindAll(this.db, statement, command.values(), command.values().length()) {
+        match bindAll(this.db, statement, this.statements[at].places, command.values(), command.values().length()) {
             Ok => {}
             Error(error) => {
-                this.giveBack(text, statement)
+                this.giveBack(at)
                 return Error(error)
             }
         }
@@ -526,7 +560,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             // changes none (`create table`) would give the count of the statement before it.
             result = Ok(unsafe sqlite3_changes(this.db))
         }
-        this.giveBack(text, statement)
+        this.giveBack(at)
         return result
     }
 
@@ -568,7 +602,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             this.failBatch()
             return Error(error)
         }
-        for i in 0..this.names.length() {
+        for i in 0..this.row.length() {
             match this.column(i) {
                 Ok => {}
                 Error(error) => {
@@ -586,8 +620,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // the text is run: `false` when only comments follow, or nothing.
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         this.finishReading()
-        this.names.clear()
-        this.declared.clear()
+        this.current = -1
         if this.batching {
             return this.nextOfBatch(token)
         }
@@ -635,11 +668,11 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     public nint columns(read this) {
-        return this.names.length()
+        return this.current < 0 ? 0 : this.statements[this.current].names.length()
     }
 
     public read string name(read this, nint column) {
-        return this.names[column]
+        return this.statements[this.current].names[column]
     }
 
     public read DbValue value(read this, nint column) {
@@ -737,53 +770,83 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         _ = unsafe sqlite3_close_v2(this.db)
     }
 
-    // The statement kept for `text`, taken out while it runs, or `null`.
-    raw sqlite3_stmt take(ref this, read string text) {
-        match this.statements.remove(text) {
-            null => return null
-            var cached => return cached.statement
+    // Where the one statement of a command of these pieces is among those kept, prepared now when it
+    // is not there.
+    Result<nint, DbError> only(ref this, read List<string> pieces) {
+        var text = textOf(pieces)
+        var found = this.placed.get(text)
+        if found is not null {
+            return Ok(found)
         }
+        var statement = try prepareOne(this.db, text)
+        return Ok(this.keep(text, statement))
     }
 
-    // Makes a statement of `text` ready to run again, what was bound let go of, as SQLite holds a copy
-    // of each text and of each run of bytes, and keeps it, the one used least long ago let go of
-    // when there is no room; with `limit` 0 it is let go of.
-    void giveBack(ref this, read string text, raw sqlite3_stmt statement) {
-        _ = unsafe sqlite3_reset(statement)
-        _ = unsafe sqlite3_clear_bindings(statement)
-        if this.limit == 0 {
-            _ = unsafe sqlite3_finalize(statement)
+    // Keeps a statement just prepared by its text, in the place of the one used least long ago when
+    // there is no room, and says where; one with no text is the first.
+    nint keep(ref this, string text, raw sqlite3_stmt statement) {
+        var kept = unknown(statement)
+        if text.length() == 0 || this.limit == 0 {
+            this.statements[0] = kept
+            return 0
+        }
+        nint at = this.statements.length()
+        if at <= this.limit {
+            this.statements.add(kept)
+        } else {
+            at = this.leaveOldest()
+            this.statements[at] = kept
+        }
+        this.placed.add(text, at)
+        return at
+    }
+
+    // Lets go of the statement used least long ago, and says where it was.
+    nint leaveOldest(ref this) {
+        nint oldest = 1
+        for at in 2..this.statements.length() {
+            if this.statements[at].used < this.statements[oldest].used {
+                oldest = at
+            }
+        }
+        _ = unsafe sqlite3_finalize(this.statements[oldest].statement)
+        string? text = null
+        for entry in read this.placed {
+            if entry.value == oldest {
+                text = entry.key.clone()
+                break
+            }
+        }
+        if text is not null {
+            _ = this.placed.remove(text)
+        }
+        return oldest
+    }
+
+    // Makes the statement at `at` ready to run again once it ran, what was bound let go of, as SQLite
+    // holds a copy of each text and of each run of bytes; the first is let go of.
+    void giveBack(ref this, nint at) {
+        var kept = ref this.statements[at]
+        if at == 0 {
+            _ = unsafe sqlite3_finalize(kept.statement)
+            kept.statement = null
             return
         }
-        if this.statements.length() >= this.limit {
-            string? oldest = null
-            long least = long.MaxValue
-            for entry in read this.statements {
-                if entry.value.used < least {
-                    least = entry.value.used
-                    oldest = entry.key.clone()
-                }
-            }
-            match oldest {
-                null => {}
-                var key => {
-                    match this.statements.remove(key) {
-                        null => {}
-                        var gone => _ = unsafe sqlite3_finalize(gone.statement)
-                    }
-                }
-            }
+        _ = unsafe sqlite3_reset(kept.statement)
+        if kept.places != 0 {
+            _ = unsafe sqlite3_clear_bindings(kept.statement)
         }
         this.runs += 1
-        this.statements.add(text.clone(), Cached { statement = statement, used = this.runs })
+        kept.used = this.runs
     }
 
     // Lets go of the statements kept.
     void letGo(ref this) {
-        for entry in read this.statements {
-            _ = unsafe sqlite3_finalize(entry.value.statement)
+        for kept in read this.statements {
+            _ = unsafe sqlite3_finalize(kept.statement)
         }
         this.statements.clear()
+        this.placed.clear()
     }
 
     // The next command of the batch, or its end, which keeps what the batch did.
@@ -810,20 +873,17 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     Result<void, DbError> nextCommand(ref this) {
         this.changes = 0
         var command = this.batch.removeLast() ?? return Ok()
-        var text = textOf(command.pieces())
-        var statement = this.take(text)
-        if statement == null {
-            statement = try prepareOne(this.db, text)
-        }
-        match bindAll(this.db, statement, command.values(), command.values().length()) {
+        var at = try this.only(command.pieces())
+        var statement = this.statements[at].statement
+        match bindAll(this.db, statement, this.statements[at].places, command.values(), command.values().length()) {
             Ok => {}
             Error(error) => {
-                this.giveBack(text, statement)
+                this.giveBack(at)
                 return Error(error)
             }
         }
         if unsafe sqlite3_column_count(statement) > 0 {
-            return this.readsFrom(statement, text)
+            return this.readsFrom(at)
         }
         var before = unsafe sqlite3_total_changes(this.db)
         var code = unsafe sqlite3_step(statement)
@@ -833,7 +893,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         } else if unsafe sqlite3_total_changes(this.db) != before {
             this.changes = unsafe sqlite3_changes(this.db)
         }
-        this.giveBack(text, statement)
+        this.giveBack(at)
         return result
     }
 
@@ -884,23 +944,24 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         _ = this.endBatch(true)
     }
 
-    // Runs a statement that gives rows to its first row, and takes its columns then, which `nextAsync`
-    // steps through, and the text it is kept by after, or an empty one. A statement kept is prepared
-    // again by SQLite at its first step when a table changed since, so that its columns are read
-    // after it: a `select *` has those its table has now.
-    Result<void, DbError> readsFrom(ref this, raw sqlite3_stmt statement, read string text) {
+    // Runs the statement at `at`, which gives rows, to its first row, and takes its columns then, which
+    // `nextAsync` steps through.
+    Result<void, DbError> readsFrom(ref this, nint at) {
+        var statement = this.statements[at].statement
         var code = unsafe sqlite3_step(statement)
         if code != 100 && code != 101 {
             var error = failure(this.db, code)
-            this.letGoOf(text, statement)
+            this.giveBack(at)
             return Error(error)
         }
-        nint count = unsafe sqlite3_column_count(statement)
-        for i in 0..count {
-            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
-            this.names.add(name.clone())
-            this.declared.add(declaredOf(statement, (int)i))
+        // SQLite prepares a statement kept again at its first step when a table changed since, and
+        // counts it: SQLITE_STMTSTATUS_REPREPARE, 5. Its columns are read after that step, so that a
+        // `select *` has those its table has now, and are the same until it is counted again.
+        var again = unsafe sqlite3_stmt_status(statement, 5, 0)
+        if again != this.statements[at].again {
+            readColumns(ref this.statements[at], again)
         }
+        nint count = this.statements[at].names.length()
         while this.row.length() > count {
             _ = this.row.removeLast()
         }
@@ -908,7 +969,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             this.row.add(DbValue.Null)
         }
         this.reading = statement
-        this.readingText = text.clone()
+        this.current = at
         this.stepped = code
         return Ok()
     }
@@ -917,41 +978,46 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // statements after it: `false` when the text holds only comments.
     Result<bool, DbError> start(ref this, read List<string> pieces, read List<DbValue> values) {
         var text = textOf(pieces)
+        nint length = text.length()
         // Only a text of one statement is kept, so one kept has nothing after it.
-        var prepared = Prepared { statement = this.take(text), rest = "" }
-        if prepared.statement == null {
-            prepared = try prepare(this.db, text)
-        }
-        var statement = prepared.statement
-        var kept = blank(prepared.rest) ? text.clone() : ""
-        if statement == null {
-            // A value after the last statement was written inside a comment, where it is no parameter.
-            if values.length() > 0 {
-                return Error(refused("a value inside a comment after the last statement"))
+        string rest = ""
+        nint at = this.placed.get(text) ?? -1
+        if at < 0 {
+            var prepared = try prepare(this.db, text)
+            if prepared.statement == null {
+                // A value after the last statement was written inside a comment, where it is no parameter.
+                if values.length() > 0 {
+                    return Error(refused("a value inside a comment after the last statement"))
+                }
+                return Ok(false)
             }
-            return Ok(false)
+            bool last = blank(prepared.rest)
+            at = this.keep(last ? text : "", prepared.statement)
+            if !last {
+                rest = prepared.rest
+            }
         }
-        nint count = unsafe sqlite3_column_count(statement)
-        if count == 0 {
-            this.letGoOf(kept, statement)
+        var statement = this.statements[at].statement
+        if unsafe sqlite3_column_count(statement) == 0 {
+            this.giveBack(at)
             return Error(refused("a statement that gives no rows: run it with executeAsync"))
         }
-        var split = blank(prepared.rest) ? Split { used = values.length(), from = 0 } : splitAt(pieces, text.length() - prepared.rest.length())
-        match bindAll(this.db, statement, values, split.used) {
+        var split = rest.length() == 0 ? Split { used = values.length(), from = 0 } : splitAt(pieces, length - rest.length())
+        match bindAll(this.db, statement, this.statements[at].places, values, split.used) {
             Ok => {}
             Error(error) => {
-                this.letGoOf(kept, statement)
+                this.giveBack(at)
                 return Error(error)
             }
         }
-        try this.readsFrom(statement, kept)
-        if !blank(prepared.rest) {
+        try this.readsFrom(at)
+        if rest.length() > 0 {
             this.restPieces.add(pieces[split.used][split.from..].clone())
-            for at in split.used + 1..pieces.length() {
-                this.restPieces.add(pieces[at].clone())
+            for piece in split.used + 1..pieces.length() {
+                this.restPieces.add(pieces[piece].clone())
             }
-            for at in split.used..values.length() {
-                this.restValues.add(values[at].clone())
+            for value in split.used..values.length() {
+                this.restValues.add(values[value].clone())
             }
         }
         return Ok(true)
@@ -964,35 +1030,23 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         if this.batching {
             this.finishBatch()
         }
-        this.names.clear()
-        this.declared.clear()
+        this.current = -1
         this.restPieces.clear()
         this.restValues.clear()
     }
 
-    // Lets go of the statement read now: kept, or finalized when it is of a text of several.
+    // Lets go of the statement read now.
     void finishReading(ref this) {
         this.live = false
         this.stepped = 0
         if this.reading != null {
-            var text = this.readingText.clone()
-            this.readingText.clear()
-            this.letGoOf(text, this.reading)
+            this.giveBack(this.current)
         }
         this.reading = null
     }
 
-    // Keeps a statement by its text, or finalizes it when it has none.
-    void letGoOf(ref this, read string text, raw sqlite3_stmt statement) {
-        if text.length() > 0 {
-            this.giveBack(text, statement)
-        } else {
-            _ = unsafe sqlite3_finalize(statement)
-        }
-    }
-
     // Puts `text` at its place in `row`: over the text that is there, or as a text of its own.
-    void keep(ref this, nint place, read string text) {
+    void keepText(ref this, nint place, read string text) {
         match ref this.row[place] {
             Text(kept) => {
                 kept.clear()
@@ -1005,20 +1059,24 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Reads the column of the row the statement stands at into its place in `row`. What SQLite lends
-    // is copied: its own bytes are good only until the next step.
+    // is copied: its own bytes are good only until the next step. The value is asked for once, and it
+    // for its kind, its number and its bytes, where `sqlite3_column_int64` and the others find the
+    // column again each time. SQLite calls that unsafe between threads, as is every call on a
+    // connection opened without its lock.
     Result<void, DbError> column(ref this, nint place) {
-        var column = (int)place
-        var kind = unsafe sqlite3_column_type(this.reading, column)
+        var declared = this.statements[this.current].declared[place]
+        var value = unsafe sqlite3_column_value(this.reading, (int)place)
+        var kind = unsafe sqlite3_value_type(value)
         if kind == 3 {
-            var p = unsafe sqlite3_column_text(this.reading, column)
-            nint count = unsafe sqlite3_column_bytes(this.reading, column)
+            var p = unsafe sqlite3_value_text(value)
+            nint count = unsafe sqlite3_value_bytes(value)
             if p == null || count == 0 {
-                this.keep(place, "")
+                this.keepText(place, "")
                 return Ok()
             }
             match string.fromUtf8(unsafe Memory.view(p, count)) {
                 Ok(text) => {
-                    if this.declared[place] == Declared.Moment {
+                    if declared == Declared.Moment {
                         match momentOf(text) {
                             null => {}
                             var moment => {
@@ -1026,7 +1084,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
                                 return Ok()
                             }
                         }
-                    } else if this.declared[place] == Declared.Day {
+                    } else if declared == Declared.Day {
                         match Date.parse(text) {
                             Ok(day) => {
                                 this.row[place] = DbValue.Date(day)
@@ -1034,7 +1092,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
                             }
                             Error(_) => {}
                         }
-                    } else if this.declared[place] == Declared.Time {
+                    } else if declared == Declared.Time {
                         match TimeOfDay.parse(text) {
                             Ok(time) => {
                                 this.row[place] = DbValue.TimeOfDay(time)
@@ -1043,25 +1101,25 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
                             Error(_) => {}
                         }
                     }
-                    this.keep(place, text)
+                    this.keepText(place, text)
                 }
-                Error(_) => return Error(refused($"the column {this.names[place]} holds a text that is not UTF-8".toString()))
+                Error(_) => return Error(refused($"the column {this.name(place)} holds a text that is not UTF-8".toString()))
             }
         } else if kind == 1 {
-            var number = unsafe sqlite3_column_int64(this.reading, column)
-            if this.declared[place] == Declared.Boolean && (number == 0 || number == 1) {
+            var number = unsafe sqlite3_value_int64(value)
+            if declared == Declared.Boolean && (number == 0 || number == 1) {
                 this.row[place] = DbValue.Bool(number == 1)
             } else {
                 this.row[place] = DbValue.Integer(number)
             }
         } else if kind == 2 {
-            this.row[place] = DbValue.Real(unsafe sqlite3_column_double(this.reading, column))
+            this.row[place] = DbValue.Real(unsafe sqlite3_value_double(value))
         } else if kind == 5 {
             this.row[place] = DbValue.Null
         } else {
             var bytes = List<byte>()
-            var p = unsafe sqlite3_column_blob(this.reading, column)
-            nint count = unsafe sqlite3_column_bytes(this.reading, column)
+            var p = unsafe sqlite3_value_blob(value)
+            nint count = unsafe sqlite3_value_bytes(value)
             if p != null && count > 0 {
                 bytes.addAll(unsafe Memory.view(p, count))
             }
