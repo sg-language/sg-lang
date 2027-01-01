@@ -1,0 +1,66 @@
+// What a call of an async method through an interface gives a parameter of a type `T?` (choice 4679): `null`, a
+// value, a `T?` of its own, and nothing where the interface has a default value. A number, a text that is given
+// and one that is lent, a struct and a pointer; awaited where it is called, in a larger expression, and in a task.
+// A lent one whose default value is `null` is left out of any other call too: of a function, of a method and of a
+// method through the interface.
+struct Box {
+    int weight
+}
+
+interface IShelf : ISendable {
+    async string putAsync(ref this, int first, long? length = null, string? name = null, read string? lent = null, Box? box = null, Box*? far = null)
+    async int countAsync(read this, int? more = null)
+    string label(read this, read string? lent = null)
+}
+
+struct Shelf : IShelf {
+    int calls
+
+    public async string putAsync(ref this, int first, long? length = null, string? name = null, read string? lent = null, Box? box = null, Box*? far = null) {
+        await Task.delay(1)
+        this.calls += 1
+        var here = box is null ? 0 : box.weight
+        var there = far is null ? 0 : far.weight
+        return $"{first}: {length ?? -1}, {name ?? "no name"}, {lent ?? "nothing lent"}, {here}, {there}".toString()
+    }
+
+    public async int countAsync(read this, int? more = null) {
+        return this.calls + (more ?? 100)
+    }
+
+    public string label(read this, read string? lent = null) {
+        return $"{this.calls}, {lent ?? "nothing lent"}".toString()
+    }
+}
+
+nint size(read string? text = null) {
+    return text is null ? -1 : text.length()
+}
+
+async void through(ref IShelf shelf) {
+    print(await shelf.putAsync(1))
+    print(await shelf.putAsync(2, null))
+    print(await shelf.putAsync(3, 30))
+    long? some = 40
+    int small = 41
+    var text = "a text"
+    string? kept = "kept"
+    print(await shelf.putAsync(4, some, "given"))
+    print(await shelf.putAsync(5, small, kept, text))
+    print(await shelf.putAsync(6, null, null, null, Box { weight = 60 }))
+    print(await shelf.putAsync(7, 70, null, "a literal", null, new Box { weight = 71 }))
+    print(await shelf.countAsync() + await shelf.countAsync(1) * 1000)
+    print($"{shelf.label()}; {shelf.label(text)}")
+}
+
+async int counted(IShelf* shelf) {
+    return await shelf.countAsync(5)
+}
+
+async void main() {
+    var shelf = Shelf { calls = 0 }
+    await through(ref shelf)
+    print($"{shelf.label()}; {size()}, {size(null)}, {size("four")}")
+    var task = counted(new Shelf { calls = 2 })
+    print(await task)
+}

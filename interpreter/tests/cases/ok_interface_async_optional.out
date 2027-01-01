@@ -1,0 +1,11 @@
+1: -1, no name, nothing lent, 0, 0
+2: -1, no name, nothing lent, 0, 0
+3: 30, no name, nothing lent, 0, 0
+4: 40, given, nothing lent, 0, 0
+5: 41, kept, a text, 0, 0
+6: -1, no name, nothing lent, 60, 0
+7: 70, no name, a literal, 0, 71
+8107
+7, nothing lent; 7, a text
+7, nothing lent; -1, -1, 4
+7

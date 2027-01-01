@@ -959,7 +959,11 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         for (of, place) in &decl.table {
             let method = &emitter.interfaces[of.as_str()].methods[*place];
             if let Ok(params) = method.params.iter().map(|param| emitter.written(&param.ty)).collect::<Res<Vec<Ty>>>() {
-                emitter.sigs.insert(interface_caller(&decl.name, &method.name), params);
+                let called = match method.is_async {
+                    true => interface_starter(&decl.name, &method.name),
+                    false => interface_caller(&decl.name, &method.name),
+                };
+                emitter.sigs.insert(called, params);
             }
         }
     }
