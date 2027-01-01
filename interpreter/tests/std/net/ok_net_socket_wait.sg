@@ -3,8 +3,12 @@
 // Its task takes the first and goes on to the second once both waits have ended, so a wait that begins
 // late still finds one there, and the socket open. Of C, a listening socket is never ready to be written: a wait
 // for either way is cancelled while nobody connects, and ends, ready to be read, when a connection
-// comes. A connection C makes to a listener of `std` is filled until it takes no more; a wait to write
-// ends once the other side has read everything, and then both ways are ready.
+// comes, as does another for the same socket meanwhile. A connection C makes to a listener of `std` is filled
+// until it takes no more; a wait to write ends once the other side has read everything, and then both ways are ready.
+//
+// Without a ring of io_uring Linux keeps a socket of C on a loop by its own number, among those that wait (choice 4687).
+// So a type of `std` may own what C waits for, and both are told; a number may have come to another socket, whose wait
+// what comes to the one before it does not end; and of two that wait, each is told of its own socket alone.
 extern {
     int socket(int family, int kind, int protocol)
     long WSASocketW(int family, int kind, int protocol, raw void info, uint group, uint flags)
@@ -17,12 +21,21 @@ extern {
     int ioctlsocket(long socket, int command, ref uint value)
     int close(int fd)
     int closesocket(long socket)
+    int dup(int fd)
+    int dup2(int fd, int number)
 }
 
 async Result<void, IoError> main() {
     try await ownSocket()
+    try await ownSocketLater()
+    try await ownSocketBetween()
+    try await ownSocketsAtOnce()
     try await listeningOfC()
     try await connectionOfC()
+    try await manyWaits()
+    try await numberOfAnother()
+    try await numbersAlike()
+    try await anyNumber()
     var cancelled = CancellationSource()
     cancelled.cancel()
     match await SystemSocket.waitAsync(0, SocketReady.Read, cancelled.token()) {
@@ -84,6 +97,84 @@ async Result<void, IoError> ownSocket() {
     return Ok()
 }
 
+// C waits first, and the socket's own receive goes on the loop after it.
+async Result<void, IoError> ownSocketLater() {
+    var socket = try UdpSocket.bind("127.0.0.1:0")
+    var to = try SocketAddress.parse($"127.0.0.1:{socket.port()}".toString())
+    var first = waitFor(socket.handle(), SocketReady.Read)
+    await Task.delay(20)
+    var next = Channel<int>(1)
+    var goOn = next.sender()
+    var own = receiveTwo(socket, next)
+    await Task.delay(20)
+    var sender = try UdpSocket.bind("127.0.0.1:0")
+    try await sender.sendToAsync("hi".asBytes(), to)
+    try await sender.sendToAsync("again".asBytes(), to)
+    print($"a wait before its own: {try await first}")
+    _ = await goOn.sendAsync(1)
+    print($"its own receives: {try await own}")
+    return Ok()
+}
+
+// Between two receives of its own, which wait, C waits for the same socket: the second is told all the same.
+async Result<void, IoError> ownSocketBetween() {
+    var socket = try UdpSocket.bind("127.0.0.1:0")
+    var buffer = byte[16]
+    for turn in 1..4 {
+        var later = sendsLater(socket.localAddress(), turn)
+        var count = try await socket.receiveAsync(ref buffer)
+        try await later
+        var soon = CancellationSource()
+        soon.cancelAfter(5)
+        print($"its own receive {turn}: {count} bytes, and C's wait after it: {told(await SystemSocket.waitAsync(socket.handle(), SocketReady.Read, soon.token()))}")
+    }
+    return Ok()
+}
+
+async Result<void, IoError> sendsLater(SocketAddress to, int length) {
+    await Task.delay(10)
+    var sender = try UdpSocket.bind("127.0.0.1:0")
+    var bytes = byte[16](1)
+    try await sender.sendToAsync(bytes[0..length], to)
+    return Ok()
+}
+
+// Takes one datagram of a socket it owns.
+async Result<string, IoError> receiveOne(UdpSocket socket) {
+    var buffer = byte[16]
+    var count = try await socket.receiveAsync(ref buffer)
+    return Ok((string.fromUtf8(buffer[0..count]) ?? "?").clone())
+}
+
+// C waits for room to write, which there is, and before it is told so the socket's own receive goes on the loop: of
+// many sockets, since the threads draw who comes first.
+async Result<void, IoError> ownSocketsAtOnce() {
+    var ports = List<int>()
+    var rooms = List<Task<Result<SocketReady, IoError>>>()
+    var owns = List<Task<Result<string, IoError>>>()
+    for _ in 0..40 {
+        var socket = try UdpSocket.bind("127.0.0.1:0")
+        ports.add(socket.port())
+        rooms.add(waitFor(socket.handle(), SocketReady.Write))
+        owns.add(receiveOne(socket))
+    }
+    var told = 0
+    for room in await Task.whenAll(rooms) {
+        told += try room is Write ? 1 : 0
+    }
+    print($"room to write, of 40 sockets that wait to receive: {told}")
+    var sender = try UdpSocket.bind("127.0.0.1:0")
+    for port in ports {
+        try await sender.sendToAsync("x".asBytes(), try SocketAddress.parse($"127.0.0.1:{port}".toString()))
+    }
+    var received = 0
+    for own in await Task.whenAll(owns) {
+        received += try own == "x" ? 1 : 0
+    }
+    print($"their own receives: {received}")
+    return Ok()
+}
+
 // The address 127.0.0.1 and `port` as C reads it, a `sockaddr_in`: macOS's begins with its length.
 byte[16] loopback(int port) {
     var address = byte[16]
@@ -113,6 +204,42 @@ long socketOfC() {
     return handle
 }
 
+// The socket gives what it can at once from now on.
+void notBlocking(long handle) {
+    if OperatingSystem.isWindows() {
+        uint on = 1
+        // FIONBIO, 0x8004667E.
+        assert(unsafe ioctlsocket(handle, -2147195266, ref on) == 0)
+    } else {
+        var flags = unsafe fcntl((int)handle, 3)
+        int nonblocking = OperatingSystem.isMacOS() ? 0x4 : 0x800
+        assert(unsafe fcntl((int)handle, 4, flags | nonblocking) == 0)
+    }
+}
+
+// Sends until the socket takes no more: how many bytes went.
+long fill(long handle) {
+    var block = byte[65536]
+    long sent = 0
+    while true {
+        // An `int` on Windows, read from the low half of its register.
+        var count = (unsafe send(handle, block.pointer(), 65536, 0)).wrappingToInt()
+        if count <= 0 {
+            return sent
+        }
+        sent += count
+    }
+}
+
+async Result<void, IoError> drain(ref TcpStream peer, long sent) {
+    var taken = byte[65536]
+    long drained = 0
+    while drained < sent {
+        drained += try await peer.readBytesAsync(ref taken)
+    }
+    return Ok()
+}
+
 void closeFromC(long handle) {
     if OperatingSystem.isWindows() {
         _ = unsafe closesocket(handle)
@@ -136,47 +263,163 @@ async Result<void, IoError> listeningOfC() {
         Error(e) => print($"listening, nobody comes: {e}")
     }
     var either = waitFor(handle, SocketReady.Either)
+    var other = waitFor(handle, SocketReady.Read)
+    await Task.delay(20)
     _ = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
-    print($"listening, a connection comes: {try await either}")
+    print($"listening, a connection comes: {try await either}, and to another wait: {try await other}")
     closeFromC(handle)
     return Ok()
 }
 
+// A connection C makes to a listener of `std`.
+long connected(int port) {
+    var handle = socketOfC()
+    var address = loopback(port)
+    assert(unsafe connect(handle, address.pointer(), 16) == 0)
+    return handle
+}
+
 async Result<void, IoError> connectionOfC() {
     var listener = try TcpListener.bind("127.0.0.1:0")
-    var handle = socketOfC()
-    var address = loopback(listener.port())
-    assert(unsafe connect(handle, address.pointer(), 16) == 0)
-    if OperatingSystem.isWindows() {
-        uint on = 1
-        // FIONBIO, 0x8004667E.
-        assert(unsafe ioctlsocket(handle, -2147195266, ref on) == 0)
-    } else {
-        var flags = unsafe fcntl((int)handle, 3)
-        int nonblocking = OperatingSystem.isMacOS() ? 0x4 : 0x800
-        assert(unsafe fcntl((int)handle, 4, flags | nonblocking) == 0)
-    }
+    var handle = connected(listener.port())
+    notBlocking(handle)
     var peer = try await listener.acceptAsync()
-    var block = byte[65536]
-    long sent = 0
-    while true {
-        // An `int` on Windows, read from the low half of its register.
-        var count = (unsafe send(handle, block.pointer(), 65536, 0)).wrappingToInt()
-        if count <= 0 {
-            break
-        }
-        sent += count
-    }
+    // One waits for bytes while another is told of room; a byte that comes then is there for the first.
+    var bytes = waitFor(handle, SocketReady.Read)
+    await Task.delay(10)
+    print($"room to write: {try await SystemSocket.waitAsync(handle, SocketReady.Write)}")
+    try await peer.writeBytesAsync("x".asBytes())
+    print($"a byte for the wait before: {try await bytes}")
+    var sent = fill(handle)
     print($"full: {sent > 0}")
     var room = waitFor(handle, SocketReady.Write)
-    try await peer.writeBytesAsync("x".asBytes())
-    var taken = byte[65536]
-    long drained = 0
-    while drained < sent {
-        drained += try await peer.readBytesAsync(ref taken)
-    }
+    try await drain(ref peer, sent)
     print($"room to write again: {try await room}")
     print($"either, both: {try await SystemSocket.waitAsync(handle, SocketReady.Either)}")
     closeFromC(handle)
+    return Ok()
+}
+
+// A socket that had nothing at many waits is not asked before each any more, but told of by the loop: also where the
+// bytes are there before the wait.
+async Result<void, IoError> manyWaits() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var handle = connected(listener.port())
+    var peer = try await listener.acceptAsync()
+    var cancelled = 0
+    for _ in 0..20 {
+        var soon = CancellationSource()
+        soon.cancelAfter(1)
+        cancelled += await SystemSocket.waitAsync(handle, SocketReady.Read, soon.token()) is Ok(_) ? 0 : 1
+    }
+    try await peer.writeBytesAsync("x".asBytes())
+    var ready = 0
+    for _ in 0..20 {
+        ready += try await SystemSocket.waitAsync(handle, SocketReady.Read) is Read ? 1 : 0
+    }
+    print($"of 20 waits for nothing and 20 for a byte: {cancelled} cancelled, {ready} ready")
+    closeFromC(handle)
+    return Ok()
+}
+
+string told(Result<SocketReady, IoError> ended) {
+    match ended {
+        Ok(ready) => return $"{ready}".toString()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// A wait that is cancelled leaves its socket to C, which closes it while a copy keeps it open: the next socket
+// gets its number, except on Windows, and a byte that comes to the one before is nothing to those who wait for it.
+async Result<void, IoError> numberOfAnother() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var before = connected(listener.port())
+    var toBefore = try await listener.acceptAsync()
+    var soon = CancellationSource()
+    soon.cancelAfter(20)
+    print($"nothing comes: {told(await SystemSocket.waitAsync(before, SocketReady.Read, soon.token()))}")
+    int copy = -1
+    if !OperatingSystem.isWindows() {
+        copy = unsafe dup((int)before)
+    }
+    closeFromC(before)
+    var handle = connected(listener.port())
+    assert(OperatingSystem.isWindows() || handle == before)
+    var peer = try await listener.acceptAsync()
+    try await toBefore.writeBytesAsync("x".asBytes())
+    var later = CancellationSource()
+    later.cancelAfter(50)
+    print($"a byte for the one before: {told(await SystemSocket.waitAsync(handle, SocketReady.Read, later.token()))}")
+    var own = waitFor(handle, SocketReady.Read)
+    await Task.delay(20)
+    try await peer.writeBytesAsync("y".asBytes())
+    print($"a byte for it: {try await own}")
+    closeFromC(handle)
+    if copy >= 0 {
+        closeFromC(copy)
+    }
+    return Ok()
+}
+
+// The socket by the number asked for, where the system gives it that one.
+long numbered(long handle, int number) {
+    if OperatingSystem.isWindows() || unsafe dup2((int)handle, number) < 0 {
+        return handle
+    }
+    closeFromC(handle)
+    return number
+}
+
+// Two sockets whose numbers are 256 apart, so that those who wait for them are in one list: one that is cancelled, and
+// then one that is told, leaves the other waiting for its own.
+async Result<void, IoError> numbersAlike() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var first = numbered(connected(listener.port()), 300)
+    var toFirst = try await listener.acceptAsync()
+    var second = numbered(connected(listener.port()), 556)
+    var toSecond = try await listener.acceptAsync()
+    var soon = CancellationSource()
+    soon.cancelAfter(40)
+    var cancelled = waitUntil(first, soon.token())
+    await Task.delay(20)
+    var other = waitFor(second, SocketReady.Read)
+    print($"of two, one is cancelled: {told(await cancelled)}")
+    var again = waitFor(first, SocketReady.Read)
+    await Task.delay(20)
+    try await toSecond.writeBytesAsync("x".asBytes())
+    print($"a byte for the other: {try await other}")
+    try await toFirst.writeBytesAsync("y".asBytes())
+    print($"a byte for the one: {try await again}")
+    closeFromC(first)
+    closeFromC(second)
+    return Ok()
+}
+
+async Result<SocketReady, IoError> waitUntil(long handle, CancellationToken token) {
+    return await SystemSocket.waitAsync(handle, SocketReady.Read, token)
+}
+
+// Whatever number a wait is given, one of a file of the program or of the loops of the network themselves: they go on.
+async Result<void, IoError> anyNumber() {
+    for number in 0..64 {
+        var soon = CancellationSource()
+        soon.cancelAfter(1)
+        _ = await SystemSocket.waitAsync(number, SocketReady.Read, soon.token())
+    }
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var peer = try await listener.acceptAsync()
+    await Task.delay(10)
+    var echoed = echoes(peer)
+    try await client.writeBytesAsync("here".asBytes())
+    var buffer = byte[16]
+    print($"after a wait for any number: {try await client.readBytesAsync(ref buffer)} bytes back")
+    return await echoed
+}
+
+async Result<void, IoError> echoes(TcpStream peer) {
+    var buffer = byte[16]
+    var count = try await peer.readBytesAsync(ref buffer)
+    try await peer.writeBytesAsync(buffer[0..count])
     return Ok()
 }

@@ -546,9 +546,10 @@ the server and its clients talk back and forth inside one program, their sockets
 threads and each message wakes another core: the echo of 64 bytes takes 1.30 times `tokio`'s time (1.01 before, 1.208 s) and 1,000 connections at once 1.25 times (0.788 s before). `tokio` waits on one loop, which keeps both
 ends on one thread; [Slower than C](slower-than-c.md) keeps the case. Before choices 1687 to 1690 the addresses took 2.262 s, a text made for every host, and 1,000 connections at once held 6.6 MB, each task carrying 600 bytes for each call of the network it waits in.
 
-`SystemSocket.waitAsync`, the wait for a socket a library of C keeps (choice 3939), is not measured yet: each wait
-puts a copy of the number on the loop and takes it away again, two calls of the system and a copy where a
-socket of `std` stays on its loop. It is measured with the module before the preview.
+`SystemSocket.waitAsync`, the wait for a socket a library of C keeps (choice 3939), is measured through servers and programs
+with PostgreSQL behind them, in choices [4672](../design/decisions/2027-01-01.md#a-socket-of-c-is-watched-by-the-ring-of-the-thread)
+and [4687](../design/decisions/2027-01-01.md#a-socket-of-c-stays-on-the-loop): on Linux the ring of the thread watches the socket,
+and without a ring it stays on a loop, asked for with one call for each wait.
 
 ### Several pieces at once
 
