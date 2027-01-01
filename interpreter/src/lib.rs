@@ -875,8 +875,7 @@ pub fn missing_library(sources: &Sources, tests: bool, library: bool) -> Option<
         check::check(&mut prog, &sources.text, tests).ok()?;
         // What compiled code leaves out links nothing (see `reach`).
         prog.left_out = reach::left_out(&prog, tests);
-        let used = ffi::used(&prog, tests);
-        let (blocks, _) = ffi::links(&prog, &used);
+        let (blocks, _) = ffi::links(&prog, &ffi::c_values(&prog, tests).used);
         link::missing(&prog, &blocks)
     })
 }

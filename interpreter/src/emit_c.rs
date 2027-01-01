@@ -168,6 +168,7 @@
 
 use crate::quick::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diag::{Diag, Span};
@@ -707,35 +708,8 @@ const TEST_RUNNER: &str = concat!("\n", include_str!("runtime/test_runner.c"));
 /// but Windows on Arm (choice 2631), in the interpreter as in compiled code.
 pub const PANIC_ISOLATES: bool = !cfg!(all(windows, target_arch = "aarch64"));
 
-/// Whether the program unwinds a panic (see `Emitter::unwinds`): it has a `TaskGroup`, and an
-/// operating system. Not on Windows on Arm, where Clang cannot write the tables of a large
-/// function compiled with `-fasync-exceptions` ("fixup value out of range"), so that a program
-/// does not end a task alone in one build and the process in another (choice 2631): there a
-/// panic ends the process, as `PANIC_ISOLATES` says to the interpreter.
-fn unwinds(prog: &Program, tests: bool) -> bool {
-    let mut found = false;
-    if !prog.freestanding && PANIC_ISOLATES {
-        crate::ffi::each_expr(prog, tests, &mut |expr| found |= expr.ty == Ty::Group);
-    }
-    found
-}
-
 /// What `owns_closing` calls the values an `Items` keeps among the types it has looked into: no name of a type.
 const KEPT: &str = "Items ";
-
-/// The types of the values the program gives an `Items` to keep, each once: what a value of the
-/// type `Items` may hold, which its type does not say.
-fn items_given(prog: &Program, tests: bool) -> Vec<Ty> {
-    let mut given: Vec<Ty> = Vec::new();
-    crate::ffi::each_expr(prog, tests, &mut |expr| {
-        if let ExprKind::Method { callee: Callee::Items(ItemsCall::Set, kept, _), .. } = &expr.kind {
-            if !given.contains(kept) {
-                given.push(kept.clone());
-            }
-        }
-    });
-    given
-}
 
 /// Whether the C of a program unwinds a panic, and is compiled so (`cc::compile_flags`).
 pub fn unwinds_in(code: &str) -> bool {
@@ -778,6 +752,16 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         decl.fields.clear();
     }
     let prog: &Program = prog;
+    // What the bodies say that the C is written by, found in one walk over them.
+    let (mut grouped, mut items_given, mut of_c) = (false, Vec::new(), crate::ffi::CValues::default());
+    crate::ffi::each_expr(prog, tests, &mut |expr| {
+        grouped |= expr.ty == Ty::Group;
+        of_c.see(prog, expr);
+        match &expr.kind {
+            ExprKind::Method { callee: Callee::Items(ItemsCall::Set, kept, _), .. } if !items_given.contains(kept) => items_given.push(kept.clone()),
+            _ => {}
+        }
+    });
     let structs = prog.structs.iter().map(|decl| (decl.name.as_str(), decl)).collect();
     let enums = prog.enums.iter().map(|decl| (decl.name.as_str(), decl)).collect();
     let mut emitter = Emitter {
@@ -798,14 +782,15 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         widened: Vec::new(),
         sums: Vec::new(),
         temps: 0,
-        unwinds: unwinds(prog, tests),
-        items_given: items_given(prog, tests),
+        unwinds: grouped && !prog.freestanding && PANIC_ISOLATES,
+        items_given,
         grouping: None,
         waiting: None,
         keeping: None,
         frame_drops: std::cell::RefCell::new(Vec::new()),
         quiet_drops: std::cell::RefCell::new(HashSet::default()),
         asked: std::cell::RefCell::new(HashMap::default()),
+        parts: std::cell::RefCell::new(HashMap::default()),
         cleaned: HashSet::default(),
         taker_panics: false,
         looks: false,
@@ -957,7 +942,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     for decl in &prog.enums {
         let _ = writeln!(emitter.types, "typedef struct E_{0} E_{0};", cname(&decl.name));
     }
-    let mut done: Vec<&str> = Vec::new();
+    let mut done: HashSet<&str> = HashSet::default();
     for decl in &prog.structs {
         emitter.struct_decl(decl, &mut done)?;
     }
@@ -1070,8 +1055,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     // The functions and the variables of C the program uses, the libraries it links and the C
     // files it takes in. What a C file gives is reached through functions written after it.
-    let used = crate::ffi::used(prog, tests);
-    emitter.addressed = crate::ffi::c_values(prog, tests).addressed;
+    let used = of_c.used;
+    emitter.addressed = of_c.addressed;
     let (blocks, c_files) = crate::ffi::links(prog, &used);
     let mut libs = crate::link::choose(prog, &blocks)?;
     let mut after_c = String::new();
@@ -1663,8 +1648,10 @@ fn place_lines(code: &str, std_c: &[&str], sources: &Sources) -> String {
     for line in code.split_inclusive('\n') {
         physical += 1;
         let Some(mark) = line.strip_prefix("#line ") else {
-            if let Some(number) = current.filter(|_| !fresh && !line.trim_start().starts_with('#') && !out.trim_end_matches('\n').ends_with('\\')) {
-                let _ = writeln!(out, "#line {number}");
+            let first = |bytes: &[u8]| bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace());
+            let goes_on = || out.bytes().rev().find(|byte| *byte != b'\n') == Some(b'\\');
+            if let Some(number) = current.filter(|_| !fresh && first(line.as_bytes()) != Some(b'#') && !goes_on()) {
+                out.extend(["#line ", number, "\n"]);
                 physical += 1;
             }
             fresh = false;
@@ -1685,7 +1672,7 @@ fn place_lines(code: &str, std_c: &[&str], sources: &Sources) -> String {
             let _ = writeln!(out, "#line {} {c_file}", physical + 1);
             current = None;
         } else if let Some((number, path)) = mark.split_once(" @").and_then(|(number, file)| Some((number, paths.get(file.parse::<usize>().ok()?)?))) {
-            let _ = writeln!(out, "#line {number} {path}");
+            out.extend(["#line ", number, " ", path, "\n"]);
             current = Some(number);
             fresh = true;
         } else {
@@ -2171,6 +2158,8 @@ const FAR_OUTPUT: usize = 256;
 /// left as it is, the same byte for byte. Text in quotes and comments is not looked at.
 fn far_output(code: &str) -> Option<String> {
     const PIECES: [&str; 6] = ["sg_out_begin", "sg_out_said", "sg_out_put", "sg_out_str", "sg_out_int", "sg_out_uint"];
+    // Hardly any function has that many: the names are counted first, wherever they stand.
+    code.matches("sg_out_").nth(FAR_OUTPUT)?;
     let bytes = code.as_bytes();
     let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
     let mut calls = Vec::new();
@@ -2722,98 +2711,132 @@ fn lent_item(ty: &Ty) -> bool {
 /// The name a type has inside the names of its helpers: `sg_drop_P_S_Node`. `None` for a type
 /// the back end does not hold in a `T*` or a `T?` yet.
 fn mangle(ty: &Ty) -> Option<String> {
-    Some(match ty {
-        Ty::Int(ty) => ty.name().to_string(),
-        Ty::Float(ty) => ty.name().to_string(),
-        Ty::Bool => "bool".to_string(),
-        Ty::Char => "char".to_string(),
-        Ty::Str => "string".to_string(),
-        Ty::Reader(_) => "reader".to_string(),
-        Ty::Writer => "writer".to_string(),
-        Ty::Source => "source".to_string(),
-        Ty::Token => "token".to_string(),
-        Ty::Group => "tgroup".to_string(),
+    let mut out = String::with_capacity(32);
+    mangled(&mut out, ty).then_some(out)
+}
+
+/// `mangle` of `ty`, written at the end of `out`, and whether it has such a name.
+fn mangled(out: &mut String, ty: &Ty) -> bool {
+    let before = |out: &mut String, word: &str, inner: &Ty| {
+        out.push_str(word);
+        mangled(out, inner)
+    };
+    let named = |out: &mut String, word: &str, name: &str| {
+        out.push_str(word);
+        cnamed(out, name);
+    };
+    // The length of the name from `at` on keeps two different pairs from sharing a name.
+    let counted = |out: &mut String, word: &str, at: usize| out.insert_str(at, &format!("{word}{}_", out.len() - at));
+    match ty {
+        Ty::Int(ty) => out.push_str(ty.name()),
+        Ty::Float(ty) => out.push_str(ty.name()),
+        Ty::Bool => out.push_str("bool"),
+        Ty::Char => out.push_str("char"),
+        Ty::Str => out.push_str("string"),
+        Ty::Reader(_) => out.push_str("reader"),
+        Ty::Writer => out.push_str("writer"),
+        Ty::Source => out.push_str("source"),
+        Ty::Token => out.push_str("token"),
+        Ty::Group => out.push_str("tgroup"),
         // What an `Items` keeps under a key: the two words that own a value of any type.
-        Ty::Item => "item".to_string(),
-        Ty::Listener(Net::Tcp) => "listener".to_string(),
-        Ty::Listener(Net::Unix) => "unix_listener".to_string(),
+        Ty::Item => out.push_str("item"),
+        Ty::Listener(Net::Tcp) => out.push_str("listener"),
+        Ty::Listener(Net::Unix) => out.push_str("unix_listener"),
         // A connection of either kind is the same socket of the system.
-        Ty::Socket(_) => "socket".to_string(),
-        Ty::CString => "cstring".to_string(),
+        Ty::Socket(_) => out.push_str("socket"),
+        Ty::CString => out.push_str("cstring"),
         // The address of a record in the read-only data (choice 3398): a `TemplateText?` is
         // kept by a `Url` that was made from a template.
-        Ty::TemplateText => "template".to_string(),
-        Ty::Place => "place".to_string(),
-        Ty::Struct(name) => format!("S_{}", cname(name)),
-        Ty::Enum(name) => format!("E_{}", cname(name)),
+        Ty::TemplateText => out.push_str("template"),
+        Ty::Place => out.push_str("place"),
+        Ty::Struct(name) => named(out, "S_", name),
+        Ty::Enum(name) => named(out, "E_", name),
         // A value of an interface: `sg_I_...` is its two words, lent or owned.
-        Ty::Interface(name) => format!("I_{}", cname(name)),
-        Ty::Read(inner) | Ty::Ref(inner) if matches!(**inner, Ty::Interface(_)) => mangle(inner)?,
-        Ty::Ptr(inner) => format!("P_{}", mangle(inner)?),
-        Ty::Raw(inner) if **inner == Ty::Void => "R_void".to_string(),
-        Ty::Raw(inner) => format!("R_{}", mangle(inner)?),
-        Ty::Shared(inner, checked) => format!("{}_{}", if *checked { "SC" } else { "SH" }, mangle(inner)?),
-        Ty::Weak(inner, checked) => format!("{}_{}", if *checked { "WC" } else { "WK" }, mangle(inner)?),
-        Ty::Locked(inner) => format!("LK_{}", mangle(inner)?),
-        Ty::Atomic(inner) => format!("AT_{}", mangle(inner)?),
+        Ty::Interface(name) => named(out, "I_", name),
+        Ty::Read(inner) | Ty::Ref(inner) if matches!(**inner, Ty::Interface(_)) => return mangled(out, inner),
+        Ty::Ptr(inner) => return before(out, "P_", inner),
+        Ty::Raw(inner) if **inner == Ty::Void => out.push_str("R_void"),
+        Ty::Raw(inner) => return before(out, "R_", inner),
+        Ty::Shared(inner, checked) => return before(out, if *checked { "SC_" } else { "SH_" }, inner),
+        Ty::Weak(inner, checked) => return before(out, if *checked { "WC_" } else { "WK_" }, inner),
+        Ty::Locked(inner) => return before(out, "LK_", inner),
+        Ty::Atomic(inner) => return before(out, "AT_", inner),
         // A task is named after what it gives.
-        Ty::Task(result) if **result == Ty::Void => "TK_void".to_string(),
-        Ty::Task(result) => format!("TK_{}", mangle(result)?),
-        Ty::Channel(item) => format!("CH_{}", mangle(item)?),
-        Ty::Sender(item) => format!("SN_{}", mangle(item)?),
+        Ty::Task(result) if **result == Ty::Void => out.push_str("TK_void"),
+        Ty::Task(result) => return before(out, "TK_", result),
+        Ty::Channel(item) => return before(out, "CH_", item),
+        Ty::Sender(item) => return before(out, "SN_", item),
         Ty::Nullable(inner) => match &**inner {
             // An `IShape*?` is the two words and a flag.
-            Ty::Ptr(behind) if matches!(**behind, Ty::Interface(_)) => format!("O_{}", mangle(inner)?),
+            Ty::Ptr(behind) if matches!(**behind, Ty::Interface(_)) => return before(out, "O_", inner),
             // A pointer that may be `null` is the same pointer.
-            Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) => mangle(inner)?,
-            Ty::Nullable(_) => return None,
-            _ => format!("O_{}", mangle(inner)?),
+            Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) => return mangled(out, inner),
+            Ty::Nullable(_) => return false,
+            _ => return before(out, "O_", inner),
         },
-        Ty::List(item) => format!("L_{}", mangle(item)?),
+        Ty::List(item) => return before(out, "L_", item),
         // An array has its length in its name: `int[3]` and `int[4]` are two types.
-        Ty::Array(item, length) => format!("A{length}_{}", mangle(item)?),
+        Ty::Array(item, length) => return before(out, &format!("A{length}_"), item),
         // A vector likewise (2415); a window is `V_`.
-        Ty::Vector(item, length) => format!("V{length}_{}", mangle(item)?),
+        Ty::Vector(item, length) => return before(out, &format!("V{length}_"), item),
         // A window onto items, whether it is read through or written through.
-        Ty::Slice(item) => format!("V_{}", mangle(item)?),
-        Ty::Read(_) | Ty::Ref(_) if is_window(ty) => mangle(flat(ty).strip_borrow())?,
+        Ty::Slice(item) => return before(out, "V_", item),
+        Ty::Read(_) | Ty::Ref(_) if is_window(ty) => return mangled(out, flat(ty).strip_borrow()),
         // A look at a text, where it is held by something else: `Result<read string, E>`.
-        Ty::Read(_) | Ty::Ref(_) if is_text_view(ty) => "str".to_string(),
+        Ty::Read(_) | Ty::Ref(_) if is_text_view(ty) => out.push_str("str"),
         // The item of a list of borrows (1732): a pointer to what it reads.
-        Ty::Read(inner) if !is_option(inner) => format!("R_{}", mangle(inner)?),
-        Ty::Set(item) => format!("H_{}", mangle(item)?),
+        Ty::Read(inner) if !is_option(inner) => return before(out, "R_", inner),
+        Ty::Set(item) => return before(out, "H_", item),
         Ty::Map(key, value) => {
-            let key = mangle(key)?;
-            format!("M{}_{key}_{}", key.len(), mangle(value)?)
+            let at = out.len();
+            if !mangled(out, key) {
+                return false;
+            }
+            counted(out, "M", at);
+            return before(out, "_", value);
         }
         // What a `for` over a map gives: an entry of that map.
-        Ty::Entry(key, value) => format!("E_{}", mangle(&Ty::Map(key.clone(), value.clone()))?),
+        Ty::Entry(key, value) => return before(out, "E_", &Ty::Map(key.clone(), value.clone())),
         // A function type is named after the way it is written, letter by letter.
         Ty::Func(..) | Ty::CFunc(..) => {
-            let mut name = String::from(if matches!(ty, Ty::Func(..)) { "F_" } else { "C_" });
+            out.push_str(if matches!(ty, Ty::Func(..)) { "F_" } else { "C_" });
             for letter in ty.to_string().chars() {
                 match letter {
-                    'a'..='z' | 'A'..='Z' | '0'..='9' => name.push(letter),
-                    '_' => name.push_str("__"),
-                    other => {
-                        let _ = write!(name, "_{:02x}", other as u32);
-                    }
+                    '_' => out.push_str("__"),
+                    other => signed(out, other),
                 }
             }
-            name
         }
-        // The length of the first name keeps two different pairs from sharing a name.
         Ty::Result(ok, error) => {
-            let ok = match &**ok {
-                Ty::Void => "void".to_string(),
+            let at = out.len();
+            let has_name = match &**ok {
+                Ty::Void => {
+                    out.push_str("void");
+                    true
+                }
                 // Success that is a look at a value someone else owns: a pointer to it.
-                Ty::Read(inner) if !is_text_view(ok) && !is_window(ok) && !inner.is_borrow() && lent_option(ok).is_none() => format!("B_{}", mangle(inner)?),
-                _ => mangle(ok)?,
+                Ty::Read(inner) if !is_text_view(ok) && !is_window(ok) && !inner.is_borrow() && lent_option(ok).is_none() => before(out, "B_", inner),
+                _ => mangled(out, ok),
             };
-            format!("R{}_{ok}_{}", ok.len(), mangle(error)?)
+            if !has_name {
+                return false;
+            }
+            counted(out, "R", at);
+            return before(out, "_", error);
         }
-        _ => return None,
-    })
+        _ => return false,
+    }
+    true
+}
+
+/// A sign of a name at the end of `out`: a letter or a digit as it is, any other as its code in hex.
+fn signed(out: &mut String, sign: char) {
+    match sign.is_ascii_alphanumeric() {
+        true => out.push(sign),
+        false => {
+            let _ = write!(out, "_{:02x}", sign as u32);
+        }
+    }
 }
 
 /// The C name of what calls the method `method` through a value of the interface `interface`.
@@ -2870,17 +2893,14 @@ fn copied(decl: &StructDecl, field: &FieldDecl) -> bool {
 /// method with type parameters of its own, `convert<string>`, has its types written as those of
 /// a copy of a generic function are (see `cname`).
 fn method_cname(owner: &str, name: &str) -> String {
-    let Some(types) = name.find('<') else { return format!("f_{}_{name}", cname(owner)) };
+    let (name, types) = name.split_at(name.find('<').unwrap_or(name.len()));
+    let mut out = String::with_capacity(owner.len() + name.len() + 8);
+    out.push_str("f_");
+    cnamed(&mut out, owner);
     // `0` starts no name of a method, and every sign of the types is written as its code.
-    let mut out = format!("f_{}_0{}", cname(owner), &name[..types]);
-    for sign in name[types..].chars() {
-        match sign.is_ascii_alphanumeric() {
-            true => out.push(sign),
-            false => {
-                let _ = write!(out, "_{:02x}", sign as u32);
-            }
-        }
-    }
+    out.push_str(if types.is_empty() { "_" } else { "_0" });
+    out.push_str(name);
+    types.chars().for_each(|sign| signed(&mut out, sign));
     out
 }
 
@@ -2891,14 +2911,7 @@ fn template_names(templates: &[TemplateRecord]) -> Vec<String> {
     let mut taken = HashSet::default();
     let name = |record: &TemplateRecord| {
         let mut name = String::new();
-        for sign in record.within.0.chars() {
-            match sign.is_ascii_alphanumeric() {
-                true => name.push(sign),
-                false => {
-                    let _ = write!(name, "_{:02x}", sign as u32);
-                }
-            }
-        }
+        record.within.0.chars().for_each(|sign| signed(&mut name, sign));
         let _ = write!(name, "_{}", record.within.1);
         while !taken.insert(name.clone()) {
             name.push('x');
@@ -2909,30 +2922,32 @@ fn template_names(templates: &[TemplateRecord]) -> Vec<String> {
 }
 
 fn cname(full: &str) -> String {
+    let mut out = String::with_capacity(full.len() + 8);
+    cnamed(&mut out, full);
+    out
+}
+
+/// `cname` of `full`, written at the end of `out`.
+fn cnamed(out: &mut String, full: &str) {
     // A copy of a generic function, `shop.larger<shop.Point>`: `0`, which starts no other name,
     // the name of the function, and its types with every sign written as `_` and its code in
     // hex, the `_` of a name too, so that two copies never have one name.
-    if let Some(types) = full.find('<') {
-        let mut out = format!("0{}", cname(&full[..types]));
-        for sign in full[types..].chars() {
-            match sign.is_ascii_alphanumeric() {
-                true => out.push(sign),
-                false => {
-                    let _ = write!(out, "_{:02x}", sign as u32);
-                }
-            }
-        }
-        return out;
+    let (name, types) = full.split_at(full.bytes().position(|byte| byte == b'<').unwrap_or(full.len()));
+    if !types.is_empty() {
+        out.push('0');
     }
-    let mut parts: Vec<&str> = full.split('.').collect();
-    let name = parts.pop().unwrap_or(full);
-    let mut out = String::new();
-    for part in parts {
-        let _ = write!(out, "{}{part}_", part.len());
+    let mut rest = name;
+    while let Some(length) = rest.bytes().position(|byte| byte == b'.') {
+        let _ = write!(out, "{length}{}_", &rest[..length]);
+        rest = &rest[length + 1..];
     }
     // A const or a static of a block, and the function of a static's value, have `#` in their
     // names, which no name written in the program has.
-    out + &name.replace('#', "_at")
+    for (index, part) in rest.split('#').enumerate() {
+        out.push_str(if index == 0 { "" } else { "_at" });
+        out.push_str(part);
+    }
+    types.chars().for_each(|sign| signed(out, sign));
 }
 
 /// Whether computing the expression can leave the function (`may_leave`) or wait: it holds an
@@ -3096,6 +3111,9 @@ fn unpointed(ty: &Ty) -> &Ty {
         _ => ty,
     }
 }
+
+/// The types a value of a type owns, each with its name (`Emitter::parts_named`).
+type PartsNamed = Rc<[(Rc<str>, Ty)]>;
 
 /// A part of a value that owns something, where the drop of the value ends it.
 struct Ending {
@@ -3547,7 +3565,8 @@ struct Emitter<'a> {
     /// were first met, each with what the checker wrote to tell it from every other: the table
     /// of each is written with those of the interfaces (`item_table`).
     kept_types: Vec<(String, Ty, Span)>,
-    /// The types of the values the program gives an `Items` to keep (`items_given`).
+    /// The types of the values the program gives an `Items` to keep, each once: what a value of the
+    /// type `Items` may hold, which its type does not say.
     items_given: Vec<Ty>,
     /// The functions the code takes as async function values, async or not (choice 3605), with the
     /// type each is taken as: each has a record (choice 3606), written once every body is (`records_written`).
@@ -3590,7 +3609,11 @@ struct Emitter<'a> {
     /// The program has a `TaskGroup`, so a panic under one ends its task alone (choices 2619,
     /// 2621 to 2634): the C is compiled with `-fexceptions`, and the variables of a function that
     /// does not wait drop what they hold by C's `cleanup` attribute, also as a panic unwinds
-    /// them. A program without a group is written as before.
+    /// them. A program without a group is written as before, and so is one for no operating system
+    /// and one for Windows on Arm, where Clang cannot write the tables of a large function compiled
+    /// with `-fasync-exceptions` ("fixup value out of range"), so that a program does not end a task
+    /// alone in one build and the process in another (choice 2631): there a panic ends the process,
+    /// as `PANIC_ISOLATES` says to the interpreter.
     unwinds: bool,
     /// The task given to a group as it is started (`group.add(f(x))`): its place, which its
     /// `sg_site` says (see `site`).
@@ -3612,6 +3635,8 @@ struct Emitter<'a> {
     /// (`once`): found again for every field each time it was asked, the answer for a struct of
     /// two structs of two structs took two to the power of the depth.
     asked: std::cell::RefCell<HashMap<&'static str, HashMap<String, bool>>>,
+    /// What `parts_named` found, by the name of the type.
+    parts: std::cell::RefCell<HashMap<Rc<str>, PartsNamed>>,
     /// The variables freed by C's `cleanup` attribute, whose drop is not written.
     cleaned: HashSet<String>,
     /// What the parts about to be put in order are given to may panic once it has taken some of
@@ -4343,8 +4368,7 @@ impl<'a> Emitter<'a> {
             Ty::Place => "const sg_place*".to_string(),
             // A template lent (choice 3973): what its values name and the record of its calls.
             Ty::Template(_) => "sg_template_lent".to_string(),
-            Ty::Struct(name) => format!("S_{}", cname(name)),
-            Ty::Enum(name) => format!("E_{}", cname(name)),
+            Ty::Struct(_) | Ty::Enum(_) => mangle(ty).expect("a struct and an enum have a C name"),
             // A value of an interface is one C type, lent or owned: where it lies and the
             // table of its type.
             Ty::Read(inner) | Ty::Ref(inner) | Ty::Ptr(inner) if matches!(**inner, Ty::Interface(_)) => {
@@ -4631,14 +4655,15 @@ impl<'a> Emitter<'a> {
 
     fn need(&mut self, ty: &Ty, span: Span) -> Res<()> {
         let Some(name) = mangle(ty) else { return Ok(()) };
+        if self.made.contains(&name) {
+            return Ok(());
+        }
         match ty {
             // A value of an interface: where it lies and the table of its type. The table type
             // is written once every body is (`interfaces_written`), since the methods it
             // holds take and give types that may not be laid out yet.
             Ty::Interface(full) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let _ = writeln!(self.types, "typedef struct sg_T_{name} sg_T_{name};\ntypedef struct {{ void* at; const sg_T_{name}* table; }} sg_{name};");
                 // The drop of the value behind it goes through the list of deep values.
                 self.made.insert("deep".to_string());
@@ -4653,9 +4678,7 @@ impl<'a> Emitter<'a> {
             // `IShape*` itself, so the drop counts how deep it is, as that of a type that holds
             // itself does (`deep`).
             Ty::Ptr(inner) if matches!(**inner, Ty::Interface(_)) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.need(inner, span)?;
                 let fat = format!("sg_{}", mangle(inner).expect("an interface has a C name"));
                 let may_panic = self.end_may_panic(ty);
@@ -4665,17 +4688,13 @@ impl<'a> Emitter<'a> {
             // on the heap, with a table that holds only how the value is dropped. The address of
             // the table is what tells the type of the value from every other (`item_table`).
             Ty::Item => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let _ = writeln!(self.types, "typedef struct sg_T_item sg_T_item;\ntypedef struct {{ void* at; const sg_T_item* table; }} sg_item;");
                 let _ = writeln!(self.late_types, "struct sg_T_item {{ size_t size; size_t align; void (*drop)(void*, int); sg_deep_next (*step)(sg_deep*, void*, int64_t); const char* name; }};");
                 self.owned_words(&name, "sg_item", self.unwinds);
             }
             Ty::Ptr(inner) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let target = self.ctype(inner, span)?;
                 let drop_inner = match self.droppable(inner) {
                     true => format!("sg_drop_{}(p); ", mangle(inner).expect("it has a C type")),
@@ -4730,9 +4749,7 @@ impl<'a> Emitter<'a> {
             // A `shared checked T` has the place of its borrows there too, a `shared locked T`
             // its mutex (`how`, see `SHARED_RUNTIME`).
             Ty::Shared(inner, checked) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.made.insert("shared".to_string());
                 let (inner, checked) = held_how(inner, *checked, &mut self.made);
                 let target = self.ctype(inner, span)?;
@@ -4797,9 +4814,7 @@ impl<'a> Emitter<'a> {
             }
             // A `weak T` keeps the block, not the value: the last looker frees it.
             Ty::Weak(inner, checked) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.made.insert("shared".to_string());
                 let (inner, checked) = held_how(inner, *checked, &mut self.made);
                 let target = self.ctype(inner, span)?;
@@ -4814,9 +4829,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static inline void sg_drop_{name}({target}** v) {{ if (*v) sg_rc_unweak(*v, {checked}); }}");
             }
             Ty::Nullable(inner) if is_option(ty) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let value = self.ctype(inner, span)?;
                 self.lay_out(&format!("sg_{name}"), &[inner], format!("bool has; {value} value;"));
                 // Taking the value out leaves `null`.
@@ -4838,9 +4851,7 @@ impl<'a> Emitter<'a> {
             Ty::Nullable(inner) => self.need(inner, span)?,
             // A hash table: the entries one after the other, and the slots that find them.
             Ty::Map(key, _) | Ty::Set(key) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.made.insert("tables".to_string());
                 let value = match ty {
                     Ty::Map(_, value) => Some((**value).clone()),
@@ -5044,9 +5055,7 @@ impl<'a> Emitter<'a> {
             // `task_starter`). `wait` joins the thread, takes what it gave and frees the block; a
             // task let go on an exit with an error is waited for there, and what it gave dropped.
             Ty::Task(result) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.made.insert("tasks".to_string());
                 let task = format!("sg_{name}");
                 let _ = writeln!(self.types, "typedef struct {task} {task};");
@@ -5084,9 +5093,7 @@ impl<'a> Emitter<'a> {
             // way: `sg_ra_...` takes the room for the frame and starts the function, `sg_rp_...`
             // runs it.
             Ty::Func(params, ret, true) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.made.insert("tasks".to_string());
                 let mut takes = Vec::new();
                 for param in params {
@@ -5114,9 +5121,7 @@ impl<'a> Emitter<'a> {
             // A function value is the address of a function: one pointer. So is a pointer to a
             // function of C, whose types are C's.
             Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let mut takes = Vec::new();
                 for param in params {
                     takes.push(self.ctype(param, span)?);
@@ -5129,15 +5134,11 @@ impl<'a> Emitter<'a> {
             // An empty list has no block. Only a pointer to the items is kept, so a struct
             // can hold a list of its own kind.
             Ty::List(item) if matches!(**item, Ty::Task(_)) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 self.task_list(&name, item, span)?;
             }
             Ty::List(item) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let held = self.ctype(item, span)?;
                 let list = format!("sg_{name}");
                 let _ = writeln!(self.types, "typedef struct {{ {held}* ptr; int64_t len; int64_t cap; }} {list};");
@@ -5212,9 +5213,7 @@ impl<'a> Emitter<'a> {
             // A vector of C, aligned to its size, with no operations (2415): made from the
             // array of its items and turned back into one, each a copy the C compiler takes away.
             Ty::Vector(item, length) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let held = self.ctype(item, span)?;
                 let array = self.ctype(&Ty::Array(item.clone(), *length), span)?;
                 let vector = format!("sg_{name}");
@@ -5228,9 +5227,7 @@ impl<'a> Emitter<'a> {
             // An array: its items, where the value is. C does not hand a bare array to a
             // function or give one back, so it is the one member of a struct.
             Ty::Array(item, length) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let held = self.ctype(item, span)?;
                 let array = format!("sg_{name}");
                 self.lay_out(&array, &[item], format!("{held} items[{length}];"));
@@ -5280,9 +5277,7 @@ impl<'a> Emitter<'a> {
             }
             // A window onto items that something else holds: where they are and how many.
             Ty::Slice(item) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let held = self.ctype(item, span)?;
                 let window = format!("sg_{name}");
                 let _ = writeln!(self.types, "typedef struct {{ {held}* ptr; int64_t len; }} {window};");
@@ -5330,9 +5325,7 @@ impl<'a> Emitter<'a> {
             // The same shape as an enum with the variants `Ok(T value)` and `Error(E cause)`,
             // so `match` and `is` read both in one way.
             Ty::Result(ok, error) => {
-                if !self.made.insert(name.clone()) {
-                    return Ok(());
-                }
+                self.made.insert(name.clone());
                 let (mut members, mut drops) = (String::new(), Vec::new());
                 let (mut deep_drops, mut steps) = (Vec::new(), Vec::new());
                 for (index, (field, held)) in [("value", ok), ("cause", error)].into_iter().enumerate() {
@@ -5755,24 +5748,39 @@ impl<'a> Emitter<'a> {
         let Some(name) = mangle(ty) else { return false };
         // What an `Items` keeps may be of any type, this one too: a type that owns an `Items`
         // counts how deep its drop is.
-        self.once("deep", &name, || self.droppable(ty) && (self.reaches(ty, &name) || self.reaches(ty, "item")))
+        self.once("deep", &name, || self.droppable(ty) && (self.reaches(&name, ty, &name) || self.reaches(&name, ty, "item")))
     }
 
-    /// Whether a value of the type `from` owns, at some depth, a value of the type named `name`.
-    fn reaches(&self, from: &Ty, name: &str) -> bool {
+    /// Whether a value of the type `from`, named `its`, owns, at some depth, a value of the type named `name`.
+    fn reaches(&self, its: &str, from: &Ty, name: &str) -> bool {
         let mut seen = HashSet::default();
-        let mut left = self.owned_parts(from);
-        while let Some(ty) = left.pop() {
-            let ty = unpointed(&ty).clone();
-            let Some(found) = mangle(&ty) else { continue };
-            if found == name {
-                return true;
-            }
-            if seen.insert(found) {
-                left.extend(self.owned_parts(&ty));
+        let mut left = vec![self.parts_named(&Rc::from(its), from)];
+        while let Some(parts) = left.pop() {
+            for (found, ty) in parts.iter() {
+                if **found == *name {
+                    return true;
+                }
+                if seen.insert(found.clone()) {
+                    left.push(self.parts_named(found, ty));
+                }
             }
         }
         false
+    }
+
+    /// The types `owned_parts` gives for the type `ty`, named `name`, each with its name: found once for each type.
+    fn parts_named(&self, name: &Rc<str>, ty: &Ty) -> PartsNamed {
+        if let Some(parts) = self.parts.borrow().get(name) {
+            return parts.clone();
+        }
+        // A borrow owns nothing, and one of an interface has the name of the interface.
+        let named = |ty: Ty| match unpointed(&ty) {
+            ty if ty.is_borrow() => None,
+            ty => Some((Rc::from(mangle(ty)?), ty.clone())),
+        };
+        let parts: PartsNamed = self.owned_parts(ty).into_iter().filter_map(named).collect();
+        self.parts.borrow_mut().insert(name.clone(), parts.clone());
+        parts
     }
 
     /// The types of the values a value of this type owns and drops with itself.
@@ -9193,11 +9201,10 @@ impl<'a> Emitter<'a> {
         Ok(address)
     }
 
-    fn struct_decl(&mut self, decl: &'a StructDecl, done: &mut Vec<&'a str>) -> Res<()> {
-        if done.contains(&decl.name.as_str()) {
+    fn struct_decl(&mut self, decl: &'a StructDecl, done: &mut HashSet<&'a str>) -> Res<()> {
+        if !done.insert(&decl.name) {
             return Ok(());
         }
-        done.push(&decl.name);
         // A type of C is only pointed at: its struct stays incomplete.
         if decl.opaque {
             self.written_type(&decl.name);
@@ -9336,7 +9343,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The struct or the enum of this name, written before what holds it.
-    fn type_decl(&mut self, name: &str, done: &mut Vec<&'a str>) -> Res<()> {
+    fn type_decl(&mut self, name: &str, done: &mut HashSet<&'a str>) -> Res<()> {
         if let Some(decl) = self.structs.get(name).copied() {
             return self.struct_decl(decl, done);
         }
@@ -9387,11 +9394,10 @@ impl<'a> Emitter<'a> {
 
     /// An enum: a tag that says which variant it is and, for the variants that carry values,
     /// a union with room for the largest of them.
-    fn enum_decl(&mut self, decl: &'a EnumDecl, done: &mut Vec<&'a str>) -> Res<()> {
-        if done.contains(&decl.name.as_str()) {
+    fn enum_decl(&mut self, decl: &'a EnumDecl, done: &mut HashSet<&'a str>) -> Res<()> {
+        if !done.insert(&decl.name) {
             return Ok(());
         }
-        done.push(&decl.name);
         if decl.variants.len() >= MOVED_TAG {
             return Err(not_yet(decl.name_span, "an enum with this many variants"));
         }
@@ -11248,7 +11254,7 @@ impl<'a> Emitter<'a> {
         self.end_guards(from);
         // The writers the statement dropped are closed before the next one.
         let leaves = matches!(stmt.kind, StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_));
-        if !leaves && !self.in_lock() && self.stmt_mentions_writer(stmt, false) {
+        if !leaves && self.closing.borrow().is_some() && !self.in_lock() && self.stmt_mentions_writer(stmt, false) {
             if let Some(line) = self.closing_line() {
                 let _ = writeln!(out, "{}{line}", "    ".repeat(depth));
             }
@@ -22166,10 +22172,10 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
         Expr,
         Paren,
     }
-    /// A declaration on a statement of its own: the token of its name, its block, whether it gives the value, and what
-    /// makes it an assignment to a variable that is declared elsewhere.
+    /// A declaration on a statement of its own: its variable, by its place in `fields`, the token of its name, its block,
+    /// whether it gives the value, and what makes it an assignment to a variable that is declared elsewhere.
     struct Decl {
-        name: String,
+        field: usize,
         at: usize,
         block: usize,
         gives: bool,
@@ -22183,6 +22189,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     let mut stack: Vec<(Ctx, usize)> = Vec::new();
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut fields: Vec<Field> = Vec::new();
+    // Where each name stands in `fields`.
+    let mut places: HashMap<&str, usize> = HashMap::default();
     let mut decls: Vec<Decl> = Vec::new();
     // The places to come back to: the token of each, its edit, its number and its block.
     let mut marks: Vec<(usize, usize, usize, usize)> = Vec::new();
@@ -22249,7 +22257,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
             CTok::Ident if statement => {
                 if let Some((named, j)) = declared(body, &toks, i) {
                     let assigns = kind(j) == Some(CTok::Punct(b'='));
-                    let name = word(named).to_string();
+                    let name = word(named);
                     let ty = body[start..toks[named].1].trim().to_string();
                     if ty.starts_with("__auto_type") || kind(j) == Some(CTok::Punct(b',')) {
                         return Err(usize::MAX);
@@ -22266,10 +22274,11 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
                             return Err(usize::MAX);
                         }
                     }
-                    match fields.iter().find(|field| field.name == name) {
+                    let field = *places.entry(name).or_insert(fields.len());
+                    match fields.get(field) {
                         Some(field) if field.ty != ty || field.array != array => return Err(usize::MAX),
                         Some(_) => {}
-                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), place: name.clone(), array, kept: Kept::Frame, first: 0, lives: Vec::new(), bit: 0 }),
+                        None => fields.push(Field { ty: ty.clone(), name: name.to_string(), place: name.to_string(), array, kept: Kept::Frame, first: 0, lives: Vec::new(), bit: 0 }),
                     }
                     let block = stack.last().map_or(0, |(_, block)| *block);
                     let mut moved: Vec<(usize, usize, String)> = mark.take().into_iter().collect();
@@ -22289,7 +22298,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
                         i = after + 1;
                         at_start = true;
                     }
-                    decls.push(Decl { name, at: named, block, gives: assigns, edits: moved });
+                    decls.push(Decl { field, at: named, block, gives: assigns, edits: moved });
                     continue;
                 }
             }
@@ -22325,8 +22334,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
                 let member = index > 0 && (kind(index - 1) == Some(CTok::Punct(b'.')) || (kind(index - 1) == Some(CTok::Punct(b'>')) && index > 1 && kind(index - 2) == Some(CTok::Punct(b'-'))));
                 if !member {
                     uses.entry(word(index)).or_default().push(index);
-                    let ty = fields.iter().find(|field| field.name == word(index)).map(|field| field.ty.as_str());
-                    if ty.is_some_and(|ty| gives_items(body, &toks, index, ty)) {
+                    if places.get(word(index)).is_some_and(|&field| gives_items(body, &toks, index, &fields[field].ty)) {
                         addressed.insert(word(index));
                     }
                 }
@@ -22392,11 +22400,11 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
     // Where each variable of the frame that may share its place is there: from each declaration of it to the end of the
     // block that is in, and nowhere else.
     let mut rooms: Vec<Vec<(usize, usize)>> = Vec::with_capacity(fields.len());
-    for field in &mut fields {
+    for (index, field) in fields.iter_mut().enumerate() {
         let name = field.name.as_str();
         let used = uses.get(name).map_or(&[][..], Vec::as_slice);
         field.first = used.get(usize::from(field.ty == "sg_guard")).or(used.first()).copied().unwrap_or(0);
-        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.name == name).collect();
+        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.field == index).collect();
         let alone = used.iter().all(|&at| own.iter().any(|decl| decl.at <= at && at < blocks[decl.block].1));
         let number = field.array.is_empty() && NUMBER_TYPES.contains(&field.ty.as_str());
         let reached = addressed.contains(name) || !field.array.is_empty();
@@ -22448,14 +22456,15 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
         let apart = field.kept.found() && alone && !entered && !in_turn(&field.ty) && ![ISLOT, NET_OP].contains(&name) && !told;
         rooms.push(if apart { own.iter().map(|decl| (decl.at, blocks[decl.block].1)).collect() } else { Vec::new() });
     }
-    let mut given_at: Vec<(String, usize)> = Vec::new();
+    let mut given_at: Vec<(usize, usize)> = Vec::new();
     for decl in decls {
-        if let Some(field) = fields.iter().find(|field| field.name == decl.name && !field.kept.in_place()) {
+        let field = &fields[decl.field];
+        if !field.kept.in_place() {
             if field.kept == Kept::Held {
-                given_at.push((decl.name, decl.at));
+                given_at.push((decl.field, decl.at));
             }
             edits.extend(decl.edits);
-        } else if decl.gives && uses.get(decl.name.as_str()).is_none_or(|used| used.len() < 2) {
+        } else if decl.gives && uses.get(field.name.as_str()).is_none_or(|used| used.len() < 2) {
             // Dropped where the block ends, which it never does (see `held_to_no_end`).
             edits.push((toks[decl.at].2, toks[decl.at].2, HELD.to_string()));
         }
@@ -22476,7 +22485,7 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
             held.len() - 1
         });
     }
-    for (name, at) in given_at {
+    for (field, at) in given_at {
         let mut depth = 0usize;
         let end = (at..toks.len()).find(|&j| {
             match toks[j].0 {
@@ -22487,8 +22496,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String], drops: &Ha
             depth == 0 && toks[j].0 == CTok::Punct(b';')
         });
         let end = toks[end.expect("a statement ends")].2;
-        let field = fields.iter().find(|field| field.name == name).expect("it was declared");
-        edits.push((end, end, format!(" {} |= {};", here(field.bit), 1u32 << (field.bit % 32))));
+        let bit = fields[field].bit;
+        edits.push((end, end, format!(" {} |= {};", here(bit), 1u32 << (bit % 32))));
     }
     // Once it has given its value, an async function that waits for nothing more has no use for the room of its calls: on
     // its way from there to the `return true` that ends it, by the jumps it takes, is no place to come back to.
