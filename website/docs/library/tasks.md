@@ -21,7 +21,7 @@ page is built into the language, but `MemoryOrder`, which `std` defines.
 | `Task<R> Task.run(work, args...)` | Starts `work(args...)` as a task; `R` is what `work` returns. `work` is a function or a `Func` |
 | `R wait(this)` | Waits for the task and gives what it returned; `try t.wait()` passes its error on |
 | `await t` | The same in an async function, without holding the thread |
-| `Task<void> Task.delay(int ms)` | A task that ends after so many milliseconds of the clock of [`Instant`](time.md#instant), which on Linux and macOS stops while the machine sleeps |
+| `Task<void> Task.delay(int ms)` | A task that ends after so many milliseconds of the clock of [`Instant`](time.md#instant), which on Linux and macOS stops while the machine sleeps. None ends early; compiled, those that end within half a millisecond of each other end together |
 | `Task<Result<void, Cancelled>> Task.delay(int ms, read CancellationToken token)` | One that ends early, with `Cancelled`, when the token is cancelled |
 | `Task<List<R>> Task.whenAll(List<Task<R>> tasks)` | What every task gave, in the order of the list |
 | `Task<R> Task.whenAny(ref List<Task<R>> tasks)` | What the first task to end gave; it is taken out of the list |
