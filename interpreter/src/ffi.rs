@@ -259,7 +259,7 @@ fn foreign_of<'p>(prog: &'p Program, name: &str) -> &'p crate::ast::Foreign {
 /// The libraries a program that uses C links, and the C files it compiles. The libraries of a
 /// module are linked when anything of C in it is used: a C file of the module may need them
 /// (`extern "curl" { }`). A C file is compiled when something its block declares is used.
-pub fn links<'p>(prog: &'p Program, used: &[String]) -> (Vec<&'p crate::ast::Foreign>, BTreeSet<String>) {
+pub fn links<'p>(prog: &'p Program, used: &BTreeSet<String>) -> (Vec<&'p crate::ast::Foreign>, BTreeSet<String>) {
     let modules: BTreeSet<&str> = used.iter().map(|name| crate::ast::module_of(name)).collect();
     let libs = prog.blocks.iter().filter(|(module, foreign)| modules.contains(module.as_str()) && !foreign.libs.is_empty()).map(|(_, foreign)| foreign).collect();
     let files = used.iter().filter_map(|name| foreign_of(prog, name).path.clone()).collect();
@@ -287,12 +287,12 @@ impl Library {
     /// addresses of the variables of C it uses. A program that uses none gets an empty library
     /// and nothing is built.
     pub fn open(prog: &Program, tests: bool) -> Result<Library, Diag> {
-        let used = used(prog, tests);
         let values = c_values(prog, tests);
+        let used = &values.used;
         if used.is_empty() && values.throughs.is_empty() && !values.exports {
             return Ok(Library::default());
         }
-        let (blocks, files) = links(prog, &used);
+        let (blocks, files) = links(prog, used);
         let libs = crate::link::choose(prog, &blocks)?;
         // As in compiled code: the declarations, then the C files, then what reaches into them.
         let mut head = String::from("#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n");
@@ -433,24 +433,6 @@ impl Library {
     }
 }
 
-/// The full names of the functions of C the program calls and of the variables of C it uses,
-/// in a fixed order.
-pub fn used(prog: &Program, tests: bool) -> Vec<String> {
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    let mut each = |expr: &crate::ast::Expr| match &expr.kind {
-        ExprKind::Call { name, callee: Callee::Extern | Callee::Variadic(_), .. } | ExprKind::CVar(name) => {
-            found.insert(name.clone());
-        }
-        // The address of a function of C, as a `CFunc`.
-        ExprKind::FuncRef(name) if matches!(expr.ty, Ty::CFunc(..)) && prog.foreign.contains_key(name) => {
-            found.insert(name.clone());
-        }
-        _ => {}
-    };
-    each_expr(prog, tests, &mut each);
-    found.into_iter().collect()
-}
-
 /// Each call of a function of C declared with `...`, by `variadic_key`: its name and the
 /// types it gives, those of the parameters and then those of the arguments after them.
 pub fn variadic_calls(prog: &Program, tests: bool) -> std::collections::BTreeMap<String, (String, Vec<Ty>)> {
@@ -485,30 +467,43 @@ pub fn adapter_calls(prog: &Program, tests: bool) -> std::collections::BTreeMap<
     found
 }
 
-/// What a program does with pointers to functions of C: the functions of C whose names it
-/// takes as `CFunc` values, the types of its calls through a `CFunc` (by `through_key`), and
-/// whether it takes the name of an `export` function as one.
+/// What a program does with C: the full names of the functions of C it calls and of the variables
+/// of C it uses; and of pointers to functions of C, the functions of C whose names it takes as
+/// `CFunc` values, the types of its calls through a `CFunc` (by `through_key`), and whether it
+/// takes the name of an `export` function as one.
+#[derive(Default)]
 pub struct CValues {
+    pub used: BTreeSet<String>,
     pub addressed: BTreeSet<String>,
     pub throughs: std::collections::BTreeMap<String, (Vec<Ty>, Ty)>,
     pub exports: bool,
 }
 
-pub fn c_values(prog: &Program, tests: bool) -> CValues {
-    let mut found = CValues { addressed: BTreeSet::new(), throughs: Default::default(), exports: false };
-    let mut each = |expr: &crate::ast::Expr| match &expr.kind {
-        ExprKind::FuncRef(name) if matches!(expr.ty, Ty::CFunc(..)) => match prog.foreign.contains_key(name) {
-            true => {
-                found.addressed.insert(name.clone());
+impl CValues {
+    /// Takes in what `expr`, one expression of the bodies, does.
+    pub fn see(&mut self, prog: &Program, expr: &crate::ast::Expr) {
+        match &expr.kind {
+            ExprKind::Call { name, callee: Callee::Extern | Callee::Variadic(_), .. } | ExprKind::CVar(name) => {
+                self.used.insert(name.clone());
             }
-            false => found.exports = true,
-        },
-        ExprKind::Call { callee: Callee::CValue(params), .. } | ExprKind::Method { callee: Callee::CFieldValue(_, params), .. } => {
-            found.throughs.insert(through_key(params, &expr.ty), (params.clone(), expr.ty.clone()));
+            ExprKind::FuncRef(name) if matches!(expr.ty, Ty::CFunc(..)) => match prog.foreign.contains_key(name) {
+                true => {
+                    self.used.insert(name.clone());
+                    self.addressed.insert(name.clone());
+                }
+                false => self.exports = true,
+            },
+            ExprKind::Call { callee: Callee::CValue(params), .. } | ExprKind::Method { callee: Callee::CFieldValue(_, params), .. } => {
+                self.throughs.insert(through_key(params, &expr.ty), (params.clone(), expr.ty.clone()));
+            }
+            _ => {}
         }
-        _ => {}
-    };
-    each_expr(prog, tests, &mut each);
+    }
+}
+
+pub fn c_values(prog: &Program, tests: bool) -> CValues {
+    let mut found = CValues::default();
+    each_expr(prog, tests, &mut |expr| found.see(prog, expr));
     found
 }
 
