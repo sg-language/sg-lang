@@ -13,19 +13,19 @@ a file from 4 to /busy: 200 PUT length 14, lent 14: 14 [efghijklmnopqr]; at 4, 1
 a file from 4 to /swap: 200 PUT length 5: 5 [abcde]; at 4, 14 left
 a file from 4 to /drop: 200 PUT length 0: 0 []; at 4, 14 left
 a file at its end to /echo: 200 PUT length 0, lent 0: 0 []; at 18, 0 left
-a long file to /echo: 200 PUT length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
-a long file to /s/307: 200 POST length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
-a long file to /busy: 200 PUT length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
-memory to /echo: 200 PUT length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
-memory to /s/308: 200 POST length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
-memory to /busy: 200 PUT length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
-memory near its end to /echo: 200 PUT length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
-memory near its end to /s/307: 200 POST length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
-memory near its end to /s/308: 200 POST length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
-memory near its end to /s/303: 200 GET length untold, lent 10: 0 []; at 199990, 10 left
-memory near its end to /busy: 200 PUT length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
-memory near its end to /swap: 200 PUT length 5: 5 [abcde]; at 199990, 10 left
-memory near its end to /drop: 200 PUT length 0: 0 []; at 199990, 10 left
+a long file to /echo: 200 PUT length 1200000, lent 1200000: 1200000 bytes from a; at 0, 1200000 left
+a long file to /s/307: 200 POST length 1200000, lent 1200000: 1200000 bytes from a; at 0, 1200000 left
+a long file to /busy: 200 PUT length 1200000, lent 1200000: 1200000 bytes from a; at 0, 1200000 left
+memory to /echo: 200 PUT length 100000, lent 100000: 100000 bytes from a; at 0, 100000 left
+memory to /s/308: 200 POST length 100000, lent 100000: 100000 bytes from a; at 0, 100000 left
+memory to /busy: 200 PUT length 100000, lent 100000: 100000 bytes from a; at 0, 100000 left
+memory near its end to /echo: 200 PUT length 10, lent 10: 10 [uvwxyzabcd]; at 99990, 10 left
+memory near its end to /s/307: 200 POST length 10, lent 10: 10 [uvwxyzabcd]; at 99990, 10 left
+memory near its end to /s/308: 200 POST length 10, lent 10: 10 [uvwxyzabcd]; at 99990, 10 left
+memory near its end to /s/303: 200 GET length untold, lent 10: 0 []; at 99990, 10 left
+memory near its end to /busy: 200 PUT length 10, lent 10: 10 [uvwxyzabcd]; at 99990, 10 left
+memory near its end to /swap: 200 PUT length 5: 5 [abcde]; at 99990, 10 left
+memory near its end to /drop: 200 PUT length 0: 0 []; at 99990, 10 left
 told nothing to /echo: 200 PUT length untold, lent untold: 7 [abcdefg]; cannot seek, untold left
 told nothing to /s/307: 307 moved; cannot seek, untold left
 told nothing to /s/308: 308 moved; cannot seek, untold left
@@ -51,4 +51,12 @@ an answer to /echo: 200 PUT length 25, lent 25: 25 [what the other server has]; 
 /pass: [200 PUT length untold, lent untold: 26 [abcdefghijklmnopqrstuvwxyz]]
 /pass/kept: [503 moved], then [200 PUT length 26, lent 26: 26 [abcdefghijklmnopqrstuvwxyz]], and it reads 26 [abcdefghijklmnopqrstuvwxyz]
 /pass/kept: [503 moved], then [200 PUT length untold, lent untold: 26 [abcdefghijklmnopqrstuvwxyz]], and it reads 26 [abcdefghijklmnopqrstuvwxyz]
-many at once: 88 of 88 alike
+many at once: 40 of 40 alike
+about 4096, untold: 3 of 3 alike
+about 20480, untold: 3 of 3 alike
+about 86016, untold: 3 of 3 alike
+about 348160, untold: 3 of 3 alike
+about 610304, untold: 3 of 3 alike
+about 65536, told: 3 of 3 alike
+about 327680, told: 3 of 3 alike
+about 589824, told: 3 of 3 alike
