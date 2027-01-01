@@ -645,6 +645,9 @@ pub struct Recorder {
     /// command (choice 4660): what is noted is then whole in the files of the program and of its
     /// packages, and in the files of `std` only what is declared.
     pub reached: bool,
+    /// Whether this is the check made again without what was found wrong (choice 2523), which tells
+    /// nothing: a member `IFromTemplate` asks for may be what was left out, so it is not asked for.
+    pub again: bool,
 }
 
 /// A cast of an integer to an integer type, as the checker read it (choice 3287). The editor
@@ -906,6 +909,11 @@ impl Names {
     /// Where `HOLE` is written, when the language server asked what may be written there.
     fn hole(&self) -> Option<usize> {
         self.record.as_ref().and_then(|record| record.borrow().hole)
+    }
+
+    /// Whether this is the check made again without what was found wrong (choice 2523).
+    fn again(&self) -> bool {
+        self.record.as_ref().is_some_and(|record| record.borrow().again)
     }
 }
 
@@ -10266,7 +10274,7 @@ where
         }
     }
     if sets.names.from_template.contains(base_name(name)) {
-        template_members(&this_ty, name_span, written, methods)?;
+        template_members(&this_ty, name_span, written, methods, sets.names.again())?;
     }
     let own = |method: &str| written.iter().find(|func| func.name == method);
     // The type as its own body writes it: `Pair<K, V>` for a generic struct.
@@ -10913,14 +10921,18 @@ fn made_on_template(recv: &Expr) -> bool {
     matches!(&recv.kind, ExprKind::Var(name) if name.starts_with("(template "))
 }
 
+/// The members every type made from a template writes (choice 3396).
+pub const TEMPLATE_NEEDS: [&str; 2] = ["text", "value"];
+
 /// The members `IFromTemplate` finds by their names (choice 3396): each written as the
 /// interface asks for it, none `public`, since outside its module only the compiler calls them;
-/// `text` and `value` are written by every such type.
-fn template_members(this_ty: &Ty, name_span: Span, written: &[Func], methods: &HashMap<String, FuncSig>) -> Res<()> {
+/// `text` and `value` are written by every such type. `again`: one that is not there is not asked
+/// for (choice 4685), so that the type and what takes a template of it stay known in the editor.
+fn template_members(this_ty: &Ty, name_span: Span, written: &[Func], methods: &HashMap<String, FuncSig>, again: bool) -> Res<()> {
     let shown = this_ty.to_string();
     let short = short_name(&shown);
-    for needed in ["text", "value"] {
-        if !methods.contains_key(needed) {
+    for needed in TEMPLATE_NEEDS {
+        if !again && !methods.contains_key(needed) {
             return Err(Diag::error(name_span, format!("`{short}` is `IFromTemplate`, and has no `{needed}`"))
                 .note("a template is made by a call of `text` for each piece and one of `value` for each value")
                 .hint(format!("`{}`", template_asked(short, needed))));

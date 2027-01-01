@@ -615,7 +615,7 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
     // parameter, is kept for the check without it: the names seen there, the
     // type in front of a dot.
     let hole = sources.text.find(check::HOLE);
-    let mut carried = check::Recorder { reached: noted.as_ref().is_some_and(|noted| noted.reached), ..Default::default() };
+    let mut carried = check::Recorder { reached: noted.as_ref().is_some_and(|noted| noted.reached), again: true, ..Default::default() };
     // Whether the const that holds the place, the default value of a parameter, was read: until
     // then it stays when its function is left out for something else, a head that is not what
     // an interface asks for, so that the check reads it alone and notes what is seen there.
@@ -632,7 +632,10 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
         let whole = |decl: &ast::ConstDecl| diag::Span::new(decl.ty.span.start.min(decl.name_span.start), decl.init.span.end);
         let asked = hole.and_then(|hole| prog.consts.iter().find(|decl| holds(decl, hole) && whole(decl).start <= at && at <= whole(decl).end));
         let alone = asked.map(|decl| Unit { key: decl.name_span.start, extent: whole(decl), used: false });
-        let unit = unit_at(&prog, at).filter(|unit| !gone.contains(unit)).or(alone.filter(|unit| !gone.contains(unit)))?;
+        // A type made from a template whose `text` or `value` is not written yet is whole but for
+        // it, and it is not asked for here: nothing is left out first (choice 4685).
+        let nothing = lacks_member(&prog, at).then_some(Unit { key: usize::MAX, extent: diag::Span::new(at, at), used: false });
+        let unit = nothing.into_iter().chain(unit_at(&prog, at)).chain(alone).find(|unit| !gone.contains(unit))?;
         read |= asked.is_some();
         let inside = |span: &diag::Span| unit.extent.start <= span.start && span.end <= unit.extent.end;
         if let Some(left) = noted.take().filter(|_| hole.is_some_and(|hole| inside(&diag::Span::new(hole, hole)))) {
@@ -658,6 +661,14 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
             }
         }
     }
+}
+
+/// Whether the struct whose name starts at `at` is made from a template and has not every member
+/// such a type writes.
+fn lacks_member(prog: &ast::Program, at: usize) -> bool {
+    let from_template = |decl: &ast::StructDecl| decl.interfaces.iter().any(|(name, _)| name == "IFromTemplate");
+    let has = |decl: &ast::StructDecl, needed: &str| decl.methods.iter().any(|method| method.name == needed);
+    prog.structs.iter().any(|decl| decl.name_span.start == at && from_template(decl) && !check::TEMPLATE_NEEDS.iter().all(|needed| has(decl, needed)))
 }
 
 /// What is left out of a program whose declarations are wrong (choice 2523): a declaration, a
