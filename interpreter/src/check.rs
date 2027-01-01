@@ -25087,7 +25087,8 @@ impl<'a> Checker<'a> {
 
     /// The arguments a call leaves out at its end, given the default values of their parameters,
     /// as if they were written there (choices 1620-1622): `null` and an empty collection as
-    /// written, any other value by its const; lent for a `read` parameter.
+    /// written, any other value by its const; lent for a `read` parameter, but for `null`, which
+    /// lends nothing.
     fn fill_defaults(&mut self, name: &str, sig: &FuncSig, args: &mut Vec<Expr>, span: Span) -> Res<()> {
         let required = sig.defaults.iter().take_while(|default| default.is_none()).count();
         if args.len() < required {
@@ -25112,7 +25113,7 @@ impl<'a> Checker<'a> {
                 None => unreachable!("only the last parameters have default values"),
             };
             args.push(match sig.params[position] {
-                Ty::Read(_) => made(ExprKind::Borrow { mutable: false, expr: Box::new(value) }),
+                Ty::Read(_) if !matches!(value.kind, ExprKind::Null) => made(ExprKind::Borrow { mutable: false, expr: Box::new(value) }),
                 _ => value,
             });
         }
