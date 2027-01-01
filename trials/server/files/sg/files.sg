@@ -5,26 +5,22 @@
 //     files PORT ROOT [--idle-limit MS] [--grace MS] [--inside 1]
 //
 // Every connection is a task of a `TaskGroup`, as in `../../http/sg-connection/http.sg`. What a request asks of
-// the disk is asked as a task (`File.openRegularAsync`, `readSomeAsync`), so a disk that is slow
+// the disk is asked as a task (`File.openRegularAsync`, `writeFromAsync`), so a disk that is slow
 // holds up only the connection that waits for it (choice 1871). Only a regular file is opened, so a
 // pipe under ROOT is never opened, and its size and time are asked of the open file
-// (`reader.info()`, choice 1873). A body goes out in pieces of 64 KB, read into one buffer the
-// answer owns (1864).
+// (`reader.info()`, choice 1873). A body is taken from the file with `writeFromAsync`, which the
+// system sends by itself (`sendfile`, choice 4675).
 //
 // With `--inside 1` the files are opened through a `DirectoryRoot` of ROOT (choices 2066 to 2072):
 // a link under ROOT that leads out of it is not followed, and its file is a 404. The four versions
 // follow such a link, as nginx does, and `check.py` holds them to that; this way is measured
 // beside them (`sg-root` in `measure.py`).
 
-// The most bytes read and sent at a time.
-const nint Piece = 65536
-
 // A position past any file, where a number of a range that is longer stops (2^62).
 const long Far = 4611686018427387904
 
 // What a request asks for, taken out of its view before the disk is asked.
 struct Asked {
-    bool head
     // The path, decoded and checked, as it is written after ROOT.
     string path
     // The path as the client wrote it, without its query: where a folder is sent with a `/`.
@@ -177,9 +173,7 @@ read string typeOf(read string path) {
 // Reads what the request asks out of its view into `asked`: the status of an answer the request
 // gets at once (400, 405), or 0.
 int take(read HttpRequest<TcpStream> req, ref Asked asked, ref List<byte> decoded) {
-    var method = req.method()
-    asked.head = method == HttpMethod.Head
-    if !(method is Get or Head) {
+    if !(req.method() is Get or Head) {
         return 405
     }
     var target = req.target()
@@ -318,42 +312,23 @@ async Result<void, IoError> answerFile(ref HttpConnection<TcpStream> conn, read 
     if status == 206 {
         try conn.addHeader("content-range", $"bytes {start}-{end}/{size}".toString())
     }
-    return await send(ref conn, asked.head, typeOf(full), reader, status, start, end - start + 1)
+    return await send(ref conn, typeOf(full), reader, status, start, end - start + 1)
 }
 
-// Sends `length` bytes of the file from `start`, in pieces.
-async Result<void, IoError> send(ref HttpConnection<TcpStream> conn, bool head, read string type, StreamReader reader, int status, long start, long length) {
+// Sends `length` bytes of the file from `start`; a HEAD reads none of them. A file that became
+// shorter since its size was asked closes the connection, so that the client sees the answer cut.
+async Result<void, IoError> send(ref HttpConnection<TcpStream> conn, read string type, StreamReader reader, int status, long start, long length) {
     try await conn.beginAsync(status, type, length)
-    if !head {
-        if start > 0 {
-            _ = try reader.seek(SeekFrom.Start(start))
-        }
-        // as large as the body when it is less than a piece: a file of 1 KB is not read into 64 KB
-        nint size = Piece
-        if length < (long)Piece {
-            size = (nint)length
-        }
-        var buffer = List<byte>.repeat(0, size)
-        var left = length
-        while left > 0 {
-            nint most = size
-            if left < (long)size {
-                most = (nint)left
-            }
-            var n = try await reader.readSomeAsync(ref buffer[0..most])
-            if n == 0 {
-                break
-            }
-            try await conn.writeAsync(buffer[0..n])
-            left -= (long)n
-        }
+    if start > 0 {
+        _ = try reader.seek(SeekFrom.Start(start))
     }
+    try await conn.writeFromAsync(ref reader, length)
     return await conn.endAsync()
 }
 
 async Result<void, IoError> serve(TcpStream stream, HttpOptions options, string root, shared DirectoryRoot? inside) {
     var conn = HttpConnection(stream, options)
-    var asked = Asked { head = false, path = string.withCapacity(256), written = string.withCapacity(256), since = null, range = 0, first = 0, last = 0 }
+    var asked = Asked { path = string.withCapacity(256), written = string.withCapacity(256), since = null, range = 0, first = 0, last = 0 }
     var decoded = List<byte>.withCapacity(256)
     var full = string.withCapacity(512)
     while try await conn.receiveHeadAsync() {

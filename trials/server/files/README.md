@@ -9,13 +9,13 @@ The same server of SG is measured beside what Go and Rust serve files with, by [
 
 | Folder | What it is |
 |---|---|
-| [sg](sg/files.sg) | On `HttpConnection` of the package `http`: the disk asked as tasks (`File.openRegularAsync`, which opens only a regular file, and `readSomeAsync`), the size and the time asked of the open file (`reader.info()`), each connection a task, a body begun with its length (`beginAsync(status, type, length)`) and sent in pieces of 64 KB |
+| [sg](sg/files.sg) | On `HttpConnection` of the package `http`: the disk asked as tasks (`File.openRegularAsync`, which opens only a regular file, and `writeFromAsync`), the size and the time asked of the open file (`reader.info()`), each connection a task, a body begun with its length (`beginAsync(status, type, length)`) and taken from the file with `writeFromAsync`, which the system sends by itself (choice 4675) |
 | [rust](rust) | hyper 1 on tokio with `tokio::fs` and `tokio-util`'s `ReaderStream`, written by hand and not with `tower-http`'s `ServeDir`, whose own ways (a folder listed, its own 404s and ranges) would keep the four from being held to one another |
 | [go](go/files.go) | `http.FileServer` of Go's library, as the documentation of `net/http` shows it. For `web_files.py` alone |
 | [rust-axum](rust-axum) | `ServeDir` of `tower-http` in [axum](https://github.com/tokio-rs/axum), as axum's `examples/static-file-server`. For `web_files.py` alone |
 | [zig](zig/files.zig) | `std.http.Server` on `Io.Threaded`, a thread for each connection; the file read with `readPositional` into a buffer of 64 KB and written, never with `sendFile` |
-| [c](c/files.c) | epoll, a loop on each core, `stat`, `open` and `pread` in the loop as nginx does without `aio threads`; with `-DSENDFILE` the body goes out with `sendfile`, measured beside the four as what the copy of the other four costs (1864) |
-| [check.py](check.py) | Every server held to a model of the rules in Python, over raw sockets: 320 requests at every edge, 1,001 ranges at random, requests sent together, files cut, grown and removed while they are sent; with `--stand` clients of 1 GB that do not read, read slowly and reset halfway; with `--nginx` where nginx answers otherwise, printed and not held |
+| [c](c/files.c) | epoll, a loop on each core, `stat`, `open` and `pread` in the loop as nginx does without `aio threads`; with `-DSENDFILE` the body goes out with `sendfile`, measured beside the four as what reading the file into the program costs (1864) |
+| [check.py](check.py) | Every server held to a model of the rules in Python, over raw sockets: 320 requests at every edge, 1,001 ranges at random, requests sent together, files cut, grown and removed while they are sent; with `--stand` clients of 1 GB that do not read, read slowly, reset halfway, and end their side and go; with `--nginx` where nginx answers otherwise, printed and not held |
 | [measure.py](measure.py) | The cases, on Linux in the lane's image, on the machinery of `../measure.py` |
 
 SG's server started with `--inside 1` opens its files through a `DirectoryRoot` of the root
@@ -64,8 +64,8 @@ what no server of files does otherwise: the bytes, their number, the type and th
 
 **Whom it favours, and what to know**
 
-- **Go sends a file with `sendfile`**, where the kernel takes the bytes from its cache to the connection without the program: `http.FileServer` does so by itself on Linux. SG, hyper and `ServeDir` read 64 KB and write them. That favours Go, most in `large` and `huge`, and nginx too; `std` has no call for it yet.
-- **SG's server is 487 lines and Go's 34.** The numbers say nothing of that.
+- **SG and Go send a file with `sendfile`**, where the kernel takes the bytes from its cache to the connection without the program: Go's `http.FileServer` does so by itself on Linux, and so does SG's `writeFromAsync` since 1 January 2027 ([choice 4675](../../../design/decisions/2027-01-01.md#a-writer-takes-what-a-reader-has)), which was made because the first numbers of this table showed what it cost to be without it. hyper and `ServeDir` read 64 KB and write them: tokio has no call that does it. That favours SG and Go, most in `large` and `huge`, and nginx too.
+- **SG's server is 462 lines and Go's 34.** The numbers say nothing of that.
 - **SG has its limits of time on**, as `HttpOptions` has them: how slowly a client may send its request and take its answer. Go's server, axum and hyper have none.
 - **SG asks the kernel first for a read that does not wait**, which the file system has to know. The files lie on a volume of xfs in the image, as a container's data does; on the layers of an image each read of SG's goes to a thread and is slower.
 - **Go is told the types of `.bin` and `.woff2`.** It asks the system for those it does not know, and reads 512 bytes of the file where nobody knows; what is installed on a machine would decide what is measured. In Go's favour.
@@ -88,9 +88,10 @@ python3 trials/web_files.py --check           # only that every server answers w
   case, so that the disk is measured in none. The files lie on a volume of the machine's own file system (xfs),
   as a server in a container serves them: the layers of the image (overlayfs) and tmpfs have no reads told not
   to wait (`RWF_NOWAIT`), which SG asks for first (choice 1872), and on them every read of SG's goes to a thread.
-- The body goes in pieces of 64 KB read into the program and written in all four, `sendfile` in none: it is a
-  way of working, which goes into all or none (choice 1819), and Rust's hyper and tokio do not have it. What
-  it would give is shown by C with `sendfile` and by nginx, which uses it as it is usually run.
+- The body goes in pieces of 64 KB read into the program and written in Rust, Zig and C. In SG it did too when the
+  four were measured against one another, in November 2026, `sendfile` being a way of working, which goes into all
+  or none (choice 1819); since 1 January 2027 `std` sends a file so by itself (choice 4675), and the version to
+  hold SG to is C's with `-DSENDFILE`. Rust's hyper and tokio do not have it. nginx uses it as it is usually run.
 - The disk is asked as each language's server asks it: Rust hands every call to a pool of threads and waits, as
   `tokio::fs` does; SG asks first where the kernel promises not to wait and hands the call over only when it
   would (choices 1871, 1872: SG's rule is that nothing holds the thread in async code); Zig blocks the thread of

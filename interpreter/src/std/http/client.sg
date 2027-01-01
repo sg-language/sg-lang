@@ -423,6 +423,38 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
         return Ok()
     }
 
+    // Sends a part of the body `beginAsync` started from a stream, without the program holding it
+    // (choice 4675): all `source` has, or exactly `length` bytes of it, as `HttpConnection`'s
+    // `writeFromAsync` does; its `InvalidInput` and the errors of the source are `Io`. Nothing more is
+    // read of it once the remote answered or stopped reading (choice 3464).
+    public async Result<void, HttpClientError> writeFromAsync(ref this, ref IAsyncReader source, long? length, read CancellationToken token) {
+        if this.sending != HttpClientStep.Writing {
+            panic("`writeFromAsync` sends a part of a body `beginAsync` began")
+        }
+        return await this.copyAsync(ref source, HttpCopy.of(length, this.chunkedOut ? -1 : this.owed), token)
+    }
+
+    async Result<void, HttpClientError> copyAsync(ref this, ref IAsyncReader source, HttpCopy copy, read CancellationToken token) {
+        copy.bySystem = !this.chunkedOut
+        while !this.sendBroke {
+            var known = try httpSourceRead(copy.look(source))
+            if copy.over {
+                break
+            }
+            if copy.asks(known) && copy.went(try await this.sendFileAsync(ref source, known, token)) {
+                continue
+            }
+            if this.sendBroke {
+                break
+            }
+            var n = try httpSourceRead(await copy.nextAsync(ref source, known, token))
+            if n > 0 {
+                try await this.writeAsync(copy.block[0..n], token)
+            }
+        }
+        return Ok()
+    }
+
     // Ends the body `beginAsync` started and sends what waits; the answer is read next.
     public async Result<void, HttpClientError> endAsync(ref this, read CancellationToken token) {
         var cut = this.writeEnd()
@@ -1084,6 +1116,18 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
         }
     }
 
+    // What is still to come of the body of the answer; `null` for one in chunks or that lasts until the
+    // close, before its end, and with no answer to read.
+    public long? remainingBytes(read this) {
+        if this.failedAs != 0 || this.headStop == 0 {
+            return null
+        }
+        if this.step != HttpClientStep.Reading {
+            return 0
+        }
+        return this.kind == HttpAnswerBody.OfLength ? this.left : null
+    }
+
     // Whether a read goes on to the body; `done()` gives what it gives otherwise.
     bool reading(ref this, nint room) {
         if this.failedAs != 0 {
@@ -1529,6 +1573,36 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
         return this.sent(result, token)
     }
 
+    // What waits and then some of the file behind `source`, `most` bytes of it at most, sent by the
+    // system itself: what `httpSendFileAsync` gives.
+    async Result<long, HttpClientError> sendFileAsync(ref this, ref IAsyncReader source, long most, read CancellationToken token) {
+        Result<long, IoError> went = Ok(0)
+        if !token.canBeCancelled() {
+            var mine = this.armed(this.options.idleTimeout)
+            went = await httpSendFileAsync(ref this.stream, this.out[..], ref source, most, mine)
+        } else {
+            var linked = CancellationSource.linked(token)
+            if this.options.idleTimeout > 0 {
+                linked.cancelAfter(this.options.idleTimeout)
+            }
+            went = await httpSendFileAsync(ref this.stream, this.out[..], ref source, most, linked.token())
+        }
+        match went {
+            Ok(n) => {
+                if n >= 0 {
+                    this.emptyOut()
+                    this.owed -= n
+                }
+                return Ok(n)
+            }
+            Error(e) => {
+                this.emptyOut()
+                try this.sent(Error(e), token)
+                return Ok(0)
+            }
+        }
+    }
+
     Result<void, HttpClientError> sendWith(ref this, read byte[] part) {
         if this.sendBroke {
             this.emptyOut()
@@ -1602,6 +1676,15 @@ const int HttpClientMostInterim = 16
 const nint HttpClientChunkLine = 4096
 // The largest chunk taken: 2^60 bytes.
 const long HttpClientMostChunk = 1152921504606846976
+
+// What a source of a body gave, as the client tells it: its cancellation is the call's.
+Result<N, HttpClientError> httpSourceRead<N>(Result<N, IoError> got) {
+    match got {
+        Ok(n) => return Ok(n)
+        Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
+        Error(e) => return Error(HttpClientError.Io(e))
+    }
+}
 
 // The headers a client's connection writes itself (choice 3407); `name` is in small letters, as
 // `HttpHeaders` keeps it.

@@ -1521,6 +1521,9 @@ pub enum SystemCall {
     /// `System.readerStatus(reader, ref fields)`: the same of the file a reader reads
     /// (`fstat`), for `reader.info()` (1873).
     ReaderStatus,
+    /// `System.readerLeft(reader)`: how many bytes a reader has still to give, -1 where no one
+    /// knows, for its `remainingBytes()` (choice 4675).
+    ReaderLeft,
     /// `System.current()`: the folder the program works in.
     Current,
     /// `System.makeTemp(template)`: `mkdtemp`.
@@ -1913,6 +1916,12 @@ pub enum SystemCall {
     /// the ways it is ready, 1, 2 or 3. Compiled, a copy of the number goes on the first loop once
     /// and comes off as the wait ends (see `SOCKET_WAIT_RUNTIME`).
     SocketWaitAsync,
+    /// `System.sendFileAsync(ref writer, before, ref source, most, token)` (choice 4675): where the
+    /// writer is a connection and the source a file, the bytes `before`, then up to `most` of the
+    /// file, sent by the system itself (see `SEND_FILE_RUNTIME`): how many of the file went. With
+    /// nothing sent the caller reads and writes: -1 for any other two and in interpreted code, -2
+    /// where the source has read bytes that come first.
+    SendFileAsync,
     /// `System.trustAsync(chain, lengths, ref message, token)`: the system's check of a server's
     /// chain of certificates (`chain`, the DER of each one after the other, `lengths` long each),
     /// on macOS and Windows, on a thread of its own, which a cancel leaves (choices 3388 and

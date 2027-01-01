@@ -367,7 +367,11 @@ class Server:
         if MACOS:
             return 1024 * int(subprocess.run(["ps", "-o", "rss=", "-p", str(self.proc.pid)], capture_output=True, text=True, check=True).stdout)
         text = Path(f"/proc/{self.proc.pid}/status").read_text()
-        return 1024 * int(re.search(rf"^{what}:\s+(\d+) kB", text, re.M).group(1))
+        found = re.search(rf"^{what}:\s+(\d+) kB", text, re.M)
+        if not found:
+            # One that has ended holds nothing.
+            self.fail("is no longer there")
+        return 1024 * int(found.group(1))
 
 
 # ---- what asks

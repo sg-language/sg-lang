@@ -22,6 +22,7 @@ is an `IStream` itself. What is written goes out sealed, and what is read was op
 | `read List<Certificate> tls.peerCertificates()` | The certificates the server sent, its own first, as it sent them |
 | `read TlsError? tls.error()` | Why the connection broke, once a read or a write gave `IoError.InvalidData` |
 | `readBytesAsync`, `writeBytesAsync`, `writePiecesAsync`, `flushAsync`, `closeAsync` | Those of [`IStream`](./files.md#the-contracts-of-a-stream), and the same without `Async`, on the thread |
+| `writeFromAsync` | Writes what a reader has, as [every writer does](./files.md#from-one-stream-to-another); a file is read and sealed on its way |
 | `closeSendingAsync`, `closeSending` | Sends the `CloseNotify` of this side and closes the sending side of the stream under it; what the other side sends is still read, until its own `CloseNotify`, and a write after it is `ConnectionReset` |
 | `StreamHalves split()` | Gives the connection up as [its two halves](#both-ways-at-once), so that one task reads while another writes |
 

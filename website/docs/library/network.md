@@ -59,6 +59,7 @@ In an async function, awaited, each with a token that may come last:
 |---|---|
 | `TcpStream.connectAsync(read string address)` | What `connect` gives |
 | `readBytesAsync(ref this, ref byte[] buffer)`, `writeBytesAsync(read this, read byte[] bytes)`, `writePiecesAsync(read this, read List<read byte[]> pieces)` | What `readBytes`, `writeBytes` and `writePieces` give |
+| `writeFromAsync(ref this, ref IAsyncReader source, long? length = null)` | Sends all that `source` has, or exactly `length` bytes of it ([From one stream to another](./files.md#from-one-stream-to-another)). A file is sent by the system itself on Linux and macOS |
 
 A stream is read through `ref`, since what comes is taken from it, and written through `read`, so that it sends
 while its reader borrows it. The reader holds that borrow, so a `readBytes` while the reader is still used is an
@@ -187,14 +188,7 @@ A [`TlsStream`](./tls.md) over a connection is split the same way.
 ```sg
 // Carries what comes on one connection to another, one way.
 async Result<void, IoError> carry(IReadHalf* from, IWriteHalf* to) {
-    var buffer = List<byte>.repeat(0, 16384)
-    while true {
-        var n = try await from.readBytesAsync(ref buffer[..])
-        if n == 0 {
-            break
-        }
-        try await to.writeBytesAsync(buffer[..n])
-    }
+    try await to.writeFromAsync(ref from)
     return await to.closeAsync()
 }
 
@@ -271,6 +265,7 @@ macOS, 107 on Linux and Windows) is `TooLong`. Windows has these sockets since W
 | `StreamHalves split(this)` | Gives the connection up as [its two halves](#both-ways-at-once), one that reads and one that writes |
 | `UnixStream.connectAsync(read string path)` | In an async function, awaited: what `connect` gives |
 | `readBytesAsync(ref this, ref byte[] buffer)`, `writeBytesAsync(read this, read byte[] bytes)`, `writePiecesAsync(read this, read List<read byte[]> pieces)` | In an async function, awaited: what `readBytes`, `writeBytes` and `writePieces` give |
+| `writeFromAsync(ref this, ref IAsyncReader source, long? length = null)` | In an async function, awaited: sends what `source` has, as for a `TcpStream` |
 
 A `UnixStream` is read and written as a [`TcpStream`](#tcpstream) is, and has the same contracts, but has no address of the
 network and no option of TCP. A connect never waits for room: a full listener, and a file that is not a socket,

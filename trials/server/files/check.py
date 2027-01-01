@@ -23,8 +23,9 @@ asked for:
   the answer is never longer than it said, a cut one ends the connection, and the server goes on.
 
 With `--stand`, each server then stands clients of a file of 1 GB that never read what they asked
-for, that read a kilobyte every 50 ms, and that reset the connection halfway; meanwhile it must answer
-another client within a second, and after each it must be back to its descriptors. The rounds are
+for, that read a kilobyte every 50 ms, that reset the connection halfway, and that end what they send
+and then go with the rest unread; meanwhile it must answer another client within a second, and after
+each it must be back to its descriptors. The rounds are
 gone through twice, and the memory after the second must be no more than 32 MB over that after the
 first: what a server frees may stay in it (the allocator of macOS keeps it), but a leak grows. What
 it held is printed.
@@ -44,6 +45,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from email.utils import formatdate
 
@@ -57,6 +59,7 @@ TYPES = {
     "wasm": "application/wasm", "pdf": "application/pdf", "zip": "application/zip", "gz": "application/gzip",
     "mp4": "video/mp4", "webm": "video/webm", "mp3": "audio/mpeg", "woff2": "font/woff2", "woff": "font/woff",
 }
+CUT = 1024 * 1024
 COMPARED = ("content-type", "content-length", "content-range", "location", "last-modified", "accept-ranges", "allow")
 ROOT_IS_ROOT = os.geteuid() == 0
 
@@ -506,7 +509,8 @@ def run_pipelined(name, port, root, failures):
 
 
 def run_changing(name, port, root, failures):
-    """A file cut, grown and removed while a slow client reads it."""
+    """A file cut, grown and removed while a slow client reads it. Where the system sends the file itself (`sendfile`), what is on its way
+    lies in the system's cache of the disk, and what stood there behind the cut may come as zeros, as nginx and Go send it too."""
     size = 32 * 1024 * 1024
     path = os.path.join(root, "changing.bin")
     for change in ("cut", "grow", "remove"):
@@ -526,7 +530,7 @@ def run_changing(name, port, root, failures):
             length = int([l for l in top.split(b"\r\n") if l.lower().startswith(b"content-length:")][0].split(b":")[1])
             time.sleep(0.3)
             if change == "cut":
-                os.truncate(path, 1024 * 1024)
+                os.truncate(path, CUT)
             elif change == "grow":
                 with open(path, "ab") as f:
                     f.write(b"x" * (8 * 1024 * 1024))
@@ -545,7 +549,7 @@ def run_changing(name, port, root, failures):
                 failures.append(f"{name}: a file that {change}s: {len(body)} bytes where the answer said {length}")
             elif change == "cut" and not closed:
                 failures.append(f"{name}: a file cut while sent: the whole length came, {len(body)} bytes")
-            elif change == "cut" and body != data[:len(body)]:
+            elif change == "cut" and (body[:CUT] != data[:CUT] or any(b and b != d for b, d in zip(body[CUT:], data[CUT:]))):
                 failures.append(f"{name}: a file cut while sent: other bytes than the file's")
             elif change != "cut" and (closed or body != data[:length]):
                 failures.append(f"{name}: a file that {change}s while sent: {len(body)} bytes, {'closed' if closed else 'open'}")
@@ -618,14 +622,14 @@ def stand(name, proc, port, root, failures, scale):
 
         def after(label, during):
             time.sleep(2)
+            if proc.poll() is not None:
+                sys.exit(f"{name}: {label}: the server ended with {proc.returncode}")
             quick = answers_quickly(port, root)
             now = held(proc.pid)
             line = (f"{name}: {label}: memory {base[0] / 1024:.1f} MB, {during[0] / 1024:.1f} while, {now[0] / 1024:.1f} after; "
                     f"descriptors {base[1]}, {during[1]} while, {now[1]} after")
             print(line, flush=True)
-            if proc.poll() is not None:
-                failures.append(f"{name}: {label}: the server ended with {proc.returncode}")
-            elif quick is None:
+            if quick is None:
                 failures.append(f"{name}: {label}: no answer afterwards")
             if now[1] > base[1] + 2:
                 failures.append(f"{name}: {label}: {now[1]} descriptors after, {base[1]} before")
@@ -687,6 +691,28 @@ def round_of(proc, port, root, failures, scale, name, after):
         peak = max(peak, held(proc.pid))
         reset(socks)
     after(f"{int(20 * scale) * 100} clients that reset after up to 1 MB", peak)
+    # clients that end what they send, take up to 3 MB as fast as they can and go with the rest unread, 16 at once: the
+    # system is then in the middle of sending, and on Linux it has a signal for who sends to a connection that has gone
+    going = [threading.Thread(target=go, args=(port, int(125 * scale), seed)) for seed in range(16)]
+    for one in going:
+        one.start()
+    for one in going:
+        one.join()
+    after(f"{16 * int(125 * scale)} clients that end their side and go after up to 3 MB", held(proc.pid) if proc.poll() is None else (0, 0))
+
+
+def go(port, count, seed):
+    rng = random.Random(seed)
+    for _ in range(count):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=20) as s:
+                s.sendall(request(port, b"GET", b"/huge.bin"))
+                s.shutdown(socket.SHUT_WR)
+                left = rng.randrange(1, 3 << 20)
+                while left > 0 and (got := s.recv(min(left, 262144))):
+                    left -= len(got)
+        except OSError:
+            pass
 
 
 # ---- the servers

@@ -1,0 +1,34 @@
+  left in the file: 0
+0 over TCP: 4 bytes, alike: true
+  left in the file: 0
+1 over TCP: 5 bytes, alike: true
+  left in the file: 0
+4095 over TCP: 4099 bytes, alike: true
+  left in the file: 0
+32767 over TCP: 32771 bytes, alike: true
+  left in the file: 0
+32768 over TCP: 32772 bytes, alike: true
+  left in the file: 0
+65536 over TCP: 65540 bytes, alike: true
+  left in the file: 0
+1048577 over TCP: 1048581 bytes, alike: true
+  left in the file: 0
+5000000 over TCP: 5000004 bytes, alike: true
+  left in the file: 2000000
+3000000 of it over a local connection: 3000004 bytes, alike: true
+  left in the file: 5000000
+0 of it over a local connection: 4 bytes, alike: true
+after 10: 4999990
+after 100 more: 4999890, alike: true
+five from the end: 5
+past the end: 0
+the last of it in a file: true
+2500 of a reader that does not say: true, in 3 writes, unknown left
+the rest: true, in 11 writes
+memory: 300
+memory: 0, written in all: 10300
+a connection: unknown
+all it gave in a file: true
+21 of 20: invalid input, 20 written
+21 of 20 that do not say: invalid input, 20 written
+a file the system makes: unknown, all of it: true

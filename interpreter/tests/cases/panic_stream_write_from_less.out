@@ -1,0 +1,4 @@
+panic: `writeFromAsync` writes 0 bytes or more, not -1
+  --> panic_stream_write_from_less.sg:7:15
+ 7 |     try await kept.writeFromAsync(ref source, length)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

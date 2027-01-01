@@ -318,7 +318,9 @@
   connection written by several tasks (`writeBytes` through a `shared` stream, or one inside a `shared` value: one task
   writes, and the others send it what they have over a `Channel`, 4351); the reader of a connection
   kept in a field or given back (it carries a borrow; `StreamReader<from conn>`), a writer of a connection,
-  `sendfile`, and the block of a reader let go while its connection is idle, as Go's pool does (1741). An
+  a file the system sends by itself on Windows (`TransmitFile`), through TLS, and from one file to another
+  (`copy_file_range`), all of which `writeFromAsync` reads and writes (4675), and the block of a reader let go
+  while its connection is idle, as Go's pool does (1741). An
   `HttpConnection` over a stream behind an `IStream*`: the connection is generic in its stream, and the program
   writes the struct that passes each call on (3006). Of sockets of the machine: the abstract names of
   Linux, datagrams, who the other side is (`SO_PEERCRED`), a descriptor sent over one, and `socketpair` (1964).

@@ -1860,6 +1860,25 @@ static int sg_reader_position(sg_reader* r, int64_t* at) {
     *at = file - (r->len - r->at);
     return 0;
 }
+/* `reader.remainingBytes()` (choice 4675): the size of the file less the place where the reader stands,
+   which it has counted itself, since no one else reads through its handle; -1 for what has no size, which
+   are the input, a pipe and a connection, and for a file that gives more than it says it holds, as those
+   of `/proc` say 0. A reader that has come as far as the size its file says asks for one byte more, to
+   tell that file from one that is at its end; such a read has no disk to wait for. */
+static int64_t sg_reader_left(const sg_reader* r) {
+    if (r == &sg_stdin || r->sock) return -1;
+    int64_t held = r->len - r->at, size = 0, next = r->done + held, more = 0;
+    if (r->ended) return held;
+    if (sg_sys_end(r->fd, &size)) return -1;
+    if (next < size) return size - next + held;
+    uint8_t byte;
+    if (sg_sys_read_at(r->fd, &byte, 1, next, &more)) return -1;
+#if defined(_WIN32)
+    /* A read at a place moves where the file stands there. */
+    if (more > 0 && !r->placed) (void)sg_sys_seek(r->fd, next);
+#endif
+    return more > 0 ? -1 : held;
+}
 /* `writer.seek(from)`: what the block holds is written first. `Stdout`, `Stderr`, the input of
    another program and a writer that writes at the end are `NotSeekable`. */
 static int sg_writer_seek(sg_writer* w, int kind, int64_t offset, int64_t* at) {

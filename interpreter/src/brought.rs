@@ -31,6 +31,10 @@ pub const STD_STREAM_CALLS: &[&str] = &["remoteAddress", "localAddress", "closeS
 /// gets the file of the contracts of a stream, whose code splits a connection.
 pub const STD_CONNECTIONS: &[&str] = &["TcpStream", "TcpListener", "UnixStream", "UnixListener"];
 
+/// The methods a stream of the language has from its contract, which the language's own module does
+/// (choice 4675): a program that names one, and a file or a connection, gets the file of the contracts.
+pub const STD_CONTRACT_CALLS: &[&str] = &["remainingBytes", "writeFromAsync"];
+
 /// The methods of `char` that the language's own module does the work of (`c.category()` gives a
 /// `UnicodeCategory`): a program that names one gets its file.
 pub const STD_CHAR_CALLS: &[&str] = &["category"];
@@ -44,7 +48,7 @@ const STD_ASKED: &[&str] = &["File", "StreamReader", "StreamWriter", "split", "d
 
 /// Whether `add_std` asks for a name; `types`: those `std` declares, in the order of their bytes.
 pub fn may_bring(name: &str, types: &[&str]) -> bool {
-    types.binary_search(&name).is_ok() || [STD_FILE_CALLS, STD_READER_CALLS, STD_STREAM_CALLS, STD_CHAR_CALLS, STD_CONNECTIONS, STD_ASKED].iter().any(|names| names.contains(&name))
+    types.binary_search(&name).is_ok() || [STD_FILE_CALLS, STD_READER_CALLS, STD_STREAM_CALLS, STD_CONTRACT_CALLS, STD_CHAR_CALLS, STD_CONNECTIONS, STD_ASKED].iter().any(|names| names.contains(&name))
 }
 
 /// The names in a file from `start` on that may bring a file of `std` (`Sources::add_std`), those

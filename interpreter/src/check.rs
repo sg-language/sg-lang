@@ -27831,7 +27831,7 @@ impl<'a> Checker<'a> {
             _ => {
                 let known: &[&str] = match target {
                     Ty::Reader(_) => &["readLineAsync", "readLineBytesAsync", "readTextAsync", "readBytesAsync", "readSomeAsync", "fillAsync", "lockAsync", "lockSharedAsync"],
-                    _ => &["writeAsync", "writeLineAsync", "writeBytesAsync", "writePiecesAsync", "flushAsync", "closeAsync", "seekAsync", "syncDataAsync", "syncAsync", "setLengthAsync", "lockAsync", "lockSharedAsync", "unlockAsync"],
+                    _ => &["writeAsync", "writeLineAsync", "writeBytesAsync", "writePiecesAsync", "writeFromAsync", "flushAsync", "closeAsync", "seekAsync", "syncDataAsync", "syncAsync", "setLengthAsync", "lockAsync", "lockSharedAsync", "unlockAsync"],
                 };
                 let diag = Diag::error(name_span, format!("`{target}` has no method `{name}`"));
                 return Err(meant_among(diag, name, known, "async methods"));
@@ -28367,6 +28367,15 @@ impl<'a> Checker<'a> {
                 vec![Ty::Read(Box::new(Ty::Reader(false))), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Long)))))],
                 io(Ty::Void),
             ),
+            "readerLeft" => (SystemCall::ReaderLeft, vec![Ty::Read(Box::new(Ty::Reader(false)))], Ty::Int(IntTy::Long)),
+            "sendFileAsync" => {
+                let contract = |name: &str| Ty::Ref(Box::new(Ty::Interface(name.to_string())));
+                (
+                    SystemCall::SendFileAsync,
+                    vec![contract("std.IAsyncWriter"), bytes(), contract("std.IAsyncReader"), Ty::Int(IntTy::Long), Ty::Read(Box::new(Ty::Token))],
+                    Ty::Task(Box::new(io(Ty::Int(IntTy::Long)))),
+                )
+            }
             "tempFolder" => (SystemCall::TempFolder, Vec::new(), io(Ty::Str)),
             "unmap" => (SystemCall::Unmap, vec![Ty::Raw(Box::new(Ty::Int(IntTy::Byte))), Ty::Int(IntTy::Long)], Ty::Void),
             "variable" => (SystemCall::Variable, vec![text(), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Bool),
@@ -28599,7 +28608,7 @@ impl<'a> Checker<'a> {
         }
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::StartInTurnAsync | SystemCall::LogFeedNextAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::SendFileAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::StartInTurnAsync | SystemCall::LogFeedNextAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));
@@ -28767,8 +28776,8 @@ impl<'a> Checker<'a> {
                 let known: &[&str] = match target {
                     Ty::Listener(Net::Tcp) => &["accept", "acceptAsync", "port"],
                     Ty::Listener(Net::Unix) => &["accept", "acceptAsync"],
-                    Ty::Socket(Net::Unix) => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "split"],
-                    _ => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "reader", "closeSending", "split", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
+                    Ty::Socket(Net::Unix) => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "writeFromAsync", "reader", "closeSending", "split"],
+                    _ => &["readBytes", "readBytesAsync", "writeBytes", "writeBytesAsync", "writePieces", "writePiecesAsync", "writeFromAsync", "reader", "closeSending", "split", "setNoDelay", "setKeepAlive", "remoteAddress", "localAddress"],
                 };
                 let diag = Diag::error(name_span, format!("`{target}` has no method `{name}`"));
                 let other = match (target, base) {
@@ -28776,6 +28785,7 @@ impl<'a> Checker<'a> {
                     (Ty::Socket(_), "send" | "write" | "writeAll" | "sendAll") => Some(if is_async { "writeBytesAsync" } else { "writeBytes" }),
                     (Ty::Socket(_), "intoSplit" | "into_split" | "tee" | "halves") => Some("split"),
                     (Ty::Socket(_), "sendPieces" | "writev" | "sendVectored" | "writeVectored" | "sendAllPieces") => Some(if is_async { "writePiecesAsync" } else { "writePieces" }),
+                    (Ty::Socket(_), "sendFile" | "sendfile" | "transmitFile" | "writeFile" | "writeFrom" | "copyFrom" | "readFrom") => Some("writeFromAsync"),
                     _ => None,
                 };
                 return Err(match (target, base) {
@@ -28920,10 +28930,11 @@ impl<'a> Checker<'a> {
     /// for `IStream` (choice 3463): a connection keeps nothing back, is closed where it ends and
     /// closes its sending side without waiting, so it has them through the contract only, and the
     /// function of the language's own module that does the method for the table does it here too
-    /// (`TcpStreamAs.flush(ref stream)`), as it does `split` wherever it is written. It is given the
-    /// connection first: lent with `ref`, or handed over to the one that closes or splits.
+    /// (`TcpStreamAs.flush(ref stream)`), as it does `split` wherever it is written, and
+    /// `remainingBytes` and `writeFromAsync` of any stream that has them (choice 4675). It is given the
+    /// stream first: lent as the function takes it, or handed over to the one that closes or splits.
     #[allow(clippy::too_many_arguments)]
-    fn socket_contract(
+    fn stream_contract(
         &mut self,
         recv: &mut Expr,
         recv_ty: &Ty,
@@ -28938,21 +28949,30 @@ impl<'a> Checker<'a> {
         span: Span,
         awaited: bool,
     ) -> Res<Ty> {
-        let (owner, _) = target.contracts().expect("a connection has its contracts");
+        let (owner, _) = target.contracts().expect("a stream has its contracts");
         let this = match &sig.params[0] {
             Ty::Ref(_) => This::Ref,
+            Ty::Read(_) => This::Read,
             _ => This::Value,
         };
         self.takes_this(recv, recv_ty, target, this, name, writable, borrowed, is_place)?;
-        if this == This::Ref {
-            self.touch(recv, Access::Write);
+        match this {
+            This::Ref => self.touch(recv, Access::Write),
+            This::Read => self.touch(recv, Access::Read),
+            This::Value => {}
         }
         let written = Expr { kind: ExprKind::Var(STD_MODULE.to_string()), span: recv.span, ty: Ty::Void, moved: false };
         let stream = std::mem::replace(recv, written);
         let at = stream.span;
+        // The reader of a connection is lent as any reader is.
+        let lent = match target {
+            Ty::Reader(_) => Ty::Reader(false),
+            other => other.clone(),
+        };
         let first = match this {
-            This::Ref => Expr { kind: ExprKind::Borrow { mutable: true, expr: Box::new(stream) }, span: at, ty: Ty::Ref(Box::new(target.clone())), moved: false },
-            _ => stream,
+            This::Ref => Expr { kind: ExprKind::Borrow { mutable: true, expr: Box::new(stream) }, span: at, ty: Ty::Ref(Box::new(lent)), moved: false },
+            This::Read => Expr { kind: ExprKind::Borrow { mutable: false, expr: Box::new(stream) }, span: at, ty: Ty::Read(Box::new(lent)), moved: false },
+            This::Value => stream,
         };
         args.insert(0, first);
         self.fill_defaults(name, sig, args, span)?;
@@ -30042,6 +30062,14 @@ impl<'a> Checker<'a> {
             self.note_routed(name_span, target, name);
             return self.reader_info(recv, target, args, callee, span);
         }
+        // What a stream has from its contract (choice 4675): `remainingBytes` of a reader, and
+        // `writeFromAsync` of a writer and of a connection.
+        if matches!((target, name), (Ty::Reader(_), "remainingBytes") | (Ty::Writer | Ty::Socket(_), "writeFromAsync")) {
+            if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
+                self.note_routed(name_span, target, name);
+                return self.stream_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);
+            }
+        }
         if matches!(target, Ty::Reader(_) | Ty::Writer) && matches!(name, "lockAsync" | "lockSharedAsync") {
             self.note_routed(name_span, target, name);
             return self.lock_async(recv, target, writable, borrowed, name, name_span, args, callee, span, awaited);
@@ -30067,14 +30095,15 @@ impl<'a> Checker<'a> {
             return self.char_category(recv, args, callee, span);
         }
         // A connection in a copy of a generic function that asks for a contract of a stream
-        // (choices 2950, 3463): the `flush`, the `close` and the `closeSendingAsync` of the
-        // contract, which a connection has through it alone, are done by the language's own module.
+        // (choices 2950, 3463, 4675): the `flush`, the `close`, the `closeSendingAsync` and the
+        // `remainingBytes` of the contract, which a connection has through it alone, are done by the
+        // language's own module.
         // So is `split`, everywhere: it is a connection's own (choice 4337).
-        let through_contract = matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync") && COPY.with(|copy| copy.borrow().is_some());
+        let through_contract = matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync" | "remainingBytes") && COPY.with(|copy| copy.borrow().is_some());
         if matches!(target, Ty::Socket(_)) && (name == "split" || through_contract) {
             if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
                 self.note_routed(name_span, target, name);
-                return self.socket_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);
+                return self.stream_contract(recv, &recv_ty, target, writable, borrowed, is_place, name, sig, args, callee, span, awaited);
             }
         }
         if matches!(target, Ty::Listener(_) | Ty::Socket(_)) {
@@ -31648,7 +31677,7 @@ impl<'a> Checker<'a> {
             (_, "unlock") => StreamCall::Unlock,
             _ => {
                 let known: &[&str] = match target {
-                    Ty::Reader(_) => &["readLine", "readLineBytes", "readText", "lines", "readBytes", "readSome", "fill", "buffered", "consume", "seek", "position", "info", "isTerminal", "lock", "lockShared", "tryLock", "tryLockShared", "unlock"],
+                    Ty::Reader(_) => &["readLine", "readLineBytes", "readText", "lines", "readBytes", "readSome", "fill", "buffered", "consume", "seek", "position", "remainingBytes", "info", "isTerminal", "lock", "lockShared", "tryLock", "tryLockShared", "unlock"],
                     _ => &["write", "writeLine", "writeBytes", "writePieces", "flush", "close", "seek", "position", "openReader", "syncData", "sync", "setLength", "isTerminal", "lock", "lockShared", "tryLock", "tryLockShared", "unlock"],
                 };
                 // Names other languages give the lock of a file.

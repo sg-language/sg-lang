@@ -27,19 +27,33 @@ public interface IWriter : IClosable {
 }
 
 // The async side of `IReader`: the same, without holding the thread while the bytes come. A token
-// that is cancelled ends the wait with `IoError.Cancelled`.
+// that is cancelled ends the wait with `IoError.Cancelled`. `remainingBytes` says how many bytes
+// are still to be read, for a reader that knows (choice 4675): a file knows its size, bytes in
+// memory are there, a body of HTTP has its length. A reader that does not write it says `null`, so
+// nothing is promised for it: whoever needs the count reads to the end.
 public interface IAsyncReader {
     async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)
+    long? remainingBytes(read this) {
+        return null
+    }
 }
 
 // The async side of `IWriter`: the same, without holding the thread while the bytes go. A token
 // that is cancelled ends a write or a flush with `IoError.Cancelled`; closing is not cancelled, so
 // `closeAsync` takes no token. An interface over `IClosable` whose closing is `closeAsync` is closed
 // with it: `try await writer.closeAsync()` before an `IAsyncWriter*` ends.
+//
+// `writeFromAsync` writes what `source` still holds, to its end, or exactly `length` bytes of it,
+// and the rest stays in the source; one that ends before them is `InvalidInput` (choice 4675). The
+// bytes go through a block of 64 KB at most; a file goes from the system straight to a connection,
+// on Linux and macOS. A writer has it without writing it.
 public interface IAsyncWriter : IClosable {
     async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)
     async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)
     async Result<void, IoError> closeAsync(this)
+    async Result<void, IoError> writeFromAsync(ref this, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None) {
+        return await streamCopyAsync(ref this, ref source, length, token)
+    }
 }
 
 // A reader that moves (choice 2996): `seek` goes to a place, as a `StreamReader`'s does, and gives
@@ -123,6 +137,11 @@ public struct MemoryReader : ISeekableReader, IAsyncReader {
         return this.readBytes(ref buffer)
     }
 
+    // How many bytes the reads have still to give, never `null`.
+    public long? remainingBytes(read this) {
+        return (this.bytes.length() - this.at).max(0)
+    }
+
     // Goes to a place, counted from the start, from where the reader stands or from the end, and
     // gives it. A place past the end is taken, and reads there give 0.
     public Result<long, IoError> seek(ref this, SeekFrom to) {
@@ -194,6 +213,60 @@ public struct MemoryWriter : IWriter, IAsyncWriter {
     }
 }
 
+// The most bytes `writeFromAsync` reads at once, and the first read of a source that does not say how
+// much it holds, which grows with each read that fills it: a short one takes no large block.
+const nint CopyMost = 65536
+const nint CopyFirst = 4096
+
+// `writeFromAsync` of every writer (choice 4675): one function for all of them, since each type that
+// names the contract has a copy of the method. The system sends what it can of a file to a connection
+// (`System.sendFileAsync`, 0 or less where it sends none); the rest is read and written, a block at a
+// time.
+async Result<void, IoError> streamCopyAsync(ref IAsyncWriter writer, ref IAsyncReader source, long? length, read CancellationToken token) {
+    long left = length ?? -1
+    if length is not null && left < 0 {
+        panic($"`writeFromAsync` writes 0 bytes or more, not {left}")
+    }
+    var block = List<byte>()
+    var ask = CopyFirst
+    while left != 0 {
+        long most = ask
+        // A length the program gave is taken as it is: the read of a source that ends before it tells.
+        long? known = left
+        if left < 0 {
+            known = source.remainingBytes()
+        }
+        if known is not null {
+            if known == 0 {
+                break
+            }
+            most = known
+            var sent = try await System.sendFileAsync(ref writer, "".asBytes(), ref source, most, token)
+            if sent > 0 {
+                left = left > 0 ? left - sent : left
+                continue
+            }
+        }
+        var room = (nint)most.min(CopyMost).max(1)
+        if room > block.length() {
+            block = List<byte>.repeat(0, room)
+        }
+        var n = try await source.readBytesAsync(ref block[0..room], token)
+        if n == 0 {
+            if left > 0 {
+                return Error(IoError.InvalidInput)
+            }
+            break
+        }
+        if n == ask && ask < CopyMost {
+            ask *= 4
+        }
+        try await writer.writeBytesAsync(block[0..n], token)
+        left = left > 0 ? left - n : left
+    }
+    return Ok()
+}
+
 // What a `StreamReader` does for `IReader`, `IAsyncReader` and `ISeekableReader`: the functions
 // the table of a `StreamReader` for those interfaces holds, each with the reader as its first
 // parameter. Never built, and not named by a program: the compiler finds them by the names of the
@@ -211,6 +284,16 @@ struct StreamReaderAs {
 
     async Result<nint, IoError> readBytesAsync(ref StreamReader reader, ref byte[] buffer, read CancellationToken token) {
         return await reader.readSomeAsync(ref buffer, token)
+    }
+
+    // A file knows its size; the input, a pipe and a connection give their bytes as they come, and a
+    // file the system makes as it is read, as those of `/proc`, does not say how many they are.
+    long? remainingBytes(read StreamReader reader) {
+        var left = System.readerLeft(reader)
+        if left < 0 {
+            return null
+        }
+        return left
     }
 }
 
@@ -239,6 +322,10 @@ struct StreamWriterAs {
     async Result<void, IoError> closeAsync(StreamWriter writer) {
         return await writer.closeAsync()
     }
+
+    async Result<void, IoError> writeFromAsync(ref StreamWriter writer, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None) {
+        return await streamCopyAsync(ref writer, ref source, length, token)
+    }
 }
 
 // What a `TcpStream` does for the four contracts and `IStream`, the same way. A connection keeps
@@ -251,6 +338,11 @@ struct TcpStreamAs {
 
     async Result<nint, IoError> readBytesAsync(ref TcpStream stream, ref byte[] buffer, read CancellationToken token) {
         return await stream.readBytesAsync(ref buffer, token)
+    }
+
+    // What is still to come is known to the other side alone.
+    long? remainingBytes(read TcpStream stream) {
+        return null
     }
 
     Result<void, IoError> writeBytes(ref TcpStream stream, read byte[] bytes) {
@@ -293,6 +385,10 @@ struct TcpStreamAs {
         return Ok()
     }
 
+    async Result<void, IoError> writeFromAsync(ref TcpStream stream, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None) {
+        return await streamCopyAsync(ref stream, ref source, length, token)
+    }
+
     StreamHalves split(TcpStream stream) {
         var whole = new shared SplitTcp { stream = stream }
         return StreamHalves { reader = new TcpReadHalf { whole = share whole }, writer = new TcpWriteHalf { whole = whole, closed = false } }
@@ -307,6 +403,11 @@ struct UnixStreamAs {
 
     async Result<nint, IoError> readBytesAsync(ref UnixStream stream, ref byte[] buffer, read CancellationToken token) {
         return await stream.readBytesAsync(ref buffer, token)
+    }
+
+    // What is still to come is known to the other side alone.
+    long? remainingBytes(read UnixStream stream) {
+        return null
     }
 
     Result<void, IoError> writeBytes(ref UnixStream stream, read byte[] bytes) {
@@ -347,6 +448,10 @@ struct UnixStreamAs {
 
     async Result<void, IoError> closeAsync(UnixStream stream) {
         return Ok()
+    }
+
+    async Result<void, IoError> writeFromAsync(ref UnixStream stream, ref IAsyncReader source, long? length = null, read CancellationToken token = CancellationToken.None) {
+        return await streamCopyAsync(ref stream, ref source, length, token)
     }
 
     StreamHalves split(UnixStream stream) {

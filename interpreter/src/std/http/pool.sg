@@ -823,7 +823,7 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
                     // The head is the whole request, so it waits as the last piece of a body does.
                     // A stream that has ended gave nothing: the request may still be sent again.
                     taken = true
-                    try await httpEndedAsync(ref reader, token)
+                    try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
                     taken = false
                 }
                 // The head goes before the stream is read, as Go's does for a body not held in
@@ -832,7 +832,7 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
                 try await conn.sendOutAsync(token)
                 taken = true
                 if length != 0 {
-                    try await httpCopyAsync(ref conn, ref reader, length, token)
+                    try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
                 }
                 try await conn.endAsync(token)
             }
@@ -846,62 +846,6 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
     try await conn.receiveHeadAsync(token)
     return Ok(true)
 }
-
-// Sends what `reader` gives, in pieces of 64 KB: with `length` exactly so many bytes, fewer or more
-// being `Io(InvalidInput)`. Over HTTP/1.1 a body is whole for the server once its length has come,
-// so the last piece waits until the stream has ended: one that has more is never taken for whole
-// (choice 4677). It stops when the server answered before the body went, or stopped reading it: the
-// rest of the stream is not read for nothing, and its answer is read next (choice 3464).
-async Result<void, HttpClientError> httpCopyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
-    // A list, as every large buffer of a function that waits: an array would stand in the task.
-    var buffer = List<byte>.repeat(0, HttpStreamPiece)
-    var left = length ?? -1
-    if left == 0 {
-        return await httpEndedAsync(ref reader, token)
-    }
-    while left != 0 && !conn.sendBroke {
-        var room = buffer.length()
-        if left > 0 && left < room {
-            room = (nint)left
-        }
-        var n = try httpStreamRead(await reader.readBytesAsync(ref buffer[0..room], token))
-        if n == 0 {
-            if left > 0 {
-                return Error(HttpClientError.Io(IoError.InvalidInput))
-            }
-            break
-        }
-        if n == left {
-            try await httpEndedAsync(ref reader, token)
-        }
-        try await conn.writeAsync(buffer[0..n], token)
-        if left > 0 {
-            left -= n
-        }
-    }
-    return Ok()
-}
-
-// Whether a stream that gave its length ends there: `Io(InvalidInput)` when it has more.
-async Result<void, HttpClientError> httpEndedAsync(ref IHttpBodyStream* reader, read CancellationToken token) {
-    var more = byte[1](0)
-    if try httpStreamRead(await reader.readBytesAsync(ref more[..], token)) > 0 {
-        return Error(HttpClientError.Io(IoError.InvalidInput))
-    }
-    return Ok()
-}
-
-// A read of a body's stream as the client tells it: its cancellation is the call's.
-Result<nint, HttpClientError> httpStreamRead(Result<nint, IoError> got) {
-    match got {
-        Ok(n) => return Ok(n)
-        Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
-        Error(e) => return Error(HttpClientError.Io(e))
-    }
-}
-
-// The piece a body's stream is read and sent in.
-const nint HttpStreamPiece = 65536
 
 // Whether a request may be sent again (choice 3417).
 bool httpRepeatable(read HttpRequestMessage request) {
@@ -1841,6 +1785,23 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
                 opening.give(this.packed[..n])
             }
         }
+    }
+
+    // What is still to come of a body whose length the answer said, or that is held in memory; `null`
+    // for one in chunks, one that lasts until the close, and one that is opened as it is read.
+    public long? remainingBytes(read this) {
+        if this.opening is not null || this.sniffing {
+            return null
+        }
+        var held = read this.held
+        if held is not null {
+            return held.conn.remainingBytes()
+        }
+        var stream = read this.stream
+        if stream is not null {
+            return stream.remainingBytes()
+        }
+        return this.memory.length() - this.at
     }
 
     // The whole body, up to `maxBodyBytes` of the client's connections (`TooLarge` past it), 4 MB

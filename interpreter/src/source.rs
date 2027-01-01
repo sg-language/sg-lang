@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::ast::ModuleMap;
-use crate::brought::{may_bring, names_brought, names_within, ADDRESS_TEXT, STD_CHAR_CALLS, STD_CONNECTIONS, STD_FILE_CALLS, STD_READER_CALLS};
+use crate::brought::{may_bring, names_brought, names_within, ADDRESS_TEXT, STD_CHAR_CALLS, STD_CONNECTIONS, STD_CONTRACT_CALLS, STD_FILE_CALLS, STD_READER_CALLS};
 pub use crate::brought::{STD_NEEDS_NO_LINE, STD_STREAM_CALLS};
 use crate::fetch;
 use crate::project::{self, Project};
@@ -580,6 +580,9 @@ impl Sources {
             // has a `split` too, so a program that names no connection does without the file.
             if named.has("split") && STD_CONNECTIONS.iter().any(|name| named.has(name)) {
                 named.0.insert("StreamHalves".to_string());
+            }
+            if STD_CONTRACT_CALLS.iter().any(|name| named.has(name)) && ["File", "StreamReader", "StreamWriter"].iter().chain(STD_CONNECTIONS).any(|name| named.has(name)) {
+                named.0.insert("IAsyncWriter".to_string());
             }
             if STD_CHAR_CALLS.iter().any(|name| named.has(name)) {
                 named.0.insert("UnicodeCategory".to_string());

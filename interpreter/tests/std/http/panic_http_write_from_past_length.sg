@@ -1,0 +1,25 @@
+// A number of a source's bytes past the length an answer was begun with is a mistake of the program, as a part
+// written by hand is (choices 1865 and 4675).
+
+async Result<void, IoError> serve(TcpStream stream) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var source = MemoryReader(List<byte>.repeat('a', 6))
+        try await conn.beginAsync(200, "text/plain", 4)
+        try await conn.writeFromAsync(ref source, 3)
+        try await conn.writeFromAsync(ref source, 2)
+        try await conn.endAsync()
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var client = try await TcpStream.connectAsync(address)
+    var accepted = try await listener.acceptAsync()
+    try await client.writeBytesAsync("GET / HTTP/1.1\r\nHost: h\r\n\r\n".asBytes())
+    try await serve(accepted)
+    return Ok()
+}

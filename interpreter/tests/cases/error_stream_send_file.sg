@@ -1,0 +1,9 @@
+// A file is sent by the call every writer has, whose name the error gives (choice 4675).
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var out = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var file = try await File.openAsync("film.mp4")
+    try await out.sendFileAsync(ref file)
+    return Ok()
+}

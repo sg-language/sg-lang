@@ -1,0 +1,74 @@
+// A connection whose other side goes while the system sends a file to it (`writeFromAsync`, choice 4675). The
+// other side ends what it sends, takes some of the file, and goes with more of it unread, over TCP and over a
+// Unix socket, many of them at once. The system then stops in the middle of a call some of whose bytes went, and
+// Linux has a signal for the program that would end it. Each write ends with an error, and the program goes on.
+
+// Takes `most` bytes or a little more, and goes.
+async void taking<S>(S connection, long most) where S : IStream {
+    _ = await connection.closeSendingAsync()
+    var block = List<byte>.repeat(0, 200000)
+    long left = most
+    while left > 0 {
+        match await connection.readBytesAsync(ref block[..]) {
+            Ok(0) => break
+            Ok(n) => left -= n
+            Error(_) => break
+        }
+    }
+    _ = await connection.closeAsync()
+}
+
+async Result<bool, IoError> cut(ref IStream out, read string path, Task<void> other) {
+    var file = try await File.openAsync(path)
+    var stopped = await out.writeFromAsync(ref file) is Error(_)
+    await other
+    return Ok(stopped)
+}
+
+// How many of 50 writes, one after another, ended with an error.
+async Result<int, IoError> overTcp(string path) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var stopped = 0
+    for turn in 0..50 {
+        var out = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+        var other = taking(try await listener.acceptAsync(), turn * 60000 + 1)
+        if try await cut(ref out, path, other) {
+            stopped += 1
+        }
+    }
+    return Ok(stopped)
+}
+
+async Result<int, IoError> overUnix(string path, string socket) {
+    var listener = try UnixListener.bind(socket)
+    var stopped = 0
+    for turn in 0..50 {
+        var out = try await UnixStream.connectAsync(socket)
+        var other = taking(try await listener.acceptAsync(), turn * 60000 + 1)
+        if try await cut(ref out, path, other) {
+            stopped += 1
+        }
+    }
+    return Ok(stopped)
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "large")
+    var large = try await File.createAsync(path)
+    try await large.setLengthAsync(64000000)
+    try await large.closeAsync()
+    var tasks = List<Task<Result<int, IoError>>>()
+    for _ in 0..12 {
+        tasks.add(overTcp(path.clone()))
+    }
+    tasks.add(overUnix(path.clone(), Path.join(folder, "s")))
+    tasks.add(overUnix(path.clone(), Path.join(folder, "t")))
+    var stopped = 0
+    for count in await Task.whenAll(tasks) {
+        stopped += try count
+    }
+    print($"{stopped} of 700 ended with an error")
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}
