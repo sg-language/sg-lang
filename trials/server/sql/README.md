@@ -60,7 +60,7 @@ Each of the four is asked in three ways, since a server may do well in one and n
 ## Whom it favours, and what to know
 
 - **SG puts the session back each time a connection is taken again**, in the trip of its first command; the others leave it as its last owner did ([the pool](../../std/database.md#pool) has more). The database runs nine more commands for it, once for each answer. That is against SG, and is what its promise costs.
-- **SG speaks to PostgreSQL through libpq**, a library of C that takes numbers and dates as text. `pgx` and `tokio-postgres` speak its protocol themselves, in its binary form.
+- **SG speaks to PostgreSQL through libpq**, a library of C. `pgx` and `tokio-postgres` speak its protocol themselves, in its binary form. SG's driver sends numbers and dates as texts, and has the rows in the binary form from the second run of a command on a connection.
 - **The twenty commands of `queries` wait for one another, in every language.** `tokio-postgres` can have them on their way at once over one connection, and TechEmpower's axum does so; `pgx` and `DbSource` can send them as one batch, which TechEmpower does not allow for reading. What sending together saves is seen in `updates`, whose writing does so, and in
   [`batch`](../../std/database.md#postgres).
 - **The writing of `updates` is each library's own way to send many commands in one trip**: `executeBatchAsync` in SG, `SendBatch` in `pgx`, and commands that are not waited for one by one, between `begin` and `commit`, in `tokio-postgres`. TechEmpower's Rust writes all rows with one command that has a list of the numbers (`unnest`); a list cannot be given as a value in SG.

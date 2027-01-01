@@ -89,6 +89,9 @@ and 19.
   `columns`, `name` and `value` until the next command, which lets go of the rows left unread. A command that gives
   several results moves to the next by `nextResultAsync`, which lets go of the rows left unread; its body reads them
   and gives `false`, for a driver of one result.
+- `streamAsync` is `queryAsync` for a command whose rows a `DbReader` reads one after the other, of which there may be
+  very many (choice 4690); its body calls `queryAsync`. The PostgreSQL of the example has the server asked there what
+  the columns of a statement are before it first runs, so that all its rows come as the server's own bytes.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
 - A cancelled token gives `DbError.Cancelled`, and a failure of the database a `new DbFailure` with its code,

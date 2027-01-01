@@ -90,6 +90,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
        async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)
        // the rows of a command, read on the connection, one command at a time
        async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)
+       // the same for the rows of a reader, with a body that calls it (choice 4690)
+       async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token)
        async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)
        async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)
        nint columns(read this)
