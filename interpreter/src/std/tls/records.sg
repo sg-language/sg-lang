@@ -280,23 +280,34 @@ struct Protection {
         return nonce
     }
 
-    // Writes `text` as one record of the kind `kind` at the start of `out`, and gives its length:
-    // as it is while the direction has no key, else sealed, with its kind after it and the header
-    // as what is sealed with it. `out` has room for the record, `addedBytes()` more than the text.
+    // Where the text of a record lies in it: after its header and, in TLS 1.2, the part of the nonce
+    // that is sent.
+    nint textAt(read this) {
+        return RecordHeaderBytes + (this.legacy && !this.isClear() ? this.explicitBytes() : 0)
+    }
+
+    // Writes `text` as one record of the kind `kind` at the start of `out`, and gives its length
+    // (`sealWritten`).
     nint seal(ref this, byte kind, read byte[] text, ref byte[] out) {
-        nint length = text.length()
+        nint from = this.textAt()
+        out[from..from + text.length()].copyFrom(text)
+        return this.sealWritten(kind, text.length(), ref out)
+    }
+
+    // Makes the `length` bytes of text that lie at `textAt()` of `out` one record of the kind `kind` at
+    // its start, and gives the length of that: as they are while the direction has no key, else sealed
+    // where they lie (choice 4425), with their kind after them and the header as what is sealed with
+    // them. `out` has room for the record, `addedBytes()` more than the text.
+    nint sealWritten(ref this, byte kind, nint length, ref byte[] out) {
         if this.isClear() {
             writeHeader(kind, length, ref out)
-            out[RecordHeaderBytes..RecordHeaderBytes + length].copyFrom(text)
             return RecordHeaderBytes + length
         }
         if this.legacy {
-            return this.seal12(kind, text, ref out)
+            return this.seal12(kind, length, ref out)
         }
         nint sealedLength = length + 1 + TagBytes
         writeHeader(RecordApplicationData, sealedLength, ref out)
-        // The text and its kind where the record goes, and sealed there (choice 4425).
-        out[RecordHeaderBytes..RecordHeaderBytes + length].copyFrom(text)
         out[RecordHeaderBytes + length] = kind
         var header = byte[5]
         header.copyFrom(out[..RecordHeaderBytes])
@@ -399,15 +410,13 @@ struct Protection {
         return nonce
     }
 
-    nint seal12(ref this, byte kind, read byte[] text, ref byte[] out) {
-        nint length = text.length()
+    nint seal12(ref this, byte kind, nint length, ref byte[] out) {
         nint prefix = this.explicitBytes()
         nint sealedLength = prefix + length + TagBytes
         writeHeader(kind, sealedLength, ref out)
         var additional = this.additional12(kind, length)
         out[RecordHeaderBytes..RecordHeaderBytes + prefix].copyFrom(additional[..prefix])
         nint from = RecordHeaderBytes + prefix
-        out[from..from + length].copyFrom(text)
         this.sealInPlace(this.nonce12(additional[..prefix]), additional, ref out[from..RecordHeaderBytes + sealedLength])
         this.sequence += 1
         return RecordHeaderBytes + sealedLength

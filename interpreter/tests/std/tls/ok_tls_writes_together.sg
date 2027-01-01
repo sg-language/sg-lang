@@ -1,0 +1,401 @@
+// What a side of TLS is given to write goes out in records of 16 KB that are filled, the end of one
+// piece and the start of the next in one record, and several records in one write of the stream under it
+// (choice 4698): of each write of the program the records are shown, by the bytes of text in them, and at
+// the end whether they took fewer writes of that stream. Where the stream takes its time, the next of its
+// writes has one record. Bytes and pieces, waiting on the thread and not, by the whole stream and by the
+// writing half of one that was split; the other side reads all of it in the order it was written.
+
+byte letter(nint at) {
+    return (byte)('a' + at % 23)
+}
+
+// The records since they were last shown, by the bytes of text in each, and how many each write of the
+// stream under TLS held; the same of all of them, and whether one was cut by the end of a write.
+struct Seen {
+    List<nint> records
+    List<nint> writes
+    nint allRecords
+    nint allWrites
+    bool cut
+    // The stream takes its time for each write.
+    bool slow
+}
+
+// Sees the records of a write; gives how long it takes, in milliseconds.
+int see(shared locked Seen seen, read byte[] bytes) {
+    lock seen as s {
+        nint at = 0
+        nint records = 0
+        while at + 5 <= bytes.length() {
+            nint length = (nint)bytes[at + 3] << 8 | (nint)bytes[at + 4]
+            // The kind of the record and the tag go with the text.
+            s.records.add(length - 17)
+            at += 5 + length
+            records += 1
+        }
+        s.writes.add(records)
+        s.allRecords += records
+        s.allWrites += 1
+        s.cut = s.cut || at != bytes.length()
+        return s.slow ? 50 : 0
+    }
+}
+
+struct Under : ISplitStream {
+    TcpStream inner
+    shared locked Seen seen
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.readBytesAsync(ref buffer, token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        var takes = see(share this.seen, bytes)
+        if takes > 0 {
+            Task.delay(takes).wait()
+        }
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        var takes = see(share this.seen, bytes)
+        if takes > 0 {
+            await Task.delay(takes)
+        }
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.inner.closeSending()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    public StreamHalves split(this) {
+        var seen = share this.seen
+        var halves = this.inner.split()
+        return StreamHalves { reader = halves.reader, writer = new UnderHalf { inner = halves.writer, seen = seen } }
+    }
+}
+
+struct UnderHalf : IWriteHalf {
+    IWriteHalf* inner
+    shared locked Seen seen
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        var takes = see(share this.seen, bytes)
+        if takes > 0 {
+            Task.delay(takes).wait()
+        }
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        var takes = see(share this.seen, bytes)
+        if takes > 0 {
+            await Task.delay(takes)
+        }
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.inner.closeAsync()
+    }
+}
+
+// Reads to the end: how much came, and whether it was in order.
+async Result<string, IoError> hear(TcpListener listener, TlsServerOptions options) {
+    var tcp = try await listener.acceptAsync()
+    var tls = await TlsStream.acceptAsync(tcp, options) ?? panic("the handshake of the server")
+    var buffer = List<byte>.repeat(0, 20000)
+    nint total = 0
+    bool same = true
+    while true {
+        var count = try await tls.readBytesAsync(ref buffer[..])
+        if count == 0 {
+            break
+        }
+        for i in 0..count {
+            same = same && buffer[i] == letter(total + i)
+        }
+        total += count
+    }
+    try await tls.closeAsync()
+    return Ok($"{total} bytes, in order: {same}".toString())
+}
+
+// The sizes of the pieces of each write.
+List<List<nint>> plans() {
+    return List<List<nint>> {
+        List<nint> { 1 }, List<nint> { 16384 }, List<nint> { 16385 }, List<nint> { 65536 }, List<nint> { 100000 },
+        List<nint> { 200, 100000, 2 }, List<nint> { 10, 10, 10, 10, 10 }, List<nint> { 0, 20, 0 }, List<nint> { 0, 0 },
+        List<nint> { 16384, 16384 }, List<nint> { 70000, 1, 70000 }
+    }
+}
+
+// The bytes of a write that begins at `at` of all that is written.
+List<byte> text(ref nint at, read List<nint> sizes) {
+    var bytes = List<byte>()
+    for size in sizes {
+        for _ in 0..size {
+            bytes.add(letter(at))
+            at += 1
+        }
+    }
+    return bytes
+}
+
+// `16384` six times in a row as `16384*6`.
+string runs(read List<nint> numbers) {
+    var said = ""
+    nint i = 0
+    while i < numbers.length() {
+        nint j = i
+        while j < numbers.length() && numbers[j] == numbers[i] {
+            j += 1
+        }
+        said.write(said.length() == 0 ? "" : " ")
+        said.write(j - i == 1 ? $"{numbers[i]}".toString() : $"{numbers[i]}*{j - i}".toString())
+        i = j
+    }
+    return said
+}
+
+void show(read List<nint> sizes, read string way, shared locked Seen seen) {
+    lock seen as s {
+        var all = runs(sizes)
+        var said = s.records.length() == 0 ? "nothing" : runs(s.records)
+        print($"  {way} of {all}: {said}")
+        s.records = List<nint>()
+        s.writes = List<nint>()
+    }
+}
+
+List<read byte[]> cut(read List<byte> bytes, read List<nint> sizes) from bytes {
+    var pieces = List<read byte[]>()
+    nint from = 0
+    for size in sizes {
+        pieces.add(bytes[from..from + size])
+        from += size
+    }
+    return pieces
+}
+
+void told(shared locked Seen seen) {
+    lock seen as s {
+        print($"  all in fewer writes than records: {s.allWrites < s.allRecords}, a record cut: {s.cut}")
+        s.slow = true
+    }
+}
+
+// The records of each write of a stream that takes its time: of the first one only whether it is the last
+// with more than one, which the machine may have made slow already.
+void slowly(nint round, shared locked Seen seen) {
+    lock seen as s {
+        nint most = 0
+        for records in s.writes[(round == 0 ? 1 : 0)..] {
+            most = most.max(records)
+        }
+        print($"  100000 bytes to a stream that takes its time: {runs(s.records)}, {most} a write{(round == 0 ? " after the first" : "")}")
+        s.records = List<nint>()
+        s.writes = List<nint>()
+    }
+}
+
+// The whole stream, or the writing half of one that was split.
+union To {
+    Whole(TlsStream<Under>* stream)
+    Half(IWriteHalf* half)
+}
+
+async Result<void, IoError> writeAsync(To to, shared locked Seen seen) {
+    nint at = 0
+    for sizes in plans() {
+        if sizes.length() == 1 {
+            var bytes = text(ref at, sizes)
+            match ref to {
+                Whole(stream) => try await stream.writeBytesAsync(bytes)
+                Half(half) => try await half.writeBytesAsync(bytes)
+            }
+            show(sizes, "bytes", share seen)
+        }
+        var bytes = text(ref at, sizes)
+        match ref to {
+            Whole(stream) => try await stream.writePiecesAsync(cut(bytes, sizes))
+            Half(half) => try await half.writePiecesAsync(cut(bytes, sizes))
+        }
+        show(sizes, "pieces", share seen)
+    }
+    told(share seen)
+    // The stream takes its time from here on.
+    for round in 0..2 {
+        var bytes = text(ref at, List<nint> { 100000 })
+        match ref to {
+            Whole(stream) => try await stream.writeBytesAsync(bytes)
+            Half(half) => try await half.writeBytesAsync(bytes)
+        }
+        slowly(round, share seen)
+    }
+    match to {
+        Whole(stream) => return await stream.closeAsync()
+        Half(half) => return await half.closeAsync()
+    }
+}
+
+Result<void, IoError> writeWaiting(To to, shared locked Seen seen) {
+    nint at = 0
+    for sizes in plans() {
+        if sizes.length() == 1 {
+            var bytes = text(ref at, sizes)
+            match ref to {
+                Whole(stream) => try stream.writeBytes(bytes)
+                Half(half) => try half.writeBytes(bytes)
+            }
+            show(sizes, "bytes", share seen)
+        }
+        var bytes = text(ref at, sizes)
+        match ref to {
+            Whole(stream) => try stream.writePieces(cut(bytes, sizes))
+            Half(half) => try half.writePieces(cut(bytes, sizes))
+        }
+        show(sizes, "pieces", share seen)
+    }
+    told(share seen)
+    for round in 0..2 {
+        var bytes = text(ref at, List<nint> { 100000 })
+        match ref to {
+            Whole(stream) => try stream.writeBytes(bytes)
+            Half(half) => try half.writeBytes(bytes)
+        }
+        slowly(round, share seen)
+    }
+    match to {
+        Whole(stream) => return stream.close()
+        Half(half) => return half.close()
+    }
+}
+
+async Result<void, IoError> run(string name, bool split, bool waiting, read HashMap<string, string> pems) {
+    print(name)
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
+    var heard = hear(listener, TlsServerOptions { certificates = List<TlsCertificate> { certificate } })
+    var seen = new shared locked Seen { records = List<nint>(), writes = List<nint>(), allRecords = 0, allWrites = 0, cut = false, slow = false }
+    var options = TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") }
+    var tcp = try await TcpStream.connectAsync(address)
+    var tls = await TlsStream.connectAsync(Under { inner = tcp, seen = share seen }, "server.example.com", options) ?? panic("the handshake")
+    lock seen as s {
+        // Those of the handshake.
+        s.records = List<nint>()
+        s.writes = List<nint>()
+        s.allRecords = 0
+        s.allWrites = 0
+    }
+    if split {
+        var halves = tls.split()
+        try await write(To.Half(halves.writer), waiting, share seen)
+        print($"  the other side: {try await heard}")
+        _ = halves.reader
+        return Ok()
+    }
+    try await write(To.Whole(new tls), waiting, share seen)
+    print($"  the other side: {try await heard}")
+    return Ok()
+}
+
+async Result<void, IoError> write(To to, bool waiting, shared locked Seen seen) {
+    if waiting {
+        return await Task.run(writeWaiting, to, seen)
+    }
+    return await writeAsync(to, seen)
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    try await run("the records of each write", false, false, pems)
+    try await run("waiting on the thread", false, true, pems)
+    try await run("the writing half", true, false, pems)
+    try await run("the writing half, waiting on the thread", true, true, pems)
+    return Ok()
+}

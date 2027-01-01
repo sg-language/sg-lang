@@ -207,6 +207,9 @@ A server past one is sent its alert, and the connection ends.
 
 A connection that says nothing holds its keys and 2 KB to read into, so a program can keep many of them open. It has
 room for a whole record, 16 KB, only while one comes or goes, and in a read that waits after a record longer than 2 KB.
+A long write goes to the stream several records at once, 80 KB at most. No more than 64 connections of a program have
+that much room at a time; the others, and those whose other side reads slowly, send one record after the other.
+`writePieces` fills records across its pieces, so the head of an answer shares the first record of its body.
 
 ## The end of a connection
 
