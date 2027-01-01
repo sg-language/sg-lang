@@ -200,6 +200,13 @@ public interface IConnection : ISendable {
     // Runs one command that gives rows, read by the calls below until the next command. The rows of
     // a query left unread are let go of first.
     async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)
+    // As `queryAsync`, for a command whose rows a program reads one after the other, through a
+    // `DbReader` (choice 4690). There may be many, so a driver that has each of them cost less by
+    // asking the database something before the command runs does so here; one with nothing to ask
+    // keeps this body.
+    async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token) {
+        return await this.queryAsync(command, token)
+    }
     // Goes to the next row of the query: `false` after the last one, at every call.
     async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)
     // How many columns the rows of the query have, and the name of one, counted from 0.
@@ -579,6 +586,15 @@ public struct DbConnection : IDisposable {
         return this.noted(sent)
     }
 
+    // As `sendAsync`, for a reader.
+    async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token) {
+        if !this.settled() {
+            try await this.settleAsync(token)
+        }
+        var sent = await this.link().streamAsync(command, token)
+        return this.noted(sent)
+    }
+
     async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
         var next = await this.link().nextAsync(token)
         return this.notedValue(next)
@@ -915,7 +931,7 @@ public struct DbReader<from connection> {
             this.sent = true
             var command = read this.command
             if command is not null {
-                try await this.connection.sendAsync(command, this.within)
+                try await this.connection.streamAsync(command, this.within)
             } else {
                 try await this.sendBatchAsync()
             }
@@ -1035,7 +1051,7 @@ public struct DbReader<from connection> {
                 this.over = true
                 return Ok(false)
             }
-            var sent = await this.connection.sendAsync(this.batch[this.result], this.within)
+            var sent = await this.connection.streamAsync(this.batch[this.result], this.within)
             try this.endingSent(sent)
             return Ok(true)
         }
@@ -1065,7 +1081,7 @@ public struct DbReader<from connection> {
             return Ok()
         }
         this.alone = true
-        var sent = await this.connection.sendAsync(this.batch[0], this.within)
+        var sent = await this.connection.streamAsync(this.batch[0], this.within)
         return this.endingSent(sent)
     }
 

@@ -607,10 +607,10 @@ a schema for each customer, names such a kind with its schema, `shop.mood`: anot
 the server refuses a value of the wrong one.
 
 It asks for the name of a kind it reads too, when the program or an extension made it, as `mood` is: the server sends
-only a number. Nothing can be asked while a command runs, so the first answer with such a kind in it that a
-connection gets is read to its end, all its rows in memory, before the program has the first row; those after it
-come row by row. `jsonb`, `integer[]`, `interval` and the other kinds the server has of its own it knows by name, and
-their rows come one by one from the start.
+only a number. Before the command of a reader it asks for the name once it knows the columns, and the rows come one
+by one. Nothing can be asked while a command runs, so the first answer with such a kind in it that a list or a batch
+gets on a connection is read to its end, all its rows in memory, before the program has the first row. `jsonb`,
+`integer[]`, `interval` and the other kinds the server has of its own it knows by name.
 
 ```sg
 // As the package of a driver of PostgreSQL writes it.
@@ -707,6 +707,7 @@ message.
 |---|---|
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
 | `async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)` | Runs a command that gives rows, read by the calls below until the next command |
+| `async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token)` | As `queryAsync`, for a command whose rows a [`DbReader`](#dbreader) reads one after the other. There may be very many, so a driver that has each of them cost less by asking the database something before the command runs does so here. Its body calls `queryAsync`, so a driver with nothing to ask does not write it |
 | `async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)` | Goes to the next row of the query; `false` after the last one, at every call |
 | `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several, or of the next command of a batch; `false` when there is none, and the command has ended. The rows of the result before left unread are let go of. It has a body that reads them and gives `false`, so a driver whose commands give one result does not write it |
 | `async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Sends the commands together, never none, and stands at the result of the first. Its body gives `false`, so a driver that cannot does not write it, and `std` runs them one at a time |
@@ -857,13 +858,15 @@ What a driver keeps to:
   least long ago let go of past that, and a driver made with `statements = 0` keeps none, for a proxy in front of
   the database that keeps no statement of a session: `new PostgresDriver { statements = 0 }`. The PostgreSQL of
   the example prepares each command with values, each `select` without any, and each of a batch, in the same trip
-  as its first run, by its text and the kinds of its values. One the server says changed with its table, a column
-  added to what a `select *` reads, or is gone, is prepared again: out of a transaction its command is sent again,
-  once, and in one the error is the command's, as the server has ended the transaction. The SQLite one keeps each
-  text of one statement.
+  as its first run, or for a reader in the one before, by its text and the kinds of its values. One the server says
+  changed with its table, a column added to what a `select *` reads, or is gone, is prepared again: out of a
+  transaction its command is sent again, once, and in one the error is the command's, as the server has ended the
+  transaction. The SQLite one keeps each text of one statement.
 - A driver may ask for the rows in the form that costs its database the least, where each value is the one the
   other form gives. The PostgreSQL of the example reads the first rows of a statement from the texts the server
-  writes, and from the second run on from the server's own bytes, where it knows the kind of each column.
+  writes, and from the second run on from the server's own bytes, where it knows the kind of each column. A reader
+  may read millions of rows in one run, so `streamAsync` has the server asked what the columns of a statement are
+  before the statement first runs on a connection, in a trip of its own, and its rows come as bytes from the start.
 - A connection says with `isAtRest` that nothing of its commands goes on, so that a source keeps it: once the rows
   of a command of one result were read to their end, and after an error of the database. So a driver reads the
   whole answer with the last row, and what is left of it after an error. The SQLite of the example says it when no

@@ -50,6 +50,7 @@ log:
   > insert into jobs values ($1)
   > insert into jobs values ($1)
   changed: [1, 1]
+  > row by row:
   > select count(*) from jobs
   count: 7
   > commit
@@ -66,9 +67,12 @@ log:together
   > commit
 a reader of a batch reads the rows of each command, a result after the other
 log:
+  > row by row:
   > select title from jobs
   result 0: 7
+  > row by row:
   > update jobs set salary = $1
+  > row by row:
   > select salary from jobs
   result 2: 7
   after its end: false, false
@@ -85,8 +89,10 @@ log:together
   a reader of no command: false, false
 an error read by a reader of a batch ends it
 log:
+  > row by row:
   > select title from jobs
   7
+  > row by row:
   > insert dup into jobs values ($1)
   refused: 23505 at command 1
   after the error: false, false
@@ -98,6 +104,22 @@ log:together
   7
   refused: 23505 at command 1
   after the error: false, false
+a driver is told of a command that is read row by row
+log:
+  > row by row:
+  > select title from jobs where salary > $1
+  a reader: 7
+  > select salary from jobs
+  a list: [7]
+  > select salary from jobs
+  the first: 7
+  > select count(*) from jobs
+  a value: 7
+  > begin
+  > row by row:
+  > select title from jobs
+  a reader of a transaction: true
+  > commit
 a source runs a batch on a connection taken for it alone
 log:together, from a source
   > a batch of 2 in one trip

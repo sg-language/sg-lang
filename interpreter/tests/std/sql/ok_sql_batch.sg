@@ -1,7 +1,8 @@
 // The batches of `sql` with a driver that writes what it is given, so that what goes to the database
 // shows: `log:together` sends a batch in one trip, as PostgreSQL's pipeline does, and `log:` cannot,
 // so `std` runs its commands one at a time, out of a transaction in one of their own. What a driver
-// that holds a database does is tested with `examples/sql`.
+// that holds a database does is tested with `examples/sql`. The driver is told of a command that a reader
+// reads row by row (choice 4690), and writes that too.
 
 struct LogDriver : IDriver {
     public read string scheme(read this) {
@@ -50,6 +51,11 @@ struct Log : IConnection {
         _ = try refusedOrOne(command.pieces()[0])
         this.given = !command.pieces()[0].startsWith("select")
         return Ok()
+    }
+
+    public async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token) {
+        print("  > row by row:")
+        return await this.queryAsync(command, token)
     }
 
     public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
@@ -230,6 +236,28 @@ async Result<void, DbError> readFailing(read string address) {
     return Ok()
 }
 
+async Result<void, DbError> rowByRow() {
+    print("log:")
+    var token = CancellationToken.None
+    var db = try await open("log:")
+    if true {
+        var rows = db.reader($"select title from jobs where salary > {1}")
+        while try await rows.nextAsync(token) {
+            print($"  a reader: {rows.value(0)}")
+        }
+    }
+    print($"  a list: {try await db.queryAsync<long>($"select salary from jobs", token)}")
+    print($"  the first: {try await db.queryFirstAsync<long>($"select salary from jobs", token) ?? 0}")
+    print($"  a value: {try await db.queryValueAsync<long>($"select count(*) from jobs", token)}")
+    var tx = db.begin()
+    if true {
+        var rows = tx.reader($"select title from jobs")
+        print($"  a reader of a transaction: {try await rows.nextAsync(token)}")
+    }
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
 async Result<void, DbError> fromSource() {
     print("log:together, from a source")
     var drivers = List<IDriver*> { new LogDriver {} }
@@ -268,6 +296,8 @@ async Result<void, DbError> main() {
     print("an error read by a reader of a batch ends it")
     try await readFailing("log:")
     try await readFailing("log:together")
+    print("a driver is told of a command that is read row by row")
+    try await rowByRow()
     print("a source runs a batch on a connection taken for it alone")
     try await fromSource()
     print("a cancelled token runs no command of a batch")

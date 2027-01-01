@@ -12,12 +12,12 @@
 // (choice 3945). A column is read by its kind; a kind no variant of `DbValue` is, `inet`, `jsonb`,
 // `integer[]` or an enum of the program, is `DbValue.Other` with the name the server gives it. The
 // driver knows the names of the server's own kinds (choice 4680); one of the program or of an extension
-// is asked for the first time a connection meets it, the rows of that command read to their end first
-// (choice 3946). The zone of a connection is UTC, in which a `timestamp` is read (choice 3944). A batch
-// goes in libpq's pipeline mode, each command a statement with its values apart and one sync after the
-// last (choice 3966). A wait a token cancels asks the server to stop the command, and its answer, which
-// comes all the same, is read before the next command; a server that does not take the request in half a
-// second loses the connection (choice 4515).
+// is asked for the first time a connection meets it, before the command runs for a reader (choice 4690),
+// and otherwise once the rows of that command are read to their end (choice 3946). The zone of a
+// connection is UTC, in which a `timestamp` is read (choice 3944). A batch goes in libpq's pipeline mode,
+// each command a statement with its values apart and one sync after the last (choice 3966). A wait a token
+// cancels asks the server to stop the command, and its answer, which comes all the same, is read before the
+// next command; a server that does not take the request in half a second loses the connection (choice 4515).
 //
 // A statement with values, a `select` without any (choice 4682), and each of a batch, is prepared the
 // first time a connection runs it, under a name of the driver's, in the same trip as its run, and run by
@@ -28,7 +28,9 @@
 // The first rows of a statement kept come as texts, and say the kinds of its columns. Where the driver
 // reads each of them from the server's own bytes to the value it reads from its text, the statement asks
 // for bytes from its next run on (choice 4681): the server does not write a number or a moment out, and
-// the driver does not read it back. libpq asks for all the columns of an answer in one form.
+// the driver does not read it back. libpq asks for all the columns of an answer in one form. The rows of a
+// reader may be millions in one run, so the statement of one is prepared and asked what its columns are in
+// a trip of its own before it first runs, and its first rows come as bytes too (choice 4690).
 //
 // What puts back the session of a connection of a source taken again goes with the first command of its
 // new owner, in the same trip (choice 4665): a transaction of its own before the command in libpq's
@@ -53,6 +55,7 @@ extern "pq" {
     int PQsendQueryParams(raw PGconn conn, read CString command, int count, raw uint kinds, raw raw byte values, raw int lengths, raw int formats, int resultFormat)
     int PQsendPrepare(raw PGconn conn, read CString name, read CString command, int count, raw uint kinds)
     int PQsendQueryPrepared(raw PGconn conn, read CString name, int count, raw raw byte values, raw int lengths, raw int formats, int resultFormat)
+    int PQsendDescribePrepared(raw PGconn conn, read CString name)
     int PQsendClosePrepared(raw PGconn conn, read CString name)
     int PQtransactionStatus(raw PGconn conn)
     int PQsetChunkedRowsMode(raw PGconn conn, int rows)
@@ -109,10 +112,11 @@ const int TuplesChunk = 12
 // No transaction is open: libpq's `PQTRANS_IDLE`.
 const int TransactionIdle = 0
 
-// The fields of an error, by the letters of PostgreSQL's protocol: its SQLSTATE, its words, and the
-// rule, the table and the column it names.
+// The fields of an error, by the letters of PostgreSQL's protocol: its SQLSTATE, its words, the function
+// of the server it comes from, and the rule, the table and the column it names.
 const int FieldCode = 67
 const int FieldMessage = 77
+const int FieldRoutine = 82
 const int FieldRule = 110
 const int FieldTable = 116
 const int FieldColumn = 99
@@ -270,13 +274,18 @@ DbError failureOf(raw PGconn conn, raw PGresult result) {
     return DbError.Statement(failure)
 }
 
-// Whether the server says that a statement kept ran nothing, as it is not the one prepared: the kinds
-// of its rows changed with its table (`0A000`, `cached plan must not change result type`), or the
-// program let go of it, with `deallocate` or `discard all` (`26000`). It is prepared again (choice
-// 3972).
+// Whether the server says that a statement kept is not the one prepared: the kinds of its rows changed
+// with its table (`0A000`, `cached plan must not change result type`), or the program let go of it, with
+// `deallocate` or `discard all` (`26000`). It is prepared again (choice 3972).
 bool isStale(raw PGresult result) {
     var code = errorField(result, FieldCode) ?? ""
     return code == "0A000" || code == "26000"
+}
+
+// Whether it ran nothing then, so that its command is sent again. An error of a command's own may have the
+// code `0A000` too, that of what the server does not do, and comes from another of its functions.
+bool ranNothing(raw PGresult result) {
+    return errorField(result, FieldCode) != "0A000" || errorField(result, FieldRoutine) == "RevalidateCachedQuery"
 }
 
 string? errorField(raw PGresult result, int field) {
@@ -609,7 +618,7 @@ struct Finished {
 
 // A statement the driver prepared on a connection: the name it gave it; when a command last ran by it,
 // counted in commands of the connection; and whether its rows are asked for in bytes, `null` until the
-// first of them said the kinds of its columns.
+// kinds of its columns are known.
 struct Kept {
     string name
     long used
@@ -625,11 +634,11 @@ struct Plan {
     bool? bytes
 }
 
-// A step of a pipeline, whose results come in their order: a command of the program's, with the key of
-// the statement it runs by, or an empty one, whether that was kept before this pipeline, and whether its
-// rows are the first to say the kinds of its columns; a statement the driver prepares; one it closes; one
-// of those that put the session back, whether it was prepared before this pipeline, and whether it is the
-// last of them, their commit.
+// A step of a pipeline, whose results come in their order: a command of the program's, run or only asked
+// what its columns are, with the key of its statement, or an empty one, whether that was kept before this
+// pipeline, and whether it is the first to say the kinds of its columns; a statement the driver prepares;
+// one it closes; one of those that put the session back, whether it was prepared before this pipeline, and
+// whether it is the last of them, their commit.
 union Step {
     Command(string key, bool kept, bool first)
     Prepare(string key)
@@ -768,14 +777,24 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
-        try await this.sendAsync(command, token)
+        try await this.sendAsync(command, false, token)
         var finished = try await this.finishAsync(token)
         return Ok(finished.changed)
     }
 
-    // Sends the command and reads its first result: the names of its columns, or its error.
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
-        try await this.sendAsync(command, token)
+        try await this.sendAsync(command, false, token)
+        return await this.firstAsync(token)
+    }
+
+    // The same for a reader, whose rows come as bytes from its first run on (choice 4690).
+    public async Result<void, DbError> streamAsync(ref this, read SqlText command, read CancellationToken token) {
+        try await this.sendAsync(command, true, token)
+        return await this.firstAsync(token)
+    }
+
+    // Reads the first result of the command sent: the names of its columns, or its error.
+    async Result<void, DbError> firstAsync(ref this, read CancellationToken token) {
         var first = (try await this.resultAsync(token)).result
         if first == null {
             return Ok()
@@ -871,7 +890,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             this.again = false
             this.stale = false
             var plans = this.plan(keys)
-            try this.pipe(texts, values, keys, plans)
+            try this.pipe(texts, values, keys, plans, false)
             this.left = commands.length() - 1
             try await this.flushAsync()
             var first = (try await this.receiveAsync(token)).result
@@ -931,7 +950,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // A commit the server answered with a rollback, as it answers that of a transaction an error
     // ended, is an error: what the transaction did was not kept.
     public async Result<void, DbError> commitAsync(ref this, read CancellationToken token) {
-        try await this.sendAsync(SqlText.trusted("commit"), token)
+        try await this.sendAsync(SqlText.trusted("commit"), false, token)
         var finished = try await this.finishAsync(token)
         if finished.rolledBack {
             return Error(refused("the server rolled the transaction back for its commit: a command of it had failed"))
@@ -1083,8 +1102,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // it, in its trip when it is surely one statement, and in one of its own otherwise. One that ran out
     // of a transaction by a statement kept, its own or those that put the session back, which the server
     // said changed or is gone, ran nothing: it is sent again, the statement prepared anew (choice 3972).
-    // Its first result is read for that, and kept ahead.
-    async Result<void, DbError> sendAsync(ref this, read SqlText command, read CancellationToken token) {
+    // Its first result is read for that, and kept ahead. That of a reader is asked what its columns are
+    // before it runs, where that is not known (choice 4690).
+    async Result<void, DbError> sendAsync(ref this, read SqlText command, bool reader, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
@@ -1094,18 +1114,23 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         if this.dirty && (this.limit == 0 || command.values().length() == 0 && !isOneStatement(text)) {
             try await this.putBackAsync(token)
         }
+        bool ask = reader
         while true {
-            try await this.startAsync(text, command.values(), true, token)
-            if !this.again {
+            bool asked = try await this.startAsync(text, command.values(), true, ask, token)
+            if !asked && !this.again {
                 return Ok()
             }
             var first = (try await this.receiveAsync(token)).result
-            if !this.stale {
+            if this.again && this.stale {
+                unsafe PQclear(first)
+                try await this.leaveAsync(token)
+            } else if asked {
+                try await this.learnAsync(first, token)
+                ask = false
+            } else {
                 this.ahead.add(first)
                 return Ok()
             }
-            unsafe PQclear(first)
-            try await this.leaveAsync(token)
         }
     }
 
@@ -1153,8 +1178,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Gives libpq a command, with values or without, and sends it: its rows come in parts. One the
     // program runs, `keep`, goes in pipeline mode when it has values or is a `select`, by a statement the
-    // connection keeps, and when the session is put back with it.
-    async Result<void, DbError> startAsync(ref this, read string text, read List<DbValue> values, bool keep, read CancellationToken token) {
+    // connection keeps, and when the session is put back with it. With `ask`, a statement whose columns are
+    // not known is only asked what they are, and does not run: whether it was so is what this gives.
+    async Result<bool, DbError> startAsync(ref this, read string text, read List<DbValue> values, bool keep, bool ask, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
@@ -1167,12 +1193,14 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             var keys = List<string> { keyOf(text, params) }
             var plans = kept ? this.plan(keys) : List<Plan> { Plan { name = "", prepare = false, kept = false, bytes = null } }
             this.again = plans[0].kept && unsafe PQtransactionStatus(this.conn) == TransactionIdle || this.dirty && this.resetNames.length() > 0
+            bool asks = ask && kept && plans[0].bytes is null
             var commands = List<CString>()
             commands.add(command)
             var all = List<Params>()
             all.add(params)
-            try this.pipe(commands, all, keys, plans)
-            return await this.flushAsync()
+            try this.pipe(commands, all, keys, plans, asks)
+            try await this.flushAsync()
+            return Ok(asks)
         }
         int sent = 0
         if values.length() == 0 {
@@ -1186,7 +1214,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
         this.owed = true
         _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
-        return await this.flushAsync()
+        try await this.flushAsync()
+        return Ok(false)
     }
 
     // The statement each command runs by, a key each: one kept; else one prepared now under a name
@@ -1238,9 +1267,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // Sends commands in pipeline mode, each by the statement of its plan, prepared before it when it
     // is new, the statements let go of closed first, so that no error before them stops it, then what
     // puts the session back where that is due, and one sync after the last: out of a transaction, the
-    // server runs the commands in one of its own. A command libpq does not take breaks the connection,
-    // its pipeline without the sync.
-    Result<void, DbError> pipe(ref this, read List<CString> commands, read List<Params> values, read List<string> keys, read List<Plan> plans) {
+    // server runs the commands in one of its own. With `ask`, each is only asked what its columns are. A
+    // command libpq does not take breaks the connection, its pipeline without the sync.
+    Result<void, DbError> pipe(ref this, read List<CString> commands, read List<Params> values, read List<string> keys, read List<Plan> plans, bool ask) {
         if unsafe PQenterPipelineMode(this.conn) == 0 {
             return Error(this.lost())
         }
@@ -1272,8 +1301,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                     }
                     this.steps.add(Step.Prepare(keys[at].clone()))
                 }
-                int form = (plan.bytes ?? false) ? 1 : 0
-                sent = unsafe PQsendQueryPrepared(this.conn, name, (int)params.count, params.values, params.lengths, params.formats, form)
+                if ask {
+                    sent = unsafe PQsendDescribePrepared(this.conn, name)
+                } else {
+                    int form = (plan.bytes ?? false) ? 1 : 0
+                    sent = unsafe PQsendQueryPrepared(this.conn, name, (int)params.count, params.values, params.lengths, params.formats, form)
+                }
                 this.steps.add(Step.Command(keys[at].clone(), plan.kept, plan.bytes is null))
             }
             if sent == 0 {
@@ -1404,7 +1437,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                             if gone is not null {
                                 this.closing.add(gone.name)
                             }
-                            this.stale = true
+                            this.stale = ranNothing(result)
                         }
                     }
                 }
@@ -1545,8 +1578,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return await this.nameKindsAsync(token)
     }
 
-    // Keeps with the statement whose first rows these are whether its next are asked for in bytes: where
-    // the driver reads the kind of each column from them.
+    // Keeps with a statement whose columns are known from now on whether its next rows are asked for in
+    // bytes: where the driver reads the kind of each column from them.
     void noteForm(ref this) {
         if this.steps.length() == 0 {
             return
@@ -1565,12 +1598,31 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
     }
 
+    // Takes what the server said of the columns of a statement that has not run (choice 4690): whether its
+    // rows are asked for in bytes, and the names of their kinds, asked for now where they have to be. What
+    // it said of a statement it refused is the error of the command.
+    async Result<void, DbError> learnAsync(ref this, raw PGresult said, read CancellationToken token) {
+        if unsafe PQresultStatus(said) != CommandOk {
+            var error = failureOf(this.conn, said)
+            unsafe PQclear(said)
+            return Error(await this.failedAsync(error, token))
+        }
+        for column in 0..unsafe PQnfields(said) {
+            this.kinds.add(unsafe PQftype(said, column))
+        }
+        this.noteForm()
+        var wanted = List<uint>()
+        this.unnamed(ref wanted, said)
+        unsafe PQclear(said)
+        try await this.leaveAsync(token)
+        return await this.askNamesAsync(wanted, token)
+    }
+
     // Asks the server the names of the kinds of the columns of the result read now, and of the results
     // after it, that are not the server's own and that the connection has not met (choices 3946 and
-    // 4680). libpq gives only their numbers, and
-    // nothing can be asked while the command runs: the rest of its results is read first, and kept,
-    // those of a batch to its sync, the end of each of its commands kept as a `null`. In a transaction
-    // an error ended the server answers no question, and a kind keeps its number.
+    // 4680). libpq gives only their numbers, and nothing can be asked while the command runs: the rest of
+    // its results is read first, and kept, those of a batch to its sync, the end of each of its commands
+    // kept as a `null`.
     async Result<void, DbError> nameKindsAsync(ref this, read CancellationToken token) {
         var wanted = List<uint>()
         this.unnamed(ref wanted, this.part)
@@ -1586,6 +1638,15 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             if next != null {
                 this.unnamed(ref wanted, next)
             }
+        }
+        return await this.askNamesAsync(wanted, token)
+    }
+
+    // Asks the server the names of these kinds, while no command runs. In a transaction an error ended it
+    // answers no question, and a kind keeps its number.
+    async Result<void, DbError> askNamesAsync(ref this, read List<uint> wanted, read CancellationToken token) {
+        if wanted.length() == 0 {
+            return Ok()
         }
         var list = string.withCapacity(8 * wanted.length() + 2)
         list.write('{')
@@ -1613,12 +1674,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Adds to `wanted` the kinds of the columns of `result` that have no name kept and are not the server's
-    // own, whose names are kept here.
+    // own, whose names are kept here. An error, and the end of a command, have no columns.
     void unnamed(ref this, ref List<uint> wanted, raw PGresult result) {
-        var status = unsafe PQresultStatus(result)
-        if status != TuplesChunk && status != TuplesOk {
-            return
-        }
         int count = unsafe PQnfields(result)
         for column in 0..count {
             var kind = unsafe PQftype(result, column)
@@ -1635,7 +1692,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // Runs a command of the driver's own, once the program's has ended, and gives the texts of its
     // rows, column after column, a null as an empty text.
     async Result<List<string>, DbError> askAsync(ref this, read string text, read List<DbValue> values, read CancellationToken token) {
-        try await this.startAsync(text, values, false, token)
+        _ = try await this.startAsync(text, values, false, false, token)
         var texts = List<string>()
         var failed = false
         var failure = DbError.Cancelled

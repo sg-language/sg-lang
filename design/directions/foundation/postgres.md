@@ -39,27 +39,33 @@ while the server works.
   leaves pipeline mode at the sync.
 - **Statements prepared.** A command with values, a `select` without any ([4682](../../decisions/2027-01-01.md#a-select-without-values-is-kept-prepared)),
   and each of a batch, goes in pipeline mode by a statement the connection keeps (3968): prepared before it in the
-  same trip the first time, under a name of the driver's, by its text and the kinds of its values, and run by its
-  name after. A connection keeps `statements` of them, 256 unless the driver is made with another number, `0` for
-  none (3970), and closes the one used least long ago at the start of the next pipeline. The error of a statement
-  the server refuses is its command's; one the server says changed or is gone is prepared again, and out of a
-  transaction its command sent again, once (3972). Any other command without values goes as it is, a text that may
-  hold several statements, and so does a `select` with a `;` before its end, which may be two.
+  same trip the first time, and for a reader in the trip before, under a name of the driver's, by its text and the
+  kinds of its values, and run by its name after. A connection keeps `statements` of them, 256 unless the driver is
+  made with another number, `0` for none (3970), and closes the one used least long ago at the start of the next
+  pipeline. The error of a statement the server refuses is its command's; one the server says changed or is gone is
+  prepared again, and out of a transaction its command sent again, once (3972), but not for an error of its own of
+  the same code (4690). Any other command without values goes as it is, a text that may hold several statements,
+  and so does a `select` with a `;` before its end, which may be two.
 - **The form of the rows.** The first rows of a statement kept come as texts, and say the kinds of its columns.
   Where the driver reads each of them from PostgreSQL's own bytes to the value it reads from its text, the rows
   come as bytes from the second run on ([4681](../../decisions/2027-01-01.md#rows-of-postgresql-come-as-its-own-bytes)):
   the server writes no number and no moment out, and the driver reads none back. libpq asks for all the columns of
-  an answer in one form, so a `float4`, a `"char"` or a kind of `Other` among them keeps it in texts.
+  an answer in one form, so a `float4`, a `"char"` or a kind of `Other` among them, but for JSON
+  ([4686](../../decisions/2027-01-01.md#json-of-postgresql-comes-as-its-own-bytes-too)), keeps it in texts. The
+  statement of a reader, whose rows may be millions in one run, is prepared and asked what its columns are in a trip
+  of its own before it first runs on a connection, and its rows come as bytes from the start
+  ([4690](../../decisions/2027-01-01.md#the-rows-of-a-reader-come-as-bytes-from-the-start)).
 - **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
   kind is `DbValue.Other` with the name the server gives it, `inet`, `jsonb`, `integer[]` or an enum of the
   program. The driver has the names of the server's own kinds
   ([4680](../../decisions/2027-01-01.md#the-driver-of-postgresql-has-the-names-of-the-servers-own-kinds)). The name
-  of any other, an enum of the program or a kind of an extension, it asks for once on each connection, and the first
-  command a connection meets one in is read to its end first, all its rows in memory, since nothing can be asked
-  while it runs (3946). A value of `Other` goes as the kind its name is, asked once for each connection as well and
-  kept from one owner of it to the next, so a program that changes `search_path` names the schema too.
+  of any other, an enum of the program or a kind of an extension, it asks for once on each connection: before the
+  command of a reader runs (4690), and otherwise once the first command a connection meets one in is read to its
+  end, all its rows in memory, since nothing can be asked while it runs (3946). A value of `Other` goes as the kind
+  its name is, asked once for each connection as well and kept from one owner of it to the next, so a program that
+  changes `search_path` names the schema too.
 - **The session.** The connection's text is UTF-8, its moments are written in ISO, and its zone is UTC, set as it
   opens when the server says otherwise (3944): so a moment written into a `timestamp` keeps its time in UTC, and the
   server's casts between its two kinds of moment agree with how the driver reads them.
