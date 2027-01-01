@@ -309,7 +309,8 @@ async Result<void, IoError> hollow(Sender<int> opened, CancellationToken token) 
 // The block of headers that a server written here answers the `number`th request of a connection with, whose own
 // block begins with `first`. One that is not `heavy` says whether that is the word of a table of no size (0x20).
 // The second head of a heavy one is larger than the client takes: 3,900 bytes that go into the table, and
-// twenty times more from there. Behind them it puts `x-late` into the table, which is all of its next answers.
+// twenty times more from there. Behind them it puts `x-late` into the table, which is all of its next answer. The
+// fourth puts a name of 3,900 bytes into the table again with every two bytes, and is not read to its end.
 List<byte> answerOf(bool heavy, int number, byte first) {
     // `:status: 200`.
     var block = List<byte> { 0x88 }
@@ -331,6 +332,13 @@ List<byte> answerOf(bool heavy, int number, byte first) {
         block.addAll(List<byte> { 0x40, 6 })
         block.addAll("x-late".asBytes())
         block.addAll(List<byte> { 1, '1' })
+    } else if number == 3 {
+        block.addAll(List<byte> { 0x40, 0x7f, 0xbd, 0x1d })
+        block.addAll("n".repeat(3900).asBytes())
+        block.add(0)
+        for _ in 0..5000 {
+            block.addAll(List<byte> { 0x7e, 0 })
+        }
     } else if number > 1 {
         block.add(0xbe)
     }
@@ -393,11 +401,12 @@ async Result<void, HttpClientError> untabled(int port) {
 }
 
 // What the second answer puts into the table of headers, past the place where its head is too large, is in the
-// third. Its call is told so, and is not made again on the connection that was there.
+// third. Its call is told so, and is not made again on the connection that was there. The fourth ends its
+// connection, and its call is told the same; the fifth goes on a new one.
 async Result<void, HttpClientError> tooLarge(int port) {
     var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
     print("a server whose second head is too large:")
-    for _ in 0..3 {
+    for _ in 0..5 {
         match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"http://127.0.0.1:{port}".toString(), "/")), CancellationToken.None) {
             Ok(answer) => {
                 print($"  {answer.status()}, x-late: {answer.headers().get("x-late") ?? "not there"}, x-long: {(answer.headers().get("x-long") is null ? "not there" : "there")}")

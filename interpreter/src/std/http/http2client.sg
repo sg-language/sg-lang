@@ -634,9 +634,10 @@ struct Http2Driver {
     void headersEnded(ref this, uint id, bool ended, ref Http2Shared s) {
         this.fields.clear()
         var end = this.decoder.decode(this.gathered[..], ref this.fields, this.maxHeadBytes, (nint)this.maxHeaders + 1)
-        if end == HpackEnd.TooLarge {
-            // Its stream alone ends: those after it are read by the same table.
-            end = this.decoder.passOver(this.gathered[..])
+        // Its stream alone ends: those after it are read by the same table.
+        bool tooLarge = end == HpackEnd.TooLarge
+        if tooLarge {
+            end = this.decoder.passOver(this.gathered[..], this.maxHeadBytes)
         }
         this.gathered.clear()
         if end == HpackEnd.Broken {
@@ -644,12 +645,15 @@ struct Http2Driver {
             return
         }
         var at = s.find(id)
-        if at < 0 || s.streams[at].reset {
-            return
-        }
-        if end == HpackEnd.TooLarge {
+        if tooLarge && at >= 0 && !s.streams[at].reset {
             s.resetAt(at, Http2Code.Cancel)
             s.streams[at].tooLarge = true
+        }
+        if end == HpackEnd.TooLarge {
+            this.fail(Http2Code.EnhanceYourCalm)
+            return
+        }
+        if at < 0 || s.streams[at].reset {
             return
         }
         if s.streams[at].inputEnded {

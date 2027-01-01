@@ -1590,6 +1590,11 @@ struct Http2Connection {
     void headersEnded(ref this, uint id, bool ended, ref Http2Served s) {
         this.fields.clear()
         var end = this.decoder.decode(this.gathered[..], ref this.fields, this.options.maxHeadBytes, (nint)this.options.maxHeaders + 4)
+        // A head over the limit is refused alone (choice 4673): the heads after it are read by the same table.
+        bool tooLarge = end == HpackEnd.TooLarge
+        if tooLarge {
+            end = this.decoder.passOver(this.gathered[..], this.options.maxHeadBytes)
+        }
         this.gathered.clear()
         if end == HpackEnd.Broken {
             this.fail(Http2Code.CompressionError, ref s)
@@ -1615,6 +1620,10 @@ struct Http2Connection {
             }
             if !ended {
                 s.resetAt(at, Http2Code.ProtocolError)
+                return
+            }
+            if tooLarge {
+                s.resetAt(at, Http2Code.EnhanceYourCalm)
                 return
             }
             for i in 0..this.fields.count() {
@@ -1654,7 +1663,13 @@ struct Http2Connection {
         long declared = -1
         bool chunked = false
         bool isHead = false
-        var head = http2Request(ref this.fields, ended, ref declared, ref chunked, ref isHead)
+        HttpGivenHead? head = null
+        if tooLarge {
+            head = HttpGivenHead.tooLarge()
+            isHead = this.fields.asksHead()
+        } else {
+            head = http2Request(ref this.fields, ended, ref declared, ref chunked, ref isHead)
+        }
         if head is null {
             this.resetUnkept(id, Http2Code.ProtocolError, ref s)
             return

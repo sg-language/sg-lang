@@ -12,10 +12,12 @@
 // (choice 4501); one that lets go of three hundred streams, each after its whole answer and before
 // its end, is no attack (choice 4619). Each bound against an attacker ends its connection with
 // `ENHANCE_YOUR_CALM` and is counted in `ctx.server.abusiveConnections()`: streams opened and
-// reset by the hundred, headers continued without end or with nothing, windows opened a byte at a time, and
+// reset by the hundred, headers continued without end or with nothing, a head whose every two bytes put 4 KB into
+// the table, windows opened a byte at a time, and
 // frames of no request of each kind (choice 4642): a `PING`, a second `GOAWAY`, and what comes for a stream that
 // ended or that the server takes no more. A head in small pieces is no attack, nor is the body still on its way
-// for a stream answered before it came. A frame on a stream
+// for a stream answered before it came. A head over the limit is answered 431, or its trailers reset the stream,
+// and the connection goes on, the table of its headers whole (choice 4673). A frame on a stream
 // of the server's, which it never opens, ends its connection with `PROTOCOL_ERROR`. A stop sends
 // the two `GOAWAY` of RFC 9113, and the stream already on its way is answered, as is one that is
 // opened between the two.
@@ -234,6 +236,25 @@ List<byte> requestBlock(read string method, read string path, read List<string> 
     return block
 }
 
+// The length of a string of 127 bytes or more, and the string: `size` times `b`.
+void putLong(ref List<byte> out, nint size, byte b) {
+    out.add(0x7f)
+    nint left = size - 127
+    while left >= 128 {
+        out.add((byte)(left % 128 + 128))
+        left /= 128
+    }
+    out.add((byte)left)
+    out.addAll(List<byte>.repeat(b, size))
+}
+
+// A header of `size` bytes, which is not put into the table.
+void putLarge(ref List<byte> block, nint size) {
+    block.add(0)
+    putString(ref block, "x-large")
+    putLong(ref block, size, 'x')
+}
+
 // The status of an answer, from the first field of its block: a status of the static table, or one written
 // out behind the name there.
 string statusOf(read byte[] block) {
@@ -388,6 +409,18 @@ struct Client<S> where S : IStream {
         var block = requestBlock("POST", path, List<string>())
         putFrame(ref this.out, Headers, EndHeaders, stream, block[..])
         this.out.addAll(block)
+        return await this.flushAsync()
+    }
+
+    // A block of headers in frames of 16 KB.
+    async Result<void, IoError> headAsync(ref this, uint stream, byte flags, read byte[] block) {
+        nint at = 0
+        while at < block.length() {
+            nint end = (at + 16384).min(block.length())
+            putFrame(ref this.out, at == 0 ? Headers : Continuation, (at == 0 ? flags : 0) | (end == block.length() ? EndHeaders : 0), stream, block[at..end])
+            this.out.addAll(block[at..end])
+            at = end
+        }
         return await this.flushAsync()
     }
 
@@ -1075,6 +1108,51 @@ async Result<void, IoError> sending(int port) {
     return Ok()
 }
 
+// Heads over the limit of the server, 32 KB and 100 headers, and requests between them.
+async Result<void, IoError> overTheLimit(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    print("a head of 40 KB, and a request whose cookie it put into the table behind that:")
+    var block = requestBlock("GET", "/hi", List<string>())
+    putLarge(ref block, 40000)
+    block.add(0x60)
+    putString(ref block, "kept")
+    try await client.headAsync(1, EndStream, block[..])
+    block = requestBlock("GET", "/cookie", List<string>())
+    block.add(0xbe)
+    try await client.headAsync(3, EndStream, block[..])
+    try await printAnswers(ref client, 2)
+
+    print("one that asks for a head, one of 200 headers, and one whose body never comes:")
+    block = requestBlock("HEAD", "/hi", List<string>())
+    putLarge(ref block, 40000)
+    try await client.headAsync(5, EndStream, block[..])
+    try await printAnswers(ref client, 1)
+    block = requestBlock("GET", "/hi", List<string>())
+    for _ in 0..200 {
+        block.add(0)
+        putString(ref block, "a")
+        putString(ref block, "b")
+    }
+    try await client.headAsync(7, EndStream, block[..])
+    try await printAnswers(ref client, 1)
+    block = requestBlock("POST", "/echo", List<string>())
+    putLarge(ref block, 40000)
+    try await client.headAsync(9, 0, block[..])
+    // The end of the answer, then the reset that says the body is not wanted.
+    try await printAnswers(ref client, 2)
+
+    print("trailers of 40 KB, and a request after them:")
+    try await client.openedAsync(11, "/echo")
+    block = List<byte>()
+    putLarge(ref block, 40000)
+    try await client.headAsync(11, EndStream, block[..])
+    try await printAnswers(ref client, 1)
+    try await client.requestAsync(13, "GET", "/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+    return Ok()
+}
+
 // Each attack on a connection of its own.
 async Result<void, IoError> attacks(int port) {
     // Streams opened and reset at once, past the 100 a client has and 2 for each answer.
@@ -1094,19 +1172,33 @@ async Result<void, IoError> attacks(int port) {
     _ = await resetting.flushAsync()
     print($"rapid reset: {try await resetting.endingAsync()}")
 
-    // A block of headers continued past the bound of a head, with no end.
+    // A block of headers continued past twice what a head may have, with no end.
     var continuing = try await connect(port)
     _ = try await continuing.startAsync(List<uint>())
     var block = requestBlock("GET", "/hi", List<string>())
     putFrame(ref continuing.out, Headers, EndStream, 1, block[..])
     continuing.out.addAll(block)
     var more = List<byte>.repeat(0x40, 16000)
-    for _ in 0..4 {
+    for _ in 0..5 {
         putFrame(ref continuing.out, Continuation, 0, 1, more[..])
         continuing.out.addAll(more)
     }
     _ = await continuing.flushAsync()
     print($"CONTINUATION without end: {try await continuing.endingAsync()}")
+
+    // A name of 4,000 bytes, put into the table again by every two bytes that follow.
+    var renewing = try await connect(port)
+    _ = try await renewing.startAsync(List<uint>())
+    var names = requestBlock("GET", "/hi", List<string>())
+    names.add(0x40)
+    putLong(ref names, 4000, 'n')
+    names.add(0)
+    for _ in 0..5000 {
+        names.add(0x7e)
+        names.add(0)
+    }
+    _ = await renewing.headAsync(1, EndStream, names[..])
+    print($"a head that fills the table again and again: {try await renewing.endingAsync()}")
 
     // One continued by frames with nothing in them.
     var hollow = try await connect(port)
@@ -1361,6 +1453,7 @@ async Result<void, IoError> talk(int alone, int mixed, int secure, read string s
     try await unread(alone)
     try await readers(alone)
     try await harmless(alone)
+    try await overTheLimit(alone)
     try await unusual(alone)
     try await deafened(alone, written)
     try await writing(socket)
