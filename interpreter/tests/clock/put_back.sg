@@ -1,0 +1,24 @@
+// A source whose time was moved, let go of as the clock puts it back for the later time
+// (`compiled_source_let_go_as_it_is_put_back` in tests/golden.rs). `cancelAfter` with a later time is one
+// atomic step: the clock learns of it when the time before comes, and puts the source back. Each round sets
+// two sources to the same time and moves that of the second; once the first is seen cancelled the clock is
+// at the second, which is let go a little later in each round. Built with the pauses of the tests
+// (`-DSG_PAUSE_WAKES`), the clock waits before it looks at the time and once it has put the source back.
+//
+// Compiled only: the interpreter's clock cancels a source when a task waits, not while a loop
+// looks at it.
+void main() {
+    var rounds = 0
+    for round in 0..40 {
+        var first = CancellationSource.after(1)
+        var second = CancellationSource.after(1)
+        second.cancelAfter(60000)
+        while !first.isCancelled() {
+        }
+        var seen = Instant.now()
+        while seen.elapsed().microseconds() < round * 150 {
+        }
+        rounds += 1
+    }
+    print($"{rounds} rounds")
+}
