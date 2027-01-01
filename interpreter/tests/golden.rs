@@ -2054,8 +2054,10 @@ async Result<void, IoError> main() {
 /// the first had forty answers every other had ten at the least. A round of the loop wakes no more tasks than half the
 /// ring of its thread takes. Where it woke all that were ready, a full ring gave its first half to the shared queue, of which
 /// a busy thread runs one in every 61 tasks: of these 400 connections 249 were left behind on the rings of io_uring, some
-/// without one answer, and 45 on epoll. A pool of one thread, on Linux on both; compiled code alone, since the
-/// interpreter has one queue for all its tasks.
+/// without one answer, and 45 on epoll. It runs once more with one task that computes for 20 ms after its tenth answer
+/// (choice 4670): the clock's thread then puts what is ready on the loop of that thread on the shared queue, and about 60
+/// of the 400 were left behind while a busy thread took one task from there every 61. A pool of one thread, on Linux on
+/// both; compiled code alone, since the interpreter has one queue for all its tasks.
 #[test]
 fn compiled_no_connection_is_left_behind() {
     const PROGRAM: &str = r#"
@@ -2071,8 +2073,14 @@ async void answers(TcpStream conn) {
     }
 }
 
+void computes() {
+    var started = Instant.now()
+    while started.elapsed() < Duration.fromMilliseconds(20) {
+    }
+}
+
 // How often it was answered by the time the first had `Most` answers.
-async int asks(TcpStream conn, shared atomic bool over) {
+async int asks(TcpStream conn, shared atomic bool over, shared atomic bool computed) {
     var buffer = byte[16](0)
     var done = 0
     while !over.load() {
@@ -2080,6 +2088,9 @@ async int asks(TcpStream conn, shared atomic bool over) {
             break
         }
         done += 1
+        if done == 10 && !computed.exchange(true) {
+            computes()
+        }
         if done == Most {
             over.store(true)
         }
@@ -2087,7 +2098,7 @@ async int asks(TcpStream conn, shared atomic bool over) {
     return done
 }
 
-async Result<void, IoError> main() {
+async Result<void, IoError> main(List<string> args) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var clients = List<TcpStream>()
@@ -2097,9 +2108,11 @@ async Result<void, IoError> main() {
         answering.add(answers(try await listener.acceptAsync()))
     }
     var over = new shared atomic false
+    var computed = new shared atomic false
+    computed.store(args.isEmpty())
     var asking = List<Task<int>>()
     for conn in clients {
-        asking.add(asks(conn, share over))
+        asking.add(asks(conn, share over, share computed))
     }
     var behind = 0
     for done in await Task.whenAll(asking) {
@@ -2113,14 +2126,15 @@ async Result<void, IoError> main() {
     let c = sg::emit_c(PROGRAM, "no-connection-is-left-behind.sg", true).unwrap();
     let binary = compile_c_on_threads(&c, 1, "no-connection-is-left-behind");
     let ways: &[&str] = if cfg!(target_os = "linux") { &["", "off"] } else { &[""] };
-    for way in ways {
+    for (way, given) in ways.iter().flat_map(|way| [(way, None), (way, Some("computes"))]) {
         // Two files for each connection, which is more than some systems give a program by themselves.
         let mut command = std::process::Command::new(if cfg!(unix) { "sh".as_ref() } else { binary.as_os_str() });
         if cfg!(unix) {
-            command.args(["-c", "ulimit -n 1000 2>/dev/null; exec \"$0\""]).arg(&binary);
+            command.args(["-c", "ulimit -n 1000 2>/dev/null; exec \"$0\" \"$@\""]).arg(&binary);
         }
-        let out = output_within(command.env("SG_IO_URING", way), "no-connection-is-left-behind");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "0 of 400 connections were left behind\n", "with SG_IO_URING={way:?}: {}", String::from_utf8_lossy(&out.stderr));
+        let out = output_within(command.args(given).env("SG_IO_URING", way), "no-connection-is-left-behind");
+        let told = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(told, "0 of 400 connections were left behind\n", "with SG_IO_URING={way:?}, given {given:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
 
