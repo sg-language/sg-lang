@@ -370,7 +370,11 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
 comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are
 answered within `shutdownTimeout`, those a client opened before it had read the first `GOAWAY` among them. A
-connection with no stream open is closed after `idleTimeout`.
+connection with no stream open is closed after `idleTimeout`. After its last `GOAWAY`, also one that says what the
+client did wrong, the server waits until the client closes, for 2 s at most, so that one far away reads it before the
+connection is gone. Meanwhile it reads what the client still sends, as much as its windows let it send and 96 KB more,
+and no more than that of one that sends on. A client with no stream open that did not answer the `PING` is not
+waited for.
 
 ## Before HTTP: the PROXY protocol and the links of a connection
 
@@ -770,7 +774,7 @@ is past the limit is answered 413 instead, before the client sends it, as Kestre
 of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit
 is let go of part by part, as it comes, not gathered in memory. When the connection closes after the answer instead,
 its sending side is closed first, so that the client reads the end of the answer, and what comes of the body is read
-and let go of, however much it is, until the client stops for 100 ms or 2 s have passed, so that the reset of a socket
+and let go of, however much it is, until the client closes or 2 s have passed, so that the reset of a socket
 closed on bytes not read does not take the answer from the client. The head stays
 where it lies, so `path()` and the headers are read after the body too. `readJsonAsync<T>()` reads JSON from it:
 
@@ -1526,7 +1530,7 @@ of [`IStream`](./files.md#the-contracts-of-a-stream)), which tells the client th
 comes and lets it go, however much it is, until the client closes or 2 s have passed, and then closes, as
 nginx does and RFC 9112 asks. A pause does not end it: the packets of a client far away come with more between them,
 and one refused for being slow pauses too (408, [`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
-epilogue or the last chunk among it, is let go of the same way, but ends once nothing has come for 100 ms. A client that reads the answer only once it has sent
+epilogue or the last chunk among it, and one closed after a form that was refused, are let go of the same way. A client that reads the answer only once it has sent
 its whole body may still lose it to the reset when it sends for longer than that, as such a client does with any server.
 
 ## `HttpOptions`

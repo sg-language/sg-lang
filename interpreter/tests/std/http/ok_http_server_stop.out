@@ -15,3 +15,4 @@ both versions, on new connections: 50 of 50 answered
 HTTP/1.1, nothing sent: true
 both versions, nothing sent: true
 a PROXY header, the half of it sent: true
+HTTP/2, a client that reads to the end: true, one that reads nothing: true

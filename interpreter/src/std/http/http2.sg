@@ -57,6 +57,9 @@ const nint Http2MostAsides = 65536
 // it reads into, after `HttpFirstBytes`: many connections are open and idle, and most ask in heads
 // shorter than this.
 const nint Http2KeptBytes = 4096
+// What a client may have sent after the last `GOAWAY` beyond the bodies its window let it send and one
+// head: the heads of its frames, and those of more requests (see `http2Linger`).
+const long Http2LingerMore = 65536
 
 // ---- what the connection and its streams share
 
@@ -121,6 +124,9 @@ struct Http2Served {
     // closes once its streams end.
     int goAway
     bool closing
+    // The `PING` of the stop was not answered in its second and no stream was open: the client reads
+    // nothing and asked for nothing, and is not waited for once more (see `http2Serve`).
+    bool asleep
     // Nothing more is written: the client went, or takes nothing in. What it sent is still read.
     bool mute
     // The connection ended: a stream reads what came whole, and writes no more.
@@ -1720,7 +1726,7 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
         sendWindow = 65535, pace = Http2Pace {}, receiveWindow = limits.connectionWindow, coming = Http2Pace { since = Instant.now() }, inTurns = info.inTurns,
         minAnswerRate = options.minAnswerRate, answerRateGrace = options.answerRateGrace, minBodyRate = options.minBodyRate, bodyRateGrace = options.bodyRateGrace,
         credit = 0, creditMost = (long)limits.connectionWindow / 2, streamCreditMost = ((long)limits.streamWindow + 1) / 2, line = List<uint>(), called = 0, unsent = 0, asides = 0, lastStream = 0, lastReset = 0,
-        goAway = 0, closing = false, mute = false, over = false, reading = reading, idleSince = Instant.now(), answered = 0, earned = 0, date = List<byte>(), dateSecond = -1
+        goAway = 0, closing = false, asleep = false, mute = false, over = false, reading = reading, idleSince = Instant.now(), answered = 0, earned = 0, date = List<byte>(), dateSecond = -1
     }
     // The server's settings, and the window of the connection beyond the 65,535 bytes of RFC 9113: the first
     // that is written, with what answers the first the client sent.
@@ -1756,33 +1762,48 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
         _ = core.counts.abusive.fetchAdd(1)
     }
     _ = await tasks.whenAll(core.ended.token())
-    if whole && !ending.isCancelled() {
-        await http2Linger(ref reader, ending)
-    }
-    // The end of what the server sends is said, over TLS by `CloseNotify`; the connection closes as
-    // both its halves go.
+    // What came of the client's heads is not held while it is waited for.
+    bool failed = conn.failed
+    _ = conn
+    bool waits = whole && !ending.isCancelled()
+    long most = (long)limits.connectionWindow + options.maxHeadBytes + Http2LingerMore
     IWriteHalf*? writer = null
     lock state as s {
         writer = s.half.take()
+        waits = waits && !s.asleep
     }
+    // The connection closes as both its halves go. The end of what the server sends is said before the
+    // wait, over TLS by `CloseNotify`, so that a client that reads it closes too; but after an error, which its
+    // `GOAWAY` has told, as the wait ends: who floods the server would only come again at once.
     if writer is not null {
-        _ = await writer.closeAsync()
+        if failed && waits {
+            await http2Linger(ref reader, most, ending)
+            _ = await writer.closeAsync()
+        } else if await writer.closeAsync() is Ok && waits {
+            await http2Linger(ref reader, most, ending)
+        }
     }
 }
 
-// After the last frame of the server's, what the client still sends is read and let go of for a
-// moment, however much it is (choice 4639), so that closing with bytes unread does not reset the
-// connection before the client reads that frame.
-async void http2Linger(ref IReadHalf* reader, read CancellationToken ending) {
+// After the last frame of the server's, what the client still sends is read and let go of until it
+// closes, for `HttpLingerMost` at most (choice 4694), so that closing with bytes unread does not reset
+// the connection before the client reads that frame. At most some `most` bytes are read, more than the
+// windows let a client send that has not read the frame yet; of one that sends on past them, nothing
+// more is read while it is waited for (choice 4695).
+async void http2Linger(ref IReadHalf* reader, long most, read CancellationToken ending) {
+    var limit = CancellationSource.linked(ending)
+    limit.cancelAfter(HttpLingerMost)
     var buffer = List<byte>.repeat(0, 4096)
-    var started = Instant.now()
-    while started.elapsed().milliseconds() < HttpLingerMost {
-        var quiet = CancellationSource.linked(ending)
-        quiet.cancelAfter(HttpLingerQuiet)
-        if (await reader.readBytesAsync(ref buffer, quiet.token()) ?? 0) == 0 {
+    long came = 0
+    while came < most {
+        var n = await reader.readBytesAsync(ref buffer, limit.token()) ?? 0
+        if n == 0 {
             return
         }
+        came += n
     }
+    _ = buffer
+    _ = await Task.delay(HttpLingerMost, limit.token())
 }
 
 // The task that writes: takes the frames that wait, all at once, and writes them, until the
@@ -1882,6 +1903,7 @@ async void http2Watching(shared locked Http2Served state, int idleTimeout, Cance
             }
             if wait <= 0 {
                 s.lastGoAway()
+                s.asleep = stopping && s.streams.length() == 0
                 wait = HttpFarOff
             }
             if s.finished() {
