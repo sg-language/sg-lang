@@ -1743,6 +1743,8 @@ async Result<void, DbError> bytesAsTexts() {
         $"select (case when g % 3 = 0 then '-' else '' end || {digits} || '.' || lpad((hashint8(g + 7) & 2147483647)::text, g % 13, '0'))::numeric".toString(),
         $"select (case when g % 3 = 0 then '-' else '' end || '0.' || repeat('0', g % 17) || {digits})::numeric".toString(),
         $"select ((hashint8(g) & 65535)::text || repeat('0', g % 20))::numeric, (g * 10000)::numeric, (g % 50)::numeric(20, 6), ('0.' || repeat('0', g % 27))::numeric, (g::text || '.0000')::numeric".toString(),
+        // As many digits as a `long` holds, some more and some fewer, with up to 17 decimals.
+        $"select {h} * ('1e-' || g % 18)::numeric, {h} / 100 * ('1e-' || g % 18)::numeric, {h} / 10000 * ('1e-' || g % 18)::numeric, {h} % 1000000 * ('1e-' || g % 18)::numeric".toString(),
         $"select {h}::float8 / 3.0, {h}::float8 * 1e-200, 1.0 / g, sqrt(g::float8), g::float8, -g::float8 / 7".toString(),
         $"select timestamptz '1970-01-01 00:00:00+00' + ({h} % 9000000000000000) * interval '1 microsecond', timestamp '1999-12-31 23:59:59.999999' + ({h} % 7000000000000000) * interval '1 microsecond'".toString(),
         $"select date '0001-01-01' + (abs({h}) % 3652058)::int, time '00:00' + (abs({h}) % 86400000000) * interval '1 microsecond'".toString(),
@@ -1761,7 +1763,8 @@ async Result<void, DbError> bytesAsTexts() {
         "select date '0001-01-01', date '9999-12-31', date '2000-01-01', date '1999-12-31', time '00:00', time '23:59:59.999999'",
         "select null::int8, null::numeric, null::timestamptz, null::text, 1, null::bytea, ''::text, ''::bytea",
         "select 'null'::jsonb, 'null'::json, '\"\"'::jsonb, '\"\"'::json, '{}'::jsonb, ' [ ] '::json, null::jsonb, null::json, '1.50'::jsonb",
-        "select '79228162514264337593543950335'::numeric, '-79228162514264337593543950335'::numeric, '0.0000000000000000000000000001'::numeric, '1.10'::numeric, '0'::numeric, '0.00'::numeric, '-0.50'::numeric, '10000'::numeric, '100000000'::numeric, '0.00010000'::numeric"
+        "select '79228162514264337593543950335'::numeric, '-79228162514264337593543950335'::numeric, '0.0000000000000000000000000001'::numeric, '1.10'::numeric, '0'::numeric, '0.00'::numeric, '-0.50'::numeric, '10000'::numeric, '100000000'::numeric, '0.00010000'::numeric",
+        "select '899999999999999.9999'::numeric, '-900000000000000.0000'::numeric, '922337203685477.5808'::numeric, '-8999999999999999999'::numeric, '9000000000000000000'::numeric, '9223372036854775808'::numeric, '1.0000000000000001'::numeric, '-0.0000000000000001'::numeric, '0.00000000000000001'::numeric, '0.0000000000000000'::numeric, '0.00000000000000000'::numeric"
     })
     // The errors say what the server holds, as its text does.
     nint errors = commands.length()
