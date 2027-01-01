@@ -11,7 +11,7 @@
 //                                               turn, ROUNDS times, and sending what it read to TO; an order
 //                                               the server refuses is counted by its status
 //     http_client download URL [OUT]            the body read in pieces of 64 KB and counted, or written into OUT
-//     http_client upload URL FILE               FILE sent as the body, read as it goes
+//     http_client upload URL FILE               FILE, open, lent to the client as the body
 //     http_client parts URL FOLDER TIMES        the files of FOLDER sent as the parts of one form, TIMES times
 //     http_client limit QUICK SLOW TASKS CALLS  TASKS tasks, each asking CALLS times within a limit of time of
 //                                               its own for each call: 30 s that nobody needs, and where SLOW is
@@ -209,21 +209,10 @@ async Result<long, HttpClientError> download(Url url, string? out) {
     return Ok(bytes)
 }
 
-// A file as the body of a request, read as it is sent.
-struct Upload : IHttpBodyStream {
-    StreamReader file
-
-    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.file.readBytesAsync(ref buffer, token)
-    }
-}
-
 async Result<Receipt, HttpClientError> upload(Url url, string path) {
     var api = clientOf(HttpClientOptions { addresses = AddressPolicy.Any })
-    var size = (try await File.infoAsync(path)).size
-    var request = HttpRequestMessage(HttpMethod.Post, url)
-    request.body = HttpBody.Stream(new Upload { file = try await File.openAsync(path) }, size)
-    var answer = try await api.sendAsync(request, CancellationToken.None)
+    var file = try await File.openAsync(path)
+    var answer = try await api.sendFromAsync(HttpRequestMessage(HttpMethod.Post, url), ref file, CancellationToken.None)
     return Ok(try await answer.readJsonAsync<Receipt>(CancellationToken.None))
 }
 

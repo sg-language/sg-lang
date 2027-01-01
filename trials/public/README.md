@@ -76,11 +76,10 @@ build of Rust's `json-serde`.
 - `mandelbrot` tells its picture by MD5. The library of SG has none, since nothing new should use it, so 60 of the
   program's lines are MD5. On Arm, Go rounds a multiplication and the addition after it once, as its language allows, and a
   few points of its picture differ: there its answer is not held to the others.
-- `http-server`: **SG opens 4 to 14 connections where Go and Rust open some 3,000**, counted on Linux (Go with `fasthttp` had a run of 350).
-  Each of the 3,000 tasks asks once, and SG's client opens a connection only where none is free. It opens so few because so few calls are
-  under way at once: most are answered before the next tasks have begun. The work asked for is the same, and SG's client, which stops at
-  100 for a server when nothing is said, is told 3,000 so that it is held back no more than theirs. But it **favours SG** in all
-  three numbers, and says little of a server with thousands of connections. `echo` and `idle` of [the network](../std/network.md) do.
+- `http-server`: **nearly each of the 3,000 calls opens a connection of its own** in every program, counted on Linux: 2,985 to 3,000 in
+  SG's, some 3,000 in Go's and Rust's (Go with `fasthttp` had a run of 350). Each of the 3,000 tasks asks once, and a client opens a
+  connection only where none is free. SG's client, which stops at 100 for a server when nothing is said, is told 3,000 so that it is held
+  back no more than theirs.
 - `http-server`: Go's programs and Rust's `2.rs` ask at `localhost`, which is `::1` first and refused there, so they try some 6,000 times for
   their 3,000. Rust's library lets 128 connections wait at a listener, and 500 to 2,800 times in a run one finds that full; what the
   system then sends again, up to some 180 times in a run, goes after a time of its own, which is on the clock and not in the **time of the
@@ -88,8 +87,9 @@ build of Rust's `json-serde`.
 - `http-server`: axum 0.6, warp 0.3 and hyper 0.14 are what the site's programs are written for. Newer ones are out, so this says nothing of
   what Rust's servers can do today.
 - `http-server`: Go and Rust draw the port they listen at and begin to ask at once, again and again until the server is there. SG lets
-  the system choose one and asks when it listens. When all is answered Go and Rust end over the heads of their connections;
-  SG stops its server in order, which is in its time, as in `coro-prime-sieve`.
+  the system choose one and asks when it listens. When all is answered Go and Rust end over the heads of their connections.
+  SG's program cuts its server and its connections off too, with no wait for requests that might still be on their way, and then
+  waits until they have ended, which is in its time.
 - The builds are ours, not the site's: each program is built as [everything here](../../benchmarks/method.md) is, and
   Rust's once more tuned as the site builds it, with full LTO and one codegen unit. The site's own numbers are of another
   machine and cannot be set beside ours.
@@ -120,4 +120,5 @@ up, so there it is only checked.
 - Its second input is 8000 since 24 December 2026 (choice 4115). The 1000 it had was run while SG was being mended, which a
   second input never is.
 - **`json-serde` and `regex-redux`** were added on 24 December 2026 (choice 4313), before SG's programs had been measured.
-- **`http-server`** was added on 27 December 2026 (choice 4403), before any of its programs had been measured.
+- **`http-server`** was added on 27 December 2026 (choice 4403), before any of its programs had been measured. Since 2 January 2027
+  SG's program does not wait for the orderly stop of its server (choice 4696); its second input had been measured by then.
