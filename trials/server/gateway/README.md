@@ -46,6 +46,7 @@ answers and bodies that are cut, connections that are kept, and one server, then
 - **SG reads the address of each request anew** (`Url.parse`), where the other two change the host in the address they have. Against SG.
 - Go keeps two idle connections to a server unless it is told otherwise, and is told 1,000 here; it is given a pool of buffers, as its documentation advises for a proxy with much to do. In Go's favour.
 - Rust's runtime is the one of `#[tokio::main]`, with a thread for each processor, since the connections it keeps are shared between them. The profile is that of the other programs on hyper.
+- SG passes an answer on through a buffer as large as the answer, 64 KB at the most; Go takes one of 64 KB from its pool, and Rust passes on what its library read.
 - SG has its limits of time on, as `HttpOptions` has them; the other two have none.
 
 **Left out:** TLS, whose cost [`web`](../web/README.md) and [`std/crypto`](../../std/crypto.md) measure; WebSocket and other upgrades, which `std` has not; asking a server now and then whether it is well; and a body sent a second time.

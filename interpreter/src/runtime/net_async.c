@@ -1,3 +1,24 @@
+/* The most events a round of a loop takes. A test takes one, so that something is left on the loop at every chance. */
+#ifndef SG_LOOP_EVENTS
+#define SG_LOOP_EVENTS 64
+#endif
+/* How many tasks a round may wake: what brings the ring of its thread to half, and some where that holds more, of tasks
+   that wake each other without end. What is ready beyond that waits in the system for the next round, in the order it
+   came. A full ring gives its first half to the shared queue, of which a thread with tasks of its own runs one in every
+   61: where a round woke all that was ready, of 400 connections on a thread, each asked again once it was answered, 249
+   waited there and had less than a quarter of the answers of the first, some of them none (choice 4656). The other half
+   of the ring is for the tasks that the woken ones wake, and for those that yield. */
+#define SG_ROOM_LEAST 32
+static uint32_t sg_loop_room(void) {
+    sg_worker* me = sg_worker_now;
+    if (!me) return UINT32_MAX;
+    uint32_t has = sg_ring_len(me);
+    return has + SG_ROOM_LEAST < SG_RING / 2 ? SG_RING / 2 - has : SG_ROOM_LEAST;
+}
+static int sg_loop_most(void) {
+    uint32_t room = sg_loop_room();
+    return room < SG_LOOP_EVENTS ? (int)room : SG_LOOP_EVENTS;
+}
 #if defined(_WIN32)
 /* Windows: what is ready is asked of the driver under every socket, AFD, as mio and Tokio ask it
    (`IOCTL_AFD_POLL` on a handle of `\Device\Afd`), and its answer comes to an I/O completion port,
@@ -362,9 +383,9 @@ static void sg_afd_done(sg_afd_poll* p) {
    a busy thread or for the watch, it only looks), and wakes the tasks. A packet without a question
    is a wake (`sg_loop_kick`). */
 static void sg_loop_round(int i, bool wait) {
-    OVERLAPPED_ENTRY events[64];
+    OVERLAPPED_ENTRY events[SG_LOOP_EVENTS];
     ULONG n = 0;
-    if (!GetQueuedCompletionStatusEx(sg_loops[i], events, 64, &n, wait ? INFINITE : 0, FALSE)) {
+    if (!GetQueuedCompletionStatusEx(sg_loops[i], events, (ULONG)sg_loop_most(), &n, wait ? INFINITE : 0, FALSE)) {
         if (GetLastError() != WAIT_TIMEOUT) abort();
         n = 0;
     }
@@ -504,21 +525,17 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
 #if defined(__linux__)
 /* The event of the ring of io_uring beside the loop: no wait is at that address. */
 #define SG_LOOP_RING 2
-/* The most events a round takes. A test takes one, so that something is left on the loop at every chance. */
-#ifndef SG_LOOP_EVENTS
-#define SG_LOOP_EVENTS 64
-#endif
 static void sg_epoll_round(int i, bool wait) {
 #else
 static void sg_loop_round(int i, bool wait) {
 #endif
 #if defined(__linux__)
     struct epoll_event events[SG_LOOP_EVENTS];
-    int n = epoll_wait(sg_loops[i].fd, events, SG_LOOP_EVENTS, wait ? -1 : 0);
+    int n = epoll_wait(sg_loops[i].fd, events, sg_loop_most(), wait ? -1 : 0);
 #else
-    struct kevent events[64];
+    struct kevent events[SG_LOOP_EVENTS];
     struct timespec now = { 0, 0 };
-    int n = kevent(sg_loops[i].fd, NULL, 0, events, 64, wait ? NULL : &now);
+    int n = kevent(sg_loops[i].fd, NULL, 0, events, sg_loop_most(), wait ? NULL : &now);
 #endif
     if (n < 0) {
         if (errno == EINTR) return;
@@ -713,9 +730,12 @@ static int sg_ring_receive(sg_wait* w, int fd, uint8_t* to, int64_t len, sg_canc
 /* Whether what the ring answered is no answer to the call: it was called off without a cancel (the
    thread that told the kernel of it has ended), or a signal came. */
 static inline bool sg_ring_again(int res) { return res == -ECANCELED || res == -EINTR || res == -EAGAIN; }
-/* The answers that are in the ring are taken, and their tasks woken: how many. */
+/* The answers that are in the ring are taken, as far as there is room for their tasks (`sg_loop_room`), and those
+   woken: how many. A thread with nothing to do has room, and finds none only where there is none. */
 static uint32_t sg_ring_take(sg_uring* u, bool wait) {
-    uint32_t head = *u->read_to, tail = __atomic_load_n(u->answered, __ATOMIC_ACQUIRE), n = tail - head;
+    uint32_t head = *u->read_to, n = __atomic_load_n(u->answered, __ATOMIC_ACQUIRE) - head, room = sg_loop_room();
+    if (n > room) n = room;
+    uint32_t tail = head + n;
     sg_drive_woke(wait, n);
     while (head != tail) {
         sg_uring_answer a = u->answers[head & (SG_URING_ANSWERS - 1)];

@@ -2050,6 +2050,80 @@ async Result<void, IoError> main() {
     ends_on_two_threads(PROGRAM, "long-task-leaves-its-ring", "bytes came 20 times and a cancel 20 times while a task held the thread\n", "what was asked of the ring of a thread busy with one task was not handed over");
 }
 
+/// Of many connections that are asked again as soon as they are answered none is left behind (choice 4656): by the time
+/// the first had forty answers every other had ten at the least. A round of the loop wakes no more tasks than half the
+/// ring of its thread takes. Where it woke all that were ready, a full ring gave its first half to the shared queue, of which
+/// a busy thread runs one in every 61 tasks: of these 400 connections 249 were left behind on the rings of io_uring, some
+/// without one answer, and 45 on epoll. A pool of one thread, on Linux on both; compiled code alone, since the
+/// interpreter has one queue for all its tasks.
+#[test]
+fn compiled_no_connection_is_left_behind() {
+    const PROGRAM: &str = r#"
+const int Connections = 400
+const int Most = 40
+
+async void answers(TcpStream conn) {
+    var buffer = byte[16](0)
+    while await conn.readBytesAsync(ref buffer) is Ok(n) && n > 0 {
+        if await conn.writeBytesAsync(buffer[..n]) is Error(_) {
+            break
+        }
+    }
+}
+
+// How often it was answered by the time the first had `Most` answers.
+async int asks(TcpStream conn, shared atomic bool over) {
+    var buffer = byte[16](0)
+    var done = 0
+    while !over.load() {
+        if await conn.writeBytesAsync("x".asBytes()) is Error(_) || await conn.readBytesAsync(ref buffer) is not Ok(1) {
+            break
+        }
+        done += 1
+        if done == Most {
+            over.store(true)
+        }
+    }
+    return done
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var clients = List<TcpStream>()
+    var answering = List<Task<void>>()
+    for _ in 0..Connections {
+        clients.add(try await TcpStream.connectAsync(address))
+        answering.add(answers(try await listener.acceptAsync()))
+    }
+    var over = new shared atomic false
+    var asking = List<Task<int>>()
+    for conn in clients {
+        asking.add(asks(conn, share over))
+    }
+    var behind = 0
+    for done in await Task.whenAll(asking) {
+        behind += done < Most / 4 ? 1 : 0
+    }
+    await Task.whenAll(answering)
+    print($"{behind} of {Connections} connections were left behind")
+    return Ok()
+}
+"#;
+    let c = sg::emit_c(PROGRAM, "no-connection-is-left-behind.sg", true).unwrap();
+    let binary = compile_c_on_threads(&c, 1, "no-connection-is-left-behind");
+    let ways: &[&str] = if cfg!(target_os = "linux") { &["", "off"] } else { &[""] };
+    for way in ways {
+        // Two files for each connection, which is more than some systems give a program by themselves.
+        let mut command = std::process::Command::new(if cfg!(unix) { "sh".as_ref() } else { binary.as_os_str() });
+        if cfg!(unix) {
+            command.args(["-c", "ulimit -n 1000 2>/dev/null; exec \"$0\""]).arg(&binary);
+        }
+        let out = output_within(command.env("SG_IO_URING", way), "no-connection-is-left-behind");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "0 of 400 connections were left behind\n", "with SG_IO_URING={way:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 /// Where Linux gives a program io_uring, each thread of the pool has a ring and the program runs on them
 /// without a word of its own; `SG_IO_URING=off` gives the loops of epoll, which is also what a program has
 /// where the system refuses a ring (choice 4419). Any other value is told in one line and passed over. The

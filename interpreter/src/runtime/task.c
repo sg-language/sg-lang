@@ -3086,14 +3086,22 @@ static void sg_delay_end(sg_delay* d, int how) {
 /* The clock's lock is held, and let go while it sleeps: from `now` to `until`, or until it is told of a
    sooner delay (`INT64_MAX`: only that). On Windows a timer of high resolution keeps the
    time, and an event tells it; the time of a condition variable is counted there in ticks of the
-   system's timer, about 16 ms. What it was told before it sleeps is not lost: it does not sleep. */
+   system's timer, about 16 ms. What it was told before it sleeps is not lost: it does not sleep.
+   Within half a millisecond of the last delay it ended it wakes for no other: what is due by then ends together, later by
+   as much at the most. With 1,000 tasks that each waited 100 ms at a time it slept, and the thread that ran them, about 2,000
+   times a second (choice 4657). A delay with none so close before it is on time. */
+#define SG_CLOCK_PACE 500000
+static int64_t sg_clock_ended = 0;
 static void sg_clock_sleep(int64_t now, int64_t until) {
+    bool paced = until < sg_clock_ended + SG_CLOCK_PACE;
+    if (paced) until = sg_clock_ended + SG_CLOCK_PACE;
     int64_t ns = until == INT64_MAX ? -1 : until - now;
-    __atomic_store_n(&sg_clock_until, until, __ATOMIC_SEQ_CST);
+    /* So short a sleep is nobody's to end for a sooner delay or limit: they read that the clock is awake. */
+    __atomic_store_n(&sg_clock_until, paced ? 0 : until, __ATOMIC_SEQ_CST);
     /* A thread writes when its limit is due and then reads `sg_clock_until`: either it reads what was
        written here, or its limit is seen here. */
     int64_t limit;
-    if (sg_limits_first(&limit) && limit < until) {
+    if (!paced && sg_limits_first(&limit) && limit < until) {
         __atomic_store_n(&sg_clock_until, 0, __ATOMIC_SEQ_CST);
         return;
     }
@@ -3315,6 +3323,7 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
         } else if (limits) {
             sg_limits_over(limits, now);
         } else {
+            sg_clock_ended = now;
             (void)sg_heap_take(&sg_delays, first);
             sg_delay_end(first, SG_OVER);
             sg_outside_end();
@@ -3336,6 +3345,7 @@ static void sg_clock_forked(void) {
     sg_mtx_init(&sg_clock_door);
     sg_clock_told = sg_clock_started = false;
     sg_clock_until = 0;
+    sg_clock_ended = 0;
     sg_tasks_at = sg_watch_at = -1;
     sg_watch_idle = true;
 }
