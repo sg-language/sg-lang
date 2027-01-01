@@ -1998,7 +1998,8 @@ fn two_libraries_that_sign_live_in_one_program() {
     let watches = || Command::new(sg::cc::compiler().unwrap()).args(["nothing.c", watched, "-o", "nothing"]).current_dir(&dir).finished().status.success();
     for flags in &builds[..if cfg!(windows) { 2 } else if watches() { 5 } else { 3 }] {
         let mut link = Command::new(sg::cc::compiler().unwrap());
-        link.args(["both.c", "-o", "both.exe"]).args(flags.iter().filter(|flag| **flag == watched)).current_dir(&dir);
+        // On Windows the header of a library says it is a DLL until the program says it is not.
+        link.args(["-DFIRST_STATIC", "-DSECOND_STATIC", "both.c", "-o", "both.exe"]).args(flags.iter().filter(|flag| **flag == watched)).current_dir(&dir);
         for name in ["first", "second"] {
             let (code, out, err) = ran(&sg(&dir, &[&["build", &format!("{name}.sg"), "--library"], *flags].concat()));
             assert_eq!((code, err.as_str()), (0, ""), "{flags:?}");
