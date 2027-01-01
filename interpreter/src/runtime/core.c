@@ -4157,8 +4157,8 @@ __attribute__((target("avx2"), noinline)) static int64_t sg_utf8_wide(const uint
 #include <cpuid.h>
 /* What the processor has: 1 SSSE3, 3 AVX2 too, which the system must keep the registers of, 2 neither; 0 before
    it is asked. */
-static int sg_utf8_has = 0;
-static int sg_utf8_ask(void) {
+static int sg_cpu_has = 0;
+static int sg_cpu_ask(void) {
     unsigned a = 0, b = 0, c = 0, d = 0;
     int found = __get_cpuid(1, &a, &b, &c, &d) && ((c >> 9) & 1) ? 1 : 2;
     if (found == 1 && ((c >> 27) & 1) && ((c >> 28) & 1)) {
@@ -4167,8 +4167,12 @@ static int sg_utf8_ask(void) {
         (void)above;
         if ((kept & 6) == 6 && __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 5) & 1)) found = 3;
     }
-    __atomic_store_n(&sg_utf8_has, found, __ATOMIC_RELAXED);
+    __atomic_store_n(&sg_cpu_has, found, __ATOMIC_RELAXED);
     return found;
+}
+static inline int sg_cpu_had(void) {
+    int has = __atomic_load_n(&sg_cpu_has, __ATOMIC_RELAXED);
+    return has ? has : sg_cpu_ask();
 }
 #endif
 #endif
@@ -4180,8 +4184,7 @@ __attribute__((noinline)) static int64_t sg_utf8_rest(const uint8_t* b, int64_t 
 #ifdef SG_UTF8_VECTOR
     if (len - at >= 16) {
 #ifdef SG_UTF8_ASK
-        int has = __atomic_load_n(&sg_utf8_has, __ATOMIC_RELAXED);
-        if (!has) has = sg_utf8_ask();
+        int has = sg_cpu_had();
         if (has == 3 && len - at >= 128) at = sg_utf8_wide(b, len, at);
         if (has != 2 && len - at >= 16)
 #endif
@@ -5673,8 +5676,8 @@ static inline int64_t sg_find_hits(sg_str h, sg_str n, int64_t s, const uint64_t
     return -1;
 }
 /* Where `n` first lies in `h`, in bytes, or -1. A single byte is looked for by `memchr`; a longer
-   text by its two rarest bytes (`sg_byte_rank`), both compared at sixteen starts at a time with
-   the processor's vector instructions where there are some (SSE2, NEON), and the text itself
+   text by its two rarest bytes (`sg_byte_rank`), both compared at sixty-four starts at a time with
+   the processor's vector instructions where there are some (AVX2, SSE2, NEON), and the text itself
    compared only where the two are found, as Rust's `memchr::memmem` does (choice 1549). A text
    whose first byte is common in `h` is no longer looked for at each place that byte is. The search
    of one byte stays where it is called (`split(',')`); the longer one is a call the C compiler is told
@@ -5684,59 +5687,103 @@ static inline int64_t sg_find_hits(sg_str h, sg_str n, int64_t s, const uint64_t
 #if (defined(__SSE2__) || defined(__ARM_NEON)) && (defined(__GNUC__) || defined(__clang__))
 #define SG_FIND_VECTORS 1
 typedef uint8_t sg_v16 __attribute__((vector_size(16)));
-#endif
-__attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
-    int64_t i1 = 0, i2 = 1;
-    if (sg_byte_rank[n.ptr[1]] < sg_byte_rank[n.ptr[0]]) { i1 = 1; i2 = 0; }
-    for (int64_t i = 2; i < n.len; i++) {
-        uint8_t r = sg_byte_rank[n.ptr[i]];
-        if (r < sg_byte_rank[n.ptr[i1]]) { i2 = i1; i1 = i; }
-        else if (r < sg_byte_rank[n.ptr[i2]] && n.ptr[i] != n.ptr[i1]) i2 = i;
-    }
-    uint8_t b1 = n.ptr[i1], b2 = n.ptr[i2];
-    int64_t starts = h.len - n.len + 1, s = 0, spent = 0;
-#if SG_FIND_VECTORS
-    if (starts >= 16) {
-        sg_v16 v1 = (sg_v16){0} + b1, v2 = (sg_v16){0} + b2;
-        const uint8_t* p1 = h.ptr + i1;
-        const uint8_t* p2 = h.ptr + i2;
+static inline sg_v16 sg_v16_load(const uint8_t* p) { sg_v16 v; memcpy(&v, p, 16); return v; }
+/* The sixteen starts at which the byte at `p1` is that of `v1` and the one at `p2` that of `v2`. */
+static inline sg_v16 sg_find_both(const uint8_t* p1, const uint8_t* p2, sg_v16 v1, sg_v16 v2) {
+    return (sg_v16)(sg_v16_load(p1) == v1) & (sg_v16)(sg_v16_load(p2) == v2);
+}
+/* From the start `s` on, sixty-four starts at a time: the first of those among which there is one with `b1` at `p1` and
+   `b2` at `p2`, or past `last`. It is a function of its own so that nothing in the loop is kept in memory. */
+__attribute__((noinline)) static int64_t sg_find_step(const uint8_t* p1, const uint8_t* p2, uint8_t b1, uint8_t b2, int64_t s, int64_t last) {
+    const sg_v16 v1 = (sg_v16){0} + b1, v2 = (sg_v16){0} + b2;
+    for (; s <= last; s += 64) {
+        const uint8_t *a = p1 + s, *b = p2 + s;
+        sg_v16 any = sg_find_both(a, b, v1, v2) | sg_find_both(a + 16, b + 16, v1, v2) | sg_find_both(a + 32, b + 32, v1, v2) | sg_find_both(a + 48, b + 48, v1, v2);
         uint64_t w[2];
-        for (; s + 32 <= starts; s += 32) {
-            sg_v16 x, y, x2, y2;
-            memcpy(&x, p1 + s, 16);
-            memcpy(&y, p2 + s, 16);
-            memcpy(&x2, p1 + s + 16, 16);
-            memcpy(&y2, p2 + s + 16, 16);
-            sg_v16 m = (x == v1) & (y == v2), m2 = (x2 == v1) & (y2 == v2), any = m | m2;
-            memcpy(w, &any, 16);
-            if (w[0] | w[1]) {
-                memcpy(w, &m, 16);
-                int64_t at = sg_find_hits(h, n, s, w, &spent);
-                if (at == -1) {
-                    memcpy(w, &m2, 16);
-                    at = sg_find_hits(h, n, s + 16, w, &spent);
-                }
-                if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
-            }
+        memcpy(w, &any, 16);
+        if (w[0] | w[1]) break;
+    }
+    return s;
+}
+#ifdef SG_UTF8_ASK
+/* The same in vectors of thirty-two bytes, where the processor has AVX2 (choice 4663). */
+__attribute__((target("avx2"), noinline)) static int64_t sg_find_step_wide(const uint8_t* p1, const uint8_t* p2, uint8_t b1, uint8_t b2, int64_t s, int64_t last) {
+    const sg_u8x32 none = { 0 }, v1 = none + b1, v2 = none + b2;
+    for (; s <= last; s += 64) {
+        const uint8_t *a = p1 + s, *b = p2 + s;
+        sg_u8x32 any = ((sg_u8x32)(sg_w_load(a) == v1) & (sg_u8x32)(sg_w_load(b) == v2)) | ((sg_u8x32)(sg_w_load(a + 32) == v1) & (sg_u8x32)(sg_w_load(b + 32) == v2));
+        if (!sg_w_ascii(any)) break;
+    }
+    return s;
+}
+#define SG_FIND_STEP (sg_cpu_had() == 3 ? sg_find_step_wide : sg_find_step)
+#else
+#define SG_FIND_STEP sg_find_step
+#endif
+/* Where `n` first lies in `h`, by its bytes at `i1` and `i2`, or -1: sixty-four starts at a time, the last of them over
+   some already passed. There are as many at the least. */
+__attribute__((noinline)) static int64_t sg_find_pair(sg_str h, sg_str n, int64_t i1, int64_t i2) {
+    const sg_v16 v1 = (sg_v16){0} + n.ptr[i1], v2 = (sg_v16){0} + n.ptr[i2];
+    const uint8_t *p1 = h.ptr + i1, *p2 = h.ptr + i2;
+    int64_t last = h.len - n.len - 63, spent = 0;
+    for (int64_t s = 0;; s += 64) {
+        s = SG_FIND_STEP(p1, p2, n.ptr[i1], n.ptr[i2], s, last);
+        if (s == last + 64) return -1;
+        if (s > last) {
+            s = last - 64;
+            continue;
         }
-        /* The last starts, sixteen at a time, the last sixteen over some already passed. */
-        while (s < starts) {
-            if (s + 16 > starts) s = starts - 16;
-            sg_v16 x, y;
-            memcpy(&x, p1 + s, 16);
-            memcpy(&y, p2 + s, 16);
-            sg_v16 m = (x == v1) & (y == v2);
+        for (int64_t part = s; part < s + 64; part += 16) {
+            sg_v16 m = sg_find_both(p1 + part, p2 + part, v1, v2);
+            uint64_t w[2];
             memcpy(w, &m, 16);
-            if (w[0] | w[1]) {
-                int64_t at = sg_find_hits(h, n, s, w, &spent);
-                if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
-            }
-            s += 16;
+            int64_t at = sg_find_hits(h, n, part, w, &spent);
+            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
+        }
+    }
+}
+#endif
+/* Where the two rarest of the first `len` bytes of `n` are, the rarest first, two that differ where there are two: by
+   how many of each were counted in the text, where it was (`many`), then by `sg_byte_rank`. */
+static inline void sg_find_rarest(const uint8_t* n, int64_t len, const uint16_t* many, int64_t at[2]) {
+#define SG_RARITY(i) ((many ? (uint32_t)many[n[i]] << 8 : 0) | sg_byte_rank[n[i]])
+    uint32_t r1 = SG_RARITY(0), r2 = SG_RARITY(1);
+    bool turned = r2 < r1;
+    int64_t i1 = turned, i2 = !turned;
+    if (turned) { uint32_t r = r1; r1 = r2; r2 = r; }
+    for (int64_t i = 2; i < len; i++) {
+        uint32_t r = SG_RARITY(i);
+        if (r >= r2) continue;
+        if (r < r1) { i2 = i1; r2 = r1; i1 = i; r1 = r; }
+        else if (n[i] != n[i1]) { i2 = i; r2 = r; }
+    }
+#undef SG_RARITY
+    at[0] = i1;
+    at[1] = i2;
+}
+/* `sg_find` of a text that is not one byte. */
+__attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
+    int64_t starts = h.len - n.len + 1, spent = 0, rare[2];
+    sg_find_rarest(n.ptr, n.len, NULL, rare);
+    int64_t i1 = rare[0], i2 = rare[1];
+    uint8_t b1 = n.ptr[i1], b2 = n.ptr[i2];
+#if SG_FIND_VECTORS
+    if (starts >= 64) return sg_find_pair(h, n, i1, i2);
+    if (starts >= 16) {
+        const sg_v16 v1 = (sg_v16){0} + b1, v2 = (sg_v16){0} + b2;
+        for (int64_t s = 0; s < starts; s += 16) {
+            if (s + 16 > starts) s = starts - 16;
+            sg_v16 m = sg_find_both(h.ptr + s + i1, h.ptr + s + i2, v1, v2);
+            uint64_t w[2];
+            memcpy(w, &m, 16);
+            if (!(w[0] | w[1])) continue;
+            int64_t at = sg_find_hits(h, n, s, w, &spent);
+            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
         }
         return -1;
     }
 #endif
-    for (; s < starts; s++) {
+    for (int64_t s = 0; s < starts; s++) {
         if (h.ptr[s + i1] != b1 || h.ptr[s + i2] != b2) continue;
         if (spent > SG_FIND_BUDGET(s)) return sg_find_rest(h, n, s);
         spent += n.len;
@@ -5749,84 +5796,32 @@ __attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
 #if SG_FIND_VECTORS
 /* The same in a long text: once `SG_FIND_LOOK` starts are passed, the two bytes are chosen again by
    how often each is in the first bytes of the text itself; and while one that was not there at all
-   goes on being rare, it alone is looked for, sixty-four starts at a time, which reads half as
-   much. */
+   goes on being rare, it alone is looked for, which reads half as much. */
 __attribute__((noinline)) static int64_t sg_find_far(sg_str h, sg_str n) {
-    int64_t s = SG_FIND_LOOK, spent = 0, early = sg_find_long((sg_str){ h.ptr, s + n.len - 1 }, n);
+    int64_t s = SG_FIND_LOOK, starts = h.len - n.len + 1, early = sg_find_long((sg_str){ h.ptr, s + n.len - 1 }, n);
     if (early >= 0) return early;
     uint16_t many[256] = { 0 };
     for (int64_t i = 0; i < SG_FIND_LOOK / 4; i++) many[h.ptr[i]]++;
-#define SG_RARITY(i) ((uint32_t)many[n.ptr[i]] << 8 | sg_byte_rank[n.ptr[i]])
-    int64_t i1 = 0, i2 = 1;
-    if (SG_RARITY(1) < SG_RARITY(0)) { i1 = 1; i2 = 0; }
-    for (int64_t i = 2; i < n.len; i++) {
-        uint32_t r = SG_RARITY(i);
-        if (r < SG_RARITY(i1)) { i2 = i1; i1 = i; }
-        else if (r < SG_RARITY(i2) && n.ptr[i] != n.ptr[i1]) i2 = i;
-    }
-#undef SG_RARITY
-    int64_t starts = h.len - n.len + 1;
-    sg_v16 v1 = (sg_v16){0} + n.ptr[i1], v2 = (sg_v16){0} + n.ptr[i2];
-    const uint8_t* p1 = h.ptr + i1;
-    const uint8_t* p2 = h.ptr + i2;
-    uint64_t w[2];
-    if (many[n.ptr[i1]] == 0) {
-        /* Until it was found in more than one of sixteen steps. */
-        int64_t found = 0;
-        for (; s + 64 <= starts; s += 64) {
-            sg_v16 x0, x1, x2, x3;
-            memcpy(&x0, p1 + s, 16);
-            memcpy(&x1, p1 + s + 16, 16);
-            memcpy(&x2, p1 + s + 32, 16);
-            memcpy(&x3, p1 + s + 48, 16);
-            sg_v16 any = (x0 == v1) | (x1 == v1) | (x2 == v1) | (x3 == v1);
-            memcpy(w, &any, 16);
-            if (!(w[0] | w[1])) continue;
-            found += 16 * 64;
-            if (found > s) break;
-            for (int64_t part = s; part < s + 64; part += 16) {
-                sg_v16 x, y;
-                memcpy(&x, p1 + part, 16);
-                memcpy(&y, p2 + part, 16);
-                sg_v16 m = (x == v1) & (y == v2);
-                memcpy(w, &m, 16);
-                int64_t at = sg_find_hits(h, n, part, w, &spent);
-                if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
-            }
-        }
-    }
-    for (; s + 32 <= starts; s += 32) {
-        sg_v16 x, y, x2, y2;
-        memcpy(&x, p1 + s, 16);
-        memcpy(&y, p2 + s, 16);
-        memcpy(&x2, p1 + s + 16, 16);
-        memcpy(&y2, p2 + s + 16, 16);
-        sg_v16 m = (x == v1) & (y == v2), m2 = (x2 == v1) & (y2 == v2), any = m | m2;
+    int64_t rare[2];
+    sg_find_rarest(n.ptr, n.len, many, rare);
+    int64_t i1 = rare[0], i2 = rare[1];
+    bool alone = many[n.ptr[i1]] == 0;
+    const sg_v16 v1 = (sg_v16){0} + n.ptr[i1];
+    /* Until it was found in more than one of sixteen steps. */
+    for (int64_t found = 0; alone && s + 64 <= starts; s += 64) {
+        const uint8_t* p = h.ptr + s + i1;
+        sg_v16 any = (sg_v16)(sg_v16_load(p) == v1) | (sg_v16)(sg_v16_load(p + 16) == v1) | (sg_v16)(sg_v16_load(p + 32) == v1) | (sg_v16)(sg_v16_load(p + 48) == v1);
+        uint64_t w[2];
         memcpy(w, &any, 16);
-        if (w[0] | w[1]) {
-            memcpy(w, &m, 16);
-            int64_t at = sg_find_hits(h, n, s, w, &spent);
-            if (at == -1) {
-                memcpy(w, &m2, 16);
-                at = sg_find_hits(h, n, s + 16, w, &spent);
-            }
-            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
-        }
+        if (!(w[0] | w[1])) continue;
+        found += 16 * 64;
+        if (found > s) break;
+        int64_t at = sg_find_pair((sg_str){ h.ptr + s, n.len + 63 }, n, i1, i2);
+        if (at >= 0) return s + at;
     }
-    while (s < starts) {
-        if (s + 16 > starts) s = starts - 16;
-        sg_v16 x, y;
-        memcpy(&x, p1 + s, 16);
-        memcpy(&y, p2 + s, 16);
-        sg_v16 m = (x == v1) & (y == v2);
-        memcpy(w, &m, 16);
-        if (w[0] | w[1]) {
-            int64_t at = sg_find_hits(h, n, s, w, &spent);
-            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
-        }
-        s += 16;
-    }
-    return -1;
+    if (s > starts - 64) s = starts - 64;
+    int64_t at = sg_find_pair((sg_str){ h.ptr + s, h.len - s }, n, i1, i2);
+    return at < 0 ? -1 : s + at;
 }
 #endif
 static inline int64_t sg_find(sg_str h, sg_str n) {
