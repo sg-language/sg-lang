@@ -246,9 +246,10 @@ It prints `written`, and on the standard error:
 `Log.info` does not write the line itself. It puts the line, its template and its values as they are, into a
 ring of its thread and goes on, with no lock taken: it waits for nothing, in a `lock` block and in an async
 function as anywhere. A thread of the runtime puts the lines of all threads in the order they were made,
-formats them, and writes many at a time in one write of the system. A thread that finds its ring full, as
-when it logs faster than the lines can be written, writes them out itself and then goes on, so no line is
-lost.
+formats them, and writes many at a time in one write of the system. The first line after a quiet time is
+written at once; on Linux and macOS, lines that keep coming are then written together, about a millisecond
+apart. A thread that finds its ring full, as when it logs faster than the lines can be written, writes them
+out itself and then goes on, so no line is lost.
 
 The lines never mix, with each other, with `printError`, or with the lines of programs that append to one
 file. What the program writes keeps its place among them: a `print`, a `printError` and a write to `Stdout` or
