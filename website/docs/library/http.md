@@ -753,8 +753,8 @@ is past the limit is answered 413 instead, before the client sends it, as Kestre
 of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit
 is let go of part by part, as it comes, not gathered in memory. When the connection closes after the answer instead,
 its sending side is closed first, so that the client reads the end of the answer, and what comes of the body is read
-and let go of until the client stops for 100 ms (2 s and 1 MB at most), so that the reset of a socket closed on
-bytes not read does not take the answer from the client. The head stays
+and let go of, however much it is, until the client stops for 100 ms or 2 s have passed, so that the reset of a socket
+closed on bytes not read does not take the answer from the client. The head stays
 where it lies, so `path()` and the headers are read after the body too. `readJsonAsync<T>()` reads JSON from it:
 
 ```sg
@@ -1411,10 +1411,10 @@ whole form.
 still be sending (414, 431, 413); were the connection closed on bytes it has not read, the system would send a reset, which
 can take the answer away from the client, so the module closes its sending side after the answer (`closeSending`
 of [`IStream`](./files.md#the-contracts-of-a-stream)), which tells the client the answer has ended, reads what
-comes and lets it go until the client stops for 100 ms (2 s and 1 MB at most), and then closes, as nginx does and
-RFC 9112 asks. After a 408 a pause does not end it, only the client's close or the 2 s ([`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
+comes and lets it go, however much it is, until the client stops for 100 ms or 2 s have passed, and then closes, as
+nginx does and RFC 9112 asks. After a 408 a pause does not end it, only the client's close or the 2 s ([`HttpOptions`](#httpoptions)). A connection closed after an answer to a request whose body was not read to its end, a multipart's
 epilogue or the last chunk among it, is let go of the same way. A client that reads the answer only once it has sent
-its whole body may still lose it to the reset when it sends more than that, as such a client does with any server.
+its whole body may still lose it to the reset when it sends for longer than that, as such a client does with any server.
 
 ## `HttpOptions`
 

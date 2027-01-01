@@ -1,0 +1,110 @@
+// What a client sends on after its answer is read and let go of, however much it is (choice 4639): a
+// client that was slow to look for the answer, or never looks, is not broken off while it sends. So
+// it is after a body past its limit, known by its length or only as its chunks come, after a body
+// the program did not read, and after the `GOAWAY` of HTTP/2. A client that never stops is let go
+// of after 2 s.
+
+struct Refusing : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/unread" {
+            return await ctx.response.respondAsync(200, "text/plain", "not read".asBytes())
+        }
+        var body = ctx.request.bodyReader()
+        var buffer = byte[4096](0)
+        while try await body.readBytesAsync(ref buffer[..]) > 0 {
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "read".asBytes())
+    }
+}
+
+const nint PieceBytes = 65536
+const int Pieces = 128
+
+// A connection whose client sent `head` and read its answer as far as `answer`.
+async Result<TcpStream, IoError> answered(int port, read string head, read string answer) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(head.asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while got.indexOf(answer.asBytes()) is null {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        got.addAll(buffer[..n])
+    }
+    return Ok(conn)
+}
+
+// Sends 8 MB after the answer, ends its side, and reads until the server ends its own.
+async Result<void, IoError> sendOn(int port, read string head, read string answer) {
+    var conn = try await answered(port, head, answer)
+    var piece = List<byte>.repeat('x', PieceBytes)
+    for _ in 0..Pieces {
+        try await conn.writeBytesAsync(piece[..])
+    }
+    try conn.closeSending()
+    var buffer = byte[4096](0)
+    while try await conn.readBytesAsync(ref buffer[..]) > 0 {
+    }
+    return Ok()
+}
+
+// Whether the 8 MB were taken. The server also ends after 100 ms in which nothing comes, which a
+// busy machine can make of a client that does not pause: it is tried up to ten times.
+async bool taken(int port, read string head, read string answer) {
+    for _ in 0..10 {
+        if await sendOn(port, head, answer) is Ok {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether a client that sends on for 30 s, never stopping for long, is let go of.
+async Result<bool, IoError> letGo(int port, string head, string answer) {
+    var conn = try await answered(port, head, answer)
+    var piece = List<byte>.repeat('x', 1000)
+    var started = Instant.now()
+    while started.elapsed().milliseconds() < 30000 {
+        if await conn.writeBytesAsync(piece[..]) is Error(_) {
+            return Ok(true)
+        }
+        await Task.delay(5)
+    }
+    return Ok(false)
+}
+
+// The preface of HTTP/2, an empty `SETTINGS`, and a `DATA` of no stream, which ends the connection;
+// then the head of the `GOAWAY` that says so.
+const string WrongFrame = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\u{4}\0\0\0\0\0\0\0\u{1}\0\0\0\0\0\0x"
+const string GoAway = "\0\0\u{8}\u{7}\0\0\0\0\0"
+
+async Result<void, IoError> asking(int port, CancellationSource stop) {
+    var length = "POST /read HTTP/1.1\r\nhost: x\r\ncontent-length: 8388608\r\n\r\n"
+    var chunks = $"POST /read HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n900000\r\n{"x".repeat(200000)}".toString()
+    var unread = "POST /unread HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 8388608\r\n\r\n"
+
+    print($"a body past its limit by its length, 8 MB more taken: {await taken(port, length, "413")}".toString())
+    print($"a body past its limit by its chunks, 8 MB more taken: {await taken(port, chunks, "413")}".toString())
+    print($"a body the program did not read, 8 MB taken: {await taken(port, unread, "not read")}".toString())
+    print($"after GOAWAY, 8 MB more taken: {await taken(port, WrongFrame, GoAway)}".toString())
+
+    var first = letGo(port, length, "413")
+    var second = letGo(port, WrongFrame, GoAway)
+    print($"a client that never stops is let go of after 413: {try await first}, after GOAWAY: {try await second}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var options = HttpServerOptions { connection = HttpOptions { maxBodyBytes = 100000 }, stopOnSignals = false }
+    var server = HttpServer(Refusing {}, options)
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}

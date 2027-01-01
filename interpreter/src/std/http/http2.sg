@@ -1765,24 +1765,17 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
 }
 
 // After the last frame of the server's, what the client still sends is read and let go of for a
-// moment, so that closing with bytes unread does not reset the connection before the client reads
-// that frame.
+// moment, however much it is (choice 4639), so that closing with bytes unread does not reset the
+// connection before the client reads that frame.
 async void http2Linger(ref IReadHalf* reader, read CancellationToken aborted) {
     var buffer = List<byte>.repeat(0, 4096)
     var started = Instant.now()
-    long drained = 0
-    while drained < HttpLingerBytes && started.elapsed().milliseconds() < HttpLingerMost {
+    while started.elapsed().milliseconds() < HttpLingerMost {
         var quiet = CancellationSource.linked(aborted)
         quiet.cancelAfter(HttpLingerQuiet)
-        nint n = 0
-        match await reader.readBytesAsync(ref buffer, quiet.token()) {
-            Ok(count) => n = count
-            Error(_) => {}
-        }
-        if n == 0 {
+        if (await reader.readBytesAsync(ref buffer, quiet.token()) ?? 0) == 0 {
             return
         }
-        drained += n
     }
 }
 

@@ -1433,20 +1433,19 @@ struct HttpReading {
     // body was read to its end, would have its answer lost to the reset that closing on bytes not
     // read sends. The sending side is closed first (choice 3463), so that the client reads the end
     // of the answer and stops, as RFC 9112 section 9.6 asks; then what it sends is read and let go
-    // of until it closes or stops for `quiet` milliseconds, for `HttpLingerMost` at most, as
-    // nginx's lingering close does.
+    // of, however much it is (choice 4639), until it closes or stops for `quiet` milliseconds, for
+    // `HttpLingerMost` at most, as nginx's lingering close does.
     async void lingerAsync<T>(ref this, ref T stream, ref HttpWriting writing, int quiet, read CancellationToken token) where T : IStream {
         if await stream.closeSendingAsync(token) is Error(_) {
             return
         }
         var started = Instant.now()
-        long drained = 0
         // The head of a request stays where it lies, for the application to read after.
         var base = this.headStop
         if base > 0 && this.block.length() - base < HttpLeastRoom {
             this.grow(base + HttpLeastRoom)
         }
-        while drained < HttpLingerBytes {
+        while true {
             var left = HttpLingerMost - started.elapsed().milliseconds()
             if left <= 0 {
                 return
@@ -1456,7 +1455,7 @@ struct HttpReading {
             }
             this.filled = base
             match await this.fillAsync(ref stream, ref writing, left < quiet ? (int)left : quiet, false, token) {
-                Ok(true) => drained += this.filled - base
+                Ok(true) => {}
                 _ => return
             }
         }
@@ -2499,7 +2498,6 @@ const nint HttpDirectBytes = 16384
 // first, but for a client refused for being slow, and for the second at most.
 const int HttpLingerQuiet = 100
 const int HttpLingerMost = 2000
-const long HttpLingerBytes = 1048576
 // What a body with no limit may take: 2^60 bytes, so that nothing the size of a chunk is added to
 // overflows.
 const long HttpMostBody = 1152921504606846976
