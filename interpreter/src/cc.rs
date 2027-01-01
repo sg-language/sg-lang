@@ -507,6 +507,71 @@ pub(crate) fn is_debugged(mut flags: impl Iterator<Item = impl AsRef<str>>) -> b
     flags.any(|flag| flag.as_ref().starts_with("-g") && flag.as_ref() != "-g0" && !flag.as_ref().starts_with("-gno"))
 }
 
+/// Keeps the names SG gives to the `object` of a static library, which the C compiler `compiler` made, in that library: those its units
+/// have from each other (`sg.`) and those of the C files of `std` (`sg_`, as no `export` function may be named), so that a
+/// program may link two libraries of SG. A function of a C file of the library stays seen (choice 862).
+///
+/// So does what the compiler itself hides (`DW.ref.__gcc_personality_v0`): every object has it, and the linker takes that of the
+/// first. Were it this one's alone, a panic would not unwind through the second library of SG in a program.
+pub fn hide(compiler: &std::ffi::OsStr, object: &Path) -> Result<(), String> {
+    use std::process::Command;
+    if cfg!(windows) {
+        let at = |error: std::io::Error| format!("{}: {error}", object.display());
+        let mut bytes = std::fs::read(object).map_err(at)?;
+        hide_in_coff(&mut bytes)?;
+        return std::fs::write(object, bytes).map_err(at);
+    }
+    if !cfg!(target_os = "macos") {
+        let named = done(Command::new(compiler).arg("-print-prog-name=objcopy"))?;
+        return done(Command::new(String::from_utf8_lossy(&named.stdout).trim()).args(["--wildcard", "--localize-symbol=sg.*", "--localize-symbol=sg_*"]).arg(object)).map(drop);
+    }
+    let said = done(Command::new("nm").arg("-gUj").arg(object))?;
+    let names: String = String::from_utf8_lossy(&said.stdout).lines().filter(|name| name.starts_with("_sg_")).map(|name| format!("{name}\n")).collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let listed = object.with_extension("names");
+    std::fs::write(&listed, names).map_err(|error| format!("cannot write {}: {error}", listed.display()))?;
+    done(Command::new("nmedit").arg("-R").arg(&listed).arg(object)).map(drop)
+}
+
+/// `hide` in an object of Windows, which LLVM's `objcopy` does not do: what it shows is a record of its table of names, and one that
+/// it has itself and that starts with `sg_` is made `static` there.
+fn hide_in_coff(object: &mut [u8]) -> Result<(), String> {
+    const RECORD: usize = 18;
+    const EXTERNAL: u8 = 2;
+    const STATIC: u8 = 3;
+    let number = |object: &[u8], at: usize, bytes: usize| object[at..at + bytes].iter().rev().fold(0, |number, byte| number << 8 | usize::from(*byte));
+    // Which processor it is for, x86-64 or ARM64, is what such an object begins with.
+    if object.len() < 20 || ![0x8664, 0xaa64].contains(&number(object, 0, 2)) {
+        return Err("the C compiler wrote no object of Windows".to_string());
+    }
+    let (table, records) = (number(object, 8, 4), number(object, 12, 4));
+    let mut at = 0;
+    while at < records {
+        let record = table + at * RECORD;
+        // A name longer than 8 letters stands after the table.
+        let name = if number(object, record, 4) == 0 { table + records * RECORD + number(object, record + 4, 4) } else { record };
+        let section = number(object, record + 12, 2);
+        if object[record + 16] == EXTERNAL && section != 0 && object[name..].starts_with(b"sg_") {
+            object[record + 16] = STATIC;
+        }
+        // Records that say more of the name come after it.
+        at += 1 + usize::from(object[record + 17]);
+    }
+    Ok(())
+}
+
+/// Runs a command to its end: what it came to, or why it failed.
+pub(crate) fn done(command: &mut std::process::Command) -> Result<std::process::Output, String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    match command.stdin(std::process::Stdio::null()).output() {
+        Ok(output) if output.status.success() => Ok(output),
+        Ok(output) => Err(format!("{name}: {}", first_lines(&output.stderr))),
+        Err(error) => Err(format!("{name} could not be run: {error}")),
+    }
+}
+
 /// The start of what a C compiler wrote.
 pub fn first_lines(said: &[u8]) -> String {
     String::from_utf8_lossy(said).lines().take(12).collect::<Vec<_>>().join("\n")
@@ -749,7 +814,7 @@ fn parted<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> (Vec<std::ffi:
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy();
         match &*text {
-            "-shared" | "-static" | "-static-pie" => {}
+            "-c" | "-shared" | "-static" | "-static-pie" => {}
             word if LINKERS.contains(&word) => _ = args.next(),
             word if LINKERS_MANY.iter().any(|(flag, _)| *flag == word) => {
                 let values = LINKERS_MANY.iter().find(|(flag, _)| *flag == word).map_or(0, |(_, values)| *values);

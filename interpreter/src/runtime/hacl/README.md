@@ -53,6 +53,11 @@ own, from after the files it includes to its end (`#define fmul0 SG_HACL_..._HAC
 after it). A header that keeps itself from being read twice with `#pragma once` (`lib_intrinsics.h`) is written
 inside a guard of its own: in one file that line keeps nothing.
 
+What they show each other (`Hacl_...`, `EverCrypt_...`, and the functions of the assembly, `check_avx`) is written
+with `sg_` before it, as the names of s2n-bignum are: a program that links HACL\* itself has no name twice, and a
+library built from SG keeps every name that starts so to itself ([choice
+4649](../../../../design/decisions/2027-01-01.md#a-static-library-has-all-of-std-in-it-and-keeps-it-to-itself)).
+
 The C files of `std` stand in the C of a program between two marks, inside `#ifndef SG_STD_C_APART`. `sg build`
 and the tests of the back end compile the text between the marks apart, once for the C compiler, its flags and
 the text, keep the object in the cache (`SG_CACHE`, the folder `c`) and build the program with

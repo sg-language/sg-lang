@@ -244,11 +244,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             // A static program looks in no folder for a library when it starts.
             cc.arg("-o").arg(os_path(&out)).arg(&c_file).args(sg::link::folder_flags(dirs, !machine.static_program)).args(&libs).args(&system);
         }
-        // Code that may be placed anywhere is all Windows has. What is hidden here is of the library's one object
-        // alone (`units::Built::joined`), so that a program may link two libraries of SG.
+        // Code that may be placed anywhere is all Windows has. What is of SG in it is the library's own (`cc::hide`), and a
+        // function of a C file of the library is seen, as C has it (choice 862).
         Made::Static => {
             if !cfg!(windows) {
-                cc.args(["-fPIC", "-fvisibility=hidden"]);
+                cc.arg("-fPIC");
             }
             cc.args(["-c", "-o"]).arg(&object).arg(&c_file);
         }
@@ -368,7 +368,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
             Some(built) => run(&mut built.linked(cc, &c_file)),
         };
         let ran = match &built {
-            Some(built) if whole => built.joined(&cc, &c_file, &object).map(Ok),
+            Some(built) if whole => built.joined(&cc, &c_file, &object, &besides).map(Ok),
             _ => {
                 let mut ran = link(&mut cc);
                 // The `musl-gcc` of Debian 11 does not know `-static-pie`, says nothing of it, and links a program that asks for musl's
@@ -432,6 +432,12 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         }
         if let Some((what, why)) = why_whole {
             tell!("note: the program was compiled in one piece, which takes longer, since its parts could not be {what}: {why}");
+        }
+        // Of one text all is `static` but for the C files of `std`.
+        if whole && units.is_none() && code.contains(sg::emit_c::STD_C_BEGIN) {
+            if let Err(why) = sg::cc::hide(given.get_program(), &object) {
+                tell!("note: a program may not be able to link another library of SG beside this one, since the names of `std` in it could not be hidden: {why}");
+            }
         }
         // What was said of a build is said again by the next one, which is then made whole.
         if let (Some(note), Some((units, besides)), true) = (note, units, quiet) {
