@@ -553,6 +553,8 @@ def hold_gateway(name, path):
         second.fall()
         must("a request while both are gone", [ask("/seen")[0].status for _ in range(3)], [502] * 3)
         must("a body while both are gone", ask("/seen", "POST", b"x" * 1000)[0].status, 502)
+        # A server may answer before the body has come and then close the connection without saying so, as hyper does: the next request goes on a new one.
+        client.close()
         first = Witness(int(address.split(":")[1]))
         until = time.monotonic() + 5
         while (status := ask("/seen")[0].status) != 200 and time.monotonic() < until:
