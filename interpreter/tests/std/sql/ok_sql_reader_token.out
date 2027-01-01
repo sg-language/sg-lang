@@ -1,0 +1,19 @@
+another token for each row
+  none: row 1
+  one that is cancelled as the row is waited for: cancelled
+  none again: row 3
+  the one that was cancelled: cancelled
+  another: row 4
+  none: row 5
+  none, after the last: the end
+a batch the driver sends one at a time
+  none: row 1
+  the next result: true
+  one that is cancelled as the row is waited for: cancelled
+the time begins again at each row, also with the token of the row whose time came by
+  a row that takes half of it: row 1
+  one that never comes: cancelled
+  the row after it: row 3
+  a row that takes half of it: row 1
+  one that never comes: cancelled
+  the row after it: row 3

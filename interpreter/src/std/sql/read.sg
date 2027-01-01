@@ -28,7 +28,7 @@ struct DbRowReader<from source> : IDecoder {
     // nothing past the columns found so far.
     ref List<nint> fields
     // The first error found, told by `failure()`.
-    DbReadFailure? found
+    DbReadFailure*? found
 
     // As `SqlText` writes the values it is given.
     public bool readable(read this) {
@@ -286,7 +286,7 @@ struct DbRowReader<from source> : IDecoder {
     public DecodeError missing(ref this, read TypeNames names, nint index) {
         if this.found is null {
             var name = names.name(index, NameCase.AsWritten)
-            this.found = DbReadFailure { column = name.clone(), code = DecodeError.Missing, message = $"the field {name} of {names.typeName()} has no column".toString() }
+            this.found = new DbReadFailure { column = name.clone(), code = DecodeError.Missing, message = $"the field {name} of {names.typeName()} has no column".toString() }
         }
         return DecodeError.Missing
     }
@@ -294,7 +294,7 @@ struct DbRowReader<from source> : IDecoder {
     public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
         if this.found is null {
             var name = names.name(index, NameCase.AsWritten)
-            this.found = DbReadFailure { column = name.clone(), code = DecodeError.Failed, message = $"the field {name} of {names.typeName()}: {message}".toString() }
+            this.found = new DbReadFailure { column = name.clone(), code = DecodeError.Failed, message = $"the field {name} of {names.typeName()}: {message}".toString() }
         }
         return DecodeError.Failed
     }
@@ -321,7 +321,7 @@ struct DbRowReader<from source> : IDecoder {
     DecodeError failed(ref this, DecodeError code, read string what) {
         if this.found is null {
             var column = this.columnName()
-            this.found = DbReadFailure { column = column.clone(), code = code, message = $"the column {column} holds {what}".toString() }
+            this.found = new DbReadFailure { column = column.clone(), code = code, message = $"the column {column} holds {what}".toString() }
         }
         return code
     }
