@@ -37,4 +37,52 @@ void main() {
     var first = "abcabd".repeat(5000)
     print(words.indexOf(first) ?? -1)
     print(words.lastIndexOf(first) ?? -1)
+
+    // Short texts and long ones looked for in short texts and long ones, at every distance from the end (choices 1549 and
+    // 4663): held to a comparison at every start, in texts of one letter, of few and of many, with the text looked for
+    // at the end, or changed in its first byte, in its last or in one between.
+    var numbers = Numbers { last = 7 }
+    var wrong = 0
+    nint sum = 0
+    for turn in 0..400 {
+        var letters = (turn % 6) * (turn % 6) * 5 + 1
+        var text = List<byte>.repeat(0, 40 + (turn % 40 == 0 ? 16384 : 0) + numbers.below(turn % 7 == 0 ? 3000 : 400))
+        for i in 0..text.length() {
+            text[i] = (byte)(33 + numbers.below(letters))
+        }
+        var size = 2 + numbers.below(turn % 5 == 0 ? 38 : 12)
+        var from = turn % 4 == 0 ? text.length() - size : numbers.below(text.length() - size + 1)
+        var part = List<byte>.repeat(0, size)
+        part[0..size].copyFrom(text[from..from + size])
+        if turn % 3 == 1 {
+            part[turn % 2 == 0 ? size - 1 : 0] = (byte)' '
+        } else if turn % 3 == 2 {
+            part[numbers.below(size)] = (byte)'!'
+        }
+        var found = text.indexOf(part[..]) ?? -1
+        if found != atEach(text[..], part[..]) {
+            wrong += 1
+        }
+        sum += found
+    }
+    print($"{wrong} wrong, {sum}")
+}
+
+// Numbers that are the same in every run.
+struct Numbers {
+    long last
+
+    int below(ref this, nint most) {
+        this.last = (this.last * 1103515245 + 12345) % 2147483648
+        return (int)(this.last / 65536 % most)
+    }
+}
+
+nint atEach(read byte[] text, read byte[] part) {
+    for at in 0..text.length() - part.length() + 1 {
+        if text[at] == part[0] && text[at..at + part.length()] == part {
+            return at
+        }
+    }
+    return -1
 }
