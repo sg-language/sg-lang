@@ -70,7 +70,7 @@ How many requests were not served is counted and not judged: some are lost by th
 - **No service tries anything again.** What a pool does by itself is what is tried here, and a program that means to try again can do so in every language.
 - **Every library is left as it comes**, but for how many connections it may have; `database/sql` is told to keep as many as it may have, as its documentation asks. `deadpool` can be told to ask a connection before it gives it (`RecyclingMethod::Verified`), at the price of a trip each time, and `sqlx` not to.
 - **How a panic is answered is the server's way**: 500 in SG; `net/http` and axum close the connection. The requests that were asked to panic are left out of what is counted.
-- **SG puts the session back each time a connection is taken again**, a trip of its own before the first command.
+- **SG puts the session back each time a connection is taken again**, in the trip of its first command.
 - **The time of the processor and the memory** are those of a small load, and say only whether a service spins or piles up while its database is away. macOS does not tell the first, and the second only as it is at the end.
 
 **What had been seen before:** the short forms of `--check`, on a Mac, while this was written, and what was not served in them, for all five; and the first `silent` once at its full length, with SG and `pgxpool`. The second inputs have not been run at their full length.

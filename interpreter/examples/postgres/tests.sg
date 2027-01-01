@@ -741,6 +741,296 @@ test "a connection of a source taken again has its session put back, and the zon
     try pooled().wait()
 }
 
+// What an owner of the connection of `source` leaves in its session: a role, settings, a table and a
+// type of its own, a lock, a channel, and a cursor that outlives its transaction.
+async Result<void, DbError> leaveTraces(read DbSource source) {
+    var token = CancellationToken.None
+    var conn = try await source.connectAsync(token)
+    _ = try await conn.executeAsync($"create temporary table scratch (n integer)", token)
+    _ = try await conn.executeAsync($"create type pg_temp.mood as enum ('happy')", token)
+    _ = try await conn.executeAsync($"select pg_advisory_lock_shared(4665)", token)
+    _ = try await conn.executeAsync($"listen left_here", token)
+    _ = try await conn.executeAsync($"declare left_open cursor with hold for select 1", token)
+    _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+    _ = try await conn.executeAsync($"set time zone 'Asia/Tokyo'", token)
+    _ = try await conn.executeAsync($"set default_transaction_isolation to 'serializable'", token)
+    _ = try await conn.executeAsync($"set role pg_monitor", token)
+    try await conn.closeAsync()
+    return Ok()
+}
+
+// Which of those the session of `db` holds, an empty text for one as new.
+async Result<string, DbError> tracesOf(ref DbConnection db) {
+    return await db.queryValueAsync<string>(
+        $"select coalesce(string_agg(trace, ', '), '') from (values ('table', to_regclass('scratch') is not null), ('type', to_regtype('mood') is not null), ('lock', exists (select from pg_locks where locktype = 'advisory' and pid = pg_backend_pid())), ('channel', exists (select from pg_listening_channels())), ('cursor', exists (select from pg_cursors where name = 'left_open')), ('setting', current_setting('application_name') = 'taken before'), ('zone', current_setting('TimeZone') = 'Asia/Tokyo'), ('level', current_setting('default_transaction_isolation') = 'serializable'), ('role', current_user <> session_user)) as traces (trace, there) where there",
+        CancellationToken.None
+    )
+}
+
+// How many statements that put the session of `db` back are prepared on it, and how often the one that
+// ran most ran.
+async Result<(long, long), DbError> resetsOf(ref DbConnection db) {
+    var token = CancellationToken.None
+    long count = try await db.queryValueAsync<long>($"select count(*) from pg_prepared_statements where name like 'sg_reset_%'", token)
+    long most = try await db.queryValueAsync<long>($"select coalesce(max(generic_plans + custom_plans), 0) from pg_prepared_statements where name like 'sg_reset_%'", token)
+    return Ok((count, most))
+}
+
+// The first command of each new owner, of every kind: it does what it does on a new connection, in a
+// session as new, and the one after it finds the session so too.
+async Result<void, DbError> putBackWithFirst() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    long pid = try await source.queryValueAsync<long>($"select pg_backend_pid()", token)
+    try await leaveTraces(source)
+    if true {
+        // All of them are there before the first command, or the test says nothing.
+        var plain = try await connect()
+        assert(try await tracesOf(ref plain) == "")
+        _ = try await plain.executeAsync($"set application_name to 'taken before'", token)
+        _ = try await plain.executeAsync($"set role pg_monitor", token)
+        assert(try await tracesOf(ref plain) == "setting, role")
+    }
+    for first in 0..13 {
+        var conn = try await source.connectAsync(token)
+        match first {
+            0 => assert(try await conn.queryValueAsync<string>($"select current_setting('application_name') || {"!"}", token) != "taken before!")
+            1 => assert(try await conn.queryValueAsync<string>($"show application_name", token) != "taken before")
+            2 => assert(try await tracesOf(ref conn) == "")
+            3 => assert(try await conn.queryValueAsync<long>($"select 7;", token) == 7)
+            4 => _ = try await conn.executeAsync($"select 1; select 2", token)
+            5 => assert(await conn.executeAsync($"copy (select 1) to stdout", token) is Error(Statement(_)))
+            6 => _ = try await conn.executeBatchAsync(List<SqlText> { $"select {(long)1}", $"select 2" }, token)
+            7 => _ = try await conn.executeAsync($"vacuum pg_am", token)
+            8 => {
+                var tx = conn.begin(DbTransactionOptions { isolation = DbIsolation.RepeatableRead })
+                assert(try await tx.queryValueAsync<string>($"show transaction_isolation", token) == "repeatable read")
+                assert(try await tx.queryValueAsync<string>($"show application_name", token) != "taken before")
+                try await tx.commitAsync(token)
+            }
+            9 => {
+                _ = try await conn.executeAsync($"begin", token)
+                assert(try await tracesOf(ref conn) == "")
+                _ = try await conn.executeAsync($"rollback", token)
+            }
+            // One that fails has the session put back all the same.
+            10 => assert(await conn.executeAsync($"select 1 / {(long)0}", token) is Error(Statement(_)))
+            11 => assert(await conn.executeAsync($"select 1 / 0", token) is Error(Statement(_)))
+            _ => assert(await conn.executeBatchAsync(List<SqlText> { $"select {(long)1}", $"select 1 / 0" }, token) is Error(Statement(_)))
+        }
+        assert(try await tracesOf(ref conn) == "")
+        assert(try await conn.queryValueAsync<long>($"select pg_backend_pid()", token) == pid)
+        try await conn.closeAsync()
+        try await leaveTraces(source)
+    }
+    assert(source.stats().closed == 0)
+    return Ok()
+}
+
+test "the session of a connection taken again is put back with its first command, whatever that is and however it ends" {
+    try putBackWithFirst().wait()
+}
+
+// The statements that put the session back are prepared once, run once for each owner, and prepared
+// again after an owner that let go of every statement, when they and the command find theirs gone.
+async Result<void, DbError> putBackAgain() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    _ = try await source.queryValueAsync<long>($"select {(long)1}", token)
+    _ = try await source.queryValueAsync<long>($"select {(long)1}", token)
+    long count = 0
+    if true {
+        var conn = try await source.connectAsync(token)
+        var (there, most) = try await resetsOf(ref conn)
+        // The transaction and seven more at the least, and the second owner to have them run.
+        assert(there >= 9 && most == 2)
+        count = there
+    }
+    for round in 0..8 {
+        if true {
+            var conn = try await source.connectAsync(token)
+            _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+            SqlText forget = round % 2 == 0 ? $"deallocate all" : $"discard all"
+            _ = try await conn.executeAsync(forget, token)
+            _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+        }
+        var conn = try await source.connectAsync(token)
+        match round / 2 {
+            0 => assert(try await conn.queryValueAsync<long>($"select {(long)1}", token) == 1)
+            1 => assert(try await conn.queryValueAsync<long>($"select 1", token) == 1)
+            2 => assert(try await conn.executeBatchAsync(List<SqlText> { $"select 1", $"select 2" }, token) == List<long> { 1, 1 })
+            _ => {
+                var tx = conn.begin()
+                assert(try await tx.queryValueAsync<long>($"select {(long)1}", token) == 1)
+                try await tx.commitAsync(token)
+            }
+        }
+        assert(try await tracesOf(ref conn) == "")
+        var (there, most) = try await resetsOf(ref conn)
+        assert(there == count && most == 1)
+    }
+    // A first command that lets go of them itself.
+    if true {
+        var conn = try await source.connectAsync(token)
+        _ = try await conn.executeAsync($"discard all", token)
+        _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+    }
+    var last = try await source.connectAsync(token)
+    assert(try await tracesOf(ref last) == "")
+    assert(source.stats().closed == 0)
+    return Ok()
+}
+
+test "the statements that put the session back are prepared once, and again after an owner that let go of them" {
+    try putBackAgain().wait()
+}
+
+// Without statements kept, `statements = 0`, the session is put back in a trip of its own.
+async Result<void, DbError> putBackUnprepared() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver { statements = 0 } }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    for first in 0..3 {
+        try await leaveTraces(source)
+        var conn = try await source.connectAsync(token)
+        match first {
+            0 => assert(try await conn.queryValueAsync<long>($"select {(long)1}", token) == 1)
+            1 => _ = try await conn.executeBatchAsync(List<SqlText> { $"select {(long)1}", $"select 2" }, token)
+            _ => assert(await conn.executeAsync($"select 1 / 0", token) is Error(Statement(_)))
+        }
+        assert(try await tracesOf(ref conn) == "")
+        assert(try await conn.queryValueAsync<long>($"select count(*) from pg_prepared_statements", token) == 0)
+    }
+    assert(source.stats().closed == 0)
+    return Ok()
+}
+
+test "the session is put back with no statement prepared on a connection that keeps none" {
+    try putBackUnprepared().wait()
+}
+
+// The server finds the name of a kind in the session: that of a type the last owner made for itself is
+// not one of the next's.
+async Result<void, DbError> putBackBeforeKinds() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    try await leaveTraces(source)
+    match await source.queryValueAsync<string>($"select {DbValue.Other(DbOther { type = "mood", text = "happy" })}::text", token) {
+        Error(Statement(failure)) => assert(failure.code == "42704")
+        _ => panic("a type of the last owner")
+    }
+    try await leaveTraces(source)
+    match await source.executeBatchAsync(List<SqlText> { $"select {DbValue.Other(DbOther { type = "mood", text = "happy" })}::text" }, token) {
+        Error(Statement(failure)) => assert(failure.code == "42704")
+        _ => panic("a type of the last owner, in a batch")
+    }
+    var conn = try await source.connectAsync(token)
+    assert(try await tracesOf(ref conn) == "")
+    assert(source.stats().closed == 0)
+    return Ok()
+}
+
+test "a kind the driver has no variant for is looked for in a session already put back" {
+    try putBackBeforeKinds().wait()
+}
+
+// The name of the schema of the temporary tables of `db`, in which it makes one.
+async Result<string, DbError> scratchOf(ref DbConnection db) {
+    _ = try await db.executeAsync($"create temporary table scratch (n integer)", CancellationToken.None)
+    return await db.queryValueAsync<string>($"select relnamespace::regnamespace::text from pg_class where oid = 'scratch'::regclass", CancellationToken.None)
+}
+
+// What puts the session back waits while another session holds a lock on a temporary table of the last
+// owner. Stopped there, by the token or by the server, it ends the command with an error and nothing of
+// it is kept, and the next command has the session put back.
+async Result<void, DbError> putBackStopped() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    var other = try await connect()
+    _ = try await other.executeAsync($"create temporary table done (n bigint)", token)
+    for round in 0..4 {
+        string schema = ""
+        long pid = 0
+        if true {
+            var conn = try await source.connectAsync(token)
+            schema = try await scratchOf(ref conn)
+            pid = try await conn.queryValueAsync<long>($"select pg_backend_pid()", token)
+            _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+        }
+        _ = try await other.executeAsync(SqlText.trusted($"begin; lock table {schema}.scratch in access share mode".toString()), token)
+        var conn = try await source.connectAsync(token)
+        if round < 2 {
+            var soon = CancellationSource.after(150)
+            if round == 0 {
+                assert(await conn.queryValueAsync<long>($"select {(long)1}", soon.token()) is Error(Cancelled))
+            } else {
+                assert(await conn.executeBatchAsync(List<SqlText> { $"select 1", $"select 2" }, soon.token()) is Error(Cancelled))
+            }
+        } else {
+            var stopping = stopWaiting(pid)
+            var failed = round == 2 ? await conn.executeAsync($"select {(long)1}", token) : await conn.executeAsync($"select 1", token)
+            match failed {
+                Error(Statement(failure)) => assert(failure.code == "57014")
+                _ => panic("what puts the session back was stopped")
+            }
+            try await stopping
+        }
+        _ = try await other.executeAsync($"rollback", token)
+        assert(try await conn.queryValueAsync<long>($"select {(long)round}", token) == round)
+        assert(try await tracesOf(ref conn) == "")
+        assert(try await conn.queryValueAsync<long>($"select pg_backend_pid()", token) == pid)
+    }
+    assert(source.stats().closed == 0)
+    return Ok()
+}
+
+// Asks the server to stop what the session `pid` runs, once it waits for a lock.
+async Result<void, DbError> stopWaiting(long pid) {
+    var token = CancellationToken.None
+    var db = try await connect()
+    while try await db.queryValueAsync<long>($"select count(*) from pg_stat_activity where pid = {pid} and wait_event_type = 'Lock'", token) == 0 {
+        _ = await Task.delay(10, token)
+    }
+    assert(try await db.queryValueAsync<bool>($"select pg_cancel_backend({pid}::int)", token))
+    return Ok()
+}
+
+test "a command whose session could not be put back does not run, and the next has it put back" {
+    try putBackStopped().wait()
+}
+
+// A transaction that is serializable, read only and deferrable waits for those of others that write:
+// an owner that made that the default of its session does not have the next one wait.
+async Result<void, DbError> putBackAtItsLevel() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var source = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    var other = try await connect()
+    _ = try await other.executeAsync($"begin isolation level serializable; create temporary table held (n integer)", token)
+    // The statements that put it back prepared in the trip, kept from the one before, and a trip of its own.
+    for first in 0..3 {
+        if true {
+            var conn = try await source.connectAsync(token)
+            _ = try await conn.executeAsync($"set default_transaction_deferrable to on", token)
+            _ = try await conn.executeAsync($"set default_transaction_read_only to on", token)
+            _ = try await conn.executeAsync($"set default_transaction_isolation to 'serializable'", token)
+        }
+        var limit = CancellationSource.after(5000)
+        SqlText command = first < 2 ? $"select 1" : $"select 1; select 2"
+        _ = try await source.executeAsync(command, limit.token())
+    }
+    _ = try await other.executeAsync($"rollback", token)
+    return Ok()
+}
+
+test "what puts the session back waits for no transaction of another, whatever the last owner made the default" {
+    try putBackAtItsLevel().wait()
+}
+
 // A connection of `db`, given back with the rows of a query left after the first.
 async Result<void, DbError> leftRows(read DbSource db, read SqlText command) {
     var conn = try await db.connectAsync(CancellationToken.None)
@@ -929,9 +1219,10 @@ test "a reader of a batch left early has the rest read, and a batch cancelled ke
     try batchLeftAndCancelled().wait()
 }
 
-// How many times each statement prepared on the session of `db` ran, in the order they were prepared.
+// How many times each statement prepared on the session of `db` ran, in the order they were prepared,
+// but for those that put the session back.
 async Result<List<long>, DbError> runsOf(ref DbConnection db) {
-    return await db.queryAsync<long>($"select generic_plans + custom_plans from pg_prepared_statements order by prepare_time, length(name), name", CancellationToken.None)
+    return await db.queryAsync<long>($"select generic_plans + custom_plans from pg_prepared_statements where name not like 'sg_reset_%' order by prepare_time, length(name), name", CancellationToken.None)
 }
 
 async Result<void, DbError> preparedOnce() {
@@ -1061,7 +1352,7 @@ async Result<void, DbError> preparedInPool() {
     try await conn.closeAsync()
     // The session is put back with the statements kept: the driver's, and one the program prepared.
     var again = try await db.connectAsync(token)
-    var kept = try await again.queryAsync<string>($"select statement from pg_prepared_statements order by statement", token)
+    var kept = try await again.queryAsync<string>($"select statement from pg_prepared_statements where name not like 'sg_reset_%' order by statement", token)
     assert(kept == List<string> { "prepare mine as select 2", "select $1" })
     assert(try await again.queryValueAsync<long>($"select {(long)7}", token) == 7)
     assert(try await runsOf(ref again) == List<long> { 2, 0 })
@@ -1134,8 +1425,9 @@ void say(ref List<byte> to, char letter, read List<byte> body) {
 }
 
 // Greets the first that connects as PostgreSQL does one that needs no password, and says nothing more,
-// until it is left. Whoever else connects is never taken, as by a server that hangs.
-async Result<void, IoError> greetOnly(TcpListener listener) {
+// until it is left: what it was sent after its greeting. Whoever else connects is never taken, as by a
+// server that hangs.
+async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
     var conn = try await listener.acceptAsync(CancellationToken.None)
     var buffer = byte[4096]
     _ = try await conn.readBytesAsync(ref buffer)
@@ -1152,8 +1444,14 @@ async Result<void, IoError> greetOnly(TcpListener listener) {
     say(ref hello, 'K', List<byte> { 0, 0, 0, 1, 0, 0, 0, 1 })
     say(ref hello, 'Z', List<byte> { (byte)'I' })
     try await conn.writeBytesAsync(hello[..])
-    while try await conn.readBytesAsync(ref buffer) > 0 {}
-    return Ok()
+    var heard = List<byte>()
+    while true {
+        nint length = try await conn.readBytesAsync(ref buffer)
+        if length == 0 {
+            return Ok(heard)
+        }
+        heard.addAll(buffer[..length])
+    }
 }
 
 // Listens at a port of this machine that is free.
@@ -1176,10 +1474,70 @@ async Result<void, DbError> silence() {
     // The limit of the command, and half a second for the request to stop it, which nobody takes.
     assert(begun.elapsed().milliseconds() < 4000)
     // The connection was let go of.
-    assert(await greeted is Ok)
+    assert(await greeted is Ok(_))
     return Ok()
 }
 
 test "a command of a server that hangs ends soon after its limit, and its connection with it" {
     try silence().wait()
+}
+
+// The letters of the messages a client sent, and the statements it had prepared, in their order.
+(string, List<string>) messagesOf(read List<byte> heard) {
+    var letters = ""
+    var statements = List<string>()
+    nint at = 0
+    while at + 5 <= heard.length() {
+        nint length = 0
+        for i in 1..5 {
+            length = length << 8 | (nint)heard[at + i]
+        }
+        letters.write((char)heard[at])
+        if heard[at] == 'P' {
+            // The name of the statement, a zero, its text, a zero.
+            nint start = at + 5
+            while heard[start] != 0 {
+                start += 1
+            }
+            nint end = start + 1
+            while heard[end] != 0 {
+                end += 1
+            }
+            statements.add((string.fromUtf8(heard[start + 1..end]) ?? panic("a statement that is not UTF-8")).clone())
+        }
+        at += 1 + length
+    }
+    return (letters, statements)
+}
+
+// The first command of a connection taken again reaches a server that answers nothing: what puts the
+// session back and the command went together, with one sync after them.
+async Result<void, DbError> oneTrip() {
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var greeted = greetOnly(listener)
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    if true {
+        var source = try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 1, commandTimeout = 200 }, CancellationToken.None)
+        var conn = try await source.connectAsync(CancellationToken.None)
+        try await conn.closeAsync()
+        assert(await source.executeAsync($"select {(long)42}", CancellationToken.None) is Error(Cancelled))
+    }
+    match await greeted {
+        Ok(heard) => {
+            var (letters, statements) = messagesOf(heard)
+            assert(statements == List<string> {
+                "begin isolation level read committed", "close all", "set session authorization default", "reset all", "unlisten *",
+                "select pg_catalog.pg_advisory_unlock_all()", "discard temp", "discard sequences", "commit", "select $1"
+            })
+            // The sync is followed by nothing but the goodbye of a connection let go of.
+            assert((letters.endsWith("ES") || letters.endsWith("ESX")) && letters.asBytes().count(b => b == 'S') == 1)
+        }
+        Error(error) => panic($"the server that answers nothing: {error}".toString())
+    }
+    return Ok()
+}
+
+test "what puts the session back goes in the trip of the first command" {
+    try oneTrip().wait()
 }

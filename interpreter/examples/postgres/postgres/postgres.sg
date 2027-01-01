@@ -22,6 +22,11 @@
 // a name of the driver's, in the same trip as its run, and run by that name after (choice 3968): the
 // server parses and plans it once. A connection keeps `statements` of them, 256 unless the driver is
 // made with another number, `0` for none, and closes the one used least long ago past that.
+//
+// What puts back the session of a connection of a source taken again goes with the first command of its
+// new owner, in the same trip (choice 4665): a transaction of its own before the command in libpq's
+// pipeline, so that the command does not run unless the session was put back, and does not undo it when
+// it fails. Its statements are prepared on the connection once too.
 
 extern "pq" {
     struct PGconn
@@ -158,7 +163,8 @@ public struct PostgresDriver : IDriver {
             conn = unsafe PQconnectStart(info), owed = false, part = null, at = 0, ended = true, ahead = List<raw PGresult>(),
             names = List<string>(), kinds = List<uint>(), row = List<DbValue>(), live = false,
             named = HashMap<uint, string>(), numbered = HashMap<string, uint>(), statements = HashMap<string, Kept>(),
-            limit = this.statements < 0 ? 0 : (nint)this.statements, closing = List<string>(), steps = List<Step>(), refusal = null
+            limit = this.statements < 0 ? 0 : (nint)this.statements, closing = List<string>(), steps = List<Step>(), refusal = null,
+            resetNames = List<string>()
         }
         try await connection.connectAsync(token)
         return Ok(connection)
@@ -306,6 +312,13 @@ bool isCopy(read string text) {
     return text.length() >= at + 4 && text[at..at + 4].equalsIgnoreCase("copy") && (text.length() == at + 4 || !isWordByte(bytes[at + 4]))
 }
 
+// Whether a text without values is surely one statement that libpq's pipeline mode takes: no `;` is in
+// it but at its end, in a text or a comment neither, and it is no `COPY`.
+bool isOneStatement(read string text) {
+    var end = text.indexOf(";")
+    return (end is null || text[end..].trim() == ";") && !isCopy(text)
+}
+
 bool isWordByte(byte b) {
     return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
 }
@@ -442,11 +455,13 @@ struct Plan {
 
 // A step of a pipeline, whose results come in their order: a command of the program's, with the key
 // of the statement kept before that it ran by, or an empty one; a statement the driver prepares; one
-// it closes.
+// it closes; one of those that put the session back, whether it was prepared before this pipeline, and
+// whether it is the last of them, their commit.
 union Step {
     Command(string key)
     Prepare(string key)
     Close
+    Reset(bool kept, bool last)
 }
 
 // The key a connection keeps a statement by: the kind of each of its values, which the server fixes
@@ -491,8 +506,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // program named.
     HashMap<uint, string> named
     HashMap<string, uint> numbered
-    // What the driver set when it connected, set again after a reset.
-    string session = ""
+    // Whether the session may hold what the last owner of the connection left in it, to be put back
+    // before the next command runs; the statements that do it, in one text; and the names of those once
+    // they are prepared.
+    bool dirty = false
+    string resetText = ""
+    List<string> resetNames
     // Whether a batch is in pipeline mode until its sync is read, how many of its commands follow the
     // one whose results are read now, and how many rows that one changed, known after its rows.
     bool piped = false
@@ -549,7 +568,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
         var zone = parameter(this.conn, "TimeZone")
         if zone != "UTC" && zone != "Etc/UTC" {
-            setting.write("set time zone 'UTC'")
+            setting.write("set time zone 'UTC'; ")
         }
         if setting.length() > 0 {
             match await this.askAsync(setting, List<DbValue>(), token) {
@@ -558,7 +577,16 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 Error(e) => return Error(cannotConnect($"{e}".toString()))
             }
         }
-        this.session = setting
+        // What puts the session back as it is now (choices 3958 and 3971): its cursors, its role, what
+        // `set` changed, what it listens to, its locks, its temporary tables and sequences, as `discard
+        // all` does, but for the statements prepared, which are the driver's and stay. It sets back to
+        // the server's what the driver set above, which is set again after it (choice 3944). Its
+        // transaction names its level: one of a level the last owner made the default may wait for those
+        // of others to end.
+        this.resetText.write("begin isolation level read committed; close all; set session authorization default; reset all; unlisten *; ")
+        this.resetText.write("select pg_catalog.pg_advisory_unlock_all(); discard temp; discard sequences; ")
+        this.resetText.write(setting)
+        this.resetText.write("commit")
         return Ok()
     }
 
@@ -631,7 +659,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // run by one the connection keeps, prepared in the same trip the first time, whose rows come in
     // parts, and one sync after the last, so that out of a transaction the server runs them in one of
     // its own, all or none (choice 3966). What goes is made before any of it goes, so that a value the
-    // driver refuses sends nothing.
+    // driver refuses sends nothing. One whose first statements, those that put the session back, the
+    // server said are gone ran nothing, and is sent again.
     public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
@@ -639,6 +668,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         try await this.leaveAsync(token)
         for command in read commands {
             try await this.numberAsync(command.values(), token)
+        }
+        if this.limit == 0 {
+            try await this.putBackAsync(token)
         }
         var texts = List<CString>()
         var values = List<Params>()
@@ -658,18 +690,24 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             keys.add(keyOf(text, params))
             values.add(params)
         }
-        this.again = false
-        this.stale = false
-        var plans = this.plan(keys)
-        try this.pipe(texts, values, keys, plans)
-        this.left = commands.length() - 1
-        try await this.flushAsync()
-        var first = (try await this.receiveAsync(token)).result
-        if first == null {
-            return Error(this.broken())
+        while true {
+            this.again = false
+            this.stale = false
+            var plans = this.plan(keys)
+            try this.pipe(texts, values, keys, plans)
+            this.left = commands.length() - 1
+            try await this.flushAsync()
+            var first = (try await this.receiveAsync(token)).result
+            if first == null {
+                return Error(this.broken())
+            }
+            if !this.stale || !this.dirty {
+                try await this.takeAsync(first, token)
+                return Ok(true)
+            }
+            unsafe PQclear(first)
+            try await this.leaveAsync(token)
         }
-        try await this.takeAsync(first, token)
-        return Ok(true)
     }
 
     public long changed(read this) {
@@ -754,17 +792,50 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return !this.owed && this.ahead.length() == 0 && unsafe PQtransactionStatus(this.conn) == TransactionIdle
     }
 
-    // Puts the session back as a new one has it (choices 3958 and 3971): its cursors, its role, what
-    // `set` changed, what it listens to, its locks, its temporary tables and sequences, as `discard
-    // all` does, but for the statements prepared, which are the driver's and stay. It sets back to the
-    // server's what the driver set when it connected, which is set again in the same text (choice
-    // 3944), so the whole goes in one trip, once what is left of the command before is let go of.
+    // The session is put back with the next command, in its trip (choice 4665).
     public async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
-        try await this.leaveAsync(token)
-        var text = string.withCapacity(200 + this.session.length())
-        text.write("close all; set session authorization default; reset all; unlisten *; select pg_advisory_unlock_all(); discard temp; discard sequences; ")
-        text.write(this.session)
-        _ = try await this.askAsync(text, List<DbValue>(), token)
+        this.dirty = true
+        return Ok()
+    }
+
+    // Puts the session back in a trip of its own, before what cannot go with it in one.
+    async Result<void, DbError> putBackAsync(ref this, read CancellationToken token) {
+        if this.dirty {
+            var text = this.resetText.clone()
+            _ = try await this.askAsync(text, List<DbValue>(), token)
+            this.dirty = false
+        }
+        return Ok()
+    }
+
+    // Puts the session back at the start of a pipeline, in a transaction of its own: what comes after it
+    // does not run unless all of it did, and does not undo it when it fails. Each of its statements is
+    // prepared the first time and run by its name after, as a command is, and prepared in its turn: the
+    // server reads one in the session as those before it left it.
+    Result<void, DbError> pipeReset(ref this) {
+        bool kept = this.resetNames.length() > 0
+        var texts = List<CString>()
+        if !kept {
+            var whole = this.resetText.clone()
+            for text in whole.split("; ") {
+                texts.add(CString.from(text) ?? return Error(this.broken()))
+                this.prepared += 1
+                this.resetNames.add($"sg_reset_{this.prepared}".toString())
+            }
+        }
+        for at in 0..this.resetNames.length() {
+            var name = CString.from(this.resetNames[at]) ?? return Error(this.broken())
+            if !kept {
+                if unsafe PQsendPrepare(this.conn, name, texts[at], 0, null) == 0 {
+                    return Error(this.broken())
+                }
+                this.steps.add(Step.Reset(false, false))
+            }
+            if unsafe PQsendQueryPrepared(this.conn, name, 0, null, null, null, 0) == 0 {
+                return Error(this.broken())
+            }
+            this.steps.add(Step.Reset(kept, at == this.resetNames.length() - 1))
+        }
         return Ok()
     }
 
@@ -831,9 +902,11 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Sends the program's command, once what is owed of the one before is read. The number of each
-    // kind a value names that was not asked before is asked first. One that ran out of a transaction
-    // by a statement kept, which the server said changed or is gone, ran nothing: it is sent again,
-    // the statement prepared anew (choice 3972). Its first result is read for that, and kept ahead.
+    // kind a value names that was not asked before is asked first. A session to be put back is so before
+    // it, in its trip when it is surely one statement, and in one of its own otherwise. One that ran out
+    // of a transaction by a statement kept, its own or those that put the session back, which the server
+    // said changed or is gone, ran nothing: it is sent again, the statement prepared anew (choice 3972).
+    // Its first result is read for that, and kept ahead.
     async Result<void, DbError> sendAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
@@ -841,26 +914,32 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         try await this.leaveAsync(token)
         try await this.numberAsync(command.values(), token)
         var text = textOf(command.pieces())
-        try await this.startAsync(text, command.values(), true, token)
-        if !this.again {
-            return Ok()
+        if this.dirty && (this.limit == 0 || command.values().length() == 0 && !isOneStatement(text)) {
+            try await this.putBackAsync(token)
         }
-        var first = (try await this.receiveAsync(token)).result
-        if this.stale {
+        while true {
+            try await this.startAsync(text, command.values(), true, token)
+            if !this.again {
+                return Ok()
+            }
+            var first = (try await this.receiveAsync(token)).result
+            if !this.stale {
+                this.ahead.add(first)
+                return Ok()
+            }
             unsafe PQclear(first)
             try await this.leaveAsync(token)
-            return await this.startAsync(text, command.values(), true, token)
         }
-        this.ahead.add(first)
-        return Ok()
     }
 
-    // Asks the number of each kind a value names that was not asked before.
+    // Asks the number of each kind a value names that was not asked before. The server finds a name by
+    // the search path, which is the session's.
     async Result<void, DbError> numberAsync(ref this, read List<DbValue> values, read CancellationToken token) {
         for value in read values {
             match value {
                 Other(other) => {
                     if !this.numbered.contains(other.type) {
+                        try await this.putBackAsync(token)
                         var found = try await this.askAsync("select $1::regtype::oid::text", List<DbValue> { DbValue.Text(other.type.clone()) }, token)
                         if found.length() == 1 {
                             this.numbered.add(other.type.clone(), (uint)(long.parse(found[0]) ?? 0))
@@ -874,8 +953,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Lets go of what is left of the command before: the rows of a reader left before its last, the
-    // results read ahead, the commands of a batch after it, and the answer of a command whose wait was
-    // cancelled.
+    // results read ahead, the commands of a batch after it, the answer of a command whose wait was
+    // cancelled, and the transaction of a reset that failed or was stopped.
     async Result<void, DbError> leaveAsync(ref this, read CancellationToken token) {
         this.live = false
         this.ended = true
@@ -889,11 +968,15 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 unsafe PQclear(result)
             }
         }
+        if this.dirty && unsafe PQtransactionStatus(this.conn) != TransactionIdle {
+            _ = try await this.askAsync("rollback", List<DbValue>(), token)
+        }
         return Ok()
     }
 
-    // Gives libpq a command, with values or without, and sends it: its rows come in parts. One with
-    // values the program runs, `keep`, goes in pipeline mode by a statement the connection keeps.
+    // Gives libpq a command, with values or without, and sends it: its rows come in parts. One the
+    // program runs, `keep`, goes in pipeline mode when it has values, by a statement the connection
+    // keeps, and when the session is put back with it.
     async Result<void, DbError> startAsync(ref this, read string text, read List<DbValue> values, bool keep, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
@@ -901,11 +984,11 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         this.again = false
         this.stale = false
         var command = CString.from(text) ?? return Error(refused("a zero byte inside the statement"))
-        if keep && this.limit > 0 && values.length() > 0 {
+        if keep && this.limit > 0 && (values.length() > 0 || this.dirty) {
             var params = try Params.of(values, this.numbered)
             var keys = List<string> { keyOf(text, params) }
-            var plans = this.plan(keys)
-            this.again = plans[0].kept && unsafe PQtransactionStatus(this.conn) == TransactionIdle
+            var plans = values.length() > 0 ? this.plan(keys) : List<Plan> { Plan { name = "", prepare = false, kept = false } }
+            this.again = plans[0].kept && unsafe PQtransactionStatus(this.conn) == TransactionIdle || this.dirty && this.resetNames.length() > 0
             var commands = List<CString>()
             commands.add(command)
             var all = List<Params>()
@@ -975,9 +1058,10 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Sends commands in pipeline mode, each by the statement of its plan, prepared before it when it
-    // is new, the statements let go of closed first, so that no error before them stops it, and one
-    // sync after the last: out of a transaction, the server runs the commands in one of its own. A
-    // command libpq does not take breaks the connection, its pipeline without the sync.
+    // is new, the statements let go of closed first, so that no error before them stops it, then what
+    // puts the session back where that is due, and one sync after the last: out of a transaction, the
+    // server runs the commands in one of its own. A command libpq does not take breaks the connection,
+    // its pipeline without the sync.
     Result<void, DbError> pipe(ref this, read List<CString> commands, read List<Params> values, read List<string> keys, read List<Plan> plans) {
         if unsafe PQenterPipelineMode(this.conn) == 0 {
             return Error(this.lost())
@@ -991,6 +1075,9 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 return Error(this.broken())
             }
             this.steps.add(Step.Close)
+        }
+        if this.dirty {
+            try this.pipeReset()
         }
         for at in 0..commands.length() {
             var plan = read plans[at]
@@ -1043,7 +1130,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // The next result of the command sent, from libpq, `null` once they have ended, and in a batch
     // at the end of each command; `owed` ends with the sync after its last, read with the end of that
     // command. The results of the driver's own steps of a pipeline are read here and never given: a
-    // statement prepared, the error of one the server refused given for its command, and one closed.
+    // statement prepared, one closed, and those that put the session back; the error of one the server
+    // refused is given for the command after it, which did not run.
     // A token cancelled while it waits asks the server to stop the command, and what is left of the
     // answer is read before the next command.
     async Result<Received, DbError> receiveAsync(ref this, read CancellationToken token) {
@@ -1102,6 +1190,27 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                         continue
                     }
                     Close => {
+                        unsafe PQclear(result)
+                        continue
+                    }
+                    Reset(kept, last) => {
+                        // The session is as a new one's once the commit is answered. Until then it is to
+                        // be put back before the next command, by statements prepared anew. Where they are
+                        // gone, the last owner let go of all of them, those of the commands too.
+                        if last && status == CommandOk {
+                            this.dirty = false
+                        } else if status == FatalError && this.refusal == null {
+                            this.closing.addAll(this.resetNames.replace(List<string>()))
+                            if kept && isStale(result) {
+                                this.stale = true
+                                for entry in read this.statements {
+                                    this.closing.add(entry.value.name.clone())
+                                }
+                                this.statements.clear()
+                            }
+                            this.refusal = result
+                            continue
+                        }
                         unsafe PQclear(result)
                         continue
                     }

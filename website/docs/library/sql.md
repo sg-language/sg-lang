@@ -601,6 +601,11 @@ A type of the driver's package reads and writes the kind by that name, with `wri
 read as one, and the type goes into a command as a parameter of its kind. A format that has no kind of the name,
 JSON, writes its text, and a database that has none, SQLite, takes it as a text.
 
+The PostgreSQL of the example asks the server once on each connection which kind a name is, and keeps the answer as
+long as the connection is open, in a pool from one owner to the next. A program that changes `search_path`, one with
+a schema for each customer, names such a kind with its schema, `shop.mood`: another schema may have a `mood` too, and
+the server refuses a value of the wrong one.
+
 ```sg
 // As the package of a driver of PostgreSQL writes it.
 struct Inet : IEncodable, IDecodable, IFormattable {
@@ -853,6 +858,8 @@ What a driver keeps to:
   and libpq says that no transaction is open.
 - A connection whose database is gone says so with `isValid`, so that a source does not give it again. It is asked
   at every use, so it makes no trip: the PostgreSQL of the example reads from the socket what has come, which finds
-  a connection the server closed. One whose database keeps a session puts it back with `resetAsync`. A statement
-  prepared is no state of the session, and stays: the PostgreSQL of the example lets go of what `discard all` does
-  but for its statements, then sends again what it set as it opened, its zone and its formats, all in one trip.
+  a connection the server closed. One whose database keeps a session puts it back with `resetAsync`, then or in
+  the trip of the command that follows. A statement prepared is no state of the session, and stays: the PostgreSQL
+  of the example lets go of what `discard all` does but for its statements, and sets again what it set as it opened,
+  its zone and its formats, in a transaction that goes before the command in the same trip. The command runs only
+  when that was done, and one that fails does not undo it.

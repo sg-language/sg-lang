@@ -46,8 +46,10 @@ OUT = measure.OUT / "shop"
 CONNECTIONS = 20
 DRAIN = 500
 PNG = b"\x89PNG\r\n\x1a\n"
-# What SG's pool sends before it gives a connection again, so that it is as a new one; the pools of Go and Rust send nothing.
-RESET = ("close all", "set session authorization default", "reset all", "unlisten *", "select pg_advisory_unlock_all()", "discard temp", "discard sequences")
+# What SG's driver sends before the first command of a connection given again, so that its session is as a new one's: a transaction, which ends with a
+# `commit`; those of Go and Rust send nothing.
+RESET = ("begin isolation level read committed", "close all", "set session authorization default", "reset all", "unlisten *",
+         "select pg_catalog.pg_advisory_unlock_all()", "discard temp", "discard sequences")
 
 
 @dataclasses.dataclass
@@ -842,6 +844,7 @@ def commands(shop):
     for query, calls in rows:
         text = " ".join(re.sub(r"\$\d+", "$", query).lower().split())
         found["begin" if text == "start transaction" else text] += calls
+    found["commit"] -= found[RESET[0]]
     # How often `/ready` asked is a matter of time.
     for command in ("select $", *RESET):
         del found[command]

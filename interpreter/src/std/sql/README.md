@@ -100,11 +100,12 @@ and 19.
   comes back otherwise (choice 4024). It is `true` once `nextAsync` said that the rows of a command of one result
   ended, and after an error of the database, so a driver reads the whole answer by then; its body gives `true`.
   `queryAsync`, `queryFirstAsync` and `queryValueAsync` end their command before they return. `resetAsync` puts the session back as the connection opened it, before the first command of one a
-  source gives again, so that what one owner set does not reach the next; its body does nothing, and the
-  PostgreSQL of the example sends what `discard all` does but for letting go of the statements prepared, and
-  then what it set as it opened, in one trip. A statement a driver prepared is no state of the session, and
-  stays: a driver prepares each by itself the first time a connection runs it, and the contract has no method
-  for it.
+  source gives again, so that what one owner set does not reach the next; its body does nothing. A driver may
+  only note it there and send it with that command: the PostgreSQL of the example puts a transaction before it in
+  the same trip (choice 4665), of what `discard all` does but for letting go of the statements prepared, and of
+  what it set as it opened. A driver that does so runs the command only in a session put back, and keeps it put
+  back when the command fails. A statement a driver prepared is no state of the session, and stays: a driver
+  prepares each by itself the first time a connection runs it, and the contract has no method for it.
 - `beginAsync` begins a transaction with what its database writes for the options, a level it has not given as a
   stronger one; `std` calls it only when no transaction is open. `commitAsync`, `rollbackAsync` and the three of a
   savepoint have bodies of standard SQL; a rollback with no transaction open does nothing, so a driver whose
