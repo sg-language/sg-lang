@@ -1913,8 +1913,8 @@ pub enum SystemCall {
     LookupAsync,
     /// `System.socketWaitAsync(handle, wanted, token)` (choice 3939): waits until a socket a
     /// function of C keeps can be read (`wanted` 1), written (2) or either (3), as it is now; gives
-    /// the ways it is ready, 1, 2 or 3. Compiled, a copy of the number goes on the first loop once
-    /// and comes off as the wait ends (see `SOCKET_WAIT_RUNTIME`).
+    /// the ways it is ready, 1, 2 or 3. Compiled, a ring or a loop is asked for the socket once
+    /// (see `SOCKET_WAIT_RUNTIME`).
     SocketWaitAsync,
     /// `System.sendFileAsync(ref writer, before, ref source, most, token)` (choice 4675): where the
     /// writer is a connection and the source a file, the bytes `before`, then up to `most` of the

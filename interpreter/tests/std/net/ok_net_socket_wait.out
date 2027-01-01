@@ -5,10 +5,27 @@ nothing to read: cancelled
 first wait: Read
 second wait: Read
 its own receives: hi, then again
+a wait before its own: Read
+its own receives: hi, then again
+its own receive 1: 1 bytes, and C's wait after it: cancelled
+its own receive 2: 2 bytes, and C's wait after it: cancelled
+its own receive 3: 3 bytes, and C's wait after it: cancelled
+room to write, of 40 sockets that wait to receive: 40
+their own receives: 40
 listening, nobody comes: cancelled
-listening, a connection comes: Read
+listening, a connection comes: Read, and to another wait: Read
+room to write: Write
+a byte for the wait before: Read
 full: true
 room to write again: Write
 either, both: Either
+of 20 waits for nothing and 20 for a byte: 20 cancelled, 20 ready
+nothing comes: cancelled
+a byte for the one before: cancelled
+a byte for it: Read
+of two, one is cancelled: cancelled
+a byte for the other: Read
+a byte for the one: Read
+after a wait for any number: 4 bytes back
 a cancelled token: cancelled
 a number that is not open: the error of the system

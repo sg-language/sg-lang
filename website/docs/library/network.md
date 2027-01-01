@@ -366,10 +366,11 @@ A driver over libpq waits so for the answer of a command, `PQsocket(conn)` its h
 says both are ready. To be read is bytes to read, the other side's close or a failure, which the next call of the
 library meets; to be written is room to write, or a failure. The socket is asked as it is now, so one ready
 already gives at once, whatever came before: the library may have left bytes it did not read. The handle is a
-`long`, as `handle()` gives one: a descriptor on Linux and macOS, a `SOCKET` on Windows. Nothing is kept of it
+`long`, as `handle()` gives one: a descriptor on Linux and macOS, a `SOCKET` on Windows. Nothing is held of it
 after the call, and a wait for the number of a socket that `std` owns does not harm it, so the call needs no
 `unsafe`. A number that is not open, or on Windows not a socket, is the error of the system; a cancel ends the
-wait at once.
+wait at once. Cancel a wait before the library closes its socket: after the close it may go on until it is
+cancelled.
 
 ## `SocketAddress`
 

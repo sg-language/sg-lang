@@ -635,7 +635,7 @@ public struct SystemSocket {
     // the next call of the library meets; to be written is room to write, or a failure. A socket ready
     // now gives at once, whatever came before: the library may have left bytes it did not read. The
     // handle is a `long`, as `handle()` gives one: a descriptor on Linux and macOS, a `SOCKET` on
-    // Windows. Nothing is kept of it after the call, and a socket a type of `std` owns is not touched.
+    // Windows. Nothing is held of it after the call, and a socket a type of `std` owns is not touched.
     // A number that is not open, or on Windows not a socket, is the error of the system; a cancel ends
     // the wait at once.
     public async Result<SocketReady, IoError> waitAsync(long handle, SocketReady wanted, read CancellationToken token = CancellationToken.None) {
