@@ -8,8 +8,9 @@
 // against a server without it. A server that takes two streams at once answers ten requests sent
 // together, the streams it refuses sent again; a connection the server closed while idle is left
 // for a new one; a server that goes on for ever with the head of an answer, with nothing in it, is
-// given up (choice 4642); and one that keeps no table of headers is told of it once, by the first head
-// sent after it said so (choice 4640).
+// given up (choice 4642); one that keeps no table of headers is told of it once, by the first head
+// sent after it said so (choice 4640); and after an answer whose head is larger than the client takes,
+// the next on that connection is read right.
 
 struct Site : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -305,31 +306,62 @@ async Result<void, IoError> hollow(Sender<int> opened, CancellationToken token) 
     }
 }
 
-// A server written here that keeps no table of headers, and answers each request with the first byte of its
-// block of headers.
-async Result<void, IoError> tableless(Sender<int> opened, CancellationToken token) {
+// The block of headers that a server written here answers the `number`th request of a connection with, whose own
+// block begins with `first`. One that is not `heavy` says whether that is the word of a table of no size (0x20).
+// The second head of a heavy one is larger than the client takes: 3,900 bytes that go into the table, and
+// twenty times more from there. Behind them it puts `x-late` into the table, which is all of its next answers.
+List<byte> answerOf(bool heavy, int number, byte first) {
+    // `:status: 200`.
+    var block = List<byte> { 0x88 }
+    if !heavy {
+        block.addAll(List<byte> { 0, 7 })
+        block.addAll("x-first".asBytes())
+        block.add(1)
+        block.add(first == 0x20 ? 'T' : 'F')
+        return block
+    }
+    if number == 1 {
+        block.addAll(List<byte> { 0x40, 6 })
+        block.addAll("x-long".asBytes())
+        block.addAll(List<byte> { 0x7f, 0xbd, 0x1d })
+        block.addAll("v".repeat(3900).asBytes())
+        for _ in 0..20 {
+            block.add(0xbe)
+        }
+        block.addAll(List<byte> { 0x40, 6 })
+        block.addAll("x-late".asBytes())
+        block.addAll(List<byte> { 1, '1' })
+    } else if number > 1 {
+        block.add(0xbe)
+    }
+    return block
+}
+
+// A server written here that reads the frames of its clients and answers each request with a head alone.
+async Result<void, IoError> byHand(bool heavy, Sender<int> opened, CancellationToken token) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     _ = await opened.sendAsync(listener.port())
     while true {
         match await listener.acceptAsync(token) {
             Ok(client) => {
-                // `SETTINGS_HEADER_TABLE_SIZE` 0, and its word that it has the client's settings.
-                var out = List<byte> { 0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 }
+                // `SETTINGS_HEADER_TABLE_SIZE`, 0 or 4,096, and its word that it has the client's settings.
+                var out = List<byte> { 0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 1, 0, 0, heavy ? 16 : 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 }
                 _ = await client.writeBytesAsync(out[..])
                 // The frames come after the preface of 24 bytes.
                 var got = List<byte>()
                 var buffer = byte[4096](0)
                 nint at = 24
+                int number = 0
                 while true {
                     if got.length() >= at + 9 {
                         nint length = ((nint)got[at + 1] << 8) + (nint)got[at + 2]
                         if got.length() >= at + 9 + length {
                             if got[at + 3] == 1 {
-                                // `:status: 200`, and `x-first` with the byte, which ends the stream.
-                                out = List<byte> { 0, 0, 12, 1, 5, 0, 0, 0, got[at + 8], 0x88, 0, 7 }
-                                out.addAll("x-first".asBytes())
-                                out.add(1)
-                                out.add(got[at + 9] == 0x20 ? 'T' : 'F')
+                                // The block, which ends the stream.
+                                var block = answerOf(heavy, number, got[at + 9])
+                                out = List<byte> { 0, (byte)(block.length() >> 8), (byte)(block.length() & 0xff), 1, 5, 0, 0, 0, got[at + 8] }
+                                out.addAll(block)
+                                number += 1
                                 _ = await client.writeBytesAsync(out[..])
                             }
                             at += 9 + length
@@ -360,7 +392,24 @@ async Result<void, HttpClientError> untabled(int port) {
     return Ok()
 }
 
-async void talk(int alone, int both, int older, int narrowed, int closing, int hollow, int tableless, string root, CancellationSource stop) {
+// What the second answer puts into the table of headers, past the place where its head is too large, is in the
+// third. Its call is told so, and is not made again on the connection that was there.
+async Result<void, HttpClientError> tooLarge(int port) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    print("a server whose second head is too large:")
+    for _ in 0..3 {
+        match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"http://127.0.0.1:{port}".toString(), "/")), CancellationToken.None) {
+            Ok(answer) => {
+                print($"  {answer.status()}, x-late: {answer.headers().get("x-late") ?? "not there"}, x-long: {(answer.headers().get("x-long") is null ? "not there" : "there")}")
+                _ = await answer.closeAsync()
+            }
+            Error(e) => print($"  {e}")
+        }
+    }
+    return Ok()
+}
+
+async void talk(int alone, int both, int older, int narrowed, int closing, int hollow, int tableless, int heavy, string root, CancellationSource stop) {
     var steps = List<Result<void, HttpClientError>>()
     steps.add(await prior(alone))
     steps.add(await secured(both, older, root))
@@ -368,6 +417,7 @@ async void talk(int alone, int both, int older, int narrowed, int closing, int h
     steps.add(await idle(closing))
     steps.add(await endless(hollow))
     steps.add(await untabled(tableless))
+    steps.add(await tooLarge(heavy))
     for step in steps {
         if step is Error(e) {
             print($"failed: {e}")
@@ -413,22 +463,26 @@ async Result<void, IoError> main() {
     var closingPort = Channel<int>(1)
     var hollowPort = Channel<int>(1)
     var tablelessPort = Channel<int>(1)
+    var heavyPort = Channel<int>(1)
     var narrowed = other(HttpOptions { http2 = Http2Options { maxStreams = 2 } }, narrowPort.sender(), token.clone())
     var closing = other(HttpOptions { idleTimeout = 300 }, closingPort.sender(), token.clone())
     var narrow = await narrowPort.receiveAsync() ?? panic("a port")
     var idler = await closingPort.receiveAsync() ?? panic("a port")
     var nothing = hollow(hollowPort.sender(), token.clone())
     var endless = await hollowPort.receiveAsync() ?? panic("a port")
-    var none = tableless(tablelessPort.sender(), token.clone())
+    var none = byHand(false, tablelessPort.sender(), token.clone())
     var untabled = await tablelessPort.receiveAsync() ?? panic("a port")
+    var much = byHand(true, heavyPort.sender(), token.clone())
+    var heavy = await heavyPort.receiveAsync() ?? panic("a port")
 
     var ports = server.ports()
-    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, endless, untabled, pems["root"].clone(), stop)
+    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, endless, untabled, heavy, pems["root"].clone(), stop)
     try await server.runAsync(token)
     await asking
     try await narrowed
     try await closing
     try await nothing
     try await none
+    try await much
     return Ok()
 }

@@ -90,6 +90,9 @@ struct Http2Shared {
     // is read. What came whole before the connection ended is still given.
     Result<nint, IoError> give(ref this, uint key, ref byte[] buffer) {
         var at = this.findKey(key)
+        if at >= 0 && this.streams[at].tooLarge {
+            return Error(IoError.TooLong)
+        }
         if at < 0 || this.streams[at].reset || (this.over && !this.streams[at].inputEnded) {
             return Error(IoError.ConnectionReset)
         }
@@ -631,6 +634,10 @@ struct Http2Driver {
     void headersEnded(ref this, uint id, bool ended, ref Http2Shared s) {
         this.fields.clear()
         var end = this.decoder.decode(this.gathered[..], ref this.fields, this.maxHeadBytes, (nint)this.maxHeaders + 1)
+        if end == HpackEnd.TooLarge {
+            // Its stream alone ends: those after it are read by the same table.
+            end = this.decoder.passOver(this.gathered[..])
+        }
         this.gathered.clear()
         if end == HpackEnd.Broken {
             this.fail(Http2Code.CompressionError)
@@ -642,7 +649,7 @@ struct Http2Driver {
         }
         if end == HpackEnd.TooLarge {
             s.resetAt(at, Http2Code.Cancel)
-            s.streams[at].input.clear()
+            s.streams[at].tooLarge = true
             return
         }
         if s.streams[at].inputEnded {

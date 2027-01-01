@@ -414,13 +414,15 @@ struct HpackDecoder {
     nint size
     nint maxSize
     nint limit
+    // Where the field begins that made the last block `TooLarge`.
+    nint stopped
 
     HpackDecoder create() {
         var entries = List<HpackEntry>.withCapacity(HpackMostEntries)
         for _ in 0..HpackMostEntries {
             entries.add(HpackEntry { bytes = List<byte>(), nameLength = 0, kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain } })
         }
-        return HpackDecoder { entries = entries, newest = 0, count = 0, size = 0, maxSize = HpackFirstTable, limit = HpackFirstTable }
+        return HpackDecoder { entries = entries, newest = 0, count = 0, size = 0, maxSize = HpackFirstTable, limit = HpackFirstTable, stopped = 0 }
     }
 
     // The place in the ring of the entry at `index` of the table (62 the newest), -1 when the table
@@ -498,7 +500,8 @@ struct HpackDecoder {
     }
 
     // Decodes a whole block of headers onto the end of `fields`: no more than `maxBytes` as
-    // RFC 9113 counts them, and no more than `maxHeaders` headers.
+    // RFC 9113 counts them, and no more than `maxHeaders` headers. Past them it stops, and the table is the
+    // sender's no more until `passOver` has gone through the rest.
     HpackEnd decode(ref this, read byte[] block, ref HpackFields fields, nint maxBytes, nint maxHeaders) {
         nint at = 0
         bool first = true
@@ -518,9 +521,10 @@ struct HpackDecoder {
                 continue
             }
             first = false
+            nint began = at
             nint room = maxBytes - fields.size - 32
             if fields.headers() > maxHeaders || room < 0 {
-                return HpackEnd.TooLarge
+                return this.stop(began)
             }
             nint nameStart = fields.bytes.length()
             var kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain }
@@ -529,7 +533,7 @@ struct HpackDecoder {
                 nint index = hpackInteger(block, ref at, 7)
                 nint nameLength = this.copy(index, true, ref fields.bytes, room, ref kind)
                 if nameLength < 0 {
-                    return nameLength == -1 ? HpackEnd.Broken : HpackEnd.TooLarge
+                    return nameLength == -1 ? HpackEnd.Broken : this.stop(began)
                 }
                 fields.mark(nameStart, nameStart + nameLength, kind)
                 continue
@@ -544,19 +548,19 @@ struct HpackDecoder {
             if index == 0 {
                 var named = hpackString(block, ref at, ref fields.bytes, room)
                 if named != HpackEnd.Whole {
-                    return named
+                    return named == HpackEnd.Broken ? named : this.stop(began)
                 }
                 kind.name = HpackName.of(fields.bytes[nameStart..])
             } else {
                 nint nameLength = this.copy(index, false, ref fields.bytes, room, ref kind)
                 if nameLength < 0 {
-                    return nameLength == -1 ? HpackEnd.Broken : HpackEnd.TooLarge
+                    return nameLength == -1 ? HpackEnd.Broken : this.stop(began)
                 }
             }
             nint valueStart = fields.bytes.length()
             var valued = hpackString(block, ref at, ref fields.bytes, room - (valueStart - nameStart))
             if valued != HpackEnd.Whole {
-                return valued
+                return valued == HpackEnd.Broken ? valued : this.stop(began)
             }
             kind.value = HpackValue.of(fields.bytes[valueStart..])
             fields.mark(nameStart, valueStart, kind)
@@ -564,7 +568,59 @@ struct HpackDecoder {
                 this.insert(fields)
             }
         }
-        return fields.headers() > maxHeaders ? HpackEnd.TooLarge : HpackEnd.Whole
+        return fields.headers() > maxHeaders ? this.stop(at) : HpackEnd.Whole
+    }
+
+    HpackEnd stop(ref this, nint began) {
+        this.stopped = began
+        return HpackEnd.TooLarge
+    }
+
+    // Goes through the rest of a block that `decode` found `TooLarge`, for what it puts into the table alone:
+    // the blocks after it point at that. `Broken` when the block is.
+    HpackEnd passOver(ref this, read byte[] block) {
+        nint at = this.stopped
+        var fields = HpackFields.create()
+        while at < block.length() {
+            byte b = block[at]
+            if b & 0xe0 == 0x20 {
+                return HpackEnd.Broken
+            }
+            bool whole = b & 0x80 != 0
+            bool added = b & 0xc0 == 0x40
+            nint index = hpackInteger(block, ref at, whole ? 7 : added ? 6 : 4)
+            fields.clear()
+            var kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain }
+            var named = HpackEnd.Whole
+            if whole || index != 0 {
+                if this.copy(index, false, ref fields.bytes, this.limit, ref kind) < 0 {
+                    return HpackEnd.Broken
+                }
+                if whole {
+                    continue
+                }
+            } else {
+                named = hpackString(block, ref at, ref fields.bytes, this.limit)
+                if named == HpackEnd.Broken {
+                    return named
+                }
+                kind.name = HpackName.of(fields.bytes[..])
+            }
+            nint valueStart = fields.bytes.length()
+            var valued = hpackString(block, ref at, ref fields.bytes, this.limit)
+            if valued == HpackEnd.Broken {
+                return valued
+            }
+            if added && (named == HpackEnd.TooLarge || valued == HpackEnd.TooLarge) {
+                // Larger than the table, which it empties.
+                this.evict(0)
+            } else if added {
+                kind.value = HpackValue.of(fields.bytes[valueStart..])
+                fields.mark(0, valueStart, kind)
+                this.insert(fields)
+            }
+        }
+        return HpackEnd.TooLarge
     }
 }
 

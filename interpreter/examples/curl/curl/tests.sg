@@ -63,11 +63,9 @@ Result<bool, IoError> handle(ref TcpStream conn) {
     var got = try reader.readBytes(ref buffer[0..length])
     var body = (string.fromUtf8(buffer[0..got]) ?? "").clone()
     if path == "/slow" {
-        // Read until the client gives up. Its close may come as a reset (on Windows), which ends
-        // this connection, not the server: a server ended here would take the next request down
-        // with its listener.
-        while reader.readLine(ref line) is Ok(true) {
-        }
+        // Long past the time the client gives it. Its end is not waited for: on macOS a program that this
+        // process starts meanwhile holds the socket of libcurl too, and the end comes when that one ends.
+        Task.delay(2000).wait()
     } else if path == "/long" {
         _ = conn.writeBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".asBytes())
         var block = byte[500](65)
