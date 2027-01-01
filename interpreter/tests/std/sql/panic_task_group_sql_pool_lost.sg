@@ -51,11 +51,14 @@ struct Plain : IConnection {
     }
 }
 
+// Gives up when both of the others wait for the connection it has.
 async Result<void, DbError> fails(shared DbSource db) {
     var connection = try await db.connectAsync(CancellationToken.None)
     var tx = connection.begin()
     _ = try await tx.executeAsync($"update shelves set full = 1", CancellationToken.None)
-    await Task.delay(50)
+    while db.stats().waiting < 2 {
+        await Task.delay(1)
+    }
     panic("the task gives up in the middle of a transaction")
 }
 
@@ -64,7 +67,6 @@ async void failing(shared DbSource db) {
 }
 
 async void waits(shared DbSource db) {
-    await Task.delay(10)
     match await db.executeAsync($"select 1", CancellationToken.None) {
         Ok(n) => print($"answered {n}")
         Error(e) => print($"{e}")
