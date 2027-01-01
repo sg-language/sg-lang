@@ -1,4 +1,4 @@
-panic: a body read as a form is not read as parts
+panic: the body of this request was read and is not kept, so it is not read again: `ctx.request.keepBody()`, before the first read, keeps it
   --> http/panic_task_group_http_parts_after_form.sg:7:21
  7 |         var parts = ctx.request.multipartReader()
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

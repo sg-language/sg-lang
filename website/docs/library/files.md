@@ -699,6 +699,7 @@ methods. A [`Compressor`](./compression.md#streams) is an `IWriter` and a `Decom
 | | `Result<void, IoError> close(this)` | The same, and the writer ends; how it went is told |
 | `IAsyncReader` | `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)` | What `readBytes` does, without holding the thread |
 | | `long? remainingBytes(read this)` | How many bytes are still to come, `null` for a reader that does not say. It is written with a body that gives `null`, so a reader of a program writes it only when it knows |
+| | `Result<long, IoError> seek(ref this, SeekFrom to)` | Goes to a place and gives it, so that whoever was lent the reader puts it back where it stood. It is written with a body that gives `NotSeekable`, which a connection, its reader and a pipe give; a reader of a program writes it when it goes back |
 | `IAsyncWriter : IClosable` | `async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None)` | What `writeBytes` does, without holding the thread |
 | | `async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None)` | What `flush` does, the same way |
 | | `async Result<void, IoError> closeAsync(this)` | What `close` does, the same way; closing is not cancelled, so it takes no token |

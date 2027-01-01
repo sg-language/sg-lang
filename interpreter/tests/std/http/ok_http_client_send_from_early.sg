@@ -1,0 +1,111 @@
+// A server lends the body of a request to another server, which answers before it has read it all (choice 4674):
+// the answer goes back to the client, what nobody read of the body is let go of, and the next request is served.
+// Nothing of it was kept, so the body stands in its middle. Alike over HTTP/1.1 and HTTP/2 on both sides, for a
+// body that came whole already and for one that is longer than what the connections hold.
+
+struct Front : IHttpApplication {
+    // One that speaks HTTP/1.1, and one that speaks HTTP/2.
+    List<shared HttpClient> clients
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.setMaxBodyBytes(null)
+        var path = ctx.request.path().clone()
+        if path == "/refuse" {
+            return await ctx.response.respondAsync(413, "text/plain", "not read".asBytes())
+        }
+        if path == "/part" {
+            var some = byte[1000](0)
+            var body = ctx.request.bodyReader()
+            _ = try await body.readBytesAsync(ref some[..])
+            return await ctx.response.respondAsync(403, "text/plain", "read in part".asBytes())
+        }
+        if path == "/count" {
+            var some = List<byte>.repeat(0, 65536)
+            var body = ctx.request.bodyReader()
+            long n = 0
+            while true {
+                var got = try await body.readBytesAsync(ref some[..])
+                if got == 0 {
+                    break
+                }
+                n += got
+            }
+            return await ctx.response.respondAsync(200, "text/plain", $"{n} bytes".toString().asBytes())
+        }
+        // `/pass/PORT/PROTOCOL/PATH`: on to another server.
+        var parts = List<string>()
+        for part in path.split('/') {
+            parts.add(part.clone())
+        }
+        var request = HttpRequestMessage(HttpMethod.Put, Url.parse($"http://127.0.0.1:{parts[2]}/{parts[4]}".toString()) ?? panic("a url"))
+        var body = ctx.request.bodyReader()
+        match await this.clients[int.parse(parts[3]) ?? 0].sendFromAsync(request, ref body, ctx.aborted) {
+            Ok(answer) => {
+                var status = answer.status()
+                var text = await textOf(answer)
+                return await ctx.response.respondAsync(status, "text/plain", $"passed on: {text}".toString().asBytes())
+            }
+            Error(e) => return await ctx.response.respondAsync(502, "text/plain", $"{e}".toString().asBytes())
+        }
+    }
+}
+
+async string textOf(HttpAnswer answer) {
+    match await answer.readAllTextAsync(CancellationToken.None) {
+        Ok(text) => return text
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+shared HttpClient clientOf(HttpProtocols protocols) {
+    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols })
+}
+
+async string asked(read shared HttpClient api, read string url, nint size) {
+    var request = HttpRequestMessage(HttpMethod.Put, Url.parse(url) ?? panic("a url"))
+    request.body = HttpBody.Bytes(List<byte>.repeat('x', size))
+    match await api.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            return $"{status} {await textOf(answer)}".toString()
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+async void asking(List<int> ports, CancellationSource stop) {
+    for from in 0..2 {
+        for to in 0..2 {
+            var api = clientOf(from == 0 ? HttpProtocols.Http1 : HttpProtocols.Http2)
+            var front = $"http://127.0.0.1:{ports[from]}/pass/{ports[to]}/{to}".toString()
+            print($"HTTP/{from + 1} on to HTTP/{to + 1}")
+            for size in (List<nint> { 20000, 30000000 }) {
+                for path in (List<string> { "refuse", "part", "count" }) {
+                    var first = await asked(api, $"{front}/{path}".toString(), size)
+                    var next = await asked(api, $"{front}/count".toString(), 5)
+                    print($"  {size} bytes, {path}: {first}; then {next}")
+                }
+            }
+        }
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var clients = List<shared HttpClient>()
+    clients.add(clientOf(HttpProtocols.Http1))
+    clients.add(clientOf(HttpProtocols.Http2))
+    var server = HttpServer(Front { clients = clients }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var ports = List<int>()
+    for port in server.ports() {
+        ports.add(port)
+    }
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(ports, stop)
+    try await server.runAsync(token)
+    await client
+    return Ok()
+}

@@ -1,0 +1,8 @@
+panic: keepBody(-1): the limit is not negative
+  --> http/panic_task_group_http_keep_negative.sg:5:9
+ 5 |         ctx.request.keepBody(-1)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Reads>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, new stream, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

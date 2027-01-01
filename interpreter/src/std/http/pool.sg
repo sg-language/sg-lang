@@ -96,19 +96,25 @@ public struct HttpClientOptions {
 public open union HttpBody {
     None
     Bytes(List<byte> bytes)
-    // Read to its end and sent as it comes, in pieces of 64 KB, never held whole: with `length`
+    // Read to its end and sent as it comes, in pieces of 64 KB to 256 KB, never held whole: with `length`
     // the request says `content-length` and the stream gives exactly that many bytes, fewer or
     // more being `Io(InvalidInput)`, the server seeing the body cut; without it the body goes in
-    // chunks. A stream is read once: the request is sent again on a new connection only when
-    // nothing was read from it yet. A failure of the stream is `Io` of its error, a cancellation
-    // of its read `Cancelled`.
+    // chunks. The stream is put back where it stood once it was sent, when it goes back (`seek`), so
+    // that the request may be sent again, on a new connection or where a redirect leads. One that does
+    // not is read once: the request is sent again on a new connection only while nothing was read from
+    // it, and a handler that sends it once more is given `Io(NotSeekable)`. A failure of the stream is
+    // `Io` of its error, a cancellation of its read `Cancelled`.
     Stream(IHttpBodyStream* reader, long? length)
     // A form of `application/x-www-form-urlencoded`, held whole; the client says its type.
     Form(HttpFormContent form)
     // Parts of `multipart/form-data`, sent as `content-length` when none is a stream without a
     // length, in chunks when one is; the client says its type and its boundary. Sent again on a
-    // redirect or a new connection as bytes are, unless a stream among the parts was read.
+    // redirect or a new connection as bytes are, unless a stream among the parts is read once.
     Multipart(HttpMultipartContent parts)
+    // The body `HttpClient.sendFromAsync` was lent, which stays where it is (choice 4674): what the
+    // handlers see of it is the `length` its reader told as the call began, `null` for one that does
+    // not say. Only `sendFromAsync` makes one: a request given one otherwise is a panic as it is sent.
+    Lent(long? length)
 }
 
 // A request, as .NET's: `HttpRequestMessage(HttpMethod.Get, url)`, its headers and body set after.
@@ -166,7 +172,24 @@ public struct HttpClient {
     // Sends a request through the handlers and gives its answer, whatever its status; the
     // answer's connection is held until its body is read or it is closed.
     public async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token) {
-        return await httpCallAsync(share this.core, ref request, token)
+        return await httpCallAsync(share this.core, ref request, null, token)
+    }
+
+    // As `sendAsync`, its body read from `body` as it goes, to its end, which the program lends for as
+    // long as the call runs (choice 4674): the body of a request it serves, an open file, the answer of
+    // another server. The request says the `content-length` that `body.remainingBytes()` tells, and goes
+    // in chunks when it does not say. When the call ends, also with an error, `body` is back where it
+    // stood, and a request sent once more, on a new connection or where a redirect leads, has it whole:
+    // for a reader that goes back (`seek`), as a file, bytes in memory and the body of a request that is
+    // kept (`keepBody`) do. One that does not is read once, as an `HttpBody.Stream`. A failure of `body`
+    // is `Io` of its error. A panic for a request that has a body.
+    public async Result<HttpAnswer, HttpClientError> sendFromAsync(read this, HttpRequestMessage request, ref IAsyncReader body, read CancellationToken token) {
+        if !(request.body is None) {
+            panic("`sendFromAsync` sends the body it is lent, and the request has one of its own")
+        }
+        request.body = HttpBody.Lent(body.remainingBytes())
+        var lent = HttpLent { reader = ref body, spent = false }
+        return await httpCallAsync(share this.core, ref request, unsafe Memory.addressOf(ref lent), token)
     }
 
     // As `sendAsync`, waiting on the thread.
@@ -228,11 +251,18 @@ Result<HttpBody, HttpClientError> httpJsonBody<T>(read T value) where T : IEncod
 
 // The call of the client, in a function a task can run.
 async Result<HttpAnswer, HttpClientError> httpSendAsync(shared HttpCore core, HttpRequestMessage request, CancellationToken token) {
-    return await httpCallAsync(core, ref request, token)
+    return await httpCallAsync(core, ref request, null, token)
 }
 
-// The call of the client: its time starts here.
-async Result<HttpAnswer, HttpClientError> httpCallAsync(shared HttpCore core, ref HttpRequestMessage request, read CancellationToken token) {
+// The body `sendFromAsync` was lent, in the frame of that call; `spent` once it was read and did not go
+// back, so that what is left of it is not sent as the body.
+struct HttpLent<from body> {
+    ref IAsyncReader reader
+    bool spent
+}
+
+// The call of the client: its time starts here. `lent` is where a `HttpLent` lies, `null` for none.
+async Result<HttpAnswer, HttpClientError> httpCallAsync(shared HttpCore core, ref HttpRequestMessage request, raw void lent, read CancellationToken token) {
     if !request.url.isAbsolute() {
         var base = read core.options.base
         if base is null {
@@ -246,7 +276,7 @@ async Result<HttpAnswer, HttpClientError> httpCallAsync(shared HttpCore core, re
     if timeout > 0 {
         limit.cancelAfter(timeout)
     }
-    var first = NextHandler { core = core, at = 0, started = Instant.now() }
+    var first = NextHandler { core = core, at = 0, started = Instant.now(), lent = lent }
     match await first.sendAsync(ref request, limit.token()) {
         Ok(answer) => return Ok(answer)
         Error(Cancelled) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
@@ -261,11 +291,15 @@ public struct NextHandler {
     shared HttpCore core
     nint at
     Instant started
+    // The address of the `HttpLent` of the call, `null` for none. A handler is given a `read NextHandler`,
+    // which it cannot make, keep or hand to a task, so none of them is there when that call has ended, and
+    // no two read the body at once.
+    raw void lent
 
     public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
         var handlers = read this.core.options.handlers
         if this.at < handlers.length() {
-            var next = NextHandler { core = share this.core, at = this.at + 1, started = this.started }
+            var next = NextHandler { core = share this.core, at = this.at + 1, started = this.started, lent = this.lent }
             var answer = try await handlers[this.at].sendAsync(ref request, next, token)
             if answer.held is null {
                 // One a handler made is held to the client's limits, as one that came is, and has
@@ -293,7 +327,7 @@ public struct NextHandler {
         }
         while true {
             var answer = try await this.carryAsync(ref request, asked, token)
-            var hop = httpHop(ref request, answer, hops, most)
+            var hop = httpHop(ref request, this.lent, answer, hops, most)
             if hop == HttpHop.Given {
                 return Ok(answer)
             }
@@ -315,6 +349,14 @@ public struct NextHandler {
         if !request.url.isAbsolute() {
             panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
         }
+        if request.body is Lent(_) {
+            if this.lent == null {
+                panic("the body of this request is not in it: `sendFromAsync` sends a body it is lent")
+            }
+            if (unsafe (ref HttpLent)this.lent).spent {
+                return Error(HttpClientError.Io(IoError.NotSeekable))
+            }
+        }
         httpContentType(ref request)
         var url = read request.url
         if options.hosts.length() > 0 && !options.hosts.contains(url.host()) {
@@ -334,13 +376,13 @@ public struct NextHandler {
                 Idle(idle) => {
                     place.hold(share this.core, false)
                     var held = idle
-                    var sent = false
-                    match await httpExchangeAsync(ref held.conn, ref request, ref sent, token) {
+                    var spent = false
+                    match await httpExchangeAsync(ref held.conn, ref request, this.lent, ref spent, token) {
                         Ok(true) => return Ok(this.answer(held, place.given(), request.url, asked))
                         Ok(false) => {}
                         Error(e) => {
                             var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
-                            if !before || !again || sent {
+                            if !before || !again || spent {
                                 _ = await held.conn.closeAsync()
                                 await place.releaseAsync()
                                 return Error(e)
@@ -405,8 +447,8 @@ public struct NextHandler {
                 }
                 var now = Instant.now()
                 var fresh = new HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone, line = 0 }
-                var taken = false
-                match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
+                var spent = false
+                match await httpExchangeAsync(ref fresh.conn, ref request, this.lent, ref spent, token) {
                     Ok(true) => return Ok(this.answer(fresh, place.given(), request.url, asked))
                     Ok(false) => {
                         _ = await fresh.conn.closeAsync()
@@ -428,16 +470,16 @@ public struct NextHandler {
     }
 
     // Carries the request on the stream of a connection of HTTP/2 that `place` holds: `null` when the stream
-    // failed before its answer began, nothing read of a body that is a stream, and either `again`
-    // or the server refused the stream and `refusals` lets it go once more.
+    // failed before its answer began, the body not spent, and either `again` or the server refused the
+    // stream and `refusals` lets it go once more.
     async Result<HttpAnswer?, HttpClientError> streamAsync(read this, ref HttpRequestMessage request, shared locked Http2Line line, ref HttpPlace place, bool asked, bool again, bool refusals, read CancellationToken token) {
         var now = Instant.now()
         var held = new HttpIdle {
             conn = HttpClientConnection(HttpStream { inner = new Http2ClientPipe { line = share line, key = place.key } }, this.core.options.connection), since = now, born = now,
             gone = null, line = place.id
         }
-        var taken = false
-        match await httpExchangeAsync(ref held.conn, ref request, ref taken, token) {
+        var spent = false
+        match await httpExchangeAsync(ref held.conn, ref request, this.lent, ref spent, token) {
             Ok(true) => {
                 // The server's settings came before its answer: the pool learns how many streams
                 // it takes.
@@ -458,7 +500,7 @@ public struct NextHandler {
                 }
                 _ = await held.conn.closeAsync()
                 await place.releaseAsync()
-                if before && (again || refused && refusals) && !taken {
+                if before && (again || refused && refusals) && !spent {
                     return Ok(null)
                 }
                 return Error(e)
@@ -654,11 +696,12 @@ enum HttpHop : IEquatable {
 
 // Makes the request the one a redirect asks for (choices 3477 to 3482). 301, 302, 303, 307 and 308
 // are followed, each address checked as the first was; a redirect from `https` to `http`, one
-// without `location`, and one that would send a streamed body again are given as they are answered.
+// without `location`, and one that would send again a body that is read once (`httpOnce`) are given as
+// they are answered.
 // When the origin changes, the headers that carry who the caller is are dropped; 301 and 302 make a
 // `POST` a `GET`, and 303 every method but `GET` and `HEAD`. It waits for nothing, so what it needs
 // takes no room in the frame of a call.
-HttpHop httpHop(ref HttpRequestMessage request, read HttpAnswer answer, int hops, int most) {
+HttpHop httpHop(ref HttpRequestMessage request, raw void lent, read HttpAnswer answer, int hops, int most) {
     var code = answer.status()
     if most == 0 || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
         return HttpHop.Given
@@ -678,7 +721,7 @@ HttpHop httpHop(ref HttpRequestMessage request, read HttpAnswer answer, int hops
     } else if code == 301 || code == 302 {
         get = request.method is Post
     }
-    if !get && httpOnce(request.body) {
+    if !get && httpOnce(ref request.body, lent) {
         return HttpHop.Given
     }
     if hops >= most {
@@ -734,13 +777,17 @@ void httpContentType(ref HttpRequestMessage request) {
     }
 }
 
-// Whether a body is read once, a stream or parts with a stream among them, and so is not sent
-// again.
-bool httpOnce(read HttpBody body) {
-    if body is Stream(_, _) {
-        return true
+// Whether a body is read once: a stream that does not go back, in its place, lent, or among the parts. It is
+// asked whether the stream was read or not: what a redirect does is the same however far the sending came.
+bool httpOnce(ref HttpBody body, raw void lent) {
+    if body is Lent(_) {
+        var held = unsafe (ref HttpLent)lent
+        return held.spent || held.reader.seek(SeekFrom.Current(0)) is Error(_)
     }
-    if body is Multipart(parts) {
+    if ref body is Stream(reader, _) {
+        return reader.seek(SeekFrom.Current(0)) is Error(_)
+    }
+    if ref body is Multipart(parts) {
         return parts.once()
     }
     return false
@@ -794,16 +841,11 @@ async HttpTry httpPause(int ms, CancellationToken token, nint index, bool second
 }
 
 // Sends the request and reads the head of its answer: `false` when the connection carries no
-// more requests, and nothing was sent. `taken` is set once a byte may have been read from a body
-// that is a stream, after which the request is not sent again.
-async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<HttpStream> conn, ref HttpRequestMessage request, ref bool taken, read CancellationToken token) {
+// more requests, and nothing was sent. `lent` is where the body lies that the call was lent. `spent` is
+// set once bytes were read from a stream in the body that does not go back to where it stood, after
+// which the request is not sent again.
+async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<HttpStream> conn, ref HttpRequestMessage request, raw void lent, ref bool spent, read CancellationToken token) {
     var sent = false
-    var streamed = false
-    long? length = null
-    if request.body is Stream(_, size) {
-        streamed = true
-        length = size
-    }
     if request.body is Bytes(bytes) {
         sent = try await conn.sendAsync(request.method, request.url, request.headers, bytes[..], token)
     } else if request.body is Form(form) {
@@ -813,28 +855,35 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
         var size = try await httpPartsLengthAsync(parts, ref sizes, token)
         sent = try await conn.beginAsync(request.method, request.url, request.headers, size, token)
         if sent {
-            try await httpPartsBodyAsync(ref conn, ref parts, sizes, ref taken, token)
+            try await httpPartsBodyAsync(ref conn, ref parts, sizes, ref spent, token)
         }
-    } else if streamed {
+    } else if request.body is Stream(_, size) {
+        long? length = size
         sent = try await conn.beginAsync(request.method, request.url, request.headers, length, token)
         if sent {
+            var copy = HttpCopy.body(length)
+            Result<void, HttpClientError> gone = Ok()
             if ref request.body is Stream(reader, _) {
-                if length == 0 {
-                    // The head is the whole request, so it waits as the last piece of a body does.
-                    // A stream that has ended gave nothing: the request may still be sent again.
-                    taken = true
-                    try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
-                    taken = false
-                }
-                // The head goes before the stream is read, as Go's does for a body not held in
-                // memory, so that the server has the request while a slow stream makes its first
-                // piece; a connection that fails here is found before the stream was read.
-                try await conn.sendOutAsync(token)
-                taken = true
-                if length != 0 {
-                    try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
-                }
-                try await conn.endAsync(token)
+                gone = await httpStreamedAsync(ref conn, ref reader, ref copy, length, ref spent, token)
+            }
+            if spent {
+                request.body = HttpBody.Stream(new HttpSpent {}, length)
+            }
+            try gone
+        }
+    } else if request.body is Lent(_) {
+        var body = unsafe (ref HttpLent)lent
+        // As many bytes as the reader has now: a file that grows while it is sent goes as it was.
+        var length = body.reader.remainingBytes()
+        if length == 0 {
+            sent = try await conn.sendAsync(request.method, request.url, request.headers, "".asBytes(), token)
+        } else {
+            sent = try await conn.beginAsync(request.method, request.url, request.headers, length, token)
+            if sent {
+                var copy = HttpCopy.of(length, -1)
+                var gone = await httpStreamedAsync(ref conn, ref body.reader, ref copy, length, ref spent, token)
+                body.spent = spent
+                try gone
             }
         }
     } else {
@@ -845,6 +894,51 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
     }
     try await conn.receiveHeadAsync(token)
     return Ok(true)
+}
+
+// The body of a request whose head was begun, read from `reader` as it goes, and its end.
+async Result<void, HttpClientError> httpStreamedAsync(ref HttpClientConnection<HttpStream> conn, ref IAsyncReader reader, ref HttpCopy copy, long? length, ref bool spent, read CancellationToken token) {
+    if length == 0 {
+        // The head is the whole request, so it waits as the last piece of a body does. A stream that
+        // has ended gave nothing: the request may still be sent again.
+        try await httpLentAsync(ref conn, ref reader, ref copy, ref spent, token)
+        spent = false
+        return await conn.endAsync(token)
+    }
+    // The head goes before the stream is read, as Go's does for a body not held in memory, so that
+    // the server has the request while a slow stream makes its first piece; a connection that fails
+    // here is found before the stream was read.
+    try await conn.sendOutAsync(token)
+    try await httpLentAsync(ref conn, ref reader, ref copy, ref spent, token)
+    return await conn.endAsync(token)
+}
+
+// Sends what `copy` takes of `reader` and puts the reader back where it stood, whatever came of it
+// (choice 4674). `spent` is set when it was read and does not go back, or when it failed by itself: what it
+// gives next is not the body, and a request is not sent again with it.
+async Result<void, HttpClientError> httpLentAsync(ref HttpClientConnection<HttpStream> conn, ref IAsyncReader reader, ref HttpCopy copy, ref bool spent, read CancellationToken token) {
+    long? stood = null
+    if reader.seek(SeekFrom.Current(0)) is Ok(at) {
+        stood = at
+    }
+    var sent = await conn.copyAsync(ref reader, ref copy, token)
+    if copy.begun {
+        // A reader that cannot tell where it stood is asked to go back all the same: the body of a
+        // request that is not kept is then not read on, as if what is left of it were the body.
+        var back = reader.seek(stood is null ? SeekFrom.Current(-1) : SeekFrom.Start(stood)) is Ok(_)
+        if !back || stood is null || (sent is Error(_) && conn.error() is null) {
+            spent = true
+        }
+    }
+    return sent
+}
+
+// What stands in a request in place of a stream that was read and does not go back: sent once more, as a
+// handler may ask, the request fails, and does not go out with an empty body (choice 4674).
+struct HttpSpent : IHttpBodyStream {
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return Error(IoError.NotSeekable)
+    }
 }
 
 // Whether a request may be sent again (choice 3417).

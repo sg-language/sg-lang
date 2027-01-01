@@ -603,6 +603,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, shared
             c.inApp = true
         }
         var done = await core.app.handleAsync(ref ctx)
+        ctx.request.reading.letKeptGo()
         // An application that returned with no answer begun: its redirect, or the headers and the
         // cookies it set, go with an answer of no body (choice 3717), as ASP.NET Core sends what
         // was set when the request ends; through the filters links gave it, which also end an
@@ -1148,6 +1149,19 @@ public struct HttpServerRequest {
         }
     }
 
+    // Keeps the body in memory as it is read, `most` bytes at most, so that it may be read more than once
+    // (choice 4674), as ASP.NET Core's `EnableBuffering` does: every `bodyReader()`, `readJsonAsync`,
+    // `receiveFormAsync` and `multipartReader` then begins at its start, and a reader goes back in it
+    // (`seek`). A body longer than that is one past the limit: `IoError.TooLong`, answered 413. It does
+    // not lift the limit of the body, which holds beside it, whichever is less. The last call says the
+    // most, so a link may keep a body the endpoint keeps too; a panic once a byte of a body that is not
+    // kept was read. What was kept is let go of when the application returns.
+    public void keepBody(ref this, long most = 1048576) {
+        ref this.cell as c {
+            this.reading.keep(most, ref c.writing)
+        }
+    }
+
     // The body as a stream, of any length up to the limit, lent from the request, the one way a
     // body is read, as Kestrel reads it (choices 3428 and 3460): a read gives bytes of it as they
     // come, 0 at its end, held to `minBodyRate` (3435). The answer may be written between two
@@ -1156,9 +1170,11 @@ public struct HttpServerRequest {
     // is answered 408 when no answer has begun, a
     // client that closed before its end `ConnectionReset`; each closes the connection and cancels
     // `ctx.aborted`. What is not read of it is let go of before the next request. A program that
-    // wants the whole body reads it into a list of its own.
+    // wants the whole body reads it into a list of its own. The reader begins at the start of the body:
+    // a panic once a byte of it was read, unless it is kept (`keepBody`).
     public HttpBodyReader bodyReader(ref this) from this {
-        return HttpBodyReader { request = ref this }
+        this.reading.fromStart()
+        return HttpBodyReader { request = ref this, at = 0 }
     }
 
     // Reads the body as the JSON of one value of `T` (choice 3460): `Json.decodeFromAsync` over
@@ -1179,7 +1195,7 @@ public struct HttpServerRequest {
     // value that is not UTF-8, or chunks that break HTTP), or when the client has gone or a rate ran
     // out; each closes the connection and cancels `ctx.aborted`. A request without a body or a type has an
     // empty form; a type it gives is held to a form's without a body too (choice 3455). A panic once
-    // the body was read otherwise, or the answer has begun.
+    // the body was read otherwise, unless it is kept (`keepBody`), or the answer has begun.
     public async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {}) {
         options.check()
         if this.formRead {
@@ -1202,12 +1218,14 @@ public struct HttpServerRequest {
             this.formBytes.clear()
             // A list and not an array, which would stand in the task of every connection.
             var buffer = List<byte>.repeat(0, HttpFormPiece)
+            long at = 0
             while true {
-                match await this.readPartAsync(ref buffer[..], CancellationToken.None) {
+                match await this.readPartAsync(at, ref buffer[..], CancellationToken.None) {
                     Ok(n) => {
                         if n == 0 {
                             break
                         }
+                        at += n
                         if this.formBytes.length() + n > most {
                             status = 413
                             break
@@ -1248,12 +1266,10 @@ public struct HttpServerRequest {
     // The body as `multipart/form-data`, a stream of parts (choice 3439), lent from the request; a
     // part's body is read as a stream, so a file of any size up to the body's limit passes through
     // (`setMaxBodyBytes` raises it). A body of another type is answered 415 at the first
-    // `nextAsync()`. A panic once the body was read otherwise.
+    // `nextAsync()`. A panic once the body was read otherwise, unless it is kept (`keepBody`).
     public HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {}) from this {
         options.check()
-        if this.formRead {
-            panic("a body read as a form is not read as parts")
-        }
+        this.reading.fromStart()
         var delimiter = List<byte>()
         var status = httpMultipartType(this.reading.header("content-type"), ref delimiter)
         // The block starts with a CR LF, so that a body that starts with its first delimiter finds
@@ -1262,7 +1278,7 @@ public struct HttpServerRequest {
         block[0] = '\r'
         block[1] = '\n'
         return HttpMultipartReader {
-            request = ref this, options = options, delimiter = delimiter, block = block, at = 0, filled = 2, scanned = 0, state = 0,
+            request = ref this, place = 0, options = options, delimiter = delimiter, block = block, at = 0, filled = 2, scanned = 0, state = 0,
             broken = status, failure = null, parts = 0, text = 0, head = List<byte>(), marks = List<nint>(), nameStart = 0, nameEnd = 0,
             fileStart = -1, fileEnd = -1, typeAt = -1
         }
@@ -1283,25 +1299,40 @@ public struct HttpServerRequest {
         }
     }
 
-    // Reads bytes of the body into `buffer`.
-    async Result<nint, IoError> readPartAsync(ref this, ref byte[] buffer, read CancellationToken token) {
-        ref this.cell as c {
-            if c.gone() {
-                return Error(IoError.Cancelled(Cancelled {}))
+    // Reads bytes of the body into `buffer`, for a reader that stands at `at`: the next of the
+    // connection, or what was kept. A reader that went further than the body was read is given what
+    // comes there, and the bytes before it are kept too.
+    async Result<nint, IoError> readPartAsync(ref this, long at, ref byte[] buffer, read CancellationToken token) {
+        while true {
+            var kept = this.reading.keptAt(at, ref buffer)
+            if kept >= 0 {
+                return Ok(kept)
             }
-            var got = await this.reading.readPartAsync(ref c.stream, ref c.writing, ref buffer, token)
-            if got is Error(e) {
-                if e is Cancelled(_) && token.isCancelled() && c.writing.open {
-                    // The caller's token: the connection stays as it was.
-                } else if e == IoError.TooLong || e == IoError.InvalidData || e is Cancelled(_) {
-                    // A limit closed the connection: the size or the rate of the body, or chunks
-                    // that break HTTP.
-                    c.cancel(true)
-                } else {
-                    c.failed(e)
+            ref this.cell as c {
+                if c.gone() {
+                    return Error(IoError.Cancelled(Cancelled {}))
+                }
+                var got = await this.reading.readPartAsync(ref c.stream, ref c.writing, ref buffer, token)
+                if got is Error(e) {
+                    if e is Cancelled(_) && token.isCancelled() && c.writing.open {
+                        // The caller's token: the connection stays as it was.
+                    } else if e == IoError.TooLong || e == IoError.InvalidData || e is Cancelled(_) {
+                        // A limit closed the connection: the size or the rate of the body, or chunks
+                        // that break HTTP.
+                        c.cancel(true)
+                    } else {
+                        c.failed(e)
+                    }
+                }
+                if this.reading.keptMost < 0 {
+                    return got
+                }
+                var n = try got
+                this.reading.kept.addAll(buffer[0..n])
+                if n == 0 || at == this.reading.kept.length() - n {
+                    return Ok(n)
                 }
             }
-            return got
         }
     }
 
@@ -1365,16 +1396,29 @@ public struct HttpServerRequest {
 // so that the answer is written while it is read and `ctx.aborted` given to its reads.
 public struct HttpBodyReader<from request> : IAsyncReader {
     ref HttpServerRequest request
+    // Where the next read begins, counted from the start of the body.
+    long at
 
     // Reads bytes of the body into `buffer`: how many, at least one while there are more, and 0 at
     // its end.
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        return await this.request.readPartAsync(ref buffer, token)
+        var n = try await this.request.readPartAsync(this.at, ref buffer, token)
+        this.at += n
+        return Ok(n)
     }
 
-    // What is still to come of a body whose length the request said; `null` for one in chunks.
+    // What is still to come of a body whose length the request said, or that is kept and has come
+    // whole; `null` for one in chunks.
     public long? remainingBytes(read this) {
-        return this.request.reading.remaining()
+        return this.request.reading.remainingAt(this.at)
+    }
+
+    // Goes to a place in a body that is kept (`keepBody`), as a `MemoryReader` does in its bytes; the
+    // end of one in chunks is known once it has come whole, and is `NotSeekable` before. So is every
+    // place in a body that is not kept, and once it was asked to go back to bytes that were read, it is
+    // not read on, which is a panic: what is left of it is not what was asked for.
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        return this.request.reading.seek(to, ref this.at)
     }
 }
 

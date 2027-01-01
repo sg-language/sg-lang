@@ -1,0 +1,65 @@
+// The body of a request that is not kept, lent to a second call once the first has read of it (choice 4674):
+// a panic before the second server is asked, which would be told a length the body does not have any more.
+
+struct Forwards : IHttpApplication {
+    shared HttpClient client
+    string back
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var body = ctx.request.bodyReader()
+        for _ in 0..2 {
+            var request = HttpRequestMessage(HttpMethod.Post, Url.parse(this.back) ?? panic("a url"))
+            match await this.client.sendFromAsync(request, ref body, ctx.aborted) {
+                Ok(answer) => {
+                    print($"the server behind answers {answer.status()}")
+                    _ = await answer.closeAsync()
+                }
+                Error(e) => print($"{e}")
+            }
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "sent".asBytes())
+    }
+}
+
+// The server behind: it answers one request with 503, and says what it was sent.
+async Result<void, IoError> behind(TcpListener listener) {
+    var conn = try await listener.acceptAsync()
+    var came = List<byte>()
+    var some = byte[4096](0)
+    while !(string.fromUtf8(came[..]) ?? "").endsWith("abcdefgh") {
+        var n = try await conn.readBytesAsync(ref some[..])
+        if n == 0 {
+            break
+        }
+        came.addAll(some[..n])
+    }
+    try await conn.writeBytesAsync("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".asBytes())
+    return Ok()
+}
+
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("POST / HTTP/1.1\r\nhost: x\r\ncontent-length: 8\r\n\r\nabcdefgh".asBytes())
+    var buffer = byte[4096](0)
+    while await conn.readBytesAsync(ref buffer[..]) is Ok(n) && n > 0 {}
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var app = Forwards {
+        client = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any }),
+        back = $"http://127.0.0.1:{listener.port()}/".toString()
+    }
+    var answering = behind(listener)
+    var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await asking
+    try await answering
+    return Ok()
+}

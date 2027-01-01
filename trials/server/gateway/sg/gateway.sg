@@ -3,12 +3,10 @@
 //
 //     gateway PORT [--http2] BACKEND BACKEND...
 //
-// The body of a request is lent to the application, and a client takes one it owns. So the bodies that come in go
-// through a channel of one piece, which the call to the back end reads as the application fills it.
+// The body of a request is lent to the application, which lends it to the call that passes it on.
 
-// How long a back end that did not answer is left alone, and the bytes of a piece of a body.
+// How long a back end that did not answer is left alone.
 const long LeftAloneMs = 1000
-const int PieceBytes = 65536
 
 // What is for one connection alone (RFC 9110, 7.6.1) with those that proxies have added to it; what the client writes
 // itself; and what is told anew to the back end.
@@ -19,40 +17,6 @@ struct Backend {
     string origin
     // When it is asked again, in milliseconds since the start; 0 for one that answers.
     atomic long again
-}
-
-union Piece {
-    Bytes(List<byte> bytes)
-    // The body is whole. A channel that ends without it tells of a client that went before its end.
-    End
-}
-
-// A body on its way to a back end.
-struct Passing : IHttpBodyStream {
-    Channel<Piece> pieces
-    List<byte> held
-    nint at
-    bool over
-
-    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        while this.at == this.held.length() && !this.over {
-            match try await this.pieces.receiveAsync(token) {
-                Bytes(bytes) => {
-                    this.held = bytes
-                    this.at = 0
-                }
-                End => this.over = true
-                null => return Error(IoError.ConnectionReset)
-            }
-        }
-        var n = this.held.length() - this.at
-        if n > buffer.length() {
-            n = buffer.length()
-        }
-        buffer[0..n].copyFrom(this.held[this.at..this.at + n])
-        this.at += n
-        return Ok(n)
-    }
 }
 
 struct Gateway : IHttpApplication {
@@ -145,12 +109,9 @@ struct Gateway : IHttpApplication {
     // A request with a body. It is asked of one back end alone, since there is no body to send again.
     async Result<void, IoError> passBody(read this, ref HttpContext ctx, nint one) {
         var request = this.asked(ref ctx, one)
-        var pieces = Channel<Piece>(1)
-        var out = pieces.sender()
-        request.body = HttpBody.Stream(new Passing { pieces = pieces, held = List<byte>(), at = 0, over = false }, ctx.request.contentLength())
-        var sending = send(share this.client, request, ctx.aborted.clone())
-        await fill(ref ctx, out)
-        match await sending {
+        ctx.request.setMaxBodyBytes(null)
+        var body = ctx.request.bodyReader()
+        match await this.client.sendFromAsync(request, ref body, ctx.aborted) {
             Ok(answer) => {
                 this.answers(one)
                 return await give(ref ctx, answer)
@@ -181,31 +142,6 @@ bool isDropped(read string name, read byte[]? connection) {
         }
     }
     return false
-}
-
-async Result<HttpAnswer, HttpClientError> send(shared HttpClient client, HttpRequestMessage request, CancellationToken token) {
-    return await client.sendAsync(request, token)
-}
-
-// The body as it comes from the client, into the channel. It ends early where the back end wants no more of it.
-async void fill(ref HttpContext ctx, Sender<Piece> out) {
-    ctx.request.setMaxBodyBytes(null)
-    var body = ctx.request.bodyReader()
-    var buffer = List<byte>.repeat(0, (nint)(ctx.request.contentLength() ?? PieceBytes).clamp(1, PieceBytes))
-    while true {
-        if await body.readBytesAsync(ref buffer[..], ctx.aborted) is not Ok(n) {
-            return
-        }
-        if n == 0 {
-            _ = await out.sendAsync(Piece.End)
-            return
-        }
-        var piece = List<byte>()
-        piece.addAll(buffer[0..n])
-        if !(await out.sendAsync(Piece.Bytes(piece))) {
-            return
-        }
-    }
 }
 
 // The answer of the back end, given on as it comes.

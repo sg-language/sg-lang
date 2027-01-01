@@ -30131,11 +30131,11 @@ impl<'a> Checker<'a> {
             return self.char_category(recv, args, callee, span);
         }
         // A connection in a copy of a generic function that asks for a contract of a stream
-        // (choices 2950, 3463, 4675): the `flush`, the `close`, the `closeSendingAsync` and the
-        // `remainingBytes` of the contract, which a connection has through it alone, are done by the
-        // language's own module.
+        // (choices 2950, 3463, 4674, 4675): the `flush`, the `close`, the `closeSendingAsync`, the
+        // `remainingBytes` and the `seek` of the contract, which a connection has through it alone, are
+        // done by the language's own module.
         // So is `split`, everywhere: it is a connection's own (choice 4337).
-        let through_contract = matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync" | "remainingBytes") && COPY.with(|copy| copy.borrow().is_some());
+        let through_contract = matches!(name, "flush" | "close" | "flushAsync" | "closeAsync" | "closeSendingAsync" | "remainingBytes" | "seek") && COPY.with(|copy| copy.borrow().is_some());
         if matches!(target, Ty::Socket(_)) && (name == "split" || through_contract) {
             if let Some(sig) = target.contracts().and_then(|(owner, _)| self.methods_of(owner).get(name)) {
                 self.note_routed(name_span, target, name);

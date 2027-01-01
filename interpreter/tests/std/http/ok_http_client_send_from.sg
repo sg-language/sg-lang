@@ -1,0 +1,335 @@
+// `HttpClient.sendFromAsync` sends a body the call is lent (choice 4674): a file, bytes in memory, the body of a
+// request that is served, the answer of another server, and readers of the program's own. The length is what
+// the reader tells, and the body goes in chunks when it tells none. Once the call has ended the reader stands
+// where it stood, also after an error, so that a redirect of 307 and 308 and a handler send the body whole again;
+// a reader that does not go back is sent once. A handler sees how long the body is, and may put its own in its
+// place. Alike over HTTP/1.1 and HTTP/2.
+
+// Says what it was sent: its method, its length, how many bytes came and the text of a short one.
+struct Echo : IHttpApplication {
+    // One that speaks HTTP/1.1, and one that speaks HTTP/2.
+    List<shared HttpClient> clients
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path.startsWith("/s/") {
+            _ = ctx.response.headers.set("location", "/echo")
+            return await ctx.response.respondAsync(int.parse(path[3..]) ?? 500, "text/plain", "moved".asBytes())
+        }
+        if path == "/blob" {
+            return await ctx.response.respondAsync(200, "text/plain", "what the other server has".asBytes())
+        }
+        if path.startsWith("/pass") {
+            return await this.passAsync(path == "/pass/kept", ref ctx)
+        }
+        var length = ctx.request.header("content-length") ?? "untold".asBytes()
+        var said = $"{ctx.request.method()} length {string.fromUtf8(length) ?? "?"}".toString()
+        var lent = ctx.request.header("x-lent")
+        if lent is not null {
+            said.write($", lent {string.fromUtf8(lent) ?? "?"}")
+        }
+        said.write($": {try await bodyOf(ref ctx)}")
+        // Busy until it is asked again.
+        var busy = path == "/busy" && ctx.request.header("x-again") is null
+        return await ctx.response.respondAsync(busy ? 503 : 200, "text/plain", said.asBytes())
+    }
+
+    // Lends the body of its request to another server, over the other protocol than it came by, and twice
+    // when it is kept: the first is busy.
+    async Result<void, IoError> passAsync(read this, bool kept, ref HttpContext ctx) {
+        var to = (string.fromUtf8(ctx.request.header("x-other") ?? "".asBytes()) ?? "").clone()
+        var client = share this.clients[ctx.request.header("x-http2") is null ? 0 : 1]
+        var said = ""
+        if kept {
+            ctx.request.keepBody()
+            var body = ctx.request.bodyReader()
+            said.write($"[{await callAsync(client, HttpMethod.Put, $"{to}/s/503".toString(), ref body)}], then ")
+        }
+        var body = ctx.request.bodyReader()
+        said.write($"[{await callAsync(client, HttpMethod.Put, $"{to}/echo".toString(), ref body)}]")
+        if kept {
+            said.write($", and it reads {try await bodyOf(ref ctx)}")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+async Result<string, IoError> bodyOf(ref HttpContext ctx) {
+    var body = ctx.request.bodyReader()
+    var all = List<byte>()
+    var some = byte[16384](0)
+    while true {
+        var n = try await body.readBytesAsync(ref some[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(some[..n])
+    }
+    return Ok(shown(all[..]))
+}
+
+string shown(read byte[] bytes) {
+    if bytes.length() <= 30 {
+        return $"{bytes.length()} [{string.fromUtf8(bytes) ?? "?"}]".toString()
+    }
+    ulong sum = 7
+    for b in bytes {
+        sum = (sum * 31 + b) % 1000003
+    }
+    return $"{bytes.length()} bytes, {sum}".toString()
+}
+
+List<byte> letters(nint count) {
+    var bytes = List<byte>.withCapacity(count)
+    for i in 0..count {
+        bytes.add((byte)('a' + i % 26))
+    }
+    return bytes
+}
+
+// What a link of the client does, by the path: tells how long the body is, sends once more what was answered
+// 503, and puts a body of its own, or none, in place of the one that was lent.
+struct Link : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        var path = request.url.path().clone()
+        if path == "/swap" {
+            request.body = HttpBody.Bytes(letters(5))
+        } else if path == "/drop" {
+            request.body = HttpBody.None
+        } else if request.body is Lent(length) {
+            var told = length is null ? "untold".clone() : $"{length}".toString()
+            _ = request.headers.set("x-lent", told)
+        }
+        var answer = try await next.sendAsync(ref request, token)
+        if answer.status() != 503 || path != "/busy" {
+            return Ok(answer)
+        }
+        _ = await answer.closeAsync()
+        _ = request.headers.set("x-again", "yes")
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+// A reader of the program's: it has `left` bytes, tells `told` of them, goes back when `goes` says so, and fails
+// once when it comes to `breaks`.
+struct Own : IAsyncReader {
+    long at
+    long has
+    long? told
+    bool goes
+    long breaks
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.at == this.breaks {
+            this.breaks = -1
+            return Error(IoError.PermissionDenied)
+        }
+        if this.at == this.has || buffer.length() == 0 {
+            return Ok(0)
+        }
+        buffer[0] = (byte)('a' + this.at % 26)
+        this.at += 1
+        return Ok(1)
+    }
+
+    public long? remainingBytes(read this) {
+        return this.told
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        if !this.goes {
+            return Error(IoError.NotSeekable)
+        }
+        match to {
+            Start(place) => this.at = place
+            Current(by) => this.at += by
+            End(by) => this.at = this.has + by
+        }
+        return Ok(this.at)
+    }
+}
+
+async string callAsync(read shared HttpClient api, HttpMethod method, read string url, ref IAsyncReader body) {
+    match await api.sendFromAsync(HttpRequestMessage(method, Url.parse(url) ?? panic("a url")), ref body, CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllTextAsync(CancellationToken.None) {
+                Ok(text) => return $"{status} {text}".toString()
+                Error(e) => return $"{status}, {e}".toString()
+            }
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// The places a body is sent to, one call after another, and where the reader stands once each has ended.
+async void each(ref List<string> said, read shared HttpClient api, read string origin, read string name, read List<string> paths, ref IAsyncReader body) {
+    for path in paths {
+        var method = path.startsWith("/s/") ? HttpMethod.Post : HttpMethod.Put
+        var answer = await callAsync(api, method, $"{origin}{path}".toString(), ref body)
+        string place = ""
+        match body.seek(SeekFrom.Current(0)) {
+            Ok(at) => place = $"at {at}".toString()
+            Error(e) => place = $"{e}".toString()
+        }
+        var left = body.remainingBytes()
+        said.add($"{name} to {path}: {answer}; {place}, {(left is null ? "untold" : $"{left}".toString())} left".toString())
+    }
+}
+
+async Result<List<string>, IoError> all(shared HttpClient api, string origin, string other, string folder, bool first) {
+    var said = List<string>()
+    var everywhere = List<string> { "/echo", "/s/307", "/s/308", "/s/303", "/busy", "/swap", "/drop" }
+    var once = List<string> { "/echo" }
+
+    var path = Path.join(folder, "body")
+    try await File.writeBytesAsync(path, letters(18))
+    var file = try await File.openAsync(path)
+    await each(ref said, api, origin, "a file", everywhere, ref file)
+    _ = try file.seek(SeekFrom.Start(4))
+    await each(ref said, api, origin, "a file from 4", everywhere, ref file)
+    _ = try file.seek(SeekFrom.End(0))
+    await each(ref said, api, origin, "a file at its end", once, ref file)
+    try await File.writeBytesAsync(Path.join(folder, "long"), letters(3000000))
+    var long = try await File.openAsync(Path.join(folder, "long"))
+    await each(ref said, api, origin, "a long file", List<string> { "/echo", "/s/307", "/busy" }, ref long)
+
+    var memory = MemoryReader(letters(200000))
+    await each(ref said, api, origin, "memory", List<string> { "/echo", "/s/308", "/busy" }, ref memory)
+    _ = try memory.seek(SeekFrom.Start(199990))
+    await each(ref said, api, origin, "memory near its end", everywhere, ref memory)
+
+    // One that tells nothing and does not go back is given the redirect as it was answered, and what a handler
+    // sends once more is an error, not an empty body.
+    for place in read everywhere {
+        var drip = Own { at = 0, has = 7, told = null, goes = false, breaks = -1 }
+        await each(ref said, api, origin, "told nothing", List<string> { place.clone() }, ref drip)
+    }
+    var nothing = Own { at = 0, has = 0, told = null, goes = false, breaks = -1 }
+    await each(ref said, api, origin, "nothing in it", once, ref nothing)
+    var back = Own { at = 2, has = 7, told = null, goes = true, breaks = -1 }
+    await each(ref said, api, origin, "goes back", everywhere, ref back)
+
+    // No more than was told is sent, fewer is an error.
+    var more = Own { at = 0, has = 20, told = 10, goes = true, breaks = -1 }
+    await each(ref said, api, origin, "told 10 of 20", once, ref more)
+    var fewer = Own { at = 0, has = 10, told = 20, goes = true, breaks = -1 }
+    await each(ref said, api, origin, "told 20 of 10", once, ref fewer)
+
+    // A failure of the reader is the error of the call; it stands where it stood, and the next call sends it whole.
+    var breaks = Own { at = 1, has = 9, told = 8, goes = true, breaks = 5 }
+    await each(ref said, api, origin, "fails once at 5", List<string> { "/echo", "/echo" }, ref breaks)
+    var broken = Own { at = 1, has = 9, told = null, goes = false, breaks = 5 }
+    await each(ref said, api, origin, "fails at 5, goes not back", once, ref broken)
+
+    // The answer of one server is the body of a request to another.
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, Url.parse($"{origin}/blob".toString()) ?? panic("a url")), CancellationToken.None) {
+        Ok(blob) => {
+            await each(ref said, api, origin, "an answer", once, ref blob)
+            _ = await blob.closeAsync()
+        }
+        Error(e) => said.add($"an answer: {e}".toString())
+    }
+
+    // A server that passes the body of its request on, once, and twice when it keeps it.
+    for way in (List<string> { "/pass", "/pass/kept" }) {
+        for inChunks in (List<bool> { false, true }) {
+            var request = HttpRequestMessage(HttpMethod.Post, Url.parse($"{origin}{way}".toString()) ?? panic("a url"))
+            _ = request.headers.set("x-other", other)
+            if first {
+                _ = request.headers.set("x-http2", "yes")
+            }
+            var body = Own { at = 0, has = 26, told = inChunks ? null : 26, goes = false, breaks = -1 }
+            match await api.sendFromAsync(request, ref body, CancellationToken.None) {
+                Ok(answer) => said.add($"{way}: {await answer.readAllTextAsync(CancellationToken.None) ?? "?"}".toString())
+                Error(e) => said.add($"{way}: {e}".toString())
+            }
+        }
+    }
+
+    // Many calls at once, each with its own body: also of the lengths where a piece that grows ends, which begins
+    // at 4 KB for a reader that does not tell how much it has and at 64 KB for one that does.
+    var calls = List<Task<bool>>()
+    for i in 0..40 {
+        calls.add(alike(share api, origin.clone(), i * 1731, i % 2 == 0))
+    }
+    for end in (List<nint> { 4096, 20480, 65536, 86016, 327680, 348160, 589824, 610304 }) {
+        for off in -1..2 {
+            for tells in (List<bool> { true, false }) {
+                calls.add(alike(share api, origin.clone(), end + off, tells))
+            }
+        }
+    }
+    var made = calls.length()
+    var right = 0
+    for same in await Task.whenAll(calls) {
+        if same {
+            right += 1
+        }
+    }
+    said.add($"many at once: {right} of {made} alike".toString())
+    return Ok(said)
+}
+
+// Bytes in memory that do not tell how many they are.
+struct Untold : IAsyncReader {
+    MemoryReader held
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.held.readBytesAsync(ref buffer, token)
+    }
+}
+
+async bool alike(shared HttpClient api, string origin, nint count, bool tells) {
+    var url = $"{origin}/echo".toString()
+    var held = MemoryReader(letters(count))
+    var length = tells ? $"{count}".toString() : "untold".clone()
+    var answer = ""
+    if tells {
+        answer = await callAsync(api, HttpMethod.Put, url, ref held)
+    } else {
+        var body = Untold { held = held }
+        answer = await callAsync(api, HttpMethod.Put, url, ref body)
+    }
+    return answer == $"200 PUT length {length}, lent {length}: {shown(letters(count)[..])}".toString()
+}
+
+shared HttpClient clientOf(HttpProtocols protocols) {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new Link {})
+    return new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = protocols, handlers = handlers })
+}
+
+async void asking(string first, string second, string folder, CancellationSource stop) {
+    var one = await all(clientOf(HttpProtocols.Http1), first.clone(), second.clone(), folder.clone(), true)
+    var two = await all(clientOf(HttpProtocols.Http2), second, first, folder, false)
+    if one is Ok(lines) && two is Ok(others) {
+        for i in 0..lines.length() {
+            print(lines[i])
+            if others[i] != lines[i] {
+                print($"  HTTP/2: {others[i]}")
+            }
+        }
+    } else {
+        print("a file could not be made or read")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    var clients = List<shared HttpClient>()
+    clients.add(clientOf(HttpProtocols.Http1))
+    clients.add(clientOf(HttpProtocols.Http2))
+    var app = Echo { clients = clients }
+    var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking($"http://127.0.0.1:{server.ports()[0]}".toString(), $"http://127.0.0.1:{server.ports()[1]}".toString(), folder.clone(), stop)
+    try await server.runAsync(token)
+    await client
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}

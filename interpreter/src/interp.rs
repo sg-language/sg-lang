@@ -13753,7 +13753,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             };
         }
         if let Value::Reader(reader) = &stream {
-            if reader.borrow().net.is_some() && call != StreamCall::Lines {
+            // `seek` reads nothing: the contract asks it of the reader of a connection (4674), which is
+            // `NotSeekable` as every stream that is not a file is.
+            if reader.borrow().net.is_some() && !matches!(call, StreamCall::Lines | StreamCall::Seek) {
                 let (slot, cells) = match call {
                     StreamCall::ReadLine | StreamCall::ReadLineBytes => match self.expr(&args[0], frame)? {
                         Value::Borrow(slot) => (Some(behind_borrows(slot)), Items::of(Vec::new())),

@@ -352,8 +352,8 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 }
 
 // The body of the request a connection serves, as a stream: what `conn.bodyReader()` gives, lent
-// from the connection. `readBytes` waits on the thread, without the time limits, as the calls of
-// the connection without `Async` do.
+// from the connection, which goes on where the reader before it stopped. `readBytes` waits on the
+// thread, without the time limits, as the calls of the connection without `Async` do.
 public struct HttpConnectionBodyReader<from conn, S> : IReader, IAsyncReader where S : IStream {
     ref HttpConnection<S> conn
 
@@ -370,6 +370,13 @@ public struct HttpConnectionBodyReader<from conn, S> : IReader, IAsyncReader whe
     // What is still to come of a body whose length the request said; `null` for one in chunks.
     public long? remainingBytes(read this) {
         return this.conn.reading.remaining()
+    }
+
+    // `NotSeekable`: a connection keeps nothing of a body. Once it was asked to go back to bytes that
+    // were read, the body is not read on, which is a panic: what is left is not what was asked for.
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        var at = this.conn.reading.given
+        return this.conn.reading.seek(to, ref at)
     }
 }
 
@@ -441,6 +448,12 @@ struct HttpReading {
     long trailers
     long came
     long waited
+    // A body that is kept (`keepBody`, choice 4674), so that it is read more than once: what was read
+    // of it, and the most it may be, -1 for one that is not kept. `lost`: one that is not kept was to
+    // be read again, so it is not read on.
+    List<byte> kept
+    long keptMost
+    bool lost
     // `HttpServer`'s: a source linked to the server's stop, which a wait for the first byte of a
     // request is given, so that a connection with no request begun closes when the server stops
     // (choice 3427); set again for each such wait. `null` for `HttpConnection`.
@@ -456,7 +469,7 @@ struct HttpReading {
             options = options, block = first.bytes, start = first.start, filled = filled, headStop = 0, marks = first.marks,
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
             next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
-            trailers = 0, came = 0, waited = 0, idle = null
+            trailers = 0, came = 0, waited = 0, kept = List<byte>(), keptMost = -1, lost = false, idle = null
         }
     }
 
@@ -511,8 +524,10 @@ struct HttpReading {
         return this.bodyKind != HttpBodyKind.NoBody
     }
 
-    // The bytes of the body still to be read; `null` for one in chunks before its end.
+    // The bytes of the body still to be read; `null` for one in chunks before its end. A panic for one
+    // that is lost, so that whoever is lent it stops before it says a length that is not the body's.
     long? remaining(read this) {
+        this.notLost()
         if this.bodyKind == HttpBodyKind.NoBody || this.bodyRead {
             return 0
         }
@@ -862,6 +877,8 @@ struct HttpReading {
         this.trailers = 0
         this.came = 0
         this.waited = 0
+        this.keptMost = -1
+        this.lost = false
         this.hostStart = 0
         this.hostEnd = 0
         var method = b[this.start..this.marks[0]]
@@ -983,31 +1000,36 @@ struct HttpReading {
 
     // ---- reading a body
 
-    // A form is read from the body before it is answered, and not after a part of it was read.
+    // A form is read from the body before it is answered.
     void formAsked(read this, read HttpWriting writing) {
         if this.headStop == 0 {
             panic("no request is being served: `receiveHeadAsync()` gives one")
         }
-        if this.streamed {
-            panic("a body read as a stream with `bodyReader()` is not read again as a form")
-        }
+        this.fromStart()
         if writing.answer != HttpAnswerState.NotBegun {
             panic("the form of a request is received before it is answered")
         }
     }
 
+    // The most bytes this request's body may be, kept or not; -1 for no limit.
+    long most(read this) {
+        if this.keptMost < 0 || (this.bodyMost >= 0 && this.bodyMost < this.keptMost) {
+            return this.bodyMost
+        }
+        return this.keptMost
+    }
+
     // Whether `bytes` of a body are past the limit of this request.
     bool over(read this, long bytes) {
-        return this.bodyMost >= 0 && bytes > this.bodyMost
+        var most = this.most()
+        return most >= 0 && bytes > most
     }
 
     // What a body may still take once `used` bytes of it are read; with no limit, what keeps the
     // size of a chunk from overflowing what it is added to.
     long room(read this, long used) {
-        if this.bodyMost < 0 {
-            return HttpMostBody - used
-        }
-        return this.bodyMost - used
+        var most = this.most()
+        return (most < 0 ? HttpMostBody : most) - used
     }
 
     // Sets the limit of this request's body (choice 3434); `null` for none. A panic once the body
@@ -1026,6 +1048,103 @@ struct HttpReading {
         this.tell(ref writing)
     }
 
+    // ---- a body read more than once
+
+    // Keeps what is read of this request's body, `most` bytes at most, for the readers that come
+    // after (choice 4674). The limit of the body holds beside it, whichever is less.
+    void keep(ref this, long most, ref HttpWriting writing) {
+        if most < 0 {
+            panic($"keepBody({most}): the limit is not negative")
+        }
+        if this.keptMost < 0 && this.given > 0 {
+            panic("a body is kept from its first byte on: `keepBody()` comes before the first read")
+        }
+        this.keptMost = most
+        this.tell(ref writing)
+    }
+
+    // What was kept is the request's, and a connection that stays open does not hold it.
+    void letKeptGo(ref this) {
+        if this.kept.length() > 0 {
+            this.kept = List<byte>()
+        }
+    }
+
+    // Whoever reads a body anew reads it from its start: a panic when that is gone, where less than the
+    // body would be read and taken for the whole.
+    void fromStart(read this) {
+        if this.keptMost < 0 && (this.given > 0 || this.lost) {
+            panic(HttpBodyGone)
+        }
+    }
+
+    void notLost(read this) {
+        if this.lost {
+            panic(HttpBodyGone)
+        }
+    }
+
+    // Bytes of a body that is kept, from `at` on, into `buffer`: how many, 0 at the end of the body, -1
+    // when they are still to be read from the connection, as those of a body that is not kept are.
+    nint keptAt(read this, long at, ref byte[] buffer) {
+        if this.keptMost < 0 {
+            return -1
+        }
+        if at >= this.kept.length() {
+            return this.bodyRead ? 0 : -1
+        }
+        var from = (nint)at
+        var n = buffer.length().min(this.kept.length() - from)
+        buffer[0..n].copyFrom(this.kept[from..from + n])
+        return n
+    }
+
+    // What a reader that stands at `at` has still to give; `null` while nobody knows.
+    long? remainingAt(read this, long at) {
+        if this.keptMost < 0 {
+            return this.remaining()
+        }
+        var size = this.size() ?? return null
+        return (size - at).max(0)
+    }
+
+    // How many bytes the body has; `null` for one in chunks before its end.
+    long? size(read this) {
+        if this.bodyKind != HttpBodyKind.InChunks {
+            return this.bodyLength
+        }
+        return this.bodyRead ? this.given : null
+    }
+
+    // Moves a reader that stands at `at`, in a body that is kept. One that is not kept and was to go
+    // back is `lost`.
+    Result<long, IoError> seek(ref this, SeekFrom to, ref long at) {
+        long base = 0
+        long by = 0
+        match to {
+            Start(place) => by = place
+            Current(offset) => {
+                base = at
+                by = offset
+            }
+            End(offset) => {
+                base = this.size() ?? -1
+                by = offset
+            }
+        }
+        if this.keptMost < 0 || base < 0 {
+            if this.keptMost < 0 && this.given > 0 && base >= 0 && by < at - base {
+                this.lost = true
+            }
+            return Error(IoError.NotSeekable)
+        }
+        if by < -base || by > long.MaxValue - base {
+            return Error(IoError.InvalidInput)
+        }
+        at = base + by
+        return Ok(at)
+    }
+
     // ---- reading a body as a stream
 
     // Reads bytes of the body into `buffer` (choice 3435): how many, at least one while there are
@@ -1035,6 +1154,7 @@ struct HttpReading {
     // client that closed before its end `ConnectionReset`. Each of those closes the connection;
     // `token` cancelled gives `Cancelled` and leaves it as it was.
     async Result<nint, IoError> readPartAsync<T>(ref this, ref T stream, ref HttpWriting writing, ref byte[] buffer, read CancellationToken token) where T : IStream {
+        this.notLost()
         this.beginParts(ref writing, false)
         if this.bodyRead || buffer.length() == 0 {
             return Ok(0)
@@ -1179,6 +1299,7 @@ struct HttpReading {
 
     // As `readPartAsync`, waiting on the thread; without the rate.
     Result<nint, IoError> readPart<T>(ref this, ref T stream, ref HttpWriting writing, ref byte[] buffer) where T : IStream {
+        this.notLost()
         this.beginParts(ref writing, false)
         if this.bodyRead || buffer.length() == 0 {
             return Ok(0)
@@ -2263,17 +2384,21 @@ struct HttpCopy {
     bool whole
     // Nothing more is taken.
     bool over
+    // Bytes of the source may have been taken.
+    bool begun
     // The system may send some of it itself (`httpSendFileAsync`).
     bool bySystem
     List<byte> block
-    // The most bytes of the next piece of a source that does not say how many it has, which grows with
-    // each piece that is full: a short one takes no large block.
-    nint ask
+    // The most bytes of the next piece, which grows to `top` with each piece that comes full: a source that
+    // fills one has more at hand, and a slow one, or a short one that does not say how many it has, takes
+    // no large block.
+    nint most
+    nint top
 
     // A copy of `length` bytes, and without it of the `owes` bytes the message still owes, or of all
     // there are where it has no length (-1).
     HttpCopy of(long? length, long owes) {
-        var copy = HttpCopy { left = owes, exact = false, whole = owes >= 0, over = false, bySystem = true, block = List<byte>(), ask = HttpCopyFirst }
+        var copy = HttpCopy { left = owes, exact = false, whole = owes >= 0, over = false, begun = false, bySystem = true, block = List<byte>(), most = HttpCopyFirst, top = HttpCopyPiece }
         if length is not null {
             long size = length
             if size < 0 {
@@ -2323,11 +2448,11 @@ struct HttpCopy {
     // what `look` gave. The last piece of a source that does not say what it has waits for the read
     // that tells its end.
     async Result<nint, IoError> nextAsync(ref this, ref IAsyncReader source, long known, read CancellationToken token) {
-        long most = this.left >= 0 ? this.left : this.ask
-        if known > 0 {
-            most = known
+        long size = known > 0 ? known : this.left
+        if size >= 0 && this.most < HttpCopyPiece {
+            this.most = HttpCopyPiece
         }
-        var room = (nint)most.min(HttpCopyPiece).max(1)
+        var room = size >= 0 ? (nint)size.min(this.most).max(1) : this.most
         if room > this.block.length() {
             this.block = List<byte>.repeat(0, room)
         }
@@ -2342,8 +2467,8 @@ struct HttpCopy {
                 return Error(IoError.InvalidInput)
             }
         }
-        if n == this.ask && this.ask < HttpCopyPiece {
-            this.ask *= 4
+        if n == this.most && this.most < this.top {
+            this.most *= 4
         }
         this.took(n)
         return Ok(n)
@@ -2503,6 +2628,8 @@ const int HttpLingerMost = 2000
 const long HttpMostBody = 1152921504606846976
 // The most bytes of a body read in part as a stream let go of in one step.
 const nint HttpLetGoPart = 1048576
+// What is said of a body whose first bytes are gone where it is to be read from its start (choice 4674).
+const string HttpBodyGone = "the body of this request was read and is not kept, so it is not read again: `ctx.request.keepBody()`, before the first read, keeps it"
 // The time limit of 0 in milliseconds: some 24 days.
 const int HttpFarOff = 2000000000
 

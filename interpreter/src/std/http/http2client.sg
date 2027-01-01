@@ -115,10 +115,11 @@ struct Http2Shared {
         return this.streams[at].reset || this.streams[at].data.length() - this.streams[at].dataAt < Http2QueuedBytes
     }
 
-    // Takes what the stream's call wrote of its request.
+    // Takes what the stream's call wrote of its request. An error once the server asked for no more of
+    // it, its answer whole: the call stops there and reads the answer.
     Result<void, IoError> answer(ref this, uint key, read byte[] bytes) {
         var at = this.findKey(key)
-        if at < 0 || this.over || this.streams[at].reset {
+        if at < 0 || this.over || this.streams[at].reset || this.streams[at].endSent {
             return Error(IoError.ConnectionReset)
         }
         if !this.streams[at].take(bytes) {
@@ -508,8 +509,10 @@ struct Http2Driver {
         }
     }
 
-    // A reset of the server's. `NO_ERROR` after a whole answer asks the client to stop sending its
-    // body (section 8.1): the answer is read, and the request's writes go no further.
+    // A reset of the server's. After a whole answer it asks the client to stop sending its body
+    // (section 8.1): the answer is read, and the request's writes go no further. Its code does not count
+    // then: a server that said `NO_ERROR` may answer the frames still on their way to it with one more
+    // reset, `STREAM_CLOSED`, and that one does not take the answer away (choice 4674).
     void reset(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
         if this.idle(head.stream, s) {
             this.fail(Http2Code.ProtocolError)
@@ -521,7 +524,7 @@ struct Http2Driver {
         if at < 0 || s.streams[at].reset {
             return
         }
-        if http2Uint(payload, 0) == 0 && s.streams[at].inputEnded {
+        if s.streams[at].inputEnded {
             var st = ref s.streams[at]
             st.endSent = true
             st.data.clear()

@@ -1,0 +1,10 @@
+// `sendFromAsync` sends the body it is lent (choice 4674); a request that has one of its own is a mistake, and
+// neither of the two is dropped in silence.
+
+async void main() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var request = HttpRequestMessage(HttpMethod.Post, Url.parse("http://127.0.0.1:1/") ?? panic("a url"))
+    request.body = HttpBody.Bytes(List<byte> { 4, 5 })
+    var lent = MemoryReader(List<byte> { 1, 2, 3 })
+    _ = await api.sendFromAsync(request, ref lent, CancellationToken.None)
+}
