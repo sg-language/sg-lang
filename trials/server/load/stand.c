@@ -780,7 +780,7 @@ static void do_recv(conn* c) {
             return;
         }
         if (c->close_ok && c->shut && (n == 0 || errno == ECONNRESET)) {
-            unanswered++;
+            if (c->http_left > 0) unanswered++;
             finish(c, true, false);
             return;
         }
