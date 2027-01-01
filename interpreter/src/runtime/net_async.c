@@ -525,6 +525,9 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
 #if defined(__linux__)
 /* The event of the ring of io_uring beside the loop: no wait is at that address. */
 #define SG_LOOP_RING 2
+/* The loop of the sockets of C, which is on the first loop, and what takes its events (`SOCKET_WAIT_RUNTIME`). */
+#define SG_LOOP_WITHIN 4
+static void (*sg_loop_within)(void) = NULL;
 static void sg_epoll_round(int i, bool wait) {
 #else
 static void sg_loop_round(int i, bool wait) {
@@ -557,6 +560,10 @@ static void sg_loop_round(int i, bool wait) {
 #if defined(__linux__)
         /* Answers are in the ring of the loop, whose round takes them (`sg_ring_round`). */
         if (tag == SG_LOOP_RING) continue;
+        if (tag == SG_LOOP_WITHIN) {
+            __atomic_load_n(&sg_loop_within, __ATOMIC_ACQUIRE)();
+            continue;
+        }
 #endif
         if (tag & 1) {
             sg_slot_event(tag, bits);
