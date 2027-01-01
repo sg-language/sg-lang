@@ -41,6 +41,7 @@ import statistics
 import sys
 import threading
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import measure
@@ -56,6 +57,8 @@ NUMBERS, ITEMS = 10_000, 100_000
 SERVICE = f"service-{NUMBERS}-{ITEMS}"
 # How many rows the requests of the second inputs ask for: the counts of TechEmpower's tests, and the limits of HttpArena's requests.
 COUNTS, LIMITS = (1, 5, 10, 15, 20), (5, 10, 20, 35, 50)
+# The clients that ask for those rows, each for the smallest count first.
+IN_TURN = 200
 MOST = 500
 
 
@@ -161,7 +164,7 @@ def cases(closing):
         steady = lambda part, clients, name=name, op=op: lambda d, s: d.steady(s, op.path, d.slowest[name] * part, clients)
         if closing:
             if op.mixed:
-                every.append((name, f"{', '.join(map(str, COUNTS))} rows in turn, 200 clients", op, lambda d, s, op=op: d.most(s, op.mixed, 200)))
+                every.append((name, f"{', '.join(map(str, COUNTS))} rows in turn, {IN_TURN} clients", op, lambda d, s, op=op: d.most(s, op.mixed, IN_TURN)))
             elif name == "query":
                 every.append((name, "The row the request names, one in four of which is not there, 200 clients", op, lambda d, s: d.turns(s, words_of(d.database, "query"), 200)))
             else:
@@ -181,7 +184,7 @@ def one(desk, case, program, database):
         seen = drive(desk, server)
     after = desk.database.touched(database, op.table)
     # The second input of an operation has its name alone.
-    held_to(name, Path(program).name, seen["answered"], op, op.mixed and name in OPERATIONS, after[0] - before[0], after[1] - before[1])
+    held_to(name, Path(program).name, seen["answered"], op, desk.clients(IN_TURN) if op.mixed and name in OPERATIONS else 0, after[0] - before[0], after[1] - before[1])
     return seen
 
 
@@ -198,13 +201,19 @@ def few_connections(desk, server, name, load):
         server.fail(f"has {statistics.median(seen):.0f} connections to its database, and may have {CONNECTIONS}")
 
 
-def held_to(name, program, answers, op, mixed, reads, changes):
-    """A row for each answer that says it was read. What was asked and not answered any more, when the time was up, comes on top; where the counts take
-    turns a client may have stopped after the small ones, so three quarters of their mean are enough."""
-    part = 0.75 * statistics.mean(COUNTS) / max(COUNTS) if mixed else 1
+def held_to(name, program, answers, op, in_turn, reads, changes):
+    """A row for each answer that says it was read. What was asked and not answered any more, when the time was up, comes on top. IN_TURN is how many clients
+    asked for the counts in turn: each begins with the smallest, in the time that does not count and again in the one that does, and may have stopped
+    after the small ones, so what that spares at the most is not asked for."""
+    if in_turn:
+        mean = Fraction(sum(COUNTS), len(COUNTS))
+        spared = max(n * mean - sum(COUNTS[:n]) for n in range(len(COUNTS)))
+        answers_of_most = (answers * mean - 2 * in_turn * spared) / max(COUNTS)
+    else:
+        answers_of_most = answers
     for what, seen, each in (("read its rows", reads, op.reads), ("changed rows", changes, op.changes)):
-        if seen < answers * each * part:
-            sys.exit(f"  {program} gave {answers:,} answers in {name}, and PostgreSQL {what} {seen:,} times: at least {answers * each * part:,.0f} are due")
+        if seen < answers_of_most * each:
+            sys.exit(f"  {program} gave {answers:,} answers in {name}, and PostgreSQL {what} {seen:,} times: at least {float(answers_of_most * each):,.0f} are due")
 
 
 # ---- the check
@@ -304,11 +313,13 @@ def self_test():
     assert [case[0] for case in cases(True) if case[0] in OPERATIONS] == list(OPERATIONS) and not any(case[0] in OPERATIONS for case in cases(False))
     assert shares(["query=9000", "page=12.5"]) == {"query": 9000.0, "page": 12.5}
     op = OPERATIONS["updates"]
-    held_to("updates-50", "one", 10, op, False, 400, 200)
-    held_to("updates", "one", 1000, op, True, 1000 * 2 * 10, 1000 * 10)
-    for reads, changes in ((399, 200), (400, 199)):
+    held_to("updates-50", "one", 10, op, 0, 400, 200)
+    held_to("updates", "one", 1000, op, 40, 1000 * 2 * 10, 1000 * 10)
+    # 40 clients, answered three times each before the time was up, twice: 1, 5 and 10 rows, which are read and read again to be changed.
+    held_to("updates", "one", 240, op, 40, 2560, 1280)
+    for answers, in_turn, reads, changes in ((10, 0, 399, 200), (10, 0, 400, 199), (240, 40, 2559, 1280), (240, 40, 2560, 1279), (100_000, 200, 2_000_000, 1_000_000)):
         with contextlib.suppress(SystemExit):
-            held_to("updates-50", "one", 10, op, False, reads, changes)
+            held_to("updates", "one", answers, op, in_turn, reads, changes)
             raise AssertionError("a server that does not ask its database is let through")
     run = {"rate": 100.0, "processor": 50.0, "database": 80.0, "peak": 10 * web.MB, "share": 0.5, "database_share": 0.95}
     result = {"builds": ["SG", "Rust axum"], "rounds": [{"query-50": {"SG": run, "Rust axum": {**run, "rate": 200.0, "database_share": 0.5}}}], "cores": 2, "database_cores": 4,
