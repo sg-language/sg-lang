@@ -1993,7 +1993,10 @@ fn two_libraries_that_sign_live_in_one_program() {
     write(&dir, "both.c", "#include <stdio.h>\n#include \"first.h\"\n#include \"second.h\"\n\nint first_doubled(int number);\n\nint main(void) {\n    printf(\"%d %d %d\\n\", first(3), second(4), first_doubled(5));\n    return 0;\n}\n");
     let watched = "-fsanitize=address,undefined";
     let builds: [&[&str]; 5] = [&[], &["--release"], &["--", "-fstack-usage"], &["--", watched], &["--release", "--", watched]];
-    for flags in &builds[..if cfg!(windows) { 2 } else { 5 }] {
+    // A C compiler may have come without the functions of its sanitizers, as Clang does on Debian.
+    write(&dir, "nothing.c", "int main(void) { return 0; }\n");
+    let watches = || Command::new(sg::cc::compiler().unwrap()).args(["nothing.c", watched, "-o", "nothing"]).current_dir(&dir).finished().status.success();
+    for flags in &builds[..if cfg!(windows) { 2 } else if watches() { 5 } else { 3 }] {
         let mut link = Command::new(sg::cc::compiler().unwrap());
         link.args(["both.c", "-o", "both.exe"]).args(flags.iter().filter(|flag| **flag == watched)).current_dir(&dir);
         for name in ["first", "second"] {

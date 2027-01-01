@@ -523,7 +523,9 @@ pub fn hide(compiler: &std::ffi::OsStr, object: &Path) -> Result<(), String> {
     }
     if !cfg!(target_os = "macos") {
         let named = done(Command::new(compiler).arg("-print-prog-name=objcopy"))?;
-        return done(Command::new(String::from_utf8_lossy(&named.stdout).trim()).args(["--wildcard", "--localize-symbol=sg.*", "--localize-symbol=sg_*"]).arg(object)).map(drop);
+        // The sanitizer of addresses gives each variable that is seen a name more.
+        let names = ["--localize-symbol=sg[._]*", "--localize-symbol=__odr_asan*sg[._]*"];
+        return done(Command::new(String::from_utf8_lossy(&named.stdout).trim()).arg("--wildcard").args(names).arg(object)).map(drop);
     }
     let said = done(Command::new("nm").arg("-gUj").arg(object))?;
     let names: String = String::from_utf8_lossy(&said.stdout).lines().filter(|name| name.starts_with("_sg_")).map(|name| format!("{name}\n")).collect();
