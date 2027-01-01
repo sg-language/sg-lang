@@ -793,8 +793,11 @@ fn braces_of_value(text: &str, at: usize) -> Option<Braces> {
     if name == "with" {
         return Some(Braces { name: None, written });
     }
+    // A type may be named with a small letter, `skip`, as the value of a condition is, `if ready {`:
+    // it is one where a value is written, which no block follows.
+    let in_value = || matches!(named.checked_sub(1).map(|before| &tokens[before].tok), Some(Tok::Assign | Tok::FatArrow | Tok::LParen | Tok::LBracket | Tok::Comma | Tok::New | Tok::Return));
     // The body of a type, `struct Point {`, and of an example, `test Point {`, are no value.
-    (name.starts_with(char::is_uppercase) && !names_a_body(text, &tokens, named)).then(|| Braces { name: Some(tokens[named].span), written })
+    ((name.starts_with(char::is_uppercase) || in_value()) && !names_a_body(text, &tokens, named)).then(|| Braces { name: Some(tokens[named].span), written })
 }
 
 /// The fields not written yet of the value the hole is in the braces of, by the name of its struct:
@@ -809,12 +812,12 @@ fn fields_by_name(index: &Index, visible: &[usize], text: &str) -> Option<Vec<us
     if text[..name.start].ends_with('.') {
         return None;
     }
-    let named = visible.iter().find(|id| index.symbols[**id].name == text[name.start..name.end])?;
-    let owner = match (&index.symbols[*named].kind, &index.symbols[*named].ty) {
-        (SymbolKind::Struct, _) => *named,
-        (SymbolKind::Alias, Some(ty)) => index.owner_symbol(ty)?,
-        _ => return None,
-    };
+    // A variable may have the name of the type too: `int skip = 3`.
+    let owner = visible.iter().filter(|id| index.symbols[**id].name == text[name.start..name.end]).find_map(|id| match (&index.symbols[*id].kind, &index.symbols[*id].ty) {
+        (SymbolKind::Struct, _) => Some(*id),
+        (SymbolKind::Alias, Some(ty)) => index.owner_symbol(ty),
+        _ => None,
+    })?;
     let left = |symbol: &Symbol| symbol.kind == SymbolKind::Field && symbol.container == Some(owner) && !braces.written.contains(&symbol.name);
     Some(index.symbols.iter().enumerate().filter(|(_, symbol)| left(symbol)).map(|(id, _)| id).collect())
 }
@@ -2146,10 +2149,10 @@ mod tests {
             let at = text.find('|').expect("the cursor");
             braces_of_value(&text.replacen('|', "", 1), at).is_some()
         };
-        for text in ["var p = Point {|", "var p = Point { |", "var p = Point {| }", "show(1, geo.Point { x = f(1, 2), |", "var q = p with { |", "Pair<int, string> { |", "Notes { named = HashMap<string, List<int>>(), |", "Point { x = a < b, |", "var p = Point {\n    x = 1,\n    |\n}", "Line { from = Point { x = 1 }, |", "var test = Point { |", "struct Line {\n    Point from = Point { |", "print($\"at {here}: {f(Point { | })}\")"] {
+        for text in ["var p = Point {|", "var p = Point { |", "var p = Point {| }", "show(1, geo.Point { x = f(1, 2), |", "var q = p with { |", "Pair<int, string> { |", "Notes { named = HashMap<string, List<int>>(), |", "Point { x = a < b, |", "var p = Point {\n    x = 1,\n    |\n}", "Line { from = Point { x = 1 }, |", "var test = Point { |", "struct Line {\n    Point from = Point { |", "print($\"at {here}: {f(Point { | })}\")", "var p = skip { |", "show(1, skip { |", "return skip { |", "var p = new skip { |"] {
             assert!(asks(text), "{text}");
         }
-        for text in ["if ready {|", "if ready { |", "show(a, |", "Point { x = f(1, |", "int[2] xs = { 1, |", "var a = |", "Point { x = |", "Point { x |", "Notes { named = HashMap<string, |", "|", "Point { x = 1 } |", "else { |", "struct Point {|", "public struct Point : IEquatable { |", "union Word { |", "test Point { |"] {
+        for text in ["if ready {|", "if ready { |", "if a == ready { |", "for each in all { |", "lock pool as p { |", "match read all { |", "show(a, |", "Point { x = f(1, |", "int[2] xs = { 1, |", "var a = |", "Point { x = |", "Point { x |", "Notes { named = HashMap<string, |", "|", "Point { x = 1 } |", "else { |", "struct Point {|", "public struct Point : IEquatable { |", "union Word { |", "test Point { |"] {
             assert!(!asks(text), "{text}");
         }
     }

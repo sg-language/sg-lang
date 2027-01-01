@@ -460,7 +460,7 @@ fn what_is_offered_in_a_const_and_a_default_value() {
 #[test]
 fn the_fields_of_a_value_are_offered_in_its_braces() {
     sg::fetch::fetch_nothing();
-    let head = "struct Point : ICopyable {\n    int x\n    int y = 7\n}\n\nstruct Line {\n    Point from\n    Point to\n}\n\nstruct Pair<A, B> {\n    A first\n    B second\n}\n\nunion Word {\n    int whole\n    float real\n}\n\nalias Place = Point\n\nstruct Door {\n    bool read\n    int size\n}\n\nvoid show(Point p, int times) {\n    print(p.x + times)\n}\n\nPoint made(read Func<int, Point> make) {\n    return make(1)\n}\n\n";
+    let head = "struct Point : ICopyable {\n    int x\n    int y = 7\n}\n\nstruct Line {\n    Point from\n    Point to\n}\n\nstruct Pair<A, B> {\n    A first\n    B second\n}\n\nunion Word {\n    int whole\n    float real\n}\n\nalias Place = Point\n\nstruct skip {\n    int skip\n    int as = 2\n}\n\nstruct Door {\n    bool read\n    int size\n}\n\nvoid show(Point p, int times) {\n    print(p.x + times)\n}\n\nPoint made(read Func<int, Point> make) {\n    return make(1)\n}\n\n";
     let path = std::env::temp_dir().join(format!("sg-complete-fields-{}.sg", std::process::id()));
     std::fs::write(&path, format!("{head}void main() {{\n    print(1)\n}}\n")).unwrap();
     let offered = |text: &str, ask: Offered| -> Option<Vec<String>> {
@@ -517,6 +517,11 @@ fn the_fields_of_a_value_are_offered_in_its_braces() {
         ("var p = Point { x = , | }", &["y"]),
         ("nothing(Point { | })", both),
         ("var a = (1 +\n    var p = Point { |", both),
+        // A type named with a small letter, and a variable that has its name.
+        ("var s = skip { | }", &["skip", "as"]),
+        ("var s = skip { |", &["skip", "as"]),
+        ("int skip = 3\n    var s = skip { skip = 1, |", &["as"]),
+        ("int skip = 3\n    print(skip { |", &["skip", "as"]),
         // A field named by a word of the language is written already.
         ("var d = Door { read = true, | }", &["size"]),
         ("if nothing {\n        var d = Door { read = true, | }\n    }", &["size"]),
