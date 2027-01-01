@@ -422,7 +422,8 @@ class Desk:
     def counted(self, server, run):
         """The same load twice, first for the time that does not count: what `run(seconds)` gives the second time, with the
         processor for an answer and the most memory. `run` gives (its numbers, how many answers came, its share of its cores).
-        Of many large answers at once none may be whole when the second of the check is over: it asks for longer then."""
+        Of many large answers at once none may be whole when the second of the check is over, nor of a server that has to open its
+        connections to a database first: it asks for longer then."""
         _, first, _ = run(self.warm)
         seconds = self.seconds
         while True:
@@ -554,11 +555,14 @@ def read_h2load(text, server):
 
 
 def read_oha(text, server):
-    """The microseconds and the answers `oha` tells. The requests it cut off when its time was up are not errors."""
+    """The microseconds and the answers `oha` tells. The requests it cut off when its time was up are not errors; that there are any
+    answers is for `Desk.counted` to see to."""
     seen = json.loads(text)
     errors = {why: n for why, n in seen["errorDistribution"].items() if "deadline" not in why}
-    if errors or set(seen["statusCodeDistribution"]) != {"200"}:
+    if errors or set(seen["statusCodeDistribution"]) - {"200"}:
         server.fail(f"did not answer every request of oha with 200: {seen['statusCodeDistribution']}, {errors}")
+    if not seen["statusCodeDistribution"]:
+        return {}, 0
     within = seen["latencyPercentiles"]
     return ({"middle": within["p50"] * 1e6, "99%": within["p99"] * 1e6, "99.9%": within["p99.9"] * 1e6, "came": seen["summary"]["requestsPerSec"]},
             seen["statusCodeDistribution"]["200"])
@@ -969,6 +973,14 @@ def self_test():
     text = {"summary": {"requestsPerSec": 100.0}, "latencyPercentiles": {"p50": 0.001, "p99": 0.002, "p99.9": 0.004},
             "statusCodeDistribution": {"200": 900}, "errorDistribution": {"aborted due to deadline": 3}}
     assert read_oha(json.dumps(text), Never()) == ({"middle": 1000.0, "99%": 2000.0, "99.9%": 4000.0, "came": 100.0}, 900)
+    # A server that still opens its connections to a database: every request was cut off, and there is no time to tell.
+    none = {"summary": {"requestsPerSec": 0.0}, "latencyPercentiles": {"p50": None, "p99": None, "p99.9": None},
+            "statusCodeDistribution": {}, "errorDistribution": {"aborted due to deadline": 20}}
+    assert read_oha(json.dumps(none), Never()) == ({}, 0)
+    for wrong in ({"500": 1, "200": 9}, {"500": 1}):
+        with contextlib.suppress(AssertionError):
+            read_oha(json.dumps({**text, "statusCodeDistribution": wrong}), Never())
+            raise SystemExit("an answer of 500 is taken for one of 200")
     stage = lambda rate, ok, available: json.dumps({"stage": 0, "rate": rate, "ok_per_second": ok, "availability": available})
     assert read_ramp("\n".join([stage(10, 10, 1.0), stage(20, 19.9, 0.995), stage(30, 15, 0.5)])) == {"intime": 19.9, "bends": 20}
     assert receipt(b'{"id":1,"customer":"Zo\xc3\xab","currency":"EUR","lines":[{"sku":"A","name":"b","quantity":2,"cents":5}]}') == \
