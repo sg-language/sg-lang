@@ -64,8 +64,9 @@ typedef union { struct sockaddr sa; struct sockaddr_in v4; struct sockaddr_in6 v
    call of the system; every call still waits with `poll` when the socket is not ready, so the
    two kinds of call can share a socket. Several tasks may hold one listener (`shared`), and two the
    halves of a connection that was split, so `nb` is atomic. `unix`: a listener at a path, whose
-   connections have no option of TCP. */
-typedef struct { int fd; int nb; int unix; } sg_listener;
+   connections have no option of TCP. `asks` and `gives`: what a connection has from its listener
+   (see `sg_net_given`). */
+typedef struct { int fd; int nb; int unix; int asks; int gives; } sg_listener;
 typedef struct sg_socket_s { int fd; bool nb; } sg_socket;
 /* A socket that may be on the loop of the network is closed: the loop lets go of it first (see
    `sg_slot_forget`), once a task has opened the loop. */
@@ -212,12 +213,15 @@ static int sg_net_bind(sg_str address, sg_listener* out) {
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 #endif
     sg_net_every_v6(fd, &at);
+#if defined(__linux__) && !defined(SG_TOLD_EACH)
+    sg_net_no_delay(fd);
+#endif
     if (bind(SG_SOCK(fd), (struct sockaddr*)&at, len) != 0 || listen(SG_SOCK(fd), SG_BACKLOG) != 0) {
         int code = sg_net_error();
         sg_net_close(fd);
         return code;
     }
-    *out = (sg_listener){ fd, 0, 0 };
+    *out = (sg_listener){ .fd = fd };
     return 0;
 }
 static int32_t sg_net_port(const sg_listener* l) {
@@ -317,12 +321,58 @@ static inline bool sg_net_again(int code, bool accepting) {
 #endif
     return code == SG_E_INTR || (accepting && code == SG_E_ABORTED);
 }
+static int sg_net_option(int fd, int32_t kind, int64_t value);
+#if defined(__linux__)
+static inline bool sg_net_has(int fd, int level, int name, int value) {
+    int has = 0;
+    socklen_t len = sizeof has;
+    return getsockopt(fd, level, name, &has, &len) == 0 && has == value;
+}
+#endif
+/* A connection of TCP that listener `l` gave: a small piece goes out at once, and where the listener
+   was told so (`asks`, in seconds) the system asks after a silent other side. On Linux the listener
+   has both itself and a connection has what its listener had when it came, so nothing is set for
+   each (choice 4676). A system that only looks like Linux need not do so (gVisor hands on
+   `TCP_NODELAY` alone), and a connection may have come before the listener was told. So each is
+   looked at until one has all of it, `gives` is -1 from there on, and the others are told; after
+   eight of those none is looked at. In the tests with `SG_TOLD_EACH` the listener has none of it. */
+static void sg_net_given(sg_listener* l, int fd) {
+#if defined(__linux__)
+    int gives = __atomic_load_n(&l->gives, __ATOMIC_RELAXED);
+    if (gives < 0) return;
+    if (gives < 8) {
+        bool all = sg_net_has(fd, IPPROTO_TCP, TCP_NODELAY, 1)
+            && (!l->asks || (sg_net_has(fd, SOL_SOCKET, SO_KEEPALIVE, 1) && sg_net_has(fd, IPPROTO_TCP, TCP_KEEPIDLE, l->asks) && sg_net_has(fd, IPPROTO_TCP, TCP_KEEPINTVL, l->asks)));
+        __atomic_store_n(&l->gives, all ? -1 : gives + 1, __ATOMIC_RELAXED);
+        if (all) return;
+    }
+#endif
+    sg_net_no_delay(fd);
+    if (l->asks) (void)sg_net_option(fd, 2, (int64_t)l->asks * 1000);
+}
+/* `System.listenerKeepAlive(listener, ms)`: false where a connection has to be told itself. */
+static bool sg_net_listener_asks(const sg_listener* listener, int64_t ms) {
+#if defined(__linux__)
+    sg_listener* l = (sg_listener*)listener;
+    socklen_t len = sizeof l->asks;
+    if (sg_net_option(l->fd, 2, ms) != 0 || getsockopt(l->fd, IPPROTO_TCP, TCP_KEEPIDLE, &l->asks, &len) != 0) return false;
+#if defined(SG_TOLD_EACH)
+    (void)sg_net_option(l->fd, 2, 0);
+#endif
+    __atomic_store_n(&l->gives, 0, __ATOMIC_RELAXED);
+    return true;
+#else
+    (void)listener;
+    (void)ms;
+    return false;
+#endif
+}
 static int sg_net_accept(const sg_listener* l, sg_socket* out) {
     for (;;) {
         int fd;
         int code = sg_net_accept_now(l->fd, &fd, false);
         if (!code) {
-            if (!l->unix) sg_net_no_delay(fd);
+            if (!l->unix) sg_net_given((sg_listener*)l, fd);
             *out = (sg_socket){ fd, false };
             return 0;
         }
@@ -650,7 +700,7 @@ static int sg_net_unix_bind(sg_str path, sg_unix_listener* out) {
 #else
     void* name = sg_path(path, &code);
 #endif
-    *out = (sg_unix_listener){ { fd, 0, 1 }, NULL, 0, 0 };
+    *out = (sg_unix_listener){ .l = { .fd = fd, .unix = 1 } };
     if (name && sg_unix_id(name, &out->a, &out->b)) out->path = name;
     else free(name);
     return 0;

@@ -294,6 +294,76 @@ Result<void, IoError> main() {
     }
 }
 
+/// Every connection of TCP sends a small piece at once (`TCP_NODELAY`, 1966), the one a listener takes as well as the one
+/// its client made; on Linux it has that from the listener (choice 4676). Looked at in each socket of the program that is
+/// connected, interpreted and compiled.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_has_the_options_of_its_listener() {
+    let dir = work("a_connection_has_the_options_of_its_listener");
+    let program = "extern {
+    int getsockopt(int socket, int level, int name, raw byte value, ref uint length)
+}
+
+int option(int socket, int level, int name) {
+    var value = byte[4](0)
+    uint length = 4
+    return unsafe getsockopt(socket, level, name, value.pointer(), ref length) == 0 ? (int)value[0] : -1
+}
+
+// `IPPROTO_TCP` and `TCP_NODELAY` of each socket of TCP, but for the one that listens (`SOL_SOCKET`, `SO_ACCEPTCONN`).
+string connections() {
+    var found = \"\"
+    for socket in 3..64 {
+        var noDelay = option(socket, 6, 1)
+        if noDelay >= 0 && option(socket, 1, 30) == 0 {
+            found = $\"{found} {noDelay}\".toString()
+        }
+    }
+    return found
+}
+
+Result<void, IoError> said(read TcpStream taken) {
+    print(connections())
+    try taken.setNoDelay(false)
+    print(connections())
+    return Ok()
+}
+
+Result<void, IoError> plain(read string address) {
+    var listener = try TcpListener.bind(address)
+    var near = $\"127.0.0.1:{listener.port()}\".toString()
+    var client = try TcpStream.connect(near)
+    var taken = try listener.accept()
+    try said(taken)
+    _ = client
+    return Ok()
+}
+
+async Result<void, IoError> awaited(string address) {
+    var listener = try TcpListener.bind(address)
+    var near = $\"127.0.0.1:{listener.port()}\".toString()
+    var client = try await TcpStream.connectAsync(near)
+    var taken = try await listener.acceptAsync()
+    try said(taken)
+    _ = client
+    return Ok()
+}
+
+Result<void, IoError> main() {
+    for address in (List<string> { \"127.0.0.1:0\", \"[::]:0\" }) {
+        try plain(address)
+        try awaited(address.clone()).wait()
+    }
+    return Ok()
+}
+";
+    for (mut command, way) in both_ways(&dir, &[("options", program)]) {
+        let out = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), " 1 1\n 1 0\n".repeat(4), "{way}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 /// An output that cannot be written, as a full disk (`/dev/full`), ends the program with a
 /// message and 1, interpreted and compiled (1547): at `print`, before `printError`, and at the
 /// end, where what is shorter than the block of the output is written first, after `exit` too.

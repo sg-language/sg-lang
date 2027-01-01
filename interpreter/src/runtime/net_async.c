@@ -1112,8 +1112,8 @@ static inline sg_net_op sg_net_accept_op(sg_listener* l, sg_cancel* token, const
         sg_net_nonblock(l->fd);
         __atomic_store_n(&l->nb, 1, __ATOMIC_RELEASE);
     }
-    /* `len`: whether the connections are TCP's, which get `TCP_NODELAY`. */
-    return (sg_net_op){ .kind = SG_ACCEPT, .fd = l->fd, .token = token, .loc = loc, .out = -1, .len = !l->unix };
+    /* `to`: the listener, for a connection of TCP to have what it gives (`sg_net_given`). */
+    return (sg_net_op){ .kind = SG_ACCEPT, .fd = l->fd, .token = token, .loc = loc, .out = -1, .to = l->unix ? NULL : (uint8_t*)l };
 }
 /* The two halves of a connection that was split may both be used for the first time at once, so
    `nb` is atomic, as a listener's is. */
@@ -1294,7 +1294,7 @@ static bool sg_net_go(sg_net_op* op) {
         op->seen = sg_slot_tick(op->fd);
         if (op->kind == SG_ACCEPT) {
             code = sg_net_accept_now(op->fd, &op->out, true);
-            if (!code && op->len) sg_net_no_delay(op->out);
+            if (!code && op->to) sg_net_given((sg_listener*)op->to, op->out);
         } else if (op->kind == SG_RECEIVE) {
 #if !defined(_WIN32)
             /* The last receive emptied the connection: the task waits for the loop at once. */
