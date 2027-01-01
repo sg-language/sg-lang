@@ -334,8 +334,8 @@ jobs:
           for port in 5415 5419; do
             export SG_TEST_POSTGRES="postgres://postgres:sg@127.0.0.1:$port/postgres"
             echo "PostgreSQL on $port"
-            timeout 600 ./target/release/sg test examples/postgres
-            timeout 600 ./target/release/sg test examples/postgres --compiled
+            ../.github/within.sh 600 ./target/release/sg test examples/postgres
+            ../.github/within.sh 600 ./target/release/sg test examples/postgres --compiled
           done
       # The SG programs of the trials `std/postgres` (choice 4505) and `std/pool` (choice 4507), which stand
       # on that driver: their short cases on a server of PostgreSQL 18 each trial makes itself, the release
@@ -350,6 +350,7 @@ jobs:
       # while something goes wrong with the shop (choice 4525): a panic, an end where it stands, PostgreSQL started again, a
       # program and a table that stand still, each briefly with both inputs; and its two servers stopped one after the other
       # behind HAProxy (choice 4533), which is Ubuntu's own and waits for nobody here. Eighteen minutes.
+      # Each command of this job that is past its time is ended and says what hung (`.github/within.sh`, choice 4689).
       - name: The trials of PostgreSQL
         working-directory: .
         env:
@@ -358,47 +359,47 @@ jobs:
           echo "create_main_cluster = false" | sudo tee -a /etc/postgresql-common/createcluster.conf
           sudo apt-get install -y --no-install-recommends postgresql-18 libsodium-dev haproxy
           sudo systemctl disable --now haproxy
-          timeout 600 python3 trials/measure.py std/postgres std/pool std/load std/report --check --short --only sg
-          timeout 300 python3 trials/web_sql.py --check --short --only SG
-          timeout 300 python3 trials/outage.py --self-test
-          timeout 300 python3 trials/outage.py --check --only SG
-          timeout 900 python3 trials/shop/check.py --servers sg,go,rust --short
-          timeout 300 python3 trials/shop/load/load.py --self-test
-          timeout 600 python3 trials/shop/load/load.py --check
-          timeout 300 python3 trials/shop/load/trouble.py --self-test
-          timeout 600 python3 trials/shop/load/trouble.py --check
+          .github/within.sh 600 python3 trials/measure.py std/postgres std/pool std/load std/report --check --short --only sg
+          .github/within.sh 300 python3 trials/web_sql.py --check --short --only SG
+          .github/within.sh 300 python3 trials/outage.py --self-test
+          .github/within.sh 300 python3 trials/outage.py --check --only SG
+          .github/within.sh 900 python3 trials/shop/check.py --servers sg,go,rust --short
+          .github/within.sh 300 python3 trials/shop/load/load.py --self-test
+          .github/within.sh 600 python3 trials/shop/load/load.py --check
+          .github/within.sh 300 python3 trials/shop/load/trouble.py --self-test
+          .github/within.sh 600 python3 trials/shop/load/trouble.py --check
       # The last of the cases in which a service falls has no shop and no PostgreSQL: the store of `trials/kv` in SG, Go and Rust
       # started on short forms of its two logs of 1 GB, as `trials/kv/reload.py` times it (choice 4534). Its first answer must be
       # what the log says, and the log left as it was. It is here since Go and Rust are. A minute, most of it the builds.
       - name: The store that is started again
         working-directory: .
         run: |
-          timeout 120 python3 trials/kv/reload.py --self-test
-          timeout 600 python3 trials/kv/reload.py --check
+          .github/within.sh 120 python3 trials/kv/reload.py --self-test
+          .github/within.sh 600 python3 trials/kv/reload.py --check
       # The server of files (choice 4633): SG's program, Go's `http.FileServer`, `ServeDir` of Rust and a server on hyper, each held to
       # what a server of files must answer, the two written by hand to every edge of `trials/server/files/check.py` as well, and every
       # case of both inputs gone through briefly. Four minutes, most of it the builds.
       - name: The servers of files
         working-directory: .
         run: |
-          timeout 120 python3 trials/web_files.py --self-test
-          timeout 900 python3 trials/web_files.py --check
+          .github/within.sh 120 python3 trials/web_files.py --self-test
+          .github/within.sh 900 python3 trials/web_files.py --check
       # The store, the gateway and the rooms (choice 4634), each in SG, Go and Rust and held to what its page says of it: headers, bodies and
       # answers that are cut, servers behind the gateway that fall and come back, listeners who read nothing. Every case of both inputs is
       # gone through briefly, but for the three that need `h2load` and `oha`, which take longer to build than all of this. Three minutes.
       - name: The store, the gateway and the rooms
         working-directory: .
         run: |
-          timeout 120 python3 trials/web_programs.py --self-test
-          timeout 600 python3 trials/web_programs.py --check
+          .github/within.sh 120 python3 trials/web_programs.py --self-test
+          .github/within.sh 600 python3 trials/web_programs.py --check
       # What the store and the servers of HTTP do when their clients are not good ones (choices 4635, 4636 and 4637), in SG, Go and Rust:
       # they break off, crawl, read nothing, send what is no request, flood HTTP/2, and ask for long. Every case of both inputs with a few
       # clients; SG's servers must stand each. `curl` is the other client in a flood, since `oha` is not here. Five minutes.
       - name: The servers whose clients are not good ones
         working-directory: .
         run: |
-          timeout 120 python3 trials/web_trouble.py --self-test
-          timeout 900 python3 trials/web_trouble.py --check
+          .github/within.sh 120 python3 trials/web_trouble.py --self-test
+          .github/within.sh 900 python3 trials/web_trouble.py --check
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.
