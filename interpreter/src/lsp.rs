@@ -104,6 +104,9 @@ pub struct Analysis {
     /// What each name means and the type of each expression; `None` when a declaration or the
     /// syntax is wrong, since the reading stops there.
     pub index: Option<Index>,
+    /// Whether the index knows the names in every body of `std`, also in those that nothing the
+    /// program runs calls (choice 4660).
+    pub whole: bool,
     /// The files open in the editor that belong to the program.
     open: Vec<PathBuf>,
 }
@@ -115,6 +118,9 @@ struct Opened {
     generation: u64,
     /// The folder of the cache of packages, as written and as the system names it.
     cache: Vec<PathBuf>,
+    /// Whether every body of `std` is read, as one of its files is open or as a request is about the
+    /// names there, or only those the program reaches (choice 4660).
+    whole: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -461,7 +467,7 @@ fn work(jobs: &mpsc::Receiver<Job>, state: &Arc<Mutex<State>>, out: &Out, at_res
         let job = match next {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) if unchecked => {
-                check_open(state, out);
+                check_open(state, out, false);
                 (unchecked, worked) = (false, true);
                 continue;
             }
@@ -478,9 +484,13 @@ fn work(jobs: &mpsc::Receiver<Job>, state: &Arc<Mutex<State>>, out: &Out, at_res
                 // The answer is of the texts as they are now: the quiet time is not waited for.
                 // What may be written at the cursor is found by a check of its own (choice
                 // 2527): the one of the change still waits for the quiet time.
+                let of_std = asks_of_std(&lock(state), &ask);
                 if unchecked && !matches!(ask.method.as_str(), "textDocument/completion" | "textDocument/signatureHelp") {
-                    check_open(state, out);
+                    check_open(state, out, of_std.is_some());
                     unchecked = false;
+                }
+                if asks_of_std(&lock(state), &ask) == Some(false) {
+                    check_open(state, out, true);
                 }
                 answer(state, out, ask);
                 worked = true;
@@ -801,21 +811,24 @@ fn in_cache(path: &Path, cache: &[PathBuf]) -> bool {
     cache.iter().any(|folder| path.starts_with(folder)) || std::fs::canonicalize(path).is_ok_and(|real| cache.iter().any(|folder| real.starts_with(folder)))
 }
 
-/// The texts the editor has open now, for a check that starts.
-fn opened(state: &Arc<Mutex<State>>) -> Opened {
+/// The texts the editor has open now, for a check that starts. `whole`: every body of `std` is read,
+/// which it is as well while one of its files is open.
+fn opened(state: &Arc<Mutex<State>>, whole: bool) -> Opened {
     let mut state = lock(state);
     state.generation += 1;
+    let cache = cache_folders();
     Opened {
+        whole: whole || state.docs.keys().any(|path| read_as(path, &cache).starts_with("<built-in>")),
         texts: state.docs.iter().map(|(path, doc)| (path.clone(), doc.text.clone())).collect(),
         marks: state.docs.iter().map(|(path, doc)| (path.clone(), Mark { uri: doc.uri.clone(), version: doc.version, revision: doc.revision })).collect(),
         generation: state.generation,
-        cache: cache_folders(),
+        cache,
     }
 }
 
 /// Checks the program of every open file and shows what was found.
-fn check_open(state: &Arc<Mutex<State>>, out: &Out) {
-    let open = opened(state);
+fn check_open(state: &Arc<Mutex<State>>, out: &Out, whole: bool) {
+    let open = opened(state, whole);
     let found = analyse(&open);
     publish(state, out, &open, found);
 }
@@ -894,7 +907,7 @@ fn stopped() -> Diag {
 
 /// Checks a program that was read, and keeps what was found.
 fn examined(program: Read, open: &Opened) -> Analysis {
-    let mut analysis = Analysis { root: program.root, generation: open.generation, inputs: Vec::new(), sources: None, wrong: Vec::new(), unused_uses: Vec::new(), index: None, open: program.open };
+    let mut analysis = Analysis { root: program.root, generation: open.generation, inputs: Vec::new(), sources: None, wrong: Vec::new(), unused_uses: Vec::new(), index: None, whole: open.whole, open: program.open };
     let version = |path: &Path| open.marks.get(path).map(|mark| mark.version);
     match program.sources {
         None => analysis.wrong.push(stopped()),
@@ -906,7 +919,11 @@ fn examined(program: Read, open: &Opened) -> Analysis {
             // The index is built there too, while the checked tree is at hand; a mistake in
             // building it leaves the check with no index, and what is wrong is shown all the same.
             let indexed = |prog: &crate::ast::Program, decls: &crate::check::Decls| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Index::build(prog, decls, &sources, &open.cache))).ok();
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::examine(&sources, indexed))) {
+            let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match open.whole {
+                true => crate::examine(&sources, indexed),
+                false => crate::examine_reached(&sources, indexed),
+            }));
+            match found {
                 Ok(found) => (analysis.wrong, analysis.unused_uses, analysis.index) = (found.wrong, found.unused_uses, found.seen.flatten()),
                 Err(_) => analysis.wrong.push(stopped()),
             }
@@ -1875,6 +1892,21 @@ fn references(state: &Arc<Mutex<State>>, params: &Json, highlight: bool) -> Opti
     Some(Json::Arr(places))
 }
 
+/// Whether the newest check read every body of `std`, for a request whose answer may lie in any of
+/// them (choice 4660): the places of a name that is not of the program or of a package of its, and
+/// the calls of a function of `std`. `None` for every other: no name of a program is written in `std`.
+fn asks_of_std(state: &State, ask: &Ask) -> Option<bool> {
+    let (uri, position) = match ask.method.as_str() {
+        "textDocument/references" => (ask.params.get("textDocument").get("uri"), ask.params.get("position")),
+        "callHierarchy/incomingCalls" | "callHierarchy/outgoingCalls" => (ask.params.get("item").get("uri"), ask.params.get("item").get("selectionRange").get("start")),
+        _ => return None,
+    };
+    let found = cursor(state, uri, position)?;
+    let index = found.analysis.index.as_ref()?;
+    let named = index.ref_at(found.file, found.at)?;
+    index.symbol(&named.target).is_none_or(|symbol| symbol.origin == Origin::Std).then_some(found.analysis.whole)
+}
+
 /// The calls of a function (choices 2558 and 2559): the item of the hierarchy of the function,
 /// the method or the function of C whose name is under the cursor
 /// (`textDocument/prepareCallHierarchy`), and the calls into an item or out of it
@@ -2056,7 +2088,7 @@ fn verified(held: &Held, analysis: &Analysis, edits: &Edits) -> Result<(), Strin
         false => crate::load_over(&analysis.root, reads_every_module(&analysis.root), &texts),
     })
     .map_err(|_| stopped())??;
-    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::examine(&read, |prog, decls| Index::build(prog, decls, &read, &cache)))).map_err(|_| stopped())?;
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::examine_reached(&read, |prog, decls| Index::build(prog, decls, &read, &cache)))).map_err(|_| stopped())?;
     if let Some(first) = found.wrong.first() {
         let file = read.file_at(first.span.start);
         let text = &read.text[file.start..file.end];
@@ -2412,7 +2444,7 @@ mod tests {
         let state = Arc::new(Mutex::new(State::default()));
         lock(&state).hold(path.clone(), &uri, "void main() {\n    print(missing)\n}\n", 1);
         // The check starts and ends, and meanwhile the editor gives a new text.
-        let open = opened(&state);
+        let open = opened(&state, false);
         let found = analyse(&open);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].wrong.len(), 1);
@@ -2422,7 +2454,7 @@ mod tests {
         assert!(written.0.lock().unwrap().is_empty(), "nothing is shown of the text that is gone");
         assert_eq!(lock(&state).latest.get(&path).map(|analysis| analysis.generation), Some(1));
         // The check of the text the editor has now is shown.
-        check_open(&state, &out);
+        check_open(&state, &out, false);
         let shown = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
         assert!(shown.contains("\"diagnostics\":[]"), "{shown}");
         assert_eq!(lock(&state).latest.get(&path).map(|analysis| (analysis.generation, analysis.wrong.len())), Some((2, 0)));

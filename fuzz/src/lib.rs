@@ -57,7 +57,7 @@ pub fn check(data: &[u8]) {
 pub fn examine(data: &[u8]) {
     let Ok(text) = std::str::from_utf8(data) else { return };
     let sources = sg::Sources::single(text, PATH);
-    let examined = sg::examine(&sources, |prog, decls| sg::index::Index::build(prog, decls, &sources, &[]).symbols.len());
+    let examined = sg::examine_reached(&sources, |prog, decls| sg::index::Index::build(prog, decls, &sources, &[]).symbols.len());
     for diag in &examined.wrong {
         let _ = diag.render_in(&sources);
     }

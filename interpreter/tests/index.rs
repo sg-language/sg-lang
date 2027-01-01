@@ -57,7 +57,11 @@ fn programs() -> Vec<PathBuf> {
 /// `work` on each of `programs()`, on every thread of the machine: what each gave, in the order
 /// of the programs.
 fn over_programs<R: Send>(work: impl Fn(&Path) -> R + Sync) -> Vec<R> {
-    let programs = programs();
+    over(&programs(), work)
+}
+
+/// The same on other programs.
+fn over<R: Send>(programs: &[PathBuf], work: impl Fn(&Path) -> R + Sync) -> Vec<R> {
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<Option<R>>> = Mutex::new(programs.iter().map(|_| None).collect());
     let threads = std::thread::available_parallelism().map_or(4, |count| count.get());
@@ -244,6 +248,95 @@ fn every_call_is_shown_under_what_it_is_in() {
     eprintln!("{programs_read} programs, {places} places of calls; the slowest program took {:?} for all its functions: {}", slowest.0, slowest.1);
     assert!(programs_read > 100, "{programs_read}");
     assert!(outside.is_empty(), "{} places under no caller:\n{}", outside.len(), outside.join("\n"));
+}
+
+/// What an editor can be shown of a program but for the bodies of `std`, a line for each: what is
+/// wrong, each name and the type of each expression in the files of the program and of its
+/// packages, what every file declares, and each name in `std` that means something of the program.
+fn shown_of(index: &Index, sources: &sg::Sources) -> Vec<String> {
+    use sg::index::{Origin, SymbolKind};
+    let named = |id: usize| {
+        let symbol = &index.symbols[id];
+        format!("{} {}:{:?}", symbol.full, sources.files[symbol.file].path, symbol.name_span)
+    };
+    let mut lines = Vec::new();
+    for (at, file) in index.files.iter().enumerate() {
+        let (path, of_std) = (&sources.files[at].path, file.origin == Origin::Std);
+        for each in &file.refs {
+            let meaning = match &each.target {
+                Target::Symbol(id) if !of_std || index.symbols[*id].origin != Origin::Std => named(*id),
+                other if !of_std => format!("{other:?}"),
+                _ => continue,
+            };
+            lines.push(format!("{path}:{:?} is {meaning}{}", each.span, if each.declares { ", declared here" } else { "" }));
+        }
+        lines.extend(file.types.iter().filter(|_| !of_std).map(|(span, ty)| format!("{path}:{span:?} is of {ty}")));
+        lines.extend(file.outline.iter().map(|id| format!("{path} declares {}", named(*id))));
+        lines.extend(file.tests.iter().map(|test| format!("{path} tests {} at {:?}", test.name, test.name_span)));
+    }
+    for (id, symbol) in index.symbols.iter().enumerate() {
+        // What a body of `std` declares for itself, its parameters among them, is known with the body.
+        if symbol.origin == Origin::Std && matches!(symbol.kind, SymbolKind::Local | SymbolKind::Parameter | SymbolKind::TypeParameter) {
+            continue;
+        }
+        let (container, ty) = (symbol.container.map(named), symbol.ty.as_ref().map(Ty::to_string));
+        lines.push(format!("{}: {:?} in {container:?}, {:?}, `{}`, {ty:?}, {:?}, {:?}, {:?}, {:?}", named(id), symbol.kind, symbol.range, symbol.shown, symbol.doc, symbol.made, symbol.interfaces, (symbol.public, symbol.c_name, symbol.is_static)));
+    }
+    lines.extend(index.examples.iter().map(|(id, text)| format!("{} is shown with {text:?}", named(*id))));
+    lines.extend(index.own_interfaces.iter().map(|(id, all)| format!("{} has {:?}", named(*id), all.iter().map(|id| named(*id)).collect::<std::collections::BTreeSet<_>>())));
+    lines.extend(index.copyable.iter().map(|name| format!("{name} is copied")));
+    let of_program = |span: Span| sources.files.iter().position(|file| file.start <= span.start && span.end <= file.end).is_some_and(|at| index.files[at].origin != Origin::Std);
+    lines.extend(index.idle_casts.iter().filter(|cast| of_program(cast.written)).map(|cast| format!("the cast at {:?} changes nothing", cast.written)));
+    lines.sort();
+    lines
+}
+
+/// An editor that shows no file of `std` passes over the bodies there that nothing the program
+/// runs calls (choice 4660). What it shows is what it shows where every one of them is read: over
+/// the programs of the repository and the cases that are refused, whose bodies may be read a part.
+#[test]
+fn what_nothing_calls_of_std_changes_nothing_that_is_shown() {
+    sg::fetch::fetch_nothing();
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("cases");
+    let refused = std::fs::read_dir(cases).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "sg") && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("error_")));
+    let mut all: Vec<PathBuf> = refused.collect();
+    all.sort();
+    all.extend(programs());
+    // One in eight of them; `SG_INDEX_ALL` asks for every one, which takes a minute of fourteen cores.
+    let each = if std::env::var_os("SG_INDEX_ALL").is_some() { 1 } else { 8 };
+    let chosen: Vec<PathBuf> = all.into_iter().step_by(each).collect();
+    let compared = over(&chosen, |program| {
+        let sources = sg::load_over(program, true, &HashMap::new()).ok()?;
+        let told = |found: sg::Examined<(Vec<String>, usize)>| {
+            let wrong: Vec<String> = found.wrong.iter().map(|diag| diag.render_in(&sources)).collect();
+            let (shown, in_std) = found.seen.unwrap_or_default();
+            (wrong, found.unused_uses, shown, in_std)
+        };
+        let indexed = |prog: &sg::ast::Program, decls: &sg::check::Decls| {
+            let index = Index::build(prog, decls, &sources, &[]);
+            let in_std = index.files.iter().filter(|file| file.origin == sg::index::Origin::Std).map(|file| file.refs.len()).sum::<usize>();
+            (shown_of(&index, &sources), in_std)
+        };
+        let (whole, reached) = (told(sg::examine(&sources, indexed)), told(sg::examine_reached(&sources, indexed)));
+        let first = |one: &[String], other: &[String]| one.iter().find(|line| !other.contains(line)).cloned();
+        let differs = (whole.0 != reached.0).then(|| format!("what is wrong: {:?}, and {:?}", whole.0, reached.0))
+            .or_else(|| (whole.1 != reached.1).then(|| format!("the `use` lines: {:?}, and {:?}", whole.1, reached.1)))
+            .or_else(|| (whole.2 != reached.2).then(|| format!("only where all is read: {:?}; only where not: {:?}", first(&whole.2, &reached.2), first(&reached.2, &whole.2))));
+        Some((differs.map(|what| format!("{}: {what}", program.display())), whole.3, reached.3))
+    });
+    let (mut read, mut names, mut less) = (0, 0, 0);
+    let mut differ: Vec<String> = Vec::new();
+    for (found, whole, reached) in compared.into_iter().flatten() {
+        read += 1;
+        names += whole;
+        less += reached;
+        differ.extend(found);
+    }
+    println!("{read} programs read both ways; the names known in `std`: {names}, and {less}");
+    assert!(read > 3000 / each, "{read} programs read");
+    assert!(differ.is_empty(), "{} programs are shown in two ways:\n{}", differ.len(), differ[..differ.len().min(20)].join("\n"));
+    // Most of `std` is not read twice here: the two are not the same check.
+    assert!(less * 2 < names, "{names} names, and {less}");
 }
 
 /// A branch of `if System.typeIs<E, JsonWriter>()` (choice 3260) is no part of the function as

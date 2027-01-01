@@ -641,6 +641,10 @@ pub struct Recorder {
     pub pre_read: HashSet<(usize, usize)>,
     /// Each cast of an integer to an integer type, by where it starts (choice 3287).
     pub casts: HashMap<usize, CastSeen>,
+    /// Whether the bodies inside `sg` that nothing the program runs calls are passed over, as for a
+    /// command (choice 4660): what is noted is then whole in the files of the program and of its
+    /// packages, and in the files of `std` only what is declared.
+    pub reached: bool,
 }
 
 /// A cast of an integer to an integer type, as the checker read it (choice 3287). The editor
@@ -2700,7 +2704,8 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
             return Err(Box::new((wrong, then, noted)));
         }
     };
-    let mut found = bodies(prog, &decls, src, tests);
+    let mut left = LeftOut::default();
+    let mut found = bodies(prog, &decls, src, tests, &mut left);
     prog.unwritten = unwritten();
     // A distinct type is one to the checker alone (choices 2705-2712): what runs the program
     // takes it as its base. A place of the tree that still names one is a mistake of `sg`, told
@@ -2712,6 +2717,9 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
     prog.hints.extend(decimals::hints());
     if let (true, Some(span)) = (found.is_empty(), crate::erase::left(prog)) {
         found.push(Diag::error(span, "a distinct type was left on this value after the check, which is a mistake of `sg` itself").note("please report it, with the program it was checking"));
+    }
+    if decls.names.record.is_some() {
+        left.put_back(prog);
     }
     let seen = then(prog, &decls);
     match found.is_empty() {
@@ -4575,7 +4583,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
 /// all of them are given (choice 2477). A rule that reads a body is held only to the bodies left
 /// whole by the rules before it, and a rule that reads the whole program (the waits, the
 /// statics, a program without an operating system) waits until every body is whole.
-fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag> {
+fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool, left: &mut LeftOut) -> Vec<Diag> {
     let Decls { names, copyable, formattable, equatable, comparable, structs, enums, sigs, consts: const_table } = decls;
     let sets = Promised { names, src, structs, enums, copyable, formattable, equatable, keys: &names.keys, comparable, clonable: &names.clonable, encodable: &names.encodable, decodable: &names.decodable };
     // What gives the value of a static of a block sees the consts and statics of the blocks
@@ -4795,9 +4803,10 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         })
         .collect();
     // The bodies inside `sg` wait until something the program runs calls them; not where every
-    // name is noted, for the editor and for the tools that show the whole program.
+    // name is noted, for an editor that shows a file of `std` and for the tools that show all of it.
     let mut late = Uncalled::default();
-    if let (Some(built_in), None) = (prog.built_in, &names.record) {
+    let reached = names.record.as_ref().is_none_or(|record| record.borrow().reached);
+    if let (Some(built_in), true) = (prog.built_in, reached) {
         for (index, place) in places.iter().enumerate() {
             let func = place.func(prog);
             if func.name_span.start >= built_in && place.is_late(func) {
@@ -5428,7 +5437,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             never_read.push((index, diag));
         }
     }
-    waits.leave_out(prog, &places);
+    *left = waits.leave_out(prog, &places);
     for diag in thread_rule_of_locked(structs, enums, names).into_iter().chain(raw_rule(structs)) {
         found.at(diag);
     }
@@ -5517,9 +5526,11 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     }
     prog.windows = windows_held(WINDOWS.take());
     in_order(prog, declared);
-    // A static whose value was found here needs no function to find it.
-    let found: HashSet<String> = prog.statics.iter().filter(|decl| decl.value.is_some()).map(|decl| decl.init.clone()).collect();
-    prog.funcs.retain(|func| !found.contains(&func.name));
+    // A static whose value was found here needs no function to find it. An editor keeps the places.
+    if names.record.is_none() {
+        let found: HashSet<String> = prog.statics.iter().filter(|decl| decl.value.is_some()).map(|decl| decl.init.clone()).collect();
+        prog.funcs.retain(|func| !found.contains(&func.name));
+    }
     Vec::new()
 }
 
@@ -5652,8 +5663,8 @@ impl Waiting {
     }
 
     /// Takes the functions and methods that wait still out of the program, and the statics
-    /// nothing reads.
-    fn leave_out(&self, prog: &mut Program, places: &[Place]) {
+    /// nothing reads, and gives them, each with its place.
+    fn leave_out(&self, prog: &mut Program, places: &[Place]) -> LeftOut {
         let (mut funcs, mut structs, mut enums) = (HashSet::default(), HashMap::<usize, HashSet<usize>>::default(), HashMap::<usize, HashSet<usize>>::default());
         for (index, place) in places.iter().enumerate().filter(|(index, _)| self.waits(*index)) {
             match *place {
@@ -5663,25 +5674,61 @@ impl Waiting {
                 _ => debug_assert!(index < places.len()),
             }
         }
+        let mut left = LeftOut::default();
         if !funcs.is_empty() {
-            let left: HashSet<&str> = funcs.iter().map(|at| prog.funcs[*at].name.as_str()).collect();
-            prog.statics.retain(|decl| !left.contains(decl.init.as_str()));
+            let values: HashSet<&str> = funcs.iter().map(|at| prog.funcs[*at].name.as_str()).collect();
+            left.statics = taken_out(&mut prog.statics, |_, decl| values.contains(decl.init.as_str()));
         }
-        let without = |all: &mut Vec<Func>, left: &HashSet<usize>| {
-            let mut at = 0;
-            all.retain(|_| {
-                at += 1;
-                !left.contains(&(at - 1))
-            });
-        };
-        without(&mut prog.funcs, &funcs);
-        for (owner, methods) in &structs {
-            without(&mut prog.structs[*owner].methods, methods);
+        left.funcs = taken_out(&mut prog.funcs, |at, _| funcs.contains(&at));
+        left.structs = structs.into_iter().map(|(owner, methods)| (owner, taken_out(&mut prog.structs[owner].methods, |at, _| methods.contains(&at)))).collect();
+        left.enums = enums.into_iter().map(|(owner, methods)| (owner, taken_out(&mut prog.enums[owner].methods, |at, _| methods.contains(&at)))).collect();
+        left
+    }
+}
+
+/// What a program does not reach of `std`, each with its place among its own. A command lets go of
+/// it. An editor shows what is declared, whether anything calls it or not, and for one it is put back
+/// once the rules of the bodies are through.
+#[derive(Default)]
+struct LeftOut {
+    funcs: Placed<Func>,
+    statics: Placed<StaticDecl>,
+    /// The methods, by the place of their type.
+    structs: Placed<Placed<Func>>,
+    enums: Placed<Placed<Func>>,
+}
+
+/// Items of a list, each with its place there, in order.
+type Placed<T> = Vec<(usize, T)>;
+
+impl LeftOut {
+    fn put_back(self, prog: &mut Program) {
+        put_back(&mut prog.funcs, self.funcs);
+        put_back(&mut prog.statics, self.statics);
+        for (owner, methods) in self.structs {
+            put_back(&mut prog.structs[owner].methods, methods);
         }
-        for (owner, methods) in &enums {
-            without(&mut prog.enums[*owner].methods, methods);
+        for (owner, methods) in self.enums {
+            put_back(&mut prog.enums[owner].methods, methods);
         }
     }
+}
+
+/// Takes the items `leaves` says out of a list, each with its place.
+fn taken_out<T>(all: &mut Vec<T>, leaves: impl Fn(usize, &T) -> bool) -> Placed<T> {
+    let (left, kept): (Placed<T>, Placed<T>) = std::mem::take(all).into_iter().enumerate().partition(|(at, item)| leaves(*at, item));
+    all.extend(kept.into_iter().map(|(_, item)| item));
+    left
+}
+
+/// Puts items back at their places; what the list was given since stays after them.
+fn put_back<T>(all: &mut Vec<T>, left: Placed<T>) {
+    let mut kept = std::mem::take(all).into_iter();
+    for (at, item) in left {
+        all.extend(kept.by_ref().take(at - all.len()));
+        all.push(item);
+    }
+    all.extend(kept);
 }
 
 /// The mistakes found in the bodies of a program: the first of each body, and those that lie in
@@ -33420,8 +33467,8 @@ mod tests {
     }
 
     /// The functions of the language's own module a program has once it is checked are those it
-    /// reaches (choice 4591), and all of them where every name is noted, as for an editor. A
-    /// static nothing reads is gone with the function that gives its value.
+    /// reaches (choice 4591), and all of them where every name is noted, as for an editor that
+    /// shows a file of `std`. A static nothing reads is gone with the function that gives its value.
     #[test]
     fn a_program_has_what_it_reaches_of_std() {
         let sources = crate::Sources::single("void main() {\n    print(Path.join(\"a\", \"b\"))\n}\n", "few.sg");
@@ -33444,6 +33491,10 @@ mod tests {
         assert!(reached.iter().any(|name| name == "std.files.Path.join"), "{reached:?}");
         assert!(reached.iter().all(|name| all.contains(name)), "{reached:?}");
         assert!(all.iter().any(|name| name == "std.files.Path.extension") && !reached.iter().any(|name| name == "std.files.Path.extension"), "{reached:?}");
+        // An editor that passes over the rest is shown what is declared all the same, each in its
+        // place (choice 4660); of the copies, which the bodies ask for, those of what is reached.
+        let written = |all: Vec<String>| all.into_iter().filter(|name| !name.contains('<')).collect::<Vec<String>>();
+        assert_eq!(written(of_std(Some(super::Recorder { reached: true, ..Default::default() }))), written(all));
     }
 
     /// What `bodies` finds in a program that is one text, each mistake as it is shown; `None`
@@ -33453,7 +33504,7 @@ mod tests {
         crate::on_large_stack(|| {
             let mut prog = crate::parse(&sources, false).ok()?;
             let decls = super::declare(&mut prog, &sources.text, false, None).ok()?;
-            Some(super::bodies(&mut prog, &decls, &sources.text, false).iter().map(|diag| diag.render_in(&sources)).collect())
+            Some(super::bodies(&mut prog, &decls, &sources.text, false, &mut Default::default()).iter().map(|diag| diag.render_in(&sources)).collect())
         })
     }
 
