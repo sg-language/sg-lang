@@ -144,15 +144,16 @@ static const uint64_t sg_sha512_k[80] = {
     0x4cc5d4becb3e42b6ULL, 0x597f299cfc657e2aULL, 0x5fcb6fab3ad6faecULL, 0x6c44198c4a475817ULL
 };
 
-/* What a SHA-256 of `length` bytes takes in after its last whole block: the `n` bytes left, fewer
-   than 64, a one bit, zeros and the length in bits, in one block of `last` or two. */
+/* What a SHA-256 of `length` bytes takes in after the whole blocks of its last `n` at `p`: the bytes
+   left, a one bit, zeros and the length in bits, in one block of `last` or two. With `n` 0, `p` may
+   be null, to which C adds nothing. */
 static inline int64_t sg_sha256_last(uint8_t* last, const uint8_t* p, int64_t n, uint64_t length) {
-    int64_t blocks = n < 56 ? 1 : 2;
+    int64_t left = n % 64, blocks = left < 56 ? 1 : 2;
     uint64_t bits = __builtin_bswap64(length * 8);
     memset(last, 0, 64);
     if (blocks == 2) memset(last + 64, 0, 64);
-    if (n > 0) memcpy(last, p, (size_t)n);
-    last[n] = 0x80;
+    if (left > 0) memcpy(last, p + n - left, (size_t)left);
+    last[left] = 0x80;
     memcpy(last + 64 * blocks - 8, &bits, 8);
     return blocks;
 }
@@ -281,7 +282,7 @@ SG_HW_SHA static void sg_sha256_arm_end(const uint32_t* start, const uint8_t* p,
     uint32x4x2_t s = { { vld1q_u32(start), vld1q_u32(start + 4) } };
     if (n >= 64) s = sg_sha256_arm_blocks(s, p, n / 64);
     uint8_t last[128];
-    int64_t blocks = sg_sha256_last(last, p + n / 64 * 64, n % 64, length);
+    int64_t blocks = sg_sha256_last(last, p, n, length);
     s = sg_sha256_arm_blocks(s, last, blocks);
     vst1q_u8(hash, vrev32q_u8(vreinterpretq_u8_u32(s.val[0])));
     vst1q_u8(hash + 16, vrev32q_u8(vreinterpretq_u8_u32(s.val[1])));
@@ -476,7 +477,7 @@ SG_HW_SHA static void sg_sha256_x86_end(const uint32_t* start, const uint8_t* p,
     __m128i s[2] = { _mm_loadu_si128((const __m128i*)start), _mm_loadu_si128((const __m128i*)(start + 4)) };
     if (n >= 64) sg_sha256_x86_blocks(s, p, n / 64);
     uint8_t last[128];
-    int64_t blocks = sg_sha256_last(last, p + n / 64 * 64, n % 64, length);
+    int64_t blocks = sg_sha256_last(last, p, n, length);
     sg_sha256_x86_blocks(s, last, blocks);
     _mm_storeu_si128((__m128i*)hash, _mm_shuffle_epi8(s[0], SG_SHA_X86_ORDER));
     _mm_storeu_si128((__m128i*)(hash + 16), _mm_shuffle_epi8(s[1], SG_SHA_X86_ORDER));
