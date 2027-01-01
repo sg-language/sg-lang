@@ -2839,6 +2839,9 @@ pub struct FieldInit {
 pub struct TemplateRecord {
     /// The text between the quotes, as written.
     pub text: String,
+    /// The text before each place and the one after the last, as the program means it, its
+    /// escapes read: one more than the places, an empty one where two places touch.
+    pub pieces: Vec<String>,
     /// Where the template is written: the back end tells the file and the line from it.
     pub span: Span,
     pub places: Vec<PlaceRecord>,

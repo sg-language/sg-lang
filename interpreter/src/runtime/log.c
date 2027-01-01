@@ -466,13 +466,16 @@ static void sg_log_sleep(bool rests) {
 }
 
 /* The runtime's own lines: how many lines were left out (choice 4006), and a file that does not
-   take a batch (3010). Each is made as a line of the program is, from a template of its own. */
-static const sg_template sg_log_left_many = { { (uint8_t*)"{left} lines were left out", 26, 0 }, { (uint8_t*)"", 0, 0 }, 0 };
-static const sg_template sg_log_left_one = { { (uint8_t*)"{left} line was left out", 24, 0 }, { (uint8_t*)"", 0, 0 }, 0 };
+   take a batch (3010). Each is made as a line of the program is, from a template of its own. No
+   program is given one of these records, which have no pieces (`SG_TEMPLATE_PIECES`): a feed gives
+   the first two as templates of the program (`sg_log_feed_open`), and the third goes to the
+   standard error alone. */
+static const sg_template sg_log_left_many = { .text = { (uint8_t*)"{left} lines were left out", 26, 0 }, .file = { (uint8_t*)"", 0, 0 } };
+static const sg_template sg_log_left_one = { .text = { (uint8_t*)"{left} line was left out", 24, 0 }, .file = { (uint8_t*)"", 0, 0 } };
 static const sg_place sg_log_left_many_place = { &sg_log_left_many, 0, 0, { (uint8_t*)"left", 4, 0 }, { (uint8_t*)"", 0, 0 }, 0, 0 };
 static const sg_place sg_log_left_one_place = { &sg_log_left_one, 0, 0, { (uint8_t*)"left", 4, 0 }, { (uint8_t*)"", 0, 0 }, 0, 0 };
 #define SG_LOG_TOLD "the log cannot write to its file ({error}); its lines go to the standard error until it can"
-static const sg_template sg_log_told = { { (uint8_t*)SG_LOG_TOLD, sizeof SG_LOG_TOLD - 1, 0 }, { (uint8_t*)"", 0, 0 }, 0 };
+static const sg_template sg_log_told = { .text = { (uint8_t*)SG_LOG_TOLD, sizeof SG_LOG_TOLD - 1, 0 }, .file = { (uint8_t*)"", 0, 0 } };
 static const sg_place sg_log_told_place = { &sg_log_told, 0, 0, { (uint8_t*)"error", 5, 0 }, { (uint8_t*)"", 0, 0 }, 0, 0 };
 /* The category of the runtime's lines about the log, `std.log`; -1 until it is asked for. */
 static int32_t sg_log_own = -1;

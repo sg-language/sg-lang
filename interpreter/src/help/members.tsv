@@ -635,6 +635,7 @@ shared	makeUnique	method	ref T makeUnique(ref this)	For an IClonable value that 
 Result	Ok	variant	Ok(T value)	The value; Ok() alone in a Result<void, E>	https://sg-lang.org/library/types#resultt-e
 Result	Error	variant	Error(E cause)	What went wrong	https://sg-lang.org/library/types#resultt-e
 TemplateText	text	method	string text(read this)	The template as written between its quotes, the braces and what is in them included: order {order.id} placed	https://sg-lang.org/library/types#templatetext
+TemplateText	pieces	method	read string[] pieces(read this)	The text before each value and after the last, as the program means it, its escapes read: one piece more than the values, an empty one where two values touch	https://sg-lang.org/library/types#templatetext
 TemplateText	file	method	string file(read this)	The file the template is written in	https://sg-lang.org/library/types#templatetext
 TemplateText	line	method	int line(read this)	The line it is written at, counted from 1	https://sg-lang.org/library/types#templatetext
 Place	index	method	int index(read this)	Its number among the values of the template, from 0	https://sg-lang.org/library/types#place

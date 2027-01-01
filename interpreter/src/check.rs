@@ -10337,7 +10337,7 @@ where
 /// array of those.
 fn can_clone(ty: &Ty, clonable: &Said, copyable: &Said) -> bool {
     match ty {
-        Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => true,
+        Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::TemplateText | Ty::Place => true,
         Ty::Struct(name) | Ty::Enum(name) => clonable.contains(name) || ty.is_copyable(copyable),
         Ty::Param(_, bounds) => bounds.has("IClonable") || bounds.has("ICopyable"),
         Ty::Shared(..) | Ty::Weak(..) => true,
@@ -10860,12 +10860,24 @@ fn template_into(number: usize) -> String {
 }
 
 /// The record of a template, written in the read-only data (choice 3398): its number.
-fn template_record(text: String, span: Span, places: Vec<PlaceRecord>, within: (String, usize)) -> usize {
+fn template_record(text: String, span: Span, pieces: Vec<String>, places: Vec<PlaceRecord>, within: (String, usize)) -> usize {
     TEMPLATES.with(|list| {
         let mut list = list.borrow_mut();
-        list.push(TemplateRecord { text, span, places, within });
+        list.push(TemplateRecord { text, span, pieces, places, within });
         list.len() - 1
     })
+}
+
+/// The pieces of a template from its parts, where a place is `None` (`TemplateRecord::pieces`).
+fn template_pieces<'s>(parts: impl Iterator<Item = Option<&'s str>>) -> Vec<String> {
+    let mut pieces = vec![String::new()];
+    for part in parts {
+        match part {
+            Some(text) => pieces.last_mut().expect("there is always one").push_str(text),
+            None => pieces.push(String::new()),
+        }
+    }
+    pieces
 }
 
 /// A `$"..."` kept in a variable (choice 2343), as it was written: made into a type later, or
@@ -14299,6 +14311,10 @@ impl<'a> Checker<'a> {
                         _ => &args[0],
                     };
                     return self.place_loans(pointer, *call == MemoryCall::ViewRef, expr.span);
+                }
+                // The pieces of a template are the program's own data, which nothing lends.
+                if matches!(recv.ty.strip_borrow(), Ty::TemplateText) {
+                    return Vec::new();
                 }
                 // A part that an iterator gives borrows the text, not the iterator: after
                 // `var word = words.next()` the `words` is free to go on.
@@ -26147,7 +26163,11 @@ impl<'a> Checker<'a> {
                 InterpPart::Text(_) => None,
             })
             .collect();
-        let number = template_record(template_written(self.src, span), span, places, self.template_within());
+        let texts = template_pieces(parts.iter().map(|part| match part {
+            InterpPart::Text(piece) => Some(piece.as_str()),
+            InterpPart::Expr(..) => None,
+        }));
+        let number = template_record(template_written(self.src, span), span, texts, places, self.template_within());
         let pieces = parts
             .into_iter()
             .map(|part| match part {
@@ -26170,7 +26190,11 @@ impl<'a> Checker<'a> {
                 KeptPart::Text(_) => None,
             })
             .collect();
-        let number = template_record(template_written(self.src, kept.span), kept.span, places, self.template_within());
+        let texts = template_pieces(kept.parts.iter().map(|part| match part {
+            KeptPart::Text(piece) => Some(piece.as_str()),
+            KeptPart::Place { .. } => None,
+        }));
+        let number = template_record(template_written(self.src, kept.span), kept.span, texts, places, self.template_within());
         let mut index = 0;
         let pieces = kept
             .parts
@@ -30707,6 +30731,10 @@ impl<'a> Checker<'a> {
             (Ty::TemplateText, "text" | "file") | (Ty::Place, "written" | "letter") => {
                 arity(0)?;
                 Ok(Ty::Str)
+            }
+            (Ty::TemplateText, "pieces") => {
+                arity(0)?;
+                Ok(Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Str)))))
             }
             (Ty::TemplateText, "line") | (Ty::Place, "index" | "width") => {
                 arity(0)?;

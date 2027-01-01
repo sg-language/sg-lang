@@ -1,0 +1,99 @@
+// The pieces of a command (choice 4684). Those of a command made from one `$"..."` are the program's
+// own; one that another command is joined to, or that a template lent is written on, has pieces of
+// its own. A driver sees no difference: one piece more than values, each value where it was written.
+
+// A command as a driver reads it: its pieces in brackets, a value between each two.
+void show(read SqlText command) {
+    var pieces = command.pieces()
+    assert(pieces.length() == command.values().length() + 1)
+    string seen = $"[{pieces[0]}]".toString()
+    for at in 1..pieces.length() {
+        seen.write($" {command.values()[at - 1]} [{pieces[at]}]")
+    }
+    print($"{command}  =  {seen}")
+}
+
+// A part written on a command that is there already.
+void also(ref SqlText command, Template<SqlText> part) {
+    part.into(ref command)
+}
+
+// Every command of this place in the program has the same pieces.
+SqlText named(read string name) {
+    return $"select id from users where name = {name}"
+}
+
+void main() {
+    int id = 7
+    string name = "Ada"
+
+    print("-- from one template: values inside, at both ends, side by side, and none")
+    SqlText insert = $"insert into users values ({id}, {name})"
+    show(insert)
+    SqlText ends = $"{id} is {name}"
+    show(ends)
+    SqlText touching = $"{id}{name}"
+    show(touching)
+    SqlText fixed = $"select 1"
+    show(fixed)
+    SqlText empty = $""
+    show(empty)
+    var kept = $"kept {id}"
+    SqlText later = kept
+    show(later)
+    var ada = named("Ada")
+    var grace = named("Grace")
+    show(ada)
+    show(grace)
+
+    print("-- joined: at the start, inside, at the end, side by side, and one joined before")
+    SqlText filter = $"age > {30} and city = {"Ankara"}"
+    SqlText first = $"{filter} or id = {id}"
+    show(first)
+    SqlText inside = $"select * from users where id = {id} and ({filter}) limit {10}"
+    show(inside)
+    SqlText last = $"delete from users where {filter}"
+    show(last)
+    SqlText twice = $"{filter}{filter}"
+    show(twice)
+    SqlText deep = $"select count(*) from ({inside}) where id <> {id}"
+    show(deep)
+    SqlText nothing = $"{empty}{fixed}{empty}"
+    show(nothing)
+    SqlText alone = $"{filter}"
+    show(alone)
+    show(filter)
+
+    print("-- a text made while the program runs, alone and joined")
+    var table = SqlText.trusted("users_2026")
+    show(table)
+    SqlText chosen = $"select * from {table} where id = {id}"
+    show(chosen)
+
+    print("-- a template lent, written on a command that is whole")
+    also(ref ada, $" and id > {id}")
+    show(ada)
+    also(ref ada, $"{name}")
+    show(ada)
+    also(ref grace, $"{id} rows")
+    show(grace)
+    var joined = named("Joan")
+    also(ref joined, $"{filter}")
+    show(joined)
+    var same = named("Mary")
+    also(ref same, $"")
+    show(same)
+    also(ref table, $" where id = {id}")
+    show(table)
+    also(ref inside, $" offset {20}")
+    show(inside)
+
+    print("-- a copy stays what it was")
+    var copied = insert.clone()
+    also(ref insert, $" returning id")
+    var written = insert.clone()
+    also(ref insert, $", {name}")
+    show(copied)
+    show(written)
+    show(insert)
+}

@@ -1289,6 +1289,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     let _ = writeln!(out, "#define SG_THREADS {}", u8::from(threads));
     // Whether the runtime of the tasks is there (`TASK_RUNTIME`), not `locked` values alone.
     let _ = writeln!(out, "#define SG_TASKS {}", u8::from(emitter.made.contains("tasks")));
+    if emitter.made.contains("template pieces") {
+        out.push_str("#define SG_TEMPLATE_PIECES 1\n");
+    }
     if emitter.unwinds {
         out.push_str("#define SG_UNWIND 1\n");
         // Without optimization GCC stops with an error of its own (`internal compiler error: in
@@ -1523,7 +1526,13 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         match place {
             None => {
                 let (file, line) = sources.file_line(record.span.start);
-                let _ = writeln!(out, "static const sg_template sg_template_{name} = {{ {}, {}, {line} }};", text(&record.text), text(file));
+                let mut pieces = String::new();
+                if emitter.made.contains("template pieces") {
+                    let each: Vec<String> = record.pieces.iter().map(|piece| text(piece)).collect();
+                    let _ = writeln!(out, "static const sg_string sg_template_{name}_pieces[] = {{ {} }};", each.join(", "));
+                    let _ = write!(pieces, ", {}, sg_template_{name}_pieces", each.len());
+                }
+                let _ = writeln!(out, "static const sg_template sg_template_{name} = {{ {}, {}, {line}{pieces} }};", text(&record.text), text(file));
             }
             Some(index) => {
                 let at = &record.places[index];
@@ -10462,6 +10471,11 @@ impl<'a> Emitter<'a> {
         Ok(match name {
             "text" | "file" | "line" | "index" | "width" | "written" | "letter" => format!("({record})->{name}"),
             "template" => format!("({record})->of"),
+            "pieces" => {
+                self.made.insert("template pieces".to_string());
+                let (slice, temp) = (self.ctype(&Ty::Slice(Box::new(Ty::Str)), recv.span)?, self.temp());
+                format!("({{ const sg_template* {temp} = {record}; ({slice}){{ (sg_string*){temp}->pieces, {temp}->count }}; }})")
+            }
             _ => return self.place_format(&record, &args[0]),
         })
     }

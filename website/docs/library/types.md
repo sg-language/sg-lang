@@ -162,6 +162,7 @@ read-only data of the program, and the struct's `begin` is given it (see `interf
 | Signature | What it does |
 |---|---|
 | `string text(read this)` | The template as written between its quotes, the braces and what is in them included: `order {order.id} placed` |
+| `read string[] pieces(read this)` | The text before each value and after the last, as the program means it, its escapes read: one piece more than the values, an empty one where two values touch |
 | `string file(read this)` | The file the template is written in |
 | `int line(read this)` | The line it is written at, counted from 1 |
 

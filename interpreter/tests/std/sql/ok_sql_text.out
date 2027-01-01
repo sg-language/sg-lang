@@ -1,0 +1,33 @@
+-- from one template: values inside, at both ends, side by side, and none
+insert into users values ($1, $2)  =  [insert into users values (] 7 [, ] Ada [)]
+$1 is $2  =  [] 7 [ is ] Ada []
+$1$2  =  [] 7 [] Ada []
+select 1  =  [select 1]
+  =  []
+kept $1  =  [kept ] 7 []
+select id from users where name = $1  =  [select id from users where name = ] Ada []
+select id from users where name = $1  =  [select id from users where name = ] Grace []
+-- joined: at the start, inside, at the end, side by side, and one joined before
+age > $1 and city = $2 or id = $3  =  [age > ] 30 [ and city = ] Ankara [ or id = ] 7 []
+select * from users where id = $1 and (age > $2 and city = $3) limit $4  =  [select * from users where id = ] 7 [ and (age > ] 30 [ and city = ] Ankara [) limit ] 10 []
+delete from users where age > $1 and city = $2  =  [delete from users where age > ] 30 [ and city = ] Ankara []
+age > $1 and city = $2age > $3 and city = $4  =  [age > ] 30 [ and city = ] Ankara [age > ] 30 [ and city = ] Ankara []
+select count(*) from (select * from users where id = $1 and (age > $2 and city = $3) limit $4) where id <> $5  =  [select count(*) from (select * from users where id = ] 7 [ and (age > ] 30 [ and city = ] Ankara [) limit ] 10 [) where id <> ] 7 []
+select 1  =  [select 1]
+age > $1 and city = $2  =  [age > ] 30 [ and city = ] Ankara []
+age > $1 and city = $2  =  [age > ] 30 [ and city = ] Ankara []
+-- a text made while the program runs, alone and joined
+users_2026  =  [users_2026]
+select * from users_2026 where id = $1  =  [select * from users_2026 where id = ] 7 []
+-- a template lent, written on a command that is whole
+select id from users where name = $1 and id > $2  =  [select id from users where name = ] Ada [ and id > ] 7 []
+select id from users where name = $1 and id > $2$3  =  [select id from users where name = ] Ada [ and id > ] 7 [] Ada []
+select id from users where name = $1$2 rows  =  [select id from users where name = ] Grace [] 7 [ rows]
+select id from users where name = $1age > $2 and city = $3  =  [select id from users where name = ] Joan [age > ] 30 [ and city = ] Ankara []
+select id from users where name = $1  =  [select id from users where name = ] Mary []
+users_2026 where id = $1  =  [users_2026 where id = ] 7 []
+select * from users where id = $1 and (age > $2 and city = $3) limit $4 offset $5  =  [select * from users where id = ] 7 [ and (age > ] 30 [ and city = ] Ankara [) limit ] 10 [ offset ] 20 []
+-- a copy stays what it was
+insert into users values ($1, $2)  =  [insert into users values (] 7 [, ] Ada [)]
+insert into users values ($1, $2) returning id  =  [insert into users values (] 7 [, ] Ada [) returning id]
+insert into users values ($1, $2) returning id, $3  =  [insert into users values (] 7 [, ] Ada [) returning id, ] Ada []

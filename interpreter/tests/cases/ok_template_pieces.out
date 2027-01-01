@@ -1,0 +1,45 @@
+3:
+  [insert into users values (]
+  [, ]
+  [)]
+3:
+  []
+  []
+  []
+1:
+  [select 1]
+1:
+  []
+3:
+  [tab	"quoted" {braces} ]
+  [ çğ 東 😀]
+  [
+]
+2:
+  [select *
+  from users
+ where id = ]
+  []
+3:
+  [kept ]
+  [ and ]
+  []
+2:
+  [of ]
+  [.]
+2:
+  [of ]
+  [.]
+3:
+  [lent ]
+  [, ]
+  [!]
+lent <7>, <Ada>!
+3:
+  [noted ]
+  [ of ]
+  []
+0 id
+1 name
+of 
+insert into users values (

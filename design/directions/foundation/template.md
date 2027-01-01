@@ -157,15 +157,16 @@ What SG takes from them, by what they had to take back ([choice
 
    | Record | What it gives |
    |---|---|
-   | `TemplateText` | `text()`, the text as written between the quotes, `order {order.id} placed for {customer.id}`, with its widths and letters; `file()` and `line()`, where it is written |
+   | `TemplateText` | `text()`, the text as written between the quotes, `order {order.id} placed for {customer.id}`, with its widths and letters; `pieces()`, the text before each value and after the last, its escapes read, one more than the values ([choice 4684](../../decisions/2027-01-01.md#a-command-lends-the-pieces-the-program-wrote)); `file()` and `line()`, where it is written |
    | `Place` | `index()`, its number among the values of the template; `written()`, the text its value was written by (`order.id`, `lines.count()`); `width()`; `letter()`, the letter and its number as written (`F2`, empty when none is); `template()`; and `format(value)`, the text `$"{value,8:F2}"` writes of the value at this place, as `print` writes it when no letter is |
 
    Each is given as the address of its record, one word that owns nothing and is copied, as a `Func` is, so a type
    keeps one in a field (the key of a cache, the template of a line) with no copy and no borrow. They are types of
    the language, which gain members without breaking a type that reads them ([choice
-   3147](../../decisions/2026-12-08.md#growing-without-breaking)): the pieces with their escapes read and the list
-   of the places when a type asks for them, and the hash of the text, the same in every build and every run, by
-   which a catalog read at the start finds a message without hashing it, with `Message`.
+   3147](../../decisions/2026-12-08.md#growing-without-breaking)): the pieces with their escapes read came with the
+   first type that asked for them, the `SqlText` of a command; the list of the places comes when a type asks for it,
+   and the hash of the text, the same in every build and every run, by which a catalog read at the start finds a
+   message without hashing it, with `Message`.
 
 ## The values
 

@@ -192,7 +192,7 @@ CFunc<raw void, void> transient() {
 
 // The text SQLite is given for a command of these pieces: the pieces, with `?1`, `?2` between them for
 // its values.
-string textOf(read List<string> pieces) {
+string textOf(read string[] pieces) {
     if pieces.length() == 1 {
         return pieces[0].clone()
     }
@@ -335,7 +335,7 @@ struct Split {
     nint from
 }
 
-Split splitAt(read List<string> pieces, nint consumed) {
+Split splitAt(read string[] pieces, nint consumed) {
     nint at = 0
     nint pieceStart = 0
     for piece in 0..pieces.length() {
@@ -772,7 +772,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Where the one statement of a command of these pieces is among those kept, prepared now when it
     // is not there.
-    Result<nint, DbError> only(ref this, read List<string> pieces) {
+    Result<nint, DbError> only(ref this, read string[] pieces) {
         var text = textOf(pieces)
         var found = this.placed.get(text)
         if found is not null {
@@ -976,7 +976,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Prepares the first statement of a text of these pieces and binds its values, and keeps the
     // statements after it: `false` when the text holds only comments.
-    Result<bool, DbError> start(ref this, read List<string> pieces, read List<DbValue> values) {
+    Result<bool, DbError> start(ref this, read string[] pieces, read List<DbValue> values) {
         var text = textOf(pieces)
         nint length = text.length()
         // Only a text of one statement is kept, so one kept has nothing after it.
