@@ -23,7 +23,7 @@
 //! Where a text cannot be parted, or a unit does not compile, the program is compiled in one text
 //! as before (`main.rs`), which also words the errors of a program's own files of C.
 
-use std::collections::HashMap;
+use crate::quick::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -175,42 +175,6 @@ const EXPECT: u32 = 55;
 /// The functions an `await` of a channel starts with, names as any other: most of what is sent and received goes on at once, so
 /// that a round of a loop with one of them takes no longer than its calls. They are numbered after the words above.
 const AT_ONCE: &[&str] = &["sg_chan_start", "sg_sel_begin"];
-
-/// A quick sum of a name, for the table of the names of one text.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Quick(u64);
-
-impl Quick {
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl std::hash::Hasher for Quick {
-    fn write(&mut self, bytes: &[u8]) {
-        let (parts, rest) = bytes.as_chunks::<8>();
-        for part in parts {
-            self.add(u64::from_le_bytes(*part));
-        }
-        let mut last = [0u8; 8];
-        last[..rest.len()].copy_from_slice(rest);
-        self.add(u64::from_le_bytes(last));
-    }
-    fn write_u32(&mut self, n: u32) {
-        self.add(u64::from(n));
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-    fn write_u8(&mut self, n: u8) {
-        self.add(u64::from(n));
-    }
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 29)
-    }
-}
-
-type Table<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Quick>>;
 
 /// A word or a sign of the head of an item: a sign has no name (`NONE`).
 #[derive(Clone, Copy)]
@@ -614,7 +578,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
         return Err("the C is too long".to_string());
     }
     let mut text = Text { bytes: Vec::new(), items: Vec::new(), given: Vec::new(), used: Vec::with_capacity(1 << 18), looped: Vec::new(), called: Vec::new(), numbered: Vec::new(), names: Vec::new(), marks: Vec::new(), files: Vec::new(), made: (usize::MAX, usize::MAX) };
-    let mut table: Table<&[u8], u32> = Table::with_capacity_and_hasher(1 << 15, Default::default());
+    let mut table: HashMap<&[u8], u32> = HashMap::with_capacity_and_hasher(1 << 15, Default::default());
     for (number, &(from, len)) in names.iter().enumerate() {
         table.insert(&bytes[from as usize..(from + len) as usize], number as u32);
     }
@@ -622,7 +586,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     // The item each name was last seen in.
     let mut last_in = vec![NONE; names.len()];
     let mut called_in = vec![NONE; names.len()];
-    let mut files: Table<&[u8], u32> = Table::default();
+    let mut files: HashMap<&[u8], u32> = HashMap::default();
     let mut reading = Reading::new();
     let mut line = (1u32, 0u32);
     let mut line_starts = true;
@@ -1233,7 +1197,7 @@ const C_LINES: &str = "#line 1 \"sg.c\"\n";
 /// unit after it another; the program's own files of C stand between two marks.
 fn before(code: &str, lines: bool) -> Before {
     use crate::emit_c::{MADE_BEGIN, STD_C_BEGIN, STD_C_END};
-    let mut made = Before { text: String::with_capacity(code.len() / 2), files: Vec::new(), of: HashMap::new(), own: false };
+    let mut made = Before { text: String::with_capacity(code.len() / 2), files: Vec::new(), of: HashMap::default(), own: false };
     let (front, back) = match code.split_once(STD_C_BEGIN).and_then(|(front, rest)| Some((front, rest.split_once(STD_C_END)?.1))) {
         Some((front, back)) => (front, back),
         None => (code, ""),
@@ -1241,7 +1205,7 @@ fn before(code: &str, lines: bool) -> Before {
     if lines {
         made.text.push_str(C_LINES);
     }
-    let mut known: HashMap<&str, u32> = HashMap::new();
+    let mut known: HashMap<&str, u32> = HashMap::default();
     let mut file: Option<u32> = None;
     for line in front.split_inclusive('\n').chain(back.split_inclusive('\n')) {
         if let Some(mark) = line.strip_prefix("#line ") {
@@ -1361,7 +1325,7 @@ struct Plan<'t> {
     seen_at: Vec<u32>,
     units: Vec<Held>,
     /// The names the numbered places have in the units, by the function they are in.
-    renamed: Table<u32, String>,
+    renamed: HashMap<u32, String>,
     /// The first file of C of the program: what comes after it may need it.
     first_file: usize,
     /// See `weights_together`.
@@ -1468,7 +1432,7 @@ impl<'t> Plan<'t> {
             unit: vec![NONE; count],
             seen_at: (0..count as u32).collect(),
             units: Vec::new(),
-            renamed: Table::default(),
+            renamed: HashMap::default(),
             first_file: text.items.iter().position(|item| item.kind == Kind::File).unwrap_or(usize::MAX),
             together: Vec::new(),
             of_file: text.items.iter().map(|item| item.kind == Kind::Function && text.given(item).first().is_some_and(|name| before.file_of(text.name(*name)).is_some_and(|file| !file.starts_with(BUILT_IN)))).collect(),
@@ -1747,9 +1711,7 @@ impl<'t> Plan<'t> {
                 }
                 let adds: usize = cluster.iter().map(|number| (text.items[*number as usize].to - text.items[*number as usize].from) as usize).sum();
                 // Where a unit ends is told by the name after it, so that a function more moves no other end.
-                let mut sum = Quick::default();
-                std::hash::Hasher::write(&mut sum, name_of(head));
-                if !unit.is_empty() && (size + adds > most || (size >= least && std::hash::Hasher::finish(&sum) % one_in == 0)) {
+                if !unit.is_empty() && (size + adds > most || (size >= least && crate::quick::sum(name_of(head)).is_multiple_of(one_in))) {
                     units.push(held(count, std::mem::take(&mut unit)));
                     (size, count) = (0, count + 1);
                 }
@@ -1857,7 +1819,7 @@ impl<'t> Plan<'t> {
     fn wanted(&self, unit: u32) -> std::collections::HashSet<u32> {
         let (text, sizes, held) = (self.text, self.sizes, &self.units[unit as usize]);
         // How much more may be on the way from each: the most by any way that leads to it.
-        let mut found: HashMap<u32, u32> = HashMap::new();
+        let mut found: HashMap<u32, u32> = HashMap::default();
         let mut left: std::collections::VecDeque<(u32, bool, u32)> = std::collections::VecDeque::new();
         for number in &held.items {
             let at = *number as usize;
@@ -2008,7 +1970,7 @@ impl<'t> Plan<'t> {
     fn ordered(&self, needs: &[Need]) -> Vec<Need> {
         let text = self.text;
         let is_body = |need: &Need| need.role != Role::Seen && text.items[need.item as usize].kind == Kind::Function;
-        let mut gives: Table<u32, Vec<u32>> = Table::default();
+        let mut gives: HashMap<u32, Vec<u32>> = HashMap::default();
         for (number, need) in needs.iter().enumerate() {
             for name in text.given(&text.items[need.item as usize]) {
                 gives.entry(*name).or_default().push(number as u32);
