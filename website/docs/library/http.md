@@ -1569,11 +1569,12 @@ and `Multipart(HttpMultipartContent parts)` ([Forms and parts sent](#forms-and-p
 
 A body that is a stream is read as it is sent, in pieces of 64 KB, and never held whole, so a file of any size goes
 out in the memory of one piece. With `length` the request says `content-length`, and the stream gives exactly that
-many bytes: fewer or more is `Io(InvalidInput)`, and the end of the body is not sent. Without it the body goes in
-chunks. A stream that fails is `Io` of its error, a read whose token is cancelled `Cancelled`, and the connection is
-closed after each. A stream is read once, so a request whose stream was read is not sent again, whatever its method;
-the pool does not take a connection its server let go of while it was idle, so such a request does not fail on one.
-The stream is an `IHttpBodyStream`, an `IAsyncReader` that may go to another task, since the call runs as one:
+many bytes: fewer or more is `Io(InvalidInput)`, and the server sees the body cut, never a part of it as the whole,
+since the last piece waits until the stream has ended. Without it the body goes in chunks. A stream that fails is
+`Io` of its error, a read whose token is cancelled `Cancelled`, and the connection is closed after each. A stream is
+read once, so a request whose stream was read is not sent again, whatever its method; the pool does not take a
+connection its server let go of while it was idle, so such a request does not fail on one. The stream is an
+`IHttpBodyStream`, an `IAsyncReader` that may go to another task, since the call runs as one:
 
 ```sg
 // Lines of a log, made as they are read.

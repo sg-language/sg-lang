@@ -98,9 +98,10 @@ public open union HttpBody {
     Bytes(List<byte> bytes)
     // Read to its end and sent as it comes, in pieces of 64 KB, never held whole: with `length`
     // the request says `content-length` and the stream gives exactly that many bytes, fewer or
-    // more being `Io(InvalidInput)`; without it the body goes in chunks. A stream is read once:
-    // the request is sent again on a new connection only when nothing was read from it yet. A
-    // failure of the stream is `Io` of its error, a cancellation of its read `Cancelled`.
+    // more being `Io(InvalidInput)`, the server seeing the body cut; without it the body goes in
+    // chunks. A stream is read once: the request is sent again on a new connection only when
+    // nothing was read from it yet. A failure of the stream is `Io` of its error, a cancellation
+    // of its read `Cancelled`.
     Stream(IHttpBodyStream* reader, long? length)
     // A form of `application/x-www-form-urlencoded`, held whole; the client says its type.
     Form(HttpFormContent form)
@@ -818,12 +819,22 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
         sent = try await conn.beginAsync(request.method, request.url, request.headers, length, token)
         if sent {
             if ref request.body is Stream(reader, _) {
+                if length == 0 {
+                    // The head is the whole request, so it waits as the last piece of a body does.
+                    // A stream that has ended gave nothing: the request may still be sent again.
+                    taken = true
+                    try await httpEndedAsync(ref reader, token)
+                    taken = false
+                }
                 // The head goes before the stream is read, as Go's does for a body not held in
                 // memory, so that the server has the request while a slow stream makes its first
                 // piece; a connection that fails here is found before the stream was read.
                 try await conn.sendOutAsync(token)
                 taken = true
-                try await httpStreamBodyAsync(ref conn, ref reader, length, token)
+                if length != 0 {
+                    try await httpCopyAsync(ref conn, ref reader, length, token)
+                }
+                try await conn.endAsync(token)
             }
         }
     } else {
@@ -836,21 +847,18 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
     return Ok(true)
 }
 
-// Sends a body read from `reader` as it comes, in pieces of 64 KB, and ends it; with `length`, a
-// stream that gives fewer or more bytes is `Io(InvalidInput)`, and its end is not sent.
-async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
-    try await httpCopyAsync(ref conn, ref reader, length, token)
-    return await conn.endAsync(token)
-}
-
 // Sends what `reader` gives, in pieces of 64 KB: with `length` exactly so many bytes, fewer or more
-// being `Io(InvalidInput)`. It stops when the server answered before the body went, or stopped
-// reading it: the rest of the stream is not read for nothing, and its answer is read next (choice
-// 3464).
+// being `Io(InvalidInput)`. Over HTTP/1.1 a body is whole for the server once its length has come,
+// so the last piece waits until the stream has ended: one that has more is never taken for whole
+// (choice 4677). It stops when the server answered before the body went, or stopped reading it: the
+// rest of the stream is not read for nothing, and its answer is read next (choice 3464).
 async Result<void, HttpClientError> httpCopyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
     // A list, as every large buffer of a function that waits: an array would stand in the task.
     var buffer = List<byte>.repeat(0, HttpStreamPiece)
     var left = length ?? -1
+    if left == 0 {
+        return await httpEndedAsync(ref reader, token)
+    }
     while left != 0 && !conn.sendBroke {
         var room = buffer.length()
         if left > 0 && left < room {
@@ -863,16 +871,22 @@ async Result<void, HttpClientError> httpCopyAsync(ref HttpClientConnection<HttpS
             }
             break
         }
+        if n == left {
+            try await httpEndedAsync(ref reader, token)
+        }
         try await conn.writeAsync(buffer[0..n], token)
         if left > 0 {
             left -= n
         }
     }
-    if !conn.sendBroke && length is not null {
-        // The stream is at the length: it must end there.
-        if try httpStreamRead(await reader.readBytesAsync(ref buffer[0..1], token)) > 0 {
-            return Error(HttpClientError.Io(IoError.InvalidInput))
-        }
+    return Ok()
+}
+
+// Whether a stream that gave its length ends there: `Io(InvalidInput)` when it has more.
+async Result<void, HttpClientError> httpEndedAsync(ref IHttpBodyStream* reader, read CancellationToken token) {
+    var more = byte[1](0)
+    if try httpStreamRead(await reader.readBytesAsync(ref more[..], token)) > 0 {
+        return Error(HttpClientError.Io(IoError.InvalidInput))
     }
     return Ok()
 }

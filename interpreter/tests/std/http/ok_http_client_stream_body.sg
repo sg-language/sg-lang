@@ -1,12 +1,23 @@
 // A body of `HttpClient` read from a stream as it is sent (choice 3451): with a length it goes out
 // with `content-length`, without one in chunks, in either case read in uneven pieces and never
-// held whole; a stream shorter or longer than its length is `Io(InvalidInput)`, a stream that fails
-// is `Io` of its error, a read cancelled is `Cancelled`, and the client carries on after each. A
+// held whole; a stream shorter or longer than its length is `Io(InvalidInput)`, and the server never
+// takes what came of it for a whole body (choice 4677); a stream that fails is `Io` of its error, a
+// read cancelled is `Cancelled`, and the client carries on after each. A
 // connection a server let go of while idle is not taken from the pool (choice 3453), so a stream
 // and a `POST`, which are not sent twice, go on a new one. The twin `send` waits on the thread.
 
 struct Echo : IHttpApplication {
+    // The bodies sent to `/seen` that came whole.
+    shared locked List<string> whole
+
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/seen" {
+            var n = try await count(ref ctx)
+            lock this.whole as w {
+                w.add($"{n} bytes by {ctx.request.method()}".toString())
+            }
+            return await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
+        }
         var chunked = ctx.request.header("transfer-encoding") is not null
         var length = (string.fromUtf8(ctx.request.header("content-length") ?? "-".asBytes()) ?? "?").clone()
         ctx.request.setMaxBodyBytes(null)
@@ -44,14 +55,16 @@ async Result<long, IoError> count(ref HttpContext ctx) {
     }
 }
 
-// Gives `total` bytes, byte `i` being `i % 251`, in reads of 1 to 9,000 bytes in turn, then fails
-// with `fault` when one is given; each read waits `pause` milliseconds on the token.
+// Gives `total` bytes, byte `i` being `i % 251`, in reads of 1 to 9,000 bytes in turn, or as many as
+// the buffer holds when it `fills` it, as a file does; then fails with `fault` when one is given.
+// Each read waits `pause` milliseconds on the token.
 struct Pattern : IHttpBodyStream {
     long total
     long at
     nint step
     IoError? fault
     int pause
+    bool fills = false
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         if this.pause > 0 {
@@ -66,7 +79,7 @@ struct Pattern : IHttpBodyStream {
             return Ok(0)
         }
         this.step = this.step % 9000 + 1 + this.step / 3
-        var n = buffer.length().min(this.step)
+        var n = this.fills ? buffer.length() : buffer.length().min(this.step)
         if this.total - this.at < n {
             n = (nint)(this.total - this.at)
         }
@@ -92,6 +105,13 @@ HttpRequestMessage streamed(int port, IHttpBodyStream* reader, long? length) {
     return request
 }
 
+// `total` bytes said to be `length`, sent to where the server keeps what came whole.
+HttpRequestMessage seen(int port, HttpMethod method, long total, long length) {
+    var request = HttpRequestMessage(method, at(port, "/seen"))
+    request.body = HttpBody.Stream(new Pattern { total = total, at = 0, step = 1, fault = null, pause = 0, fills = true }, length)
+    return request
+}
+
 async void show(read string name, Result<HttpAnswer, HttpClientError> sent, read CancellationToken token) {
     match sent {
         Ok(answer) => {
@@ -114,9 +134,15 @@ async Result<void, IoError> asking(int port, int brief, CancellationSource stop)
     await show("nothing, length 0", await api.sendAsync(streamed(port, pattern(0), 0), token), token)
     await show("nothing, in chunks", await api.sendAsync(streamed(port, pattern(0), null), token), token)
     await show("one byte", await api.sendAsync(streamed(port, pattern(1), 1), token), token)
-    await show("50 bytes said to be 100", await api.sendAsync(streamed(port, pattern(50), 100), token), token)
-    await show("150 bytes said to be 100", await api.sendAsync(streamed(port, pattern(150), 100), token), token)
-    await show("65,536 bytes said to be 65,535", await api.sendAsync(streamed(port, pattern(65536), 65535), token), token)
+    await show("50 bytes said to be 100", await api.sendAsync(seen(port, HttpMethod.Post, 50, 100), token), token)
+    await show("150 bytes said to be 100", await api.sendAsync(seen(port, HttpMethod.Post, 150, 100), token), token)
+    await show("65,536 bytes said to be 65,535", await api.sendAsync(seen(port, HttpMethod.Post, 65536, 65535), token), token)
+    await show("200,000 bytes said to be 131,072", await api.sendAsync(seen(port, HttpMethod.Post, 200000, 131072), token), token)
+    await show("10 bytes said to be 0", await api.sendAsync(seen(port, HttpMethod.Post, 10, 0), token), token)
+    // A `PUT` may be sent again, and this one finds a connection kept open. After its one byte the
+    // stream has ended, so a second try would take it for an empty body.
+    await show("5 bytes", await api.sendAsync(seen(port, HttpMethod.Post, 5, 5), token), token)
+    await show("a PUT of 1 byte said to be 0", await api.sendAsync(seen(port, HttpMethod.Put, 1, 0), token), token)
     var failing = new Pattern { total = 70000, at = 0, step = 1, fault = IoError.PermissionDenied, pause = 0 }
     await show("a stream that fails, in chunks", await api.sendAsync(streamed(port, failing, null), token), token)
     failing = new Pattern { total = 70000, at = 0, step = 1, fault = IoError.PermissionDenied, pause = 0 }
@@ -162,9 +188,10 @@ async Result<void, IoError> serve(HttpServer<Echo> server, CancellationToken tok
 }
 
 async Result<void, IoError> main() {
-    var server = HttpServer(Echo {}, HttpServerOptions { stopOnSignals = false })
+    var whole = new shared locked List<string>()
+    var server = HttpServer(Echo { whole = share whole }, HttpServerOptions { stopOnSignals = false })
     try server.listen("127.0.0.1:0")
-    var brief = HttpServer(Echo {}, HttpServerOptions { connection = HttpOptions { idleTimeout = 500 }, stopOnSignals = false })
+    var brief = HttpServer(Echo { whole = share whole }, HttpServerOptions { connection = HttpOptions { idleTimeout = 500 }, stopOnSignals = false })
     try brief.listen("127.0.0.1:0")
     var stop = CancellationSource()
     var token = stop.token()
@@ -173,5 +200,11 @@ async Result<void, IoError> main() {
     try await server.runAsync(token)
     try await other
     try await client
+    // Of the bodies with a length that was wrong, none.
+    lock whole as w {
+        for body in read w {
+            print($"came whole: {body}")
+        }
+    }
     return Ok()
 }
