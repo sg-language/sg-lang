@@ -150,6 +150,31 @@ fn a_wrong_declaration_leaves_the_others_known() {
     assert!(wrong.is_empty(), "{} of {broken}:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// A type made from a template whose `value` or `text` is not written yet, or both, is told as
+/// one mistake, and the editor knows the type with what it has and the function that takes a
+/// template of it (choice 4685): it is being written. One with a name taken twice is left out.
+#[test]
+fn a_type_made_from_a_template_is_known_before_its_members_are() {
+    let path = Path::new("page.sg");
+    let text = "    void text(ref this, read string piece) {\n        this.made.write(piece)\n    }\n\n";
+    let value = "    void value<T>(ref this, read T value) where T : IFormattable {\n        this.made.write($\"{value}\")\n    }\n\n";
+    let program = |members: &str, more: &str| format!("struct Page : IFromTemplate {{\n    string made\n\n{members}    nint size(read this) {{\n        return this.made.length()\n    }}\n}}\n{more}\nvoid show(Template<Page> template) {{\n    var page = Page {{ made = \"\" }}\n    template.into(ref page)\n    print(page.size())\n}}\n\nvoid main() {{\n    show($\"a {{1}}\")\n}}\n");
+    let known = |text: &str| {
+        let (told, seen) = examined(path, text).expect("it loads");
+        let names: Vec<String> = declared(&seen.expect("it has an index")).into_keys().map(|(_, name)| name).collect();
+        (told.into_iter().map(|diag| diag.msg).collect::<Vec<_>>(), names)
+    };
+    assert_eq!(known(&program(&format!("{text}{value}"), "")), (vec![], ["Page.made", "main", "show", "Page.size", "Page.text", "Page.value", "Page", "T"].map(str::to_string).to_vec()));
+    for (members, lacks, has) in [(text, "value", vec!["Page.text", "Page"]), (value, "text", vec!["Page.value", "Page", "T"]), ("", "text", vec!["Page"])] {
+        let (told, names) = known(&program(members, ""));
+        assert_eq!(told, [format!("`Page` is `IFromTemplate`, and has no `{lacks}`")]);
+        assert_eq!(names, [vec!["Page.made", "main", "show", "Page.size"], has].concat());
+    }
+    let (told, names) = known(&program(text, "\nstruct Page {\n    int number\n}\n"));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(names.contains(&"main".to_string()), "{names:?}");
+}
+
 /// The programs of `tests/cases` that fail: the editor has an index for each but those whose
 /// mistake is found before the checker reads a declaration, in the files beside the program
 /// (`embed`, a C file) and in the libraries an `extern` block names.
