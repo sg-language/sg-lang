@@ -137,6 +137,8 @@ const uint TimestampKind = 1114
 const uint TimestamptzKind = 1184
 const uint NumericKind = 1700
 const uint UuidKind = 2950
+const uint JsonKind = 114
+const uint JsonbKind = 3802
 
 // What the server counts a moment in and a day from: microseconds, and the year 2000, so many of them and
 // so many days after 1970.
@@ -386,9 +388,9 @@ bool isText(uint kind) {
 
 // Whether the driver reads a value of `kind` from the server's own bytes to what it reads from its
 // text. A `float4` is another `double` than the shortest text of it, and a `"char"` above 127 has a text
-// of its own.
+// of its own. The bytes of a `json` are its text, and those of a `jsonb` a 1 before it (choice 4686).
 bool readsBytes(uint kind) {
-    return mapped(kind) && kind != Float4Kind && kind != CharKind
+    return mapped(kind) && kind != Float4Kind && kind != CharKind || kind == JsonKind || kind == JsonbKind
 }
 
 // The name the server gives a kind of its own that no variant of `DbValue` holds: those the manual gives
@@ -1526,6 +1528,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         while this.row.length() > (nint)count {
             _ = this.row.removeLast()
         }
+        // `keepOther` writes over what the row before held, which was of the same kind.
+        for place in 0..this.row.length() {
+            if this.row[place] is Other(_) {
+                this.row[place] = DbValue.Null
+            }
+        }
         while this.row.length() < (nint)count {
             this.row.add(DbValue.Null)
         }
@@ -1838,9 +1846,23 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 var moment => this.row[place] = DbValue.Time(moment)
             }
         } else {
-            this.row[place] = DbValue.Other(DbOther { type = this.kindName(kind), text = text.clone() })
+            this.keepOther(place, kind, text)
         }
         return Ok()
+    }
+
+    // Puts a value of a kind of the server's own at its place in `row`, in the memory of the one the row
+    // before had there.
+    void keepOther(ref this, nint place, uint kind, read string text) {
+        match ref this.row[place] {
+            Other(kept) => {
+                kept.text.clear()
+                kept.text.write(text)
+                return
+            }
+            _ => {}
+        }
+        this.row[place] = DbValue.Other(DbOther { type = this.kindName(kind), text = text.clone() })
     }
 
     // The name the server gave a kind, or its number when it could not say.
@@ -1910,6 +1932,11 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             var data = List<byte>()
             data.addAll(bytes)
             this.row[place] = DbValue.Bytes(data)
+        } else if kind == JsonKind || kind == JsonbKind && length > 0 && bytes[0] == 1 {
+            match string.fromUtf8(kind == JsonKind ? bytes : bytes[1..]) {
+                Ok(text) => this.keepOther(place, kind, text)
+                Error(_) => return Error(this.unread(place))
+            }
         } else {
             return Error(this.unread(place))
         }

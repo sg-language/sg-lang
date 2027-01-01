@@ -1545,7 +1545,9 @@ async Result<void, DbError> bytesAsked() {
     // One column with no bytes the driver reads to the same value is enough for all to come as texts.
     assert(try await thrice(ref db, $"select 1::float8 / 3, 0.5::float4, 1") == List<double> { rounded, rounded, rounded })
     assert(try await thrice(ref db, $"select 1::float8 / 3, 'a'::\"char\", 1") == List<double> { rounded, rounded, rounded })
-    assert(try await thrice(ref db, $"select 1::float8 / 3, '[1]'::jsonb, 1") == List<double> { rounded, rounded, rounded })
+    assert(try await thrice(ref db, $"select 1::float8 / 3, array[1], 1") == List<double> { rounded, rounded, rounded })
+    // The kinds of JSON have bytes the driver reads.
+    assert(try await thrice(ref db, $"select 1::float8 / 3, '[1]'::jsonb, '[1]'::json") == List<double> { rounded, exact, exact })
     // So do those of a command that is not kept.
     assert(try await thrice(ref db, $"/* ; */ select 1::float8 / 3") == List<double> { rounded, rounded, rounded })
     // Each of a batch asks by its own statement, the first of two in one trip by what is known before it.
@@ -1584,7 +1586,8 @@ async Result<void, DbError> bytesAsTexts() {
         $"select {h}::float8 / 3.0, {h}::float8 * 1e-200, 1.0 / g, sqrt(g::float8), g::float8, -g::float8 / 7".toString(),
         $"select timestamptz '1970-01-01 00:00:00+00' + ({h} % 9000000000000000) * interval '1 microsecond', timestamp '1999-12-31 23:59:59.999999' + ({h} % 7000000000000000) * interval '1 microsecond'".toString(),
         $"select date '0001-01-01' + (abs({h}) % 3652058)::int, time '00:00' + (abs({h}) % 86400000000) * interval '1 microsecond'".toString(),
-        "select md5(g::text)::uuid, decode(repeat(md5(g::text), g % 4), 'hex'), repeat(md5(g::text), g % 3), (g::text)::varchar(9), (g::text)::char(7), ('n' || g)::name"
+        "select md5(g::text)::uuid, decode(repeat(md5(g::text), g % 4), 'hex'), repeat(md5(g::text), g % 3), (g::text)::varchar(9), (g::text)::char(7), ('n' || g)::name",
+        "select jsonb_build_object('n', g, 'text', repeat(md5(g::text), g % 4), 'list', jsonb_build_array(null, true, g / 8.0)), ('{ \"b\": ' || g || ' , \"a\" : \"çğ 東\" }')::json, case when g % 3 > 0 then to_jsonb(g::text) end, g::numeric / 8"
     }
     var commands = List<string>()
     for command in read many {
@@ -1597,6 +1600,7 @@ async Result<void, DbError> bytesAsTexts() {
         "select timestamptz '1677-09-21 00:12:43.145225+00', timestamptz '2262-04-11 23:47:16.854775+00', timestamp '2000-01-01', timestamptz '1999-12-31 23:59:59.999999+00'",
         "select date '0001-01-01', date '9999-12-31', date '2000-01-01', date '1999-12-31', time '00:00', time '23:59:59.999999'",
         "select null::int8, null::numeric, null::timestamptz, null::text, 1, null::bytea, ''::text, ''::bytea",
+        "select 'null'::jsonb, 'null'::json, '\"\"'::jsonb, '\"\"'::json, '{}'::jsonb, ' [ ] '::json, null::jsonb, null::json, '1.50'::jsonb",
         "select '79228162514264337593543950335'::numeric, '-79228162514264337593543950335'::numeric, '0.0000000000000000000000000001'::numeric, '1.10'::numeric, '0'::numeric, '0.00'::numeric, '-0.50'::numeric, '10000'::numeric, '100000000'::numeric, '0.00010000'::numeric"
     })
     // The errors say what the server holds, as its text does.
@@ -1630,6 +1634,47 @@ async Result<void, DbError> bytesAsTexts() {
 
 test "a value read from the server's bytes is the one read from its text, and so is the error of one no kind of SG holds" {
     try bytesAsTexts().wait()
+}
+
+// The kind and the text of every value of `command`, `null` for one that is null: none is of a kind SG has.
+async Result<List<string>, DbError> othersOf(ref DbConnection db, SqlText command) {
+    var found = List<string>()
+    var (values, error) = try await valuesOf(ref db, command)
+    assert(error == "")
+    for value in read values {
+        match value {
+            Null => found.add("null")
+            Other(held) => found.add($"{held.type} {held.text}".toString())
+            var other => panic($"{other} is no kind of the server's own")
+        }
+    }
+    return Ok(found)
+}
+
+async Result<void, DbError> othersInTurn() {
+    var db = try await connect()
+    // Longer and shorter from row to row, with nulls between: as texts at first, then as bytes.
+    var expected = List<string>()
+    for n in 1..61 {
+        expected.add(n % 4 == 0 ? "null" : $"jsonb \"{"x".repeat(n * 37 % 100)}\"".toString())
+        expected.add($"json [{n * 7919}]".toString())
+    }
+    for _ in 0..3 {
+        var found = try await othersOf(ref db, $"select case when g % 4 > 0 then to_jsonb(repeat('x', g * 37 % 100)) end, ('[' || g * 7919 || ']')::json from generate_series(1, 60) g")
+        assert(found == expected)
+    }
+    // Another kind in the same place has its own name, after a row of bytes and after one of texts.
+    for _ in 0..3 {
+        assert(try await othersOf(ref db, $"select '10.0.0.0/24'::cidr, '{{}}'::jsonb") == List<string> { "cidr 10.0.0.0/24", "jsonb {}" })
+        assert(try await othersOf(ref db, $"select '{{}}'::json, '1 day'::interval") == List<string> { "json {}", "interval 1 day" })
+        assert(try await othersOf(ref db, $"select '[2]'::jsonb, '[3]'::json") == List<string> { "jsonb [2]", "json [3]" })
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a value of a kind of the server's own is what its row holds, whatever the row before held in its place" {
+    try othersInTurn().wait()
 }
 
 async Result<void, DbError> preparedRefused() {
@@ -1919,7 +1964,12 @@ async Result<void, DbError> bytesOfNoKind() {
         Held { kind = 1700, text = "1", bytes = highestFirst(0, 7) },
         Held { kind = 1700, text = "1", bytes = highestFirst(1 << 48, 8) },
         Held { kind = 1700, text = "1", bytes = highestFirst(0xFFFF << 48, 8) },
-        Held { kind = 1700, text = "1", bytes = highestFirst(0, 10) }
+        Held { kind = 1700, text = "1", bytes = highestFirst(0, 10) },
+        // A `jsonb` with nothing before its text, and with another number than 1 there, and texts that are not UTF-8.
+        Held { kind = 3802, text = "{}", bytes = List<byte>() },
+        Held { kind = 3802, text = "{}", bytes = List<byte> { 2, '{', '}' } },
+        Held { kind = 3802, text = "{}", bytes = List<byte> { 1, '"', 0xFF, '"' } },
+        Held { kind = 114, text = "{}", bytes = List<byte> { '"', 0xFF, '"' } }
     }
     nint unread = held.length()
     // Moments no server holds are told as far as a calendar goes, and the last is a value again.
