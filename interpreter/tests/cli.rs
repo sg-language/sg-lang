@@ -9450,6 +9450,14 @@ async void main() {
     assert_eq!((said.0, said.2.as_str()), (0, ""));
     assert_eq!(run("release", false), said);
     assert_eq!(run("release", true), said, "a variable of the environment reached the allocator");
+    // Whose a block is, its address tells where the C library's lie above mimalloc's (choice 4653). In a program at a fixed address,
+    // with the C library held to its first heap, they lie below, and mimalloc is asked for every block.
+    if cfg!(target_os = "linux") {
+        build(&["build", "blocks.sg", "--release", "-o", "fixed", "--", "-no-pie"]);
+        let mut command = Command::new(dir.join("fixed"));
+        command.envs([("MALLOC_ARENA_MAX", "1"), ("MALLOC_MMAP_THRESHOLD_", "1073741824")]);
+        assert_eq!(ran(&command.current_dir(&dir).stdin(Stdio::null()).finished()), said);
+    }
     // Windows has no address sanitizer for the C library SG links there.
     if !cfg!(windows) {
         build(&["build", "blocks.sg", "--release", "-o", "watched", "--", "-fsanitize=address"]);
