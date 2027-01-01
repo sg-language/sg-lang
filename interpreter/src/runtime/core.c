@@ -1642,6 +1642,10 @@ static inline void sg_raw_aligned_free(void* p) { sg_libc_free(p); }
    known only where it stands, and GCC makes a call of a helper many places use (choice 4391). */
 #define SG_INLINE __attribute__((always_inline, unused)) static inline
 
+/* Stands at the top of a loop that waits in its head alone, where it does nothing: it says to the units of a program that most of
+   what the loop takes is there already (`PULLS` of `units.rs`). */
+SG_INLINE void sg_pulls(void) {}
+
 /* A temporary of a debug build is left out of what clang writes for a debugger (choice 2575):
    a block that declares one would be a block of its own there, and lldb would stop twice on
    the line of SG whose C holds it. gcc warns of the attribute and makes no such second stop. */

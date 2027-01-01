@@ -11626,6 +11626,9 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::While { cond, body, after, .. } => {
                 self.gone_no_more(&[cond], body);
+                // A loop that waits in its head alone takes one thing after another: the units of a release build are told
+                // (`PULLS` of `units.rs`). A debug build has no use for it, and a debugger would step into it.
+                let pulls = if !self.debug && holds_await(cond) && !crate::waits::block_waits(body) { " sg_pulls();" } else { "" };
                 let (cond, names, chained, decls) = self.condition(cond, !after.is_empty())?;
                 // Declared before the loop, so that the code after it sees the names that
                 // `after` lists.
@@ -11639,7 +11642,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     // The condition needs temporaries: they are made and dropped in every round.
                     let (inner, temp) = (format!("{pad}    "), self.temp());
-                    let _ = writeln!(out, "{pad}while (1) {{");
+                    let _ = writeln!(out, "{pad}while (1) {{{pulls}");
                     self.flush_pre(&inner, out);
                     let _ = writeln!(out, "{inner}bool {temp} = {cond};");
                     if names.is_empty() && !chained {
