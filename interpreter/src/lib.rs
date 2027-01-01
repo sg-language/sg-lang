@@ -556,7 +556,14 @@ pub struct Examined<T> {
 /// the checked tree and at what its declarations say while they are still there, on the thread
 /// that has the stack for them. The commands do not come this way and pay nothing for it.
 pub fn examine<T: Send>(sources: &Sources, then: impl FnOnce(&ast::Program, &check::Decls) -> T + Send) -> Examined<T> {
-    examine_as(sources, true, then)
+    examine_as(sources, true, false, then)
+}
+
+/// The same for an editor that shows no file of `std`: of the bodies there, those that nothing the
+/// program runs calls are passed over, as a command does (choice 4660). What is wrong in the program
+/// and what its names mean are the same; the names in those bodies are not known.
+pub fn examine_reached<T: Send>(sources: &Sources, then: impl FnOnce(&ast::Program, &check::Decls) -> T + Send) -> Examined<T> {
+    examine_as(sources, true, true, then)
 }
 
 /// The same for a request that reads only what `then` saw, as the completion does of a program
@@ -564,10 +571,10 @@ pub fn examine<T: Send>(sources: &Sources, then: impl FnOnce(&ast::Program, &che
 /// without the hints that read the other files of the folder and the modules no file names,
 /// which a program with a hole would ask for at every request (choice 2645).
 pub(crate) fn examine_names<T: Send>(sources: &Sources, then: impl FnOnce(&ast::Program, &check::Decls) -> T + Send) -> Examined<T> {
-    examine_as(sources, false, then)
+    examine_as(sources, false, true, then)
 }
 
-fn examine_as<T: Send>(sources: &Sources, hints: bool, then: impl FnOnce(&ast::Program, &check::Decls) -> T + Send) -> Examined<T> {
+fn examine_as<T: Send>(sources: &Sources, hints: bool, reached: bool, then: impl FnOnce(&ast::Program, &check::Decls) -> T + Send) -> Examined<T> {
     let told = |found: Diags| if hints { told(found, sources, true).0 } else { found.0 };
     on_large_stack(|| {
         let (prog, wrong) = parse_all(sources, true);
@@ -580,7 +587,7 @@ fn examine_as<T: Send>(sources: &Sources, hints: bool, then: impl FnOnce(&ast::P
             Err(_) if syntax => return Examined { wrong, unused_uses: Vec::new(), seen: None },
             Err(finished) => return Examined { wrong: vec![finished], unused_uses: Vec::new(), seen: None },
         };
-        match check::check_or_back(&mut prog, &sources.text, true, Some(check::Recorder::default()), then) {
+        match check::check_or_back(&mut prog, &sources.text, true, Some(check::Recorder { reached, ..Default::default() }), then) {
             Ok((_, seen)) if syntax => Examined { wrong, unused_uses: Vec::new(), seen: Some(seen) },
             Ok((Ok(()), seen)) => Examined { wrong: Vec::new(), unused_uses: check::unused_uses(&prog).into_iter().filter(|span| sources.file_at(span.start).tested).collect(), seen: Some(seen) },
             Ok((Err(found), seen)) => Examined { wrong: told(found), unused_uses: Vec::new(), seen: Some(seen) },
@@ -608,7 +615,7 @@ fn without_wrong<T, F: FnOnce(&ast::Program, &check::Decls) -> T>(sources: &Sour
     // parameter, is kept for the check without it: the names seen there, the
     // type in front of a dot.
     let hole = sources.text.find(check::HOLE);
-    let mut carried = check::Recorder::default();
+    let mut carried = check::Recorder { reached: noted.as_ref().is_some_and(|noted| noted.reached), ..Default::default() };
     // Whether the const that holds the place, the default value of a parameter, was read: until
     // then it stays when its function is left out for something else, a head that is not what
     // an interface asks for, so that the check reads it alone and notes what is seen there.

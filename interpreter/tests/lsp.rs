@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use sg::index::{Index, Origin, Target};
 use sg::json::{self, Json};
 
 /// The longest a server of these tests may live: far more than any test takes. One that is
@@ -2593,6 +2594,70 @@ fn goes_into_the_language_own_module() {
     }
     let shown = client.shown(&std_uri, &source, "join(read", 0).map(|shown| shown.0);
     assert!(shown.as_deref().is_some_and(|line| line.contains("join(read string first, read string second)")), "{shown:?}");
+    // While it is open every body of the module is read, also the one of `Path.push`, which
+    // nothing of the program calls (choice 4660): the variable there is known, and its places.
+    let tail = client.shown(&std_uri, &source, "tail = name", 0).map(|shown| shown.0);
+    assert!(tail.as_deref().is_some_and(|line| line.contains("read string tail")), "{tail:?}");
+    assert_eq!(client.places("textDocument/documentHighlight", &std_uri, &source, "tail = name", 0, true).len(), 2);
+    assert_eq!(client.finish(), 0);
+    unsealed(&dir);
+}
+
+/// What is asked about a name of the language's own module is answered from every body there,
+/// also from those that nothing the program runs calls, which the check of a change passes over
+/// (choice 4660): the places it is written in, and the calls into a function and out of it.
+#[test]
+fn answers_from_every_body_of_the_language_own_module() {
+    let earlier = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp").join("every_body_of_std");
+    unsealed(&earlier);
+    let dir = folder("every_body_of_std");
+    let cache = dir.join("cache");
+    let main = dir.join("main.sg");
+    let text = "void main() {\n    print(Path.join(\"logs\", \"today.txt\"))\n    print(File.exists(\"today.txt\"))\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = sg::lsp::path_to_uri(&main);
+    // Where the files of `std` that the program brings write `Path.join`, as `file:line`.
+    let sources = sg::load_over(&main, true, &std::collections::HashMap::new()).unwrap_or_else(|_| panic!("it is read"));
+    let places_in = |found: sg::Examined<Index>| {
+        let index = found.seen.expect("it checks");
+        let join = index.symbols.iter().position(|symbol| symbol.full == "std.files.Path.join").expect("the method");
+        let mut places: Vec<String> = Vec::new();
+        for (file, known) in sources.files.iter().zip(&index.files).filter(|(_, known)| known.origin == Origin::Std) {
+            let text = &sources.text[file.start..file.end];
+            let calls = known.refs.iter().filter(|each| each.target == Target::Symbol(join) && !each.declares);
+            places.extend(calls.map(|each| format!("{}:{}", file.path.rsplit('/').next().unwrap(), text[..each.span.start].matches('\n').count())));
+        }
+        places.sort();
+        places
+    };
+    let written = places_in(sg::examine(&sources, |prog, decls| Index::build(prog, decls, &sources, &[])));
+    let reached = places_in(sg::examine_reached(&sources, |prog, decls| Index::build(prog, decls, &sources, &[])));
+    assert!(reached.len() < written.len() && written.iter().any(|place| place.starts_with("files.sg")), "{reached:?} of {written:?}");
+    let in_std = |places: Vec<(String, u64, u64, u64)>, file: &str| {
+        let mut found: Vec<String> = places.into_iter().map(|(uri, line, _, _)| format!("{}:{line}", uri.rsplit('/').next().unwrap())).filter(|place| !place.starts_with(file)).collect();
+        found.sort();
+        found
+    };
+    let mut client = Client::start_with(&[("SG_CACHE", &cache)]);
+    client.open(&uri, text);
+    assert!(client.diagnostics(&uri).is_empty());
+    let asked = |client: &mut Client, text: &str| in_std(client.places("textDocument/references", &uri, text, "join", 0, false), "main.sg");
+    assert_eq!(asked(&mut client, text), written);
+    // After a change the check passes over them again, and the same question is answered alike.
+    let later = text.replace("today", "now");
+    client.change(&uri, &later);
+    assert_eq!(asked(&mut client, &later), written);
+    // Who calls it, and what one of those calls: none of it is of the program but `main`.
+    client.change(&uri, text);
+    let join = call_item(&mut client, &uri, text, "join", 0);
+    let callers = calls_of(&mut client, "callHierarchy/incomingCalls", &join);
+    assert!(callers.iter().any(|call| call.starts_with("main main.sg")) && callers.iter().any(|call| call.starts_with("Path.joinInside path.sg")), "{callers:?}");
+    client.change(&uri, &later);
+    let Json::Arr(calls) = client.request("callHierarchy/incomingCalls", Json::obj(vec![("item", join)])).get("result").clone() else { panic!("no calls") };
+    let inside = calls.iter().map(|call| call.get("from").clone()).find(|from| item_shown(from).starts_with("Path.joinInside")).expect("a caller");
+    client.change(&uri, text);
+    let called = calls_of(&mut client, "callHierarchy/outgoingCalls", &inside);
+    assert!(called.iter().any(|call| call.starts_with("Path.staysInside path.sg")) && called.iter().any(|call| call.starts_with("Path.join path.sg")), "{called:?}");
     assert_eq!(client.finish(), 0);
     unsealed(&dir);
 }
