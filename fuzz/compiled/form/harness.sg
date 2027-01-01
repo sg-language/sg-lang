@@ -289,10 +289,11 @@ struct Forms : IHttpApplication {
                     panic("a text past its limit")
                 }
             } else if this.reading < 3 {
-                var buffer = byte[4096](0)
+                // So large a buffer takes the bytes as they come from the connection.
+                var buffer = byte[16384](0)
                 nint most = 1
                 if this.reading == 2 {
-                    most = 4096
+                    most = 16384
                 }
                 while try await parts.readBytesAsync(ref buffer[0..most]) > 0 {}
             }

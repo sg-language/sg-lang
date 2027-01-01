@@ -949,7 +949,7 @@ no value.
 | `string? safeFileName(read this)` | The name of the file made a name of one file that [`Path.joinInside`](./files.md) takes on Linux, macOS and Windows: what follows its last `/` or `\`; a control character, a character that turns text around (U+202E, U+2066), one that stands for a byte of a name (U+10FF80 to U+10FFFF) and `<>:"\|?*` each made `_`; the dots and spaces at its end taken away; a `.` at its start made `_`; a `_` before the name of a device of Windows (`CON`, `nul.txt`, `COM¹`); at most 255 bytes. `null` when it is not a file, or no name is left (`..`) |
 | `read string? contentType(read this)` | The type the client gave the part; `null` without one |
 | `read byte[]? header(read this, read string name)` | The value of the part's first header of this name, in any case |
-| `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = None)` | Bytes of the part's body: at least one while there are more, 0 at its end, and before the first part and after the last |
+| `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = None)` | Bytes of the part's body: at least one while there are more, 0 at its end, and before the first part and after the last. A buffer of 16 KB or more takes them straight from the connection; 64 KB is best for large files |
 | `async Result<string, IoError> readTextAsync(ref this, read CancellationToken token = None)` | What is left of the part's body as text, up to `maxValueBytes` and `maxTextBytes`; a panic before the first part and after the last |
 
 ## `HttpFormOptions`

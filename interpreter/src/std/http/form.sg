@@ -392,10 +392,42 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
             if this.state == 2 {
                 return Ok(0)
             }
+            if buffer.length() >= HttpFormPiece {
+                var got = try await this.readHere(ref buffer, token)
+                if got > 0 {
+                    return Ok(got)
+                }
+                continue
+            }
             if !try await this.more(token) {
                 return Error(await this.fail(400))
             }
         }
+    }
+
+    // The bytes of a part's body, read from the connection into `buffer` and not into the block first: how
+    // many, which may be none. The block holds nothing but what may be the start of a delimiter, and gets
+    // what comes after the part's bytes.
+    async Result<nint, IoError> readHere(ref this, ref byte[] buffer, read CancellationToken token) {
+        var held = this.filled - this.at
+        buffer[0..held].copyFrom(this.block[this.at..this.filled])
+        var got = match await this.request.readPartAsync(ref buffer[held..buffer.length().min(HttpMostPart)], token) {
+            Ok(n) => n
+            Error(e) => return Error(this.fell(e, token))
+        }
+        if got == 0 {
+            return Error(await this.fail(400))
+        }
+        nint stop = 0
+        _ = httpDelimiterIn(buffer[..held + got], this.delimiter[..], ref stop)
+        this.at = 0
+        this.scanned = 0
+        this.filled = held + got - stop
+        if this.filled > this.block.length() {
+            this.block = List<byte>.repeat(0, this.filled)
+        }
+        this.block[0..this.filled].copyFrom(buffer[stop..held + got])
+        return Ok(stop)
     }
 
     // What is left of the part's body, as text: `TooLong` past `maxValueBytes` or `maxTextBytes`,
@@ -452,25 +484,10 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
         if p < this.at {
             p = this.at
         }
-        var found = this.block[p..this.filled].indexOf(this.delimiter[..]) ?? -1
-        if found >= 0 {
-            this.scanned = p + found
-            return p + found
-        }
-        // One that the end of the block cuts starts at a CR in its last bytes, fewer than a delimiter has.
-        nint last = this.filled - this.delimiter.length() + 1
-        if p < last {
-            p = last
-        }
-        while p < this.filled {
-            p += this.block[p..this.filled].indexOf('\r') ?? this.filled - p
-            if this.block[p..this.filled] == this.delimiter[..this.filled - p] {
-                break
-            }
-            p += 1
-        }
-        this.scanned = p
-        return -1
+        nint stop = 0
+        var found = httpDelimiterIn(this.block[p..this.filled], this.delimiter[..], ref stop)
+        this.scanned = p + stop
+        return found ? p + stop : -1
     }
 
     // Reads more of the body into the block, what is not given yet moved to its start first:
@@ -489,20 +506,22 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
         if this.filled == this.block.length() {
             panic("no room in the block of a body of parts")
         }
-        match await this.request.readPartAsync(ref this.block[this.filled..], token) {
-            Ok(n) => {
-                this.filled += n
-                return Ok(n > 0)
-            }
-            Error(e) => {
-                if !(e is Cancelled(_) && token.isCancelled()) {
-                    this.state = 4
-                    this.broken = 0
-                    this.failure = httpIoCopy(e)
-                }
-                return Error(e)
-            }
+        var n = match await this.request.readPartAsync(ref this.block[this.filled..], token) {
+            Ok(n) => n
+            Error(e) => return Error(this.fell(e, token))
         }
+        this.filled += n
+        return Ok(n > 0)
+    }
+
+    // The error of a read of the body, which breaks the reader unless `token` was cancelled.
+    IoError fell(ref this, IoError e, read CancellationToken token) {
+        if !(e is Cancelled(_) && token.isCancelled()) {
+            this.state = 4
+            this.broken = 0
+            this.failure = httpIoCopy(e)
+        }
+        return e
     }
 
     // Reads the headers of a part, which end at `stop` with the empty line, into `head`: 0, or the
@@ -653,6 +672,28 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
         }
         return IoError.InvalidData
     }
+}
+
+// Whether `bytes` hold the delimiter of a body of parts, and where it starts (`stop`); or else where one
+// may start that the bytes to come end, at a CR in the last of them, fewer than a delimiter has, and their
+// length if none may.
+bool httpDelimiterIn(read byte[] bytes, read byte[] delimiter, ref nint stop) {
+    var n = bytes.length()
+    var found = bytes.indexOf(delimiter) ?? -1
+    if found >= 0 {
+        stop = found
+        return true
+    }
+    nint p = (n - delimiter.length() + 1).max(0)
+    while p < n {
+        p += bytes[p..].indexOf('\r') ?? n - p
+        if bytes[p..] == delimiter[..n - p] {
+            break
+        }
+        p += 1
+    }
+    stop = p
+    return false
 }
 
 // What a body of parts may hold: 0 and its delimiter (CR LF `--` and the boundary), or 415 for
@@ -951,5 +992,6 @@ const nint HttpMostFileName = 255
 // The most bytes `readTextAsync` takes from the block at a time.
 const nint HttpMostPart = 65536
 
-// The bytes of a form's body read at a time into its block.
+// The bytes of a form's body read at a time into its block; and the size from which a program's buffer takes
+// the bytes of a part as they come.
 const nint HttpFormPiece = 16384

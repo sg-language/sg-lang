@@ -5,7 +5,7 @@
 // body too, a value that is not UTF-8 400, and each limit 413. `multipartReader()` reads
 // `multipart/form-data` as a stream: a preamble, spaces after a boundary, a part not read, a quoted
 // boundary, and a file of 3 MB in chunks whose bytes hold the start of the delimiter again and
-// again, read through a buffer of 7 bytes. What two readers could read two ways is refused (two
+// again, read through a buffer of 7 bytes, and with more parts after it through larger ones. What two readers could read two ways is refused (two
 // boundaries, two `content-disposition` or `content-type`, a parameter twice, `filename*`, `name*`,
 // a folded line, a line that ends in LF alone, bytes after a boundary, a body cut before its last
 // boundary), and so is each limit: the preamble, the headers of a part and their count, the parts,
@@ -45,11 +45,13 @@ struct Forms : IHttpApplication {
             if path == "/parts/limits" {
                 options = HttpFormOptions { maxValues = 2, maxNameBytes = 4, maxValueBytes = 5, maxTextBytes = 8, maxPartHeaders = 2, maxPartHeaderBytes = 256 }
             }
-            if path == "/parts/big" {
+            nint room = 7
+            if path.startsWith("/parts/big") {
                 ctx.request.setMaxBodyBytes(5000000)
+                room = nint.parse(path[10..]) ?? 7
             }
             var parts = ctx.request.multipartReader(options)
-            match await walk(ref parts, path == "/parts/skip") {
+            match await walk(ref parts, path == "/parts/skip", room) {
                 Ok(text) => {
                     answer = text
                     said = "read"
@@ -72,8 +74,8 @@ struct Forms : IHttpApplication {
 
 // Each part: its name, the name of its file as sent and made safe, whether `Path.joinInside`
 // takes that, its type, a header of its own, and its body as text or, for a file, its length and
-// sum, read 7 bytes at a time. `skip`: the parts are not read.
-async Result<string, IoError> walk(ref HttpMultipartReader parts, bool skip) {
+// sum, read `room` bytes at a time. `skip`: the parts are not read.
+async Result<string, IoError> walk(ref HttpMultipartReader parts, bool skip, nint room) {
     var text = string.withCapacity(200)
     while try await parts.nextAsync() {
         text.write($"[{parts.name()}")
@@ -101,7 +103,7 @@ async Result<string, IoError> walk(ref HttpMultipartReader parts, bool skip) {
         if file is null {
             text.write($" text {quoted(try await parts.readTextAsync())}]")
         } else {
-            var buffer = byte[7](0)
+            var buffer = List<byte>.repeat(0, room)
             long n = 0
             long sum = 0
             while true {
@@ -306,6 +308,21 @@ async Result<void, IoError> requests(int port, read Channel<string> told) {
     body.addAll("\r\n--XyZ--\r\n".asBytes())
     var answer = try await askWhole(port, chunked("/parts/big", Parts, body[..], 65000)[..])
     print($"a file of {data.length()} bytes in chunks, sum {sumOf(data[..])}: {await told.receiveAsync() ?? "?"}; {answer}".toString())
+
+    // The same and more after it, read into buffers that take the bytes as they come from the connection.
+    var more = List<byte>()
+    more.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"big\"; filename=\"big.bin\"\r\n\r\n".asBytes())
+    more.addAll(data[..])
+    more.addAll("\r\n--XyZ\r\ncontent-disposition: form-data; name=\"word\"\r\n\r\nhello\r\n".asBytes())
+    more.addAll("--XyZ\r\ncontent-disposition: form-data; name=\"near\"; filename=\"near.txt\"\r\n\r\n\r\n--Xy\r\n--XyZ\r\n".asBytes())
+    more.addAll("content-disposition: form-data; name=\"none\"; filename=\"none.txt\"\r\n\r\n\r\n--XyZ--\r\n".asBytes())
+    for room in (List<int> { 4096, 16384, 70000 }) {
+        var path = $"/parts/big{room}".toString()
+        answer = try await askWhole(port, post(path, Parts, more[..])[..])
+        print($"read {room} bytes at a time: {await told.receiveAsync() ?? "?"}; {answer}".toString())
+        answer = try await askWhole(port, chunked(path, Parts, more[..], 65000)[..])
+        print($"the same in chunks: {await told.receiveAsync() ?? "?"}; {answer}".toString())
+    }
 
     print("-- names of files")
     var names = List<string> {
