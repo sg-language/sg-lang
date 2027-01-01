@@ -15845,6 +15845,7 @@ impl<'a> Emitter<'a> {
             | SystemCall::SocketName
             | SystemCall::StreamName
             | SystemCall::StreamOption
+            | SystemCall::ListenerKeepAlive
             | SystemCall::CloseSocket
             | SystemCall::UdpAdopt
             | SystemCall::InterfaceIndex
@@ -15883,6 +15884,11 @@ impl<'a> Emitter<'a> {
                         "sg_system_stream_option",
                         vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Int(IntTy::Int), Ty::Int(IntTy::Long)],
                         plain("sg_net_option(a0->fd, a1, a2)"),
+                    ),
+                    SystemCall::ListenerKeepAlive => (
+                        "sg_system_listener_keep_alive",
+                        vec![Ty::Read(Box::new(Ty::Listener(Net::Tcp))), Ty::Int(IntTy::Long)],
+                        "return sg_net_listener_asks(a0, a1);".to_string(),
                     ),
                     SystemCall::CloseSocket => ("sg_system_close_socket", vec![fd()], "sg_net_close((int)a0);".to_string()),
                     _ => (

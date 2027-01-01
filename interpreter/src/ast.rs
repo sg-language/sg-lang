@@ -1874,6 +1874,10 @@ pub enum SystemCall {
     /// `System.streamOption(stream, kind, value)`: what `closeSending` (kind 0), `setNoDelay`
     /// (1, the value 1 or 0) and `setKeepAlive` (2, the idle time in milliseconds, 0 for off) set.
     StreamOption,
+    /// `System.listenerKeepAlive(listener, milliseconds)`: every connection the listener gives from
+    /// now on has what `setKeepAlive` sets, without being told itself (choice 4676); `false` where
+    /// the system does not hand it on, and each has to be.
+    ListenerKeepAlive,
     /// `System.hangUpCancels(stream, source)` (choice 3433): `source` is cancelled when the other
     /// side of the connection closes it or breaks it off, as long as the connection is open; the
     /// bytes that wait to be read do not hide the close. In place of the source given before.

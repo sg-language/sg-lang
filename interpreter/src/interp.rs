@@ -11848,6 +11848,10 @@ impl<'a, 'e> Interp<'a, 'e> {
             self.networking();
             return self.datagrams(call, args, frame);
         }
+        // Each connection is told itself.
+        if call == SystemCall::ListenerKeepAlive {
+            return Ok(Value::Bool(false));
+        }
         if call == SystemCall::HangUp {
             let (Value::Socket(stream), Value::Source(source)) = (owned(self.expr(&args[0], frame)?), owned(self.expr(&args[1], frame)?)) else {
                 unreachable!("the checker makes them a stream and a source")
@@ -12608,6 +12612,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::SocketName
             | SystemCall::StreamName
             | SystemCall::StreamOption
+            | SystemCall::ListenerKeepAlive
             | SystemCall::HangUp
             | SystemCall::CloseSocket
             | SystemCall::UdpAdopt

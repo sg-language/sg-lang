@@ -3698,6 +3698,13 @@ fn compiled_with_a_ring_that_wakes_in_vain() {
     compiled_with("SG_PAUSE_WAKES", &[library_root().join("net/ok_net_socket_wait.sg")], "wakes-in-vain");
 }
 
+/// On Linux a connection has the options of TCP from its listener (choice 4676), but not on every system that runs programs
+/// of Linux. Built so that the listener has none of them, each connection has to be told itself.
+#[test]
+fn compiled_with_a_listener_that_hands_nothing_on() {
+    compiled_with("SG_TOLD_EACH", &[library_root().join("http/ok_http_server_keep_alive.sg")], "told-each");
+}
+
 /// Builds each of `cases` with `-D` and `define`, words the runtime they carry looks for (none where it is empty), and
 /// holds what it writes to its `.out` file, alone and under the sanitizers.
 fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
