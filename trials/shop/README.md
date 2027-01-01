@@ -266,8 +266,9 @@ larger than those before, a moment, which must be now, and the cookie, whose par
 held where the library of the language answers by itself: a path that is not there, 405, 413, 415 for a type that is not JSON, and 500.
 
 The database counts too (`pg_stat_statements`): where two servers were asked the same requests, it ran each command as often for the one as for
-the other. What a pool sends by itself is not counted, and there the three differ: SG's puts a connection back as a new one is before it gives it
-again (`reset all` and six more, in a trip of their own), and those of Go and Rust give it as the last request left it.
+the other. What a pool sends by itself is not counted, and there the three differ: SG's has the session of a connection given again put back as a new one's
+before its first command (`reset all` and six more in a transaction, in the trip of that command), and those of Go and Rust give it as
+the last request left it.
 
 Before all that each setting is given wrong once, and the program must end with 2 and name it.
 

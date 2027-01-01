@@ -59,7 +59,7 @@ Each of the four is asked in three ways, since a server may do well in one and n
 
 ## Whom it favours, and what to know
 
-- **SG puts the session back each time a connection is taken again**, a trip to the database of its own; the others leave it as its last owner did ([the pool](../../std/database.md#pool) has more). In `query` and `page` that is two trips for each answer where the others make one, in `queries` 21 for 20. That is against SG, and is what its promise costs.
+- **SG puts the session back each time a connection is taken again**, in the trip of its first command; the others leave it as its last owner did ([the pool](../../std/database.md#pool) has more). The database runs nine more commands for it, once for each answer. That is against SG, and is what its promise costs.
 - **SG speaks to PostgreSQL through libpq**, a library of C that takes numbers and dates as text. `pgx` and `tokio-postgres` speak its protocol themselves, in its binary form.
 - **The twenty commands of `queries` wait for one another, in every language.** `tokio-postgres` can have them on their way at once over one connection, and TechEmpower's axum does so; `pgx` and `DbSource` can send them as one batch, which TechEmpower does not allow for reading. What sending together saves is seen in `updates`, whose writing does so, and in
   [`batch`](../../std/database.md#postgres).

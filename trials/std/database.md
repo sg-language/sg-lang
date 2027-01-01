@@ -135,7 +135,7 @@ many that was. In the second input the slow commands are not among the times, on
 
 **Whom it favours, and what to know.**
 
-- **SG puts the session back each time a connection is taken again**, before its first command: what one owner set, locked or listens to is gone for the next. It is a trip to the server of its own, so in `single` SG makes two for each row. `pgxpool`, `database/sql` and `deadpool-postgres` leave a session as it is unless they are told otherwise,
+- **SG puts the session back each time a connection is taken again**, before its first command: what one owner set, locked or listens to is gone for the next. It goes in the trip of that command, and the server runs nine more commands for it, so in `single` for each row. `pgxpool`, `database/sql` and `deadpool-postgres` leave a session as it is unless they are told otherwise,
   and are left so in the first inputs, since most programs leave them so. That is against SG, and is what its promise costs.
 - **In the second input of `single` all of them make that promise**, with the same commands: `deadpool-postgres` has them ready (`RecyclingMethod::Clean`), and the programs give them to `pgxpool` as its `PrepareConn`, to `database/sql` as `OptionResetSession` and to `sqlx` as `before_acquire`.
 - **`sqlx` asks a connection whether it is still there** before it gives it and when it comes back, a trip each. That is its default, and is left. Where it puts the session back the first of these is turned off, as the commands say as much.
@@ -149,8 +149,9 @@ many that was. In the second input the slow commands are not among the times, on
 
 **What had been seen before.** The first inputs ran on a Mac, on 28 December 2026, to see that all of them end and say the same, `thousand` and `burst` a few times. Of the second ones nothing was seen but their small forms in the check.
 
-**What was found by it.** `DbSource` woke every task that waited each time its pool changed, and `thousand` took 64 seconds on that Mac. Its tasks keep a line since ([choice 4508](../../design/decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)), and it takes 6.5; in `burst` some 3,100 have a connection, as with the others. `deadpool-postgres` takes 2 seconds for `thousand`. Where the rest of the
-difference lies was not looked into; the trip that puts the session back, which SG makes for each row and `deadpool-postgres` does not, is where to look first.
+**What was found by it.** `DbSource` woke every task that waited each time its pool changed, and `thousand` took 64 seconds on that Mac. Its tasks keep a line since ([choice 4508](../../design/decisions/2026-12-28.md#a-line-for-the-tasks-that-wait)), and it takes 6.5; in `burst` some 3,100 have a connection, as with the others. `deadpool-postgres` takes 2 seconds for `thousand`. A part of the
+rest was the trip that put the session back, which SG made for each row and `deadpool-postgres` does not; it goes with the first command since ([choice
+4665](../../design/decisions/2027-01-01.md#the-session-is-put-back-in-the-trip-of-the-first-command)).
 
 **Left out:** connections closed for their age or for being idle, which happen once in minutes; a server that goes away under the pool, whose trial is to come; and a pool outside the program, PgBouncer's.
 

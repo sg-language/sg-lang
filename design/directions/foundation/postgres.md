@@ -49,7 +49,9 @@ while the server works.
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
   kind is `DbValue.Other` with the name the server gives it, `inet`, `jsonb`, `integer[]` or an enum of the
   program, asked once for each connection; the first command a connection meets a kind in is read to its end first,
-  since nothing can be asked while it runs (3946). A value of `Other` goes as the kind its name is.
+  since nothing can be asked while it runs (3946). A value of `Other` goes as the kind its name is, asked once for
+  each connection as well and kept from one owner of it to the next, so a program that changes `search_path` names
+  the schema too.
 - **The session.** The connection's text is UTF-8, its moments are written in ISO, and its zone is UTC, set as it
   opens when the server says otherwise (3944): so a moment written into a `timestamp` keeps its time in UTC, and the
   server's casts between its two kinds of moment agree with how the driver reads them.
@@ -220,8 +222,10 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
     the first command of one taken again, lets go of the cursors, the role, the settings, what it listens to, the
     locks, the temporary tables and the sequences of the session, as `discard all` does but for its statements
     prepared, which stay ([choice 3971](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), and sends
-    again what it set as it opened, UTF-8, ISO and UTC where the server's differ (3944), all in one text: `set
-    role` of one request must not reach the next. `isValid()` is `false` once libpq says the connection is bad,
+    again what it set as it opened, UTF-8, ISO and UTC where the server's differ (3944): `set
+    role` of one request must not reach the next. It goes in the trip of that first command, a transaction of its
+    own before it in the pipeline, by statements prepared once ([choice
+    4665](../../decisions/2027-01-01.md#the-session-is-put-back-in-the-trip-of-the-first-command)). `isValid()` is `false` once libpq says the connection is bad,
     after a look at its socket, without a trip
     ([choice 4513](../../decisions/2026-12-28.md#a-connection-to-postgresql-that-is-lost)), and `isAtRest()` is `true` once the whole answer of the last command was read and the server says that no
     transaction is open ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)).

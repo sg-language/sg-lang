@@ -178,8 +178,8 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 
 ## The library
 
-- **A pool of a database that a thousand tasks share** (`thousand` of [`trials/std/pool`](../trials/std/database.md#pool); seen once, on an M3 Max on 28 December 2026, and not measured yet): 200,000 rows over 20 connections of PostgreSQL take `DbSource` 6.47 s, 18.2 s of the processor and 55 MB, and Rust's `deadpool-postgres` 1.95 s, 4.3 s and 10 MB.
-  **Why**: our library, for a part: a connection taken again puts its session back with a trip of its own, which `deadpool-postgres` does not make; the rest was not looked into. Candidate: the session put back in the same trip as the first command.
+- **A pool of a database that a thousand tasks share** (`thousand` of [`trials/std/pool`](../trials/std/database.md#pool); measured on 1 January 2027 on two machines of GitHub with PostgreSQL 18, an EPYC 9V45 and a Neoverse V3): 100,000 rows over 20 connections take `DbSource` 1.75 and 2.55 s, and 2.38 and 2.19 s of the processor; Go's `pgxpool` 1.02 and 1.65 s, and 1.44 and 1.60; Rust's `deadpool-postgres` 1.00 and 1.63 s, and 1.36 and 1.25. Memory, looked at on an M3 Max: 30 MB, Go 32, Rust 10.
+  **Why**: our library, for a part: a connection taken again has its session put back in the trip of its first command ([choice 4665](../design/decisions/2027-01-01.md#the-session-is-put-back-in-the-trip-of-the-first-command)), nine commands the others do not run. Without them a server that asks for one row gives 49,872 answers a second where it gives 40,026, and Go's 57,354 (a Xeon 6975P-C). The rest was not looked into.
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
   choices 2955 to 2960; measured on 6 December 2026 with `sh trials/std/sql/run.sh`, an M3 Max, the best of
   three runs): a million rows of a text and a number read back take 64 ms through the driver of
