@@ -252,7 +252,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    each value is taken by its kind in the model of the fields (`where T : IEncodable`), and a driver reads
    `pieces()` and `values()`, one piece more than values, and writes each place its own way: `?1` for SQLite, `$1`
    for PostgreSQL. A driver that reads pieces never takes a `?` inside a string of SQL, or PostgreSQL's operator
-   `?`, for a place.
+   `?`, for a place. The pieces of a command made from one `$"..."` are those the program holds, copied nowhere
+   ([choice 4684](../../decisions/2027-01-01.md#a-command-lends-the-pieces-the-program-wrote)).
 
 7. **Values of a parameter** are the types `std` has. *Which come first was decided when the part started ([choice
    3866](../../decisions/2026-12-20.md#the-doors-of-a-database)): a whole number, a fraction, a `bool`, a text, a

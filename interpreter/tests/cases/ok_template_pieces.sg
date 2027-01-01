@@ -1,0 +1,122 @@
+// `TemplateText.pieces()`: the text before each value of a template and the one after the last, as
+// the program means it, one more than the values. They are the program's own data: a type keeps the
+// record and copies no piece, and what it lends of them outlives the template's value.
+struct Command : IFromTemplate {
+    TemplateText template
+    int values
+
+    Command begin(TemplateText template) {
+        return Command { template = template, values = 0 }
+    }
+
+    void text(ref this, read string piece) {}
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.values += 1
+    }
+
+    read string[] pieces(read this) from this {
+        return this.template.pieces()
+    }
+}
+
+// A type with no `begin`, which its own function makes, and a template lent to it.
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made.write(piece)
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made.write($"<{value}>")
+    }
+}
+
+// A type that keeps the record of a template, or of a place, is copied field by field: each is one word.
+struct Noted : IFromTemplate, IClonable {
+    TemplateText? template
+    List<Place> places
+
+    Noted begin(TemplateText template) {
+        return Noted { template = template, places = List<Place>() }
+    }
+
+    void text(ref this, read string piece) {}
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.places.add(place)
+    }
+}
+
+void show(read string[] pieces) {
+    print($"{pieces.length()}:")
+    for piece in pieces {
+        print($"  [{piece}]")
+    }
+}
+
+void write(Template<Line> line) {
+    show(line.template().pieces())
+    var made = Line { made = "" }
+    line.into(ref made)
+    print(made.made)
+}
+
+Command of<T>(read T value) where T : IFormattable {
+    return $"of {value}."
+}
+
+// The longest piece of a command that is gone by the time it is read.
+string longest(TemplateText template) {
+    var pieces = template.pieces()
+    nint at = 0
+    for i in 1..pieces.length() {
+        if pieces[i].length() > pieces[at].length() {
+            at = i
+        }
+    }
+    return pieces[at].clone()
+}
+
+void main() {
+    int id = 7
+    string name = "Ada"
+    Command ordinary = $"insert into users values ({id}, {name})"
+    show(ordinary.pieces())
+    assert(ordinary.values == 2)
+    Command touching = $"{id}{name}"
+    show(touching.pieces())
+    Command none = $"select 1"
+    show(none.pieces())
+    Command empty = $""
+    show(empty.pieces())
+    Command escaped = $"tab\t\"quoted\" {{braces}} {id} çğ 東 \u{1F600}{name}\n"
+    show(escaped.pieces())
+    Command lines = $"""
+        select *
+          from users
+         where id = {id}
+        """
+    show(lines.pieces())
+    var kept = $"kept {id} and {name}"
+    Command later = kept
+    show(later.pieces())
+    show(of(1.5).pieces())
+    show(of("text").pieces())
+    write($"lent {id}, {name}!")
+    Noted noted = $"noted {id} of {name}"
+    var copied = noted.clone()
+    noted.template = null
+    noted.places.clear()
+    var recorded = copied.template
+    if recorded is not null {
+        show(recorded.pieces())
+    }
+    for place in copied.places {
+        print($"{place.index()} {place.written()}")
+    }
+    TemplateText template = of(true).template
+    print(longest(template))
+    print(longest(ordinary.template))
+}

@@ -1,4 +1,4 @@
-// The text of a command, kept apart from its values (choices 3110, 3111 and 3866).
+// The text of a command, kept apart from its values (choices 3110, 3111, 3866 and 4684).
 
 // A command: its text in pieces, and a value between each two, never a part of the text. It is made
 // from a `$"..."` written where a `SqlText` is asked for, each value taken by its kind in the model
@@ -7,18 +7,26 @@
 // A driver reads `pieces()`, one more than `values()`, and writes a place of its own between each
 // two: `?1` for SQLite, `$1` for PostgreSQL.
 public struct SqlText : IFromTemplate, IFormattable, IClonable {
+    // The template the command was made from, whose pieces are the program's own: none is copied.
+    // `null` when its pieces are in `texts`: it was made from a text, or more was written into it.
+    TemplateText? template
+    // Whether the template was read to its end: what is written after that is not of it.
+    bool whole
     List<string> texts
     List<DbValue> parameters
 
     // A command whose text was made while the program ran: a name of a table chosen from a list. It
     // holds no value, so what it holds is SQL, and is written where it is used for a review to find.
     public SqlText trusted(read string text) {
-        return SqlText { texts = List<string> { text.clone() }, parameters = List<DbValue>() }
+        return SqlText { template = null, whole = false, texts = List<string> { text.clone() }, parameters = List<DbValue>() }
     }
 
     // The pieces of the text, one more than the values: a value stands between each two.
-    public read List<string> pieces(read this) from this {
-        return this.texts
+    public read string[] pieces(read this) from this {
+        match this.template {
+            null => return this.texts[..]
+            var template => return template.pieces()
+        }
     }
 
     // The values, in the order they stand in the text.
@@ -28,40 +36,73 @@ public struct SqlText : IFromTemplate, IFormattable, IClonable {
 
     // The text with each place written `$1`, `$2`: what a log of the command writes, never its values.
     public void format(read this, ref Formatter f) {
-        f.write(this.texts[0])
-        for at in 1..this.texts.length() {
+        var pieces = this.pieces()
+        f.write(pieces[0])
+        for at in 1..pieces.length() {
             f.write('$')
             f.write(at)
-            f.write(this.texts[at])
+            f.write(pieces[at])
         }
     }
 
-    // ---- made from a template (choices 3392 and 3866)
+    // ---- made from a template (choices 3392, 3866 and 4684)
 
     SqlText begin(TemplateText template) {
-        return SqlText { texts = List<string> { "" }, parameters = List<DbValue>() }
+        return SqlText { template = template, whole = false, texts = List<string>(), parameters = List<DbValue>() }
+    }
+
+    void end(ref this) {
+        this.whole = true
+    }
+
+    // Whether what is given now is written into `texts`. Not while the template of the command is
+    // read, which has its pieces; a template lent (`into`) writes on a command that is whole.
+    bool writes(ref this) {
+        if this.whole {
+            this.own()
+        }
+        return this.template is null
+    }
+
+    // The pieces of the template become the command's own: the one before each value taken so far,
+    // and the one after the last of them.
+    void own(ref this) {
+        var template = this.template
+        if template is not null {
+            for piece in template.pieces()[..this.parameters.length() + 1] {
+                this.texts.add(piece.clone())
+            }
+            this.template = null
+        }
     }
 
     void text(ref this, read string piece) {
-        this.texts[this.texts.length() - 1].write(piece)
+        if this.writes() {
+            this.texts[this.texts.length() - 1].write(piece)
+        }
     }
 
     void value<T>(ref this, read T value) where T : IEncodable {
         var taken = SqlParameter { taken = DbValue.Null, refused = null }
         value.encode(ref taken)
-        var refused = taken.refused
-        if refused is not null {
-            panic($"a value of a `SqlText` is {refused}, which a parameter of a command does not take")
+        match read taken.refused {
+            null => {}
+            var refused => panic($"a value of a `SqlText` is {refused}, which a parameter of a command does not take")
         }
+        bool writes = this.writes()
         this.parameters.add(taken.taken)
-        this.texts.add("")
+        if writes {
+            this.texts.add("")
+        }
     }
 
     void join(ref this, read SqlText other) {
-        this.texts[this.texts.length() - 1].write(other.texts[0])
-        for at in 1..other.texts.length() {
+        this.own()
+        var pieces = other.pieces()
+        this.texts[this.texts.length() - 1].write(pieces[0])
+        for at in 1..pieces.length() {
             this.parameters.add(other.parameters[at - 1].clone())
-            this.texts.add(other.texts[at].clone())
+            this.texts.add(pieces[at].clone())
         }
     }
 }

@@ -14,6 +14,14 @@ struct Script : ILogOutput {
         var got = $"call {call}:".toString()
         for record in read batch {
             got.write($" {record.message()};")
+            // The pieces of its template stand around its value, in the line of those left out too.
+            var pieces = record.template().pieces()
+            var whole = pieces[0].clone()
+            for field in record.fields() {
+                whole.write($"{field.value}")
+            }
+            whole.write(pieces[1])
+            assert(pieces.length() == 2 && whole == record.message())
         }
         lock this.lines as lines {
             lines.add(got)

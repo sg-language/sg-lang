@@ -187,7 +187,7 @@ one, so a text built with `+` or `toString()` does not reach a database.
 |---|---|
 | `SqlText command = $"... {value} ..."` | Each value a parameter of its kind (below); a `SqlText` written in another's `$"..."` joins it, its values with it |
 | `SqlText SqlText.trusted(read string text)` | A command whose text was made while the program ran, a name of a table chosen from a list; it holds no value, and is written where it is used for a review to find |
-| `read List<string> pieces(read this)` | The pieces of the text, one more than the values: a value stands between each two |
+| `read string[] pieces(read this)` | The pieces of the text, one more than the values: a value stands between each two. Those of a command made from one `$"..."` are the text the program holds, and nothing of them is copied |
 | `read List<DbValue> values(read this)` | The values, in the order they stand |
 | `void format(read this, ref Formatter f)` | The text with each place written `$1`, `$2`: what a log of the command writes, never its values |
 

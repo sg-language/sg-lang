@@ -97,7 +97,8 @@ one. `value` is written for any type, `void value<T>(ref this, read T value, Pla
 own, and a value its `where` refuses is an error at the value. Its `Place` says where the value stands:
 `index()`, `written()`, the text it was written by, `width()`, `letter()`, and `format(value)`, the text `$"..."`
 writes there; a struct whose `value` takes no `Place` is given no width and no letter, and one written for it is
-an error. `TemplateText` gives `text()`, the template as written, `file()` and `line()`. The members are not
+an error. `TemplateText` gives `text()`, the template as written, `pieces()`, the text before each value and
+after the last, `file()` and `line()`. The members are not
 `public`: outside the struct's module only the compiler calls them, so a text made while the program runs never
 reaches the struct as a piece ([Kept apart from its values](#kept-apart-from-its-values)).
 

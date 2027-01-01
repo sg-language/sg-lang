@@ -287,7 +287,7 @@ string? errorField(raw PGresult result, int field) {
 
 // The text the server is given for a command of these pieces: the pieces, with `$1`, `$2` between
 // them for its values.
-string textOf(read List<string> pieces) {
+string textOf(read string[] pieces) {
     if pieces.length() == 1 {
         return pieces[0].clone()
     }

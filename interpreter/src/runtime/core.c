@@ -3663,7 +3663,12 @@ typedef struct { uint8_t* ptr; int64_t len; int64_t cap; } sg_string;
 /* The records of a template made into a type (choice 3398), which the compiler writes in the
    read-only data of the program and gives as their addresses: the text as written, where it
    is written, and of each place the text of its value, its width and its letter. */
+#ifdef SG_TEMPLATE_PIECES
+/* With its pieces, one more than its places, in a program that asks a template for them. */
+typedef struct { sg_string text; sg_string file; int32_t line; int32_t count; const sg_string* pieces; } sg_template;
+#else
 typedef struct { sg_string text; sg_string file; int32_t line; } sg_template;
+#endif
 typedef struct { const sg_template* of; int32_t index; int32_t width; sg_string written; sg_string letter; char code; int32_t digits; } sg_place;
 /* A template lent to a function (choice 3973): two words, where what its values name lies and
    the record of its calls, the record of its text with the function that makes its calls on

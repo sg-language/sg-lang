@@ -8380,6 +8380,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let Some(index) = place else {
             return match name {
                 "text" => text(&record.text),
+                "pieces" => Ok(Value::Slice(Items::of_values(record.pieces.iter().map(|piece| Value::Str(Rc::new(piece.clone()))).collect()))),
                 "file" => text(self.io.sources.file_line(record.span.start).0),
                 _ => int(self.io.sources.file_line(record.span.start).1 as i128),
             };
