@@ -1385,8 +1385,10 @@ void mi_free(void* p);
 #if defined(__linux__)
 /* A block that grows to 256 KB goes on in the C library's memory, whose `realloc` makes it longer
    where it lies or moves its pages without a copy, and keeps what it took for the next one; mimalloc
-   copies a block each time it grows (choice 4079). Every other block is mimalloc's. A block let go
-   of is asked for whose it is only in a program that has had such a block. */
+   copies a block each time it grows (choice 4079). Every other block is mimalloc's. Whose a block is
+   when it is let go of, its address mostly tells: mimalloc asks the system for its memory at 2 to
+   30 TB, and what the system places by itself lies far above. So mimalloc is asked only for a block
+   that lies no lower than the lowest one the C library ever gave (choice 4653). */
 #ifndef SG_LARGE
 #define SG_LARGE ((size_t)1 << 18)
 #endif
@@ -1402,17 +1404,20 @@ void sg_large_free(void* block);
 #endif
 bool mi_is_in_heap_region(const void* p);
 size_t mi_usable_size(const void* p);
-static bool sg_large_met;
+/* The lowest address the C library ever gave. A thread that has one of its blocks sees this at or below it: it was written before the
+   block was handed on. */
+static uintptr_t sg_large_low = UINTPTR_MAX;
 static inline bool sg_is_large(const void* p) {
-    return __builtin_expect(__atomic_load_n(&sg_large_met, __ATOMIC_RELAXED), 0) && !mi_is_in_heap_region(p);
+    return __builtin_expect((uintptr_t)p >= __atomic_load_n(&sg_large_low, __ATOMIC_RELAXED), 0) && !mi_is_in_heap_region(p);
 }
 static void* sg_grown(void* old, size_t size) {
-    if (old && sg_is_large(old)) return sg_large_again(old, size);
-    if (size < SG_LARGE) return mi_realloc(old, size);
-    void* block = sg_large_new(size);
+    bool large = old && sg_is_large(old);
+    if (!large && size < SG_LARGE) return mi_realloc(old, size);
+    void* block = large ? sg_large_again(old, size) : sg_large_new(size);
     if (!block) return NULL;
-    __atomic_store_n(&sg_large_met, true, __ATOMIC_RELAXED);
-    if (old) {
+    uintptr_t low = __atomic_load_n(&sg_large_low, __ATOMIC_RELAXED);
+    while ((uintptr_t)block < low && !__atomic_compare_exchange_n(&sg_large_low, &low, (uintptr_t)block, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    if (old && !large) {
         size_t held = mi_usable_size(old);
         memcpy(block, old, held < size ? held : size);
         mi_free(old);
