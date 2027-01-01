@@ -205,6 +205,9 @@ values, so that a chain owned through an interface is let go of on a small stack
 the type; it holds the tables of the same type for every interface under its own, near and far; and the
 address it holds for a method is of a function made for the method of the type, which takes the value where
 it lies, so that every call is of a type of C that matches. An `I*?` is the two words and a flag for now.
+A table has a place only for a method the program calls through the interface
+([choice 4678](../decisions/2027-01-01.md#a-table-holds-what-is-called-through-it)), so a method added to a
+contract of `std` costs nothing to the programs that do not call it.
 
 ## What an async call through an interface costs
 

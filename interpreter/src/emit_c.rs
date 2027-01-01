@@ -121,9 +121,10 @@
 //! and the table of its type for the interface (`sg_I_...`, `need`). The table is one static
 //! block for each pair of a type and an interface the code makes a value of (`table`): the size
 //! and the alignment of the type, what drops a value of it, its name, one address for each
-//! method in the order `InterfaceDecl::table` gives, and the addresses of the tables of the same
-//! type for the interfaces under that one, so a value of an interface becomes one of an
-//! interface under it by one load. A call goes through a small function of the interface
+//! method the program calls through the interface (`through_tables`, choice 4678) in the order
+//! `InterfaceDecl::table` gives, and the addresses of the tables of the same type for the
+//! interfaces under that one, so a value of an interface becomes one of an interface under it
+//! by one load. A call goes through a small function of the interface
 //! (`sg_ic_...`) that loads the address and calls it; what it reaches is a function made for
 //! the method of the type (`sg_tm_...`), which takes the value where it lies, so that every
 //! call is of a C type that matches. An `IShape*` owns the value: its drop runs the drop of
@@ -745,10 +746,10 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // A tuple is a struct of C (see `tuples`).
     crate::tuples::lower(prog);
     // A function nothing calls is not written (see `reach`).
-    let (left_out, nowhere) = crate::reach::nowhere(prog, tests);
-    prog.left_out = left_out;
+    let reached = crate::reach::reached(prog, tests);
+    prog.left_out = reached.left_out;
     // Nor are the fields of a type of `std` that has no value here, and what they need.
-    for decl in prog.structs.iter_mut().filter(|decl| nowhere.contains(&decl.name)) {
+    for decl in prog.structs.iter_mut().filter(|decl| reached.nowhere.contains(&decl.name)) {
         decl.fields.clear();
     }
     let prog: &Program = prog;
@@ -767,6 +768,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     let mut emitter = Emitter {
         sources,
         left_out: &prog.left_out,
+        through_tables: reached.through_tables,
         files: &prog.files,
         structs,
         tuple_structs: &prog.tuple_structs,
@@ -3573,6 +3575,9 @@ struct Emitter<'a> {
     kept_records: Vec<(String, Ty, Span)>,
     /// The functions of the language's own module left out of the C (`Program::left_out`).
     left_out: &'a std::collections::BTreeSet<String>,
+    /// The methods the program calls through a value of an interface, by the interface that
+    /// declares each and its name: the tables have a place for these alone (choice 4678).
+    through_tables: std::collections::BTreeSet<(String, String)>,
     /// The files of the program: a type name is looked up from the file it is written in.
     files: &'a [FileScope],
     structs: HashMap<&'a str, &'a StructDecl>,
@@ -5911,6 +5916,9 @@ impl<'a> Emitter<'a> {
             let mut members = String::new();
             for (slot, (of, place)) in decl.table.iter().enumerate() {
                 let method: &'a Func = &self.interfaces[of.as_str()].methods[*place];
+                if !self.through_tables.contains(&(of.clone(), method.name.clone())) {
+                    continue;
+                }
                 let (ret, params) = self.method_ctypes(method)?;
                 let taken: String = params.iter().map(|param| format!(", {param}")).collect();
                 // One that carries the place of the call (choice 2943) takes it last.
@@ -5971,6 +5979,9 @@ impl<'a> Emitter<'a> {
             let mut entries = String::new();
             for (of_interface, place) in &decl.table {
                 let method: &'a Func = &self.interfaces[of_interface.as_str()].methods[*place];
+                if !self.through_tables.contains(&(of_interface.clone(), method.name.clone())) {
+                    continue;
+                }
                 // A method whose call through this interface carries its place (choice 2943)
                 // is reached through a function that takes it, and hands it on when the
                 // method of the type is one that is told where it was called.

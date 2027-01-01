@@ -10,8 +10,10 @@
 //! function that gives a static its value (see `freestanding::calls`) reach a function. The
 //! methods the runtime calls on its own (`RUNTIME_METHODS`, and `clone`, which a copy made by
 //! the language calls for a field) are kept for every type that has them. A value made one of
-//! an interface (`ref circle` where a `ref IShape` goes) reaches the methods of its type that
-//! the interface declares: the table made there holds their addresses.
+//! an interface (`ref circle` where a `ref IShape` goes) reaches those methods of its type that
+//! the program calls through the interface: the table made there holds their addresses. A method
+//! that no code calls so has no place in a table (choice 4678), so an interface costs a program
+//! what it uses of it, however many methods it declares.
 //!
 //! A type of the language's own module that is disposed of and that nothing the program runs names
 //! has no value, so its `dispose` never runs: that is left out too, and the type is written with
@@ -35,16 +37,76 @@ fn called_by_runtime(name: &str) -> bool {
 /// message of a panic, and `allocate` and `release` for the memory of its values.
 const FREESTANDING_HOOKS: [&str; 3] = ["onPanic", "allocate", "release"];
 
-/// The functions and methods (`Owner.name`) of the program that compiled code leaves out:
-/// those `left_out` already names, and those nothing reaches. `tests`: the program runs the
-/// `test` blocks in place of `main`.
-pub fn left_out(prog: &Program, tests: bool) -> BTreeSet<String> {
-    walked(prog, tests).0
+/// What compiled code is written by.
+pub struct Reached {
+    /// The functions and methods (`Owner.name`) of the program it leaves out: those
+    /// `Program::left_out` already names, and those nothing reaches.
+    pub left_out: BTreeSet<String>,
+    /// The types that nothing the program runs names (see the top).
+    pub nowhere: BTreeSet<String>,
+    /// The methods called through a value of an interface, each by the interface that declares it
+    /// and its name: those a table has a place for.
+    pub through_tables: BTreeSet<(String, String)>,
 }
 
-/// What `left_out` gives, and the types that nothing the program runs names (see the top).
-pub fn nowhere(prog: &Program, tests: bool) -> (BTreeSet<String>, BTreeSet<String>) {
-    walked(prog, tests)
+/// The methods of the interfaces as the walk meets them. A method of a type is reached through a
+/// table once the type is made the interface and some code calls the method so, in either order.
+struct Tables<'a> {
+    /// The methods of the table of each interface: the interface that declares each, and its name.
+    of: HashMap<&'a str, Vec<(&'a str, &'a str)>>,
+    /// The interfaces each is over: a type that is made one has its table for each of them too.
+    under: HashMap<&'a str, &'a [String]>,
+    /// The types made an interface so far, each with the interface.
+    made: HashSet<(String, String)>,
+    called: BTreeSet<(&'a str, &'a str)>,
+    /// The methods of the types made an interface that no code met so far calls through it.
+    waiting: HashMap<(&'a str, &'a str), Vec<String>>,
+}
+
+impl<'a> Tables<'a> {
+    fn new(prog: &'a Program) -> Tables<'a> {
+        let decls: HashMap<&str, &InterfaceDecl> = prog.interfaces.iter().map(|decl| (decl.name.as_str(), decl)).collect();
+        let method = |(of, place): &'a (String, usize)| decls.get(of.as_str()).map(|decl| (of.as_str(), decl.methods[*place].name.as_str()));
+        let of = prog.interfaces.iter().map(|decl| (decl.name.as_str(), decl.table.iter().filter_map(method).collect())).collect();
+        let under = prog.interfaces.iter().map(|decl| (decl.name.as_str(), decl.under.as_slice())).collect();
+        Tables { of, under, made: HashSet::new(), called: BTreeSet::new(), waiting: HashMap::new() }
+    }
+
+    /// What an expression reaches through tables: a value made one of an interface, and a call
+    /// through one.
+    fn see(&mut self, expr: &Expr, found: &mut Vec<String>) {
+        match &expr.kind {
+            ExprKind::AsInterface { from, interface, .. } => {
+                let Some(owner) = from.method_owner() else { return };
+                if !self.made.insert((owner.to_string(), interface.clone())) {
+                    return;
+                }
+                let under = self.under.get(interface.as_str()).copied().unwrap_or_default();
+                for table in std::iter::once(interface).chain(under) {
+                    for slot in self.of.get(table.as_str()).into_iter().flatten() {
+                        let method = format!("{owner}.{}", slot.1);
+                        match self.called.contains(slot) {
+                            true => found.push(method),
+                            false => self.waiting.entry(*slot).or_default().push(method),
+                        }
+                    }
+                }
+            }
+            ExprKind::Method { name, callee: Callee::Interface { interface, .. }, .. } => {
+                let slot = self.of.get(interface.as_str()).into_iter().flatten().find(|slot| slot.1 == name);
+                if let Some(slot) = slot.copied().filter(|slot| !self.called.contains(slot)) {
+                    self.called.insert(slot);
+                    found.extend(self.waiting.remove(&slot).into_iter().flatten());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The functions and methods compiled code leaves out, as `reached` gives them.
+pub fn left_out(prog: &Program, tests: bool) -> BTreeSet<String> {
+    reached(prog, tests).left_out
 }
 
 /// The name of a type without its module: what types are told apart by here, so that a name
@@ -59,7 +121,10 @@ fn left_when_nowhere(decl: &StructDecl) -> bool {
     decl.name.starts_with("std.") && decl.generics.is_empty() && decl.made_of.is_none() && decl.disposable()
 }
 
-fn walked(prog: &Program, tests: bool) -> (BTreeSet<String>, BTreeSet<String>) {
+/// What is reached from where the program starts. `tests`: the program runs the `test` blocks in
+/// place of `main`.
+pub fn reached(prog: &Program, tests: bool) -> Reached {
+    let mut tables = Tables::new(prog);
     let mut bodies: HashMap<String, &Func> = HashMap::new();
     for func in prog.funcs.iter().filter(|func| func.foreign.is_none()) {
         bodies.insert(func.name.clone(), func);
@@ -108,7 +173,7 @@ fn walked(prog: &Program, tests: bool) -> (BTreeSet<String>, BTreeSet<String>) {
     if tests {
         for test in &prog.tests {
             walk_body(prog, &test.body, &mut |expr| {
-                calls_of(prog, expr, &mut found);
+                calls_of(&mut tables, expr, &mut found);
                 if !waiting.is_empty() {
                     types_of(expr, &mut met, &mut new);
                 }
@@ -140,17 +205,18 @@ fn walked(prog: &Program, tests: bool) -> (BTreeSet<String>, BTreeSet<String>) {
             }
         }
         walk_body(prog, &func.body, &mut |expr| {
-            calls_of(prog, expr, &mut found);
+            calls_of(&mut tables, expr, &mut found);
             if !waiting.is_empty() {
                 types_of(expr, &mut met, &mut new);
             }
         });
     }
 
-    let mut out = prog.left_out.clone();
-    out.extend(bodies.into_keys().filter(|name| !reached.contains(name)));
+    let mut left_out = prog.left_out.clone();
+    left_out.extend(bodies.into_keys().filter(|name| !reached.contains(name)));
     let nowhere = waiting.into_iter().filter(|decl| !met.contains(last(&decl.name))).map(|decl| decl.name.clone()).collect();
-    (out, nowhere)
+    let through_tables = tables.called.into_iter().map(|(of, name)| (of.to_string(), name.to_string())).collect();
+    Reached { left_out, nowhere, through_tables }
 }
 
 fn meet(name: &str, met: &mut HashSet<String>, new: &mut Vec<String>) {
@@ -197,14 +263,13 @@ fn named(ty: &Ty, each: &mut dyn FnMut(&str)) {
     }
 }
 
-/// The functions an expression calls, as `freestanding::calls` names them. A value made one of
-/// an interface: the table of its type holds each method the interface declares, and a call
-/// through the interface runs it.
-fn calls_of(prog: &Program, expr: &Expr, found: &mut Vec<String>) {
+/// The functions an expression calls, as `freestanding::calls` names them, and those it reaches
+/// through the tables of interfaces.
+fn calls_of(tables: &mut Tables, expr: &Expr, found: &mut Vec<String>) {
     if let Some((name, _)) = crate::freestanding::calls(expr) {
         found.push(name);
     }
-    found.extend(prog.table_targets(expr));
+    tables.see(expr, found);
 }
 
 /// Each expression of a body. Of an `if` on the operating system only the branch compiled code

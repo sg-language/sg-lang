@@ -187,13 +187,14 @@ written for this one counts. The methods the runtime calls by itself (`format`, 
 `dispose`, and `clone` for a copy the language makes) stay for every type that has them. What is left out takes
 with it what only it needed of the runtime and the functions of C only it called: a program that never calls an
 async function of a package is built without threads (`SG_THREADS 0`). A value made one of an interface of the
-program (`ref circle` where a `ref IShape` goes) reaches the methods of its type that the interface declares,
-since the table made there holds their addresses.
+program (`ref circle` where a `ref IShape` goes) reaches those methods of its type that the program calls through
+the interface, since the table made there holds their addresses. A method the interface declares and nobody calls
+through it has no place in the table (4678), so a contract costs a program what it uses of it.
 
 A value of an interface of the program (`read IShape`, `ref IShape`, `IShape*`, choices 2915 to 2929) is two words
 passed by value: where the value lies and the table of its type for the interface. The table is one static block
 for each pair of a type and an interface the code makes a value of: the size and the alignment of the type, what
-drops a value of it, its name, one address for each method, and the addresses of the tables of the same type for
+drops a value of it, its name, one address for each method called so, and the addresses of the tables of the same type for
 the interfaces under that one. A call loads the address and calls it; what it reaches is a function made for the
 method of the type, which takes the value where it lies. An `IShape*` owns the value, and its drop counts how
 deep it is, as the drop of a type that holds itself does. The head of `src/emit_c.rs` says how each part is
