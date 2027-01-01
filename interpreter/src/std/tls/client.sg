@@ -111,6 +111,34 @@ static locked List<List<byte>> SpareRooms = List<List<byte>>()
 const nint WholeRoomBytes = RecordHeaderBytes + MostSealedBytes
 const nint MostSpareRooms = 64
 
+// Rooms for records that go out together (choice 4698), and how many of them connections have now:
+// `MostLargeRooms` at most, and who gets none sends one record at a time, so that connections whose other side
+// has stopped reading hold no more than these beyond a room for one record each.
+static locked List<List<byte>> SpareLargeRooms = List<List<byte>>()
+static atomic int LargeRooms = atomic 0
+// Four full records, and what is short beside them: the head of an answer, or the framing of a chunk of 64 KB.
+const nint LargeRoomBytes = 81920
+const int MostLargeRooms = 64
+const nint MostSpareLargeRooms = 16
+// A stream that takes this many milliseconds for a long send takes its time, and the bytes that go out one
+// record at a time after it (`TlsSender.single`).
+const int SlowSend = 10
+const nint SingleBytes = 4194304
+
+List<byte>? largeRoom() {
+    if LargeRooms.fetchAdd(1) >= MostLargeRooms {
+        _ = LargeRooms.fetchSub(1)
+        return null
+    }
+    lock SpareLargeRooms as spare {
+        var one = spare.removeLast()
+        if one is not null {
+            return one
+        }
+    }
+    return List<byte>.repeat(0, LargeRoomBytes)
+}
+
 List<byte> roomOf(nint length) {
     if length <= FirstReadBytes || length > WholeRoomBytes {
         return List<byte>.repeat(0, length)
@@ -131,13 +159,26 @@ void letGo(List<byte> room) {
                 spare.add(room)
             }
         }
+    } else if room.length() == LargeRoomBytes {
+        _ = LargeRooms.fetchSub(1)
+        lock SpareLargeRooms as spare {
+            if spare.length() < MostSpareLargeRooms {
+                spare.add(room)
+            }
+        }
     }
+}
+
+// Where in the pieces of a write the next record begins (`TlsSender.sealNext`).
+struct TlsPlace {
+    nint piece
+    nint at
 }
 
 // What one side of TLS sends: the key of its records and the records that wait to go out. It is
 // apart from what it reads, so that a connection that is split gives it to its writing half
 // (choice 4338).
-struct TlsSender {
+struct TlsSender : IDisposable {
     Protection writing
     // What waits to be sent, `out[..outLength]`. It has no room while nothing does (choice 4421).
     List<byte> out
@@ -145,16 +186,26 @@ struct TlsSender {
     // This side sent its `CloseNotify` (choice 3463): nothing more is sent, and what the other
     // side sends is still read until its own.
     bool closed
+    // The bytes that still go out one record at a time, since the stream took its time for a long send: where
+    // the other side reads slowly, this one waits with the room of one record.
+    nint single
 
     TlsSender create() {
         return TlsSender {
-            writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = false
+            writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = false, single = 0
+        }
+    }
+
+    // One that ends with a room for several records, as when the stream under it ends by a panic.
+    void dispose(ref this) {
+        if this.out.length() == LargeRoomBytes {
+            _ = LargeRooms.fetchSub(1)
         }
     }
 
     // One that sends nothing: what is left in the place of one given away.
     TlsSender none() {
-        return TlsSender { writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = true }
+        return TlsSender { writing = Protection.clear(), out = List<byte>(), outLength = 0, closed = true, single = 0 }
     }
 
     // `text` as records of the kind `kind`, under the key of the writing direction, added to what
@@ -185,7 +236,7 @@ struct TlsSender {
         }
         var larger = roomOf((this.outLength + count).max(2 * this.out.length()))
         larger[..this.outLength].copyFrom(this.out[..this.outLength])
-        this.out = larger
+        letGo(this.out.replace(larger))
     }
 
     // The record of compatibility, which no key protects.
@@ -206,6 +257,23 @@ struct TlsSender {
         this.outLength = 0
     }
 
+    // When the send of what waits begins; `null` for a short one, which tells nothing of the stream.
+    Instant? begins(read this) {
+        return this.outLength > FirstReadBytes ? Instant.now() : null
+    }
+
+    // The stream took what waited, which it was given at `began` (`begins`).
+    void took(ref this, Instant? began) {
+        if began is not null {
+            if began.elapsed().milliseconds() >= SlowSend {
+                this.single = SingleBytes
+            } else if this.single > 0 {
+                this.single -= this.outLength
+            }
+        }
+        this.sent()
+    }
+
     // The stream did not take what waited, or took a part of it: a record cut short is on its way,
     // and nothing may follow it. This side sends no more, as after its `CloseNotify`.
     void cut(ref this) {
@@ -213,18 +281,60 @@ struct TlsSender {
         this.closed = true
     }
 
-    // Seals the application data `text`, as records of 16 KB at most, after a key update when the
-    // key has sealed as many records as is safe.
-    void seal(ref this, read byte[] text) {
-        nint at = 0
-        while at < text.length() {
-            if !this.writing.legacy && this.writing.sequence >= RecordsBeforeUpdate {
-                this.updateKey()
-            }
-            nint count = (text.length() - at).min(MostPlainBytes)
-            this.send(RecordApplicationData, text[at..at + count])
-            at += count
+    // Makes room for the next record of application data, of the `left` bytes still to be sealed, and gives
+    // how many of them it takes: all of them, or the 16 KB a record holds. Where more follows, it is a room for
+    // records that go out together, when there is one and the stream does not take its time. A key update goes
+    // first when the key has sealed as many records as is safe.
+    nint begin(ref this, nint left) {
+        if !this.writing.legacy && this.writing.sequence >= RecordsBeforeUpdate {
+            this.updateKey()
         }
+        nint count = left.min(MostPlainBytes)
+        if this.outLength == 0 && left > count && this.single <= 0 {
+            var large = largeRoom()
+            if large is not null {
+                letGo(this.out.replace(large))
+            }
+        }
+        this.room(count + this.writing.addedBytes())
+        return count
+    }
+
+    // Seals the next record of application data, of the `left` bytes that follow `from` in `pieces`: the end
+    // of one and the start of the next, so that a short piece has no record of its own. `from` moves past it;
+    // gives how many bytes it holds.
+    nint sealNext(ref this, read List<read byte[]> pieces, ref TlsPlace from, nint left) {
+        nint count = this.begin(left)
+        nint text = this.outLength + this.writing.textAt()
+        nint filled = 0
+        while filled < count {
+            var piece = pieces[from.piece][from.at..]
+            nint n = piece.length().min(count - filled)
+            this.out[text + filled..text + filled + n].copyFrom(piece[..n])
+            filled += n
+            from.at += n
+            if n == piece.length() {
+                from.piece += 1
+                from.at = 0
+            }
+        }
+        this.outLength += this.writing.sealWritten(RecordApplicationData, count, ref this.out[this.outLength..])
+        return count
+    }
+
+    // The same of `bytes`, from `at` on; gives where the record after it begins.
+    nint sealFrom(ref this, read byte[] bytes, nint at) {
+        nint count = this.begin(bytes.length() - at)
+        nint text = this.outLength + this.writing.textAt()
+        this.out[text..text + count].copyFrom(bytes[at..at + count])
+        this.outLength += this.writing.sealWritten(RecordApplicationData, count, ref this.out[this.outLength..])
+        return at + count
+    }
+
+    // Whether the next record, of the `left` bytes still to be sealed, goes out with those that wait; `false`
+    // when nothing is left.
+    bool fits(read this, nint left) {
+        return left > 0 && this.outLength + left.min(MostPlainBytes) + this.writing.addedBytes() <= this.out.length()
     }
 
     // An alert, a warning (1) or the end of the connection (2).
@@ -681,10 +791,15 @@ struct TlsSide {
         this.sender.cut()
     }
 
-    // Seals the application data `text`.
-    void seal(ref this, read byte[] text) {
+    // Seals the next record of application data (`TlsSender.sealNext`, `TlsSender.sealFrom`).
+    nint sealNext(ref this, read List<read byte[]> pieces, ref TlsPlace from, nint left) {
         this.updateAnswered = false
-        this.sender.seal(text)
+        return this.sender.sealNext(pieces, ref from, left)
+    }
+
+    nint sealFrom(ref this, read byte[] bytes, nint at) {
+        this.updateAnswered = false
+        return this.sender.sealFrom(bytes, at)
     }
 
     // The alert that ends what this side sends (choice 3463): the connection is still read until

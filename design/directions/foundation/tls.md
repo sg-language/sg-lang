@@ -120,7 +120,8 @@ roots where it has not.
    *Built on 28 December 2026 ([choice 4421](../../decisions/2026-12-28.md#a-silent-connection-of-tls)) with 2 KB kept
    to read into, as a read of any stream needs a place: a side takes the room for a record when a part of one has
    come and lets it go when its text is read. A read that follows a record longer than 2 KB has the room of a whole
-   one while it waits. The pool is one of TLS's own, of 64 rooms at most.*
+   one while it waits. The pool is one of TLS's own, of 64 rooms at most. Since 2 January 2027 what is sent may have the
+   room of several records ([choice 4698](../../decisions/2027-01-02.md#records-of-tls-go-out-together)).*
 
 7. **Records sized for latency:** the first records of a connection fit in one packet, so that a browser can read a
    page before its last byte comes, and they grow to 16 KB once 128 KB have gone, as Go sizes them; they fall back

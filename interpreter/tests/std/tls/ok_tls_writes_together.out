@@ -1,0 +1,84 @@
+the records of each write
+  bytes of 1: 1
+  pieces of 1: 1
+  bytes of 16384: 16384
+  pieces of 16384: 16384
+  bytes of 16385: 16384 1
+  pieces of 16385: 16384 1
+  bytes of 65536: 16384*4
+  pieces of 65536: 16384*4
+  bytes of 100000: 16384*6 1696
+  pieces of 100000: 16384*6 1696
+  pieces of 200 100000 2: 16384*6 1898
+  pieces of 10*5: 50
+  pieces of 0 20 0: 20
+  pieces of 0*2: nothing
+  pieces of 16384*2: 16384*2
+  pieces of 70000 1 70000: 16384*8 8929
+  all in fewer writes than records: true, a record cut: false
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write after the first
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write
+  the other side: 869653 bytes, in order: true
+waiting on the thread
+  bytes of 1: 1
+  pieces of 1: 1
+  bytes of 16384: 16384
+  pieces of 16384: 16384
+  bytes of 16385: 16384 1
+  pieces of 16385: 16384 1
+  bytes of 65536: 16384*4
+  pieces of 65536: 16384*4
+  bytes of 100000: 16384*6 1696
+  pieces of 100000: 16384*6 1696
+  pieces of 200 100000 2: 16384*6 1898
+  pieces of 10*5: 50
+  pieces of 0 20 0: 20
+  pieces of 0*2: nothing
+  pieces of 16384*2: 16384*2
+  pieces of 70000 1 70000: 16384*8 8929
+  all in fewer writes than records: true, a record cut: false
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write after the first
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write
+  the other side: 869653 bytes, in order: true
+the writing half
+  bytes of 1: 1
+  pieces of 1: 1
+  bytes of 16384: 16384
+  pieces of 16384: 16384
+  bytes of 16385: 16384 1
+  pieces of 16385: 16384 1
+  bytes of 65536: 16384*4
+  pieces of 65536: 16384*4
+  bytes of 100000: 16384*6 1696
+  pieces of 100000: 16384*6 1696
+  pieces of 200 100000 2: 16384*6 1898
+  pieces of 10*5: 50
+  pieces of 0 20 0: 20
+  pieces of 0*2: nothing
+  pieces of 16384*2: 16384*2
+  pieces of 70000 1 70000: 16384*8 8929
+  all in fewer writes than records: true, a record cut: false
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write after the first
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write
+  the other side: 869653 bytes, in order: true
+the writing half, waiting on the thread
+  bytes of 1: 1
+  pieces of 1: 1
+  bytes of 16384: 16384
+  pieces of 16384: 16384
+  bytes of 16385: 16384 1
+  pieces of 16385: 16384 1
+  bytes of 65536: 16384*4
+  pieces of 65536: 16384*4
+  bytes of 100000: 16384*6 1696
+  pieces of 100000: 16384*6 1696
+  pieces of 200 100000 2: 16384*6 1898
+  pieces of 10*5: 50
+  pieces of 0 20 0: 20
+  pieces of 0*2: nothing
+  pieces of 16384*2: 16384*2
+  pieces of 70000 1 70000: 16384*8 8929
+  all in fewer writes than records: true, a record cut: false
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write after the first
+  100000 bytes to a stream that takes its time: 16384*6 1696, 1 a write
+  the other side: 869653 bytes, in order: true

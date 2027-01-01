@@ -380,7 +380,7 @@ public struct TlsStream<S> : IStream where S : IStream {
         }
     }
 
-    // Seals `bytes` in records of 16 KB at most and sends them.
+    // Seals `bytes` in records of 16 KB at most and sends them, several together (choice 4698).
     public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
         if !this.side.connected() {
             return Error(IoError.InvalidData)
@@ -390,10 +390,10 @@ public struct TlsStream<S> : IStream where S : IStream {
         }
         nint at = 0
         while at < bytes.length() {
-            nint count = (bytes.length() - at).min(MostPlainBytes)
-            this.side.seal(bytes[at..at + count])
-            at += count
-            try await this.sendWaitingAsync(token)
+            at = this.side.sealFrom(bytes, at)
+            if !this.side.sender.fits(bytes.length() - at) {
+                try await this.sendWaitingAsync(token)
+            }
         }
         return Ok()
     }
@@ -407,25 +407,60 @@ public struct TlsStream<S> : IStream where S : IStream {
         }
         nint at = 0
         while at < bytes.length() {
-            nint count = (bytes.length() - at).min(MostPlainBytes)
-            this.side.seal(bytes[at..at + count])
-            at += count
-            try this.sendWaiting()
+            at = this.side.sealFrom(bytes, at)
+            if !this.side.sender.fits(bytes.length() - at) {
+                try this.sendWaiting()
+            }
         }
         return Ok()
     }
 
-    // The bytes of every piece in turn, as one write of them all.
+    // The bytes of every piece in turn, as one write of them all: a record holds the end of one piece and the
+    // start of the next.
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        if pieces.length() == 0 {
+            return Ok()
+        }
+        if !this.side.connected() {
+            return Error(IoError.InvalidData)
+        }
+        if this.side.sender.closed {
+            return Error(IoError.ConnectionReset)
+        }
+        nint left = 0
         for piece in pieces {
-            try await this.writeBytesAsync(piece, token)
+            left += piece.length()
+        }
+        var from = TlsPlace { piece = 0, at = 0 }
+        while left > 0 {
+            left -= this.side.sealNext(pieces, ref from, left)
+            if !this.side.sender.fits(left) {
+                try await this.sendWaitingAsync(token)
+            }
         }
         return Ok()
     }
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        if pieces.length() == 0 {
+            return Ok()
+        }
+        if !this.side.connected() {
+            return Error(IoError.InvalidData)
+        }
+        if this.side.sender.closed {
+            return Error(IoError.ConnectionReset)
+        }
+        nint left = 0
         for piece in pieces {
-            try this.writeBytes(piece)
+            left += piece.length()
+        }
+        var from = TlsPlace { piece = 0, at = 0 }
+        while left > 0 {
+            left -= this.side.sealNext(pieces, ref from, left)
+            if !this.side.sender.fits(left) {
+                try this.sendWaiting()
+            }
         }
         return Ok()
     }
@@ -499,24 +534,26 @@ public struct TlsStream<S> : IStream where S : IStream {
 
     async Result<void, IoError> sendWaitingAsync(ref this, read CancellationToken token) {
         if this.side.waiting().length() > 0 {
+            var began = this.side.sender.begins()
             var sent = await this.stream.writeBytesAsync(this.side.waiting(), token)
             if sent is Error(_) {
                 this.side.cut()
                 return sent
             }
-            this.side.sent()
+            this.side.sender.took(began)
         }
         return Ok()
     }
 
     Result<void, IoError> sendWaiting(ref this) {
         if this.side.waiting().length() > 0 {
+            var began = this.side.sender.begins()
             var sent = this.stream.writeBytes(this.side.waiting())
             if sent is Error(_) {
                 this.side.cut()
                 return sent
             }
-            this.side.sent()
+            this.side.sender.took(began)
         }
         return Ok()
     }
@@ -615,7 +652,7 @@ struct TlsWriteHalf : IWriteHalf {
         return true
     }
 
-    // Seals `bytes` in records of 16 KB at most and sends them.
+    // Seals `bytes` in records of 16 KB at most and sends them, several together (choice 4698).
     public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
         nint at = 0
         while true {
@@ -626,11 +663,13 @@ struct TlsWriteHalf : IWriteHalf {
             if this.sender.closed {
                 return Error(IoError.ConnectionReset)
             }
-            nint count = (bytes.length() - at).min(MostPlainBytes)
-            this.sender.seal(bytes[at..at + count])
-            at += count
-            try await this.sendWaitingAsync(token)
-            if at >= bytes.length() {
+            if at < bytes.length() {
+                at = this.sender.sealFrom(bytes, at)
+            }
+            if !this.sender.fits(bytes.length() - at) {
+                try await this.sendWaitingAsync(token)
+            }
+            if at == bytes.length() {
                 return Ok()
             }
         }
@@ -646,28 +685,74 @@ struct TlsWriteHalf : IWriteHalf {
             if this.sender.closed {
                 return Error(IoError.ConnectionReset)
             }
-            nint count = (bytes.length() - at).min(MostPlainBytes)
-            this.sender.seal(bytes[at..at + count])
-            at += count
-            try this.sendWaiting()
-            if at >= bytes.length() {
+            if at < bytes.length() {
+                at = this.sender.sealFrom(bytes, at)
+            }
+            if !this.sender.fits(bytes.length() - at) {
+                try this.sendWaiting()
+            }
+            if at == bytes.length() {
                 return Ok()
             }
         }
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
-        for piece in pieces {
-            try await this.writeBytesAsync(piece, token)
+        if pieces.length() == 0 {
+            return Ok()
         }
-        return Ok()
+        nint left = 0
+        for piece in pieces {
+            left += piece.length()
+        }
+        var from = TlsPlace { piece = 0, at = 0 }
+        while true {
+            if !this.answer() {
+                try await this.sendWaitingAsync(token)
+                return Error(IoError.InvalidData)
+            }
+            if this.sender.closed {
+                return Error(IoError.ConnectionReset)
+            }
+            if left > 0 {
+                left -= this.sender.sealNext(pieces, ref from, left)
+            }
+            if !this.sender.fits(left) {
+                try await this.sendWaitingAsync(token)
+            }
+            if left == 0 {
+                return Ok()
+            }
+        }
     }
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
-        for piece in pieces {
-            try this.writeBytes(piece)
+        if pieces.length() == 0 {
+            return Ok()
         }
-        return Ok()
+        nint left = 0
+        for piece in pieces {
+            left += piece.length()
+        }
+        var from = TlsPlace { piece = 0, at = 0 }
+        while true {
+            if !this.answer() {
+                try this.sendWaiting()
+                return Error(IoError.InvalidData)
+            }
+            if this.sender.closed {
+                return Error(IoError.ConnectionReset)
+            }
+            if left > 0 {
+                left -= this.sender.sealNext(pieces, ref from, left)
+            }
+            if !this.sender.fits(left) {
+                try this.sendWaiting()
+            }
+            if left == 0 {
+                return Ok()
+            }
+        }
     }
 
     public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
@@ -707,24 +792,26 @@ struct TlsWriteHalf : IWriteHalf {
 
     async Result<void, IoError> sendWaitingAsync(ref this, read CancellationToken token) {
         if this.sender.waiting().length() > 0 {
+            var began = this.sender.begins()
             var sent = await this.stream.writeBytesAsync(this.sender.waiting(), token)
             if sent is Error(_) {
                 this.sender.cut()
                 return sent
             }
-            this.sender.sent()
+            this.sender.took(began)
         }
         return Ok()
     }
 
     Result<void, IoError> sendWaiting(ref this) {
         if this.sender.waiting().length() > 0 {
+            var began = this.sender.begins()
             var sent = this.stream.writeBytes(this.sender.waiting())
             if sent is Error(_) {
                 this.sender.cut()
                 return sent
             }
-            this.sender.sent()
+            this.sender.took(began)
         }
         return Ok()
     }
