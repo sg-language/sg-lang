@@ -4,9 +4,9 @@
 #endif
 /* How many tasks a round may wake: what brings the ring of its thread to half, and some where that holds more, of tasks
    that wake each other without end. What is ready beyond that waits in the system for the next round, in the order it
-   came. A full ring gives its first half to the shared queue, of which a thread with tasks of its own runs one in every
-   61: where a round woke all that was ready, of 400 connections on a thread, each asked again once it was answered, 249
-   waited there and had less than a quarter of the answers of the first, some of them none (choice 4656). The other half
+   came. A full ring gives its first half to the shared queue, behind all that is ready later: where a round woke all that
+   was ready, of 400 connections on a thread, each asked again once it was answered, 249 waited there and had less than a
+   quarter of the answers of the first, some of them none (choice 4656). The other half
    of the ring is for the tasks that the woken ones wake, and for those that yield. */
 #define SG_ROOM_LEAST 32
 static uint32_t sg_loop_room(void) {
