@@ -208,6 +208,8 @@ its waits ends with `Cancelled`. A second signal ends the program.
 
 Every request that came whole is given to the application, also when its client has closed by then: one that sends
 its request and goes at once, and those it sent behind it on the same connection. Their bodies are read to the end.
+On Windows the system lets go of what the server has not read yet when a client breaks its connection off, or when one
+that has closed is written to, so that of many requests sent together and left the later ones may not come.
 
 When a client closes its side of the connection while its request is served, or breaks it off, `ctx.aborted` is
 cancelled within milliseconds. A program gives it to the calls whose result only that client wants (a query, a call

@@ -2,7 +2,9 @@
 // request that came whole, and reads its body to the end, also with `ctx.aborted`, which their close cancels,
 // given to the reads. So are the requests behind one whose answer finds nobody, and over HTTP/2 those of a
 // connection that ended and of streams the client took back. A client that closed its sending side alone reads
-// its answer. On a listener of HTTP/1.1, one of both versions, one of HTTPS and a socket of the machine.
+// its answer. On a listener of HTTP/1.1, one of HTTP/2, one of both versions, one of HTTPS and a socket of the
+// machine. Over HTTP/2 nothing is written before the client has spoken: one that has closed answers the first
+// bytes with a reset, for which Windows lets go of what was not read.
 
 struct Seen {
     atomic int called
@@ -129,6 +131,18 @@ List<byte> streams(int count, bool back) {
     return out
 }
 
+// Whether a server of HTTP/2 says nothing for a moment to a client that does not either, and answers its preface with
+// settings.
+async Result<bool, IoError> speaksSecond(int port) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    var buffer = byte[64](0)
+    var soon = CancellationSource.after(50)
+    var early = await conn.readBytesAsync(ref buffer, soon.token())
+    try await conn.writeBytesAsync(streams(0, false))
+    var n = try await conn.readBytesAsync(ref buffer)
+    return Ok(early is Error(Cancelled(_)) && n > 9 && buffer[3] == 4)
+}
+
 async Result<void, IoError> asking(List<int> ports, string socket, string root, shared Seen seen, CancellationSource stop) {
     try await leaves(ports[0], 40, Request.asBytes())
     await tell(share seen, "HTTP/1.1", 40)
@@ -140,6 +154,9 @@ async Result<void, IoError> asking(List<int> ports, string socket, string root, 
     await tell(share seen, "a listener of both versions", 40)
     try await leaves(ports[1], 4, streams(25, false))
     await tell(share seen, "HTTP/2", 100)
+    try await leaves(ports[3], 4, streams(25, false))
+    await tell(share seen, "a listener of HTTP/2 alone", 100)
+    print($"the client speaks first: {try await speaksSecond(ports[3])}, {try await speaksSecond(ports[1])}")
     var open = try await sends(ports[1], streams(5, true))
     await tell(share seen, "HTTP/2, each taken back", 5)
     _ = open
@@ -185,6 +202,7 @@ async Result<void, IoError> main() {
     try server.listen("127.0.0.1:0")
     try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
     try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
     var folder = try await Directory.createTempAsync()
     var socket = $"{folder}/left.sock".toString()
     try server.listenUnix(socket)

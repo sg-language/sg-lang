@@ -69,8 +69,8 @@ struct Http2Served {
     long lists
     // The most bytes one of those lists held since the connection last had no stream.
     nint most
-    // The task that writes was told, or is at it; it ends once it finds nothing to write and
-    // `last`.
+    // The task that writes was told, or is at it, or may not begin yet (`http2Writing`); it ends once it
+    // finds nothing to write and `last`.
     bool writing
     bool last
     shared locked Http2Turn writer
@@ -803,22 +803,16 @@ struct HttpPrefixed : ISplitStream {
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
         if this.at < this.first.length() {
-            return Ok(this.fromFirst(ref buffer))
+            return Ok(httpGiveFirst(ref this.first, ref this.at, ref buffer))
         }
         return this.inner.readBytes(ref buffer)
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         if this.at < this.first.length() {
-            return Ok(this.fromFirst(ref buffer))
+            return Ok(httpGiveFirst(ref this.first, ref this.at, ref buffer))
         }
         return await this.inner.readBytesAsync(ref buffer, token)
-    }
-
-    nint fromFirst(ref this, ref byte[] buffer) {
-        nint n = httpGiveFirst(this.first, this.at, ref buffer)
-        this.at += n
-        return n
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
@@ -862,12 +856,15 @@ struct HttpPrefixed : ISplitStream {
     }
 }
 
-nint httpGiveFirst(read List<byte> first, nint at, ref byte[] buffer) {
-    nint n = first.length() - at
-    if buffer.length() < n {
-        n = buffer.length()
-    }
+// Gives what is left of `first`, from `at` on, as much as the buffer holds, and lets go of it once all of it was given.
+nint httpGiveFirst(ref List<byte> first, ref nint at, ref byte[] buffer) {
+    nint n = (first.length() - at).min(buffer.length())
     buffer[..n].copyFrom(first[at..at + n])
+    at += n
+    if at == first.length() {
+        first = List<byte>()
+        at = 0
+    }
     return n
 }
 
@@ -879,18 +876,14 @@ struct HttpPrefixedReader : IReadHalf {
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
         if this.at < this.first.length() {
-            nint n = httpGiveFirst(this.first, this.at, ref buffer)
-            this.at += n
-            return Ok(n)
+            return Ok(httpGiveFirst(ref this.first, ref this.at, ref buffer))
         }
         return this.inner.readBytes(ref buffer)
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         if this.at < this.first.length() {
-            nint n = httpGiveFirst(this.first, this.at, ref buffer)
-            this.at += n
-            return Ok(n)
+            return Ok(httpGiveFirst(ref this.first, ref this.at, ref buffer))
         }
         return await this.inner.readBytesAsync(ref buffer, token)
     }
@@ -1723,14 +1716,14 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
     var stop = reading.token()
     var toWrite = new shared locked Http2Turn { come = false }
     var state = new shared locked Http2Served {
-        streams = List<Http2Stream>(), out = List<byte>(), lists = 0, most = 0, writing = false, last = false, writer = share toWrite, half = null, told = List<shared locked Http2Turn>(), maxFrame = Http2LeastFrameBytes, tellTable = false,
+        streams = List<Http2Stream>(), out = List<byte>(), lists = 0, most = 0, writing = true, last = false, writer = share toWrite, half = null, told = List<shared locked Http2Turn>(), maxFrame = Http2LeastFrameBytes, tellTable = false,
         sendWindow = 65535, pace = Http2Pace {}, receiveWindow = limits.connectionWindow, coming = Http2Pace { since = Instant.now() }, inTurns = info.inTurns,
         minAnswerRate = options.minAnswerRate, answerRateGrace = options.answerRateGrace, minBodyRate = options.minBodyRate, bodyRateGrace = options.bodyRateGrace,
         credit = 0, creditMost = (long)limits.connectionWindow / 2, streamCreditMost = ((long)limits.streamWindow + 1) / 2, line = List<uint>(), called = 0, unsent = 0, asides = 0, lastStream = 0, lastReset = 0,
         goAway = 0, closing = false, mute = false, over = false, reading = reading, idleSince = Instant.now(), answered = 0, earned = 0, date = List<byte>(), dateSecond = -1
     }
-    // The server's settings, and the window of the connection beyond the 65,535 bytes of RFC 9113.
-    var told = List<shared locked Http2Turn>()
+    // The server's settings, and the window of the connection beyond the 65,535 bytes of RFC 9113: the first
+    // that is written, with what answers the first the client sent.
     lock state as s {
         var ids = List<ushort> { Http2MaxConcurrentStreams, Http2InitialWindowSize, Http2MaxFrameSize, Http2MaxHeaderListSize }
         var values = List<uint> { (uint)limits.maxStreams, (uint)limits.streamWindow, (uint)limits.maxFrameBytes, (uint)options.maxHeadBytes }
@@ -1738,9 +1731,7 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
         if limits.connectionWindow > 65535 {
             http2PutWindowUpdate(ref s.out, 0, (uint)limits.connectionWindow - 65535)
         }
-        told = s.toTell()
     }
-    http2Tell(told)
     // Cancelled once nothing more is written.
     var cut = CancellationSource.linked(ending)
     var closing = CancellationSource.linked(core.closing.token())
@@ -1752,6 +1743,7 @@ async void http2Serve<A>(shared HttpServerCore<A> core, StreamHalves halves, Htt
     if !whole {
         cut.cancel()
     }
+    var told = List<shared locked Http2Turn>()
     lock state as s {
         s.end()
         s.reading.cancel()
@@ -1794,12 +1786,17 @@ async void http2Linger(ref IReadHalf* reader, read CancellationToken ending) {
 }
 
 // The task that writes: takes the frames that wait, all at once, and writes them, until the
-// connection ends. A write is held to `minAnswerRate` as an answer of HTTP/1.1 is, and a client too slow for
+// connection ends. It begins once the client's preface was read, with what came behind it: a client that has
+// closed by then answers the first bytes with a reset, for which Windows lets go of all that was not read
+// (choice 4688). A write is held to `minAnswerRate` as an answer of HTTP/1.1 is, and a client too slow for
 // it is cut off. One that fails finds the client gone: what it sent before that is there, and is still read
 // and served, for `HttpLingerMost` at most.
 async void http2Writing(shared locked Http2Served state, shared locked Http2Turn turn, IWriteHalf* writer, HttpOptions options, CancellationToken cut) {
     var out = List<byte>()
     var limit = CancellationSource.linked(cut)
+    await lock (cut) turn as t when t.come {
+        t.come = false
+    } cancelled {}
     while true {
         bool more = false
         var told = List<shared locked Http2Turn>()
@@ -1922,10 +1919,14 @@ async bool http2Reading<A>(shared HttpServerCore<A> core, ref IReadHalf* reader,
         nint seen = filled < preface.length() ? filled : preface.length()
         if block[..seen] != preface[..seen] {
             lock state as s {
+                s.writing = false
                 conn.fail(Http2Code.ProtocolError, ref s)
             }
             return true
         }
+    }
+    lock state as s {
+        s.writing = false
     }
     nint start = preface.length()
     while true {

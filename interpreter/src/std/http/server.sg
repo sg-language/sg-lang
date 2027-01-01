@@ -492,10 +492,12 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream
     if core.options.connection.headTimeout > 0 {
         limit.cancelAfter(core.options.connection.headTimeout)
     }
-    var buffer = byte[24]
+    // All that came is taken, and not the preface alone, so that it is there when the connection writes first
+    // (`http2Writing`).
+    var buffer = List<byte>.repeat(0, HttpFirstBytes)
     while first.length() < preface.length() && first[..] == preface[..first.length()] {
         nint n = 0
-        match await stream.readBytesAsync(ref buffer[..preface.length() - first.length()], limit.token()) {
+        match await stream.readBytesAsync(ref buffer[..], limit.token()) {
             Ok(count) => n = count
             Error(_) => {}
         }
@@ -505,9 +507,11 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream
         }
         first.addAll(buffer[..n])
     }
+    buffer = List<byte>()
+    var overHttp2 = first.length() >= preface.length() && first[..preface.length()] == preface
     // Read once more by what serves the connection, so that the log has them too.
     var whole = new HttpPrefixed { first = first, at = 0, inner = stream }
-    if whole.first[..] == preface {
+    if overHttp2 {
         await http2Serve(share core, httpLoggedHalves(whole.split(), info.number, logBytes), info, ending)
         return
     }
