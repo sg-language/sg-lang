@@ -38,3 +38,7 @@ a server that keeps no table of headers:
   200, told by this request: F
   200, told by this request: T
   200, told by this request: F
+a server whose second head is too large:
+  200, x-late: not there, x-long: not there
+  the answer is larger than the limit
+  200, x-late: 1, x-long: not there

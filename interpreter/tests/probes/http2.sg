@@ -361,6 +361,63 @@ test "a request names a path, and one host that is not empty" {
     assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/", ":authority", "x", "host", "y" }))
 }
 
+// The bytes of `value` behind their length, as a string that is not coded.
+string plain(read string value) {
+    var out = List<byte>()
+    hpackPutInteger(ref out, value.length(), 7, 0)
+    out.addAll(value.asBytes())
+    return Hex.encode(out)
+}
+
+test "a block that grew too large leaves the table as its sender has it" {
+    // Fields of every kind, from a seed: names and values of 0 to 5,000 bytes, added to the table, not added
+    // or pointed at, in blocks that one decoder takes whole and the other stops in.
+    nint seed = 20270101
+    nint stopped = 0
+    for _ in 0..60 {
+        var whole = HpackDecoder.create()
+        var narrow = HpackDecoder.create()
+        for _ in 0..8 {
+            var block = ""
+            for _ in 0..1 + seed % 12 {
+                seed = (seed * 48271) % 2147483647
+                nint size = seed % 11 == 0 ? 4000 + seed % 1000 : seed % 7 == 0 ? 900 : seed % 40
+                var kind = seed / 64 % 8
+                if kind < 3 && whole.count > 0 {
+                    block.write($"{128 + 62 + seed / 512 % whole.count.min(60):x2}".toString())
+                } else if kind == 3 {
+                    block.write($"00{plain("name")}{plain("v".repeat(size))}".toString())
+                } else if kind == 4 {
+                    block.write($"40{plain("n".repeat(1 + size))}{plain("value")}".toString())
+                } else {
+                    block.write($"{64 + 1 + seed / 512 % 61:x2}{plain("w".repeat(size))}".toString())
+                }
+            }
+            var bytes = bytesOf(block)
+            var fields = HpackFields.create()
+            var end = whole.decode(bytes, ref fields, 1000000, 1000)
+            fields.clear()
+            var cut = narrow.decode(bytes, ref fields, 200 + seed % 3000, 6)
+            if cut == HpackEnd.TooLarge {
+                stopped += 1
+                cut = narrow.passOver(bytes)
+            }
+            assert(end == HpackEnd.Broken ? cut == end : cut != HpackEnd.Broken)
+            if end == HpackEnd.Broken {
+                break
+            }
+            assert(narrow.count == whole.count && narrow.size == whole.size)
+            for i in 0..whole.count {
+                var a = ref whole.entries[whole.place(62 + i)]
+                var b = ref narrow.entries[narrow.place(62 + i)]
+                assert(a.bytes[..] == b.bytes[..] && a.nameLength == b.nameLength)
+                assert(a.kind.name == b.kind.name && a.kind.value == b.kind.value)
+            }
+        }
+    }
+    assert(stopped > 100)
+}
+
 test "the table takes the oldest away, and a field larger than it empties it" {
     var decoder = HpackDecoder.create()
     decoder.limit = 100

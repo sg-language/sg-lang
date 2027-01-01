@@ -173,6 +173,8 @@ struct Http2Stream {
     bool reset
     Http2Code? resetWith
     bool resetSent
+    // The client reset it for a head past the limits: what its call is told.
+    bool tooLarge = false
     // The client's stream the server did not take: reset with `REFUSED_STREAM`, or above the last
     // its `GOAWAY` names. Its request was not served, and may be sent again (RFC 9113 section
     // 8.7).

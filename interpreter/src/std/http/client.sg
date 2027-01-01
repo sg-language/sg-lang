@@ -1438,6 +1438,8 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 }
                 return Error(this.fault(2, IoError.InvalidData))
             }
+            // A stream of HTTP/2, whose answer had a head past the limit.
+            Error(TooLong) => return Error(this.fault(4, IoError.TooLong))
             Error(e) => {
                 if this.sendBroke && this.headStop == 0 {
                     return Error(this.fault(1, httpIoCopy(this.sendBrokeIo)))
