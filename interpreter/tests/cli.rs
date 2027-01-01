@@ -1101,6 +1101,37 @@ fn what_nothing_calls_is_left_out_of_the_c() {
     }
 }
 
+/// The table of a type for an interface has a place for what the program calls through the interface and for
+/// nothing else (choice 4678): a method called on the type alone is written, not put in the table, and one that
+/// is called in neither way is not in the C, nor what of the runtime only it needs. A method that two interfaces
+/// declare is reached through the one it is called by, when the type was made one that is over both.
+#[test]
+fn a_table_holds_only_what_is_called_through_it() {
+    let dir = work("a_table_holds_only_what_is_called_through_it");
+    let program = "interface IDoor {\n    string close(read this)\n    string open(read this)\n    async int later(read this)\n}\n\ninterface ILid {\n    string close(read this)\n}\n\ninterface IChest : IDoor, ILid {\n    int depth(read this)\n    int never(read this)\n}\n\nstruct Chest : IChest {\n    int deep\n\n    string close(read this) {\n        return \"closed\"\n    }\n\n    string open(read this) {\n        return \"open\"\n    }\n\n    async int later(read this) {\n        return this.deep\n    }\n\n    int depth(read this) {\n        return this.deep\n    }\n\n    int never(read this) {\n        return this.deep\n    }\n}\n\nstring shut(read ILid lid) {\n    return lid.close()\n}\n\nint deepOf(read IChest chest) {\n    print(shut(chest))\n    return 1\n}\n\nint unreached(read IChest chest) {\n    return chest.never()\n}\n\nvoid main() {\n    var chest = Chest { deep = 4 }\n    print(deepOf(chest) + chest.depth())\n}\n\ntest \"through the interface\" {\n    var chest = Chest { deep = 4 }\n    assert(unreached(chest) == 4)\n}\n";
+    write(&dir, "chest.sg", program);
+    for release in [&[][..], &["--release"]] {
+        let (code, c, err) = ran(&sg(&dir, &[&["emit-c", "chest.sg"], release].concat()));
+        assert_eq!((code, err.as_str()), (0, ""));
+        for kept in ["sg_tm_S_Chest_close(", "f_Chest_close(", "f_Chest_depth("] {
+            assert!(c.contains(kept), "{kept} is in the C");
+        }
+        for gone in ["sg_tm_S_Chest_depth", "Chest_open", "Chest_never", "Chest_later"] {
+            assert!(!c.contains(gone), "{gone} is not in the C");
+        }
+        assert!(c.contains("#define SG_THREADS 0\n"), "no threads without a task");
+    }
+    let (code, tests, _) = ran(&sg(&dir, &["emit-c", "chest.sg", "--test"]));
+    assert_eq!(code, 0);
+    assert!(tests.contains("sg_tm_S_Chest_never(") && !tests.contains("Chest_open"), "a test reaches what it calls through the interface");
+    if has_compiler() {
+        assert_eq!(ran(&sg(&dir, &["build", "chest.sg", "-o", "chest"])).0, 0);
+        let (code, out, _) = ran(&Command::new(dir.join("chest")).finished());
+        assert_eq!((code, out.as_str()), (0, "closed\n5\n"));
+        assert_eq!(ran(&sg(&dir, &["test", "chest.sg", "--compiled"])).0, 0);
+    }
+}
+
 /// In a program whose panics unwind, a call of an async function clears what a panic would drop and nothing
 /// else (choice 4602): neither the frames of what it may call nor a buffer of its own, which would be written,
 /// and its memory taken, by every call that never comes to it.

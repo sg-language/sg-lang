@@ -602,8 +602,9 @@ impl Program {
         decl.table.iter().filter_map(method).collect()
     }
 
-    /// The methods (`Owner.name`) whose addresses the table of a type for an interface holds,
-    /// when `expr` makes a value of the type one of the interface: the table is made there.
+    /// The methods (`Owner.name`) whose addresses the table of a type for an interface may hold,
+    /// when `expr` makes a value of the type one of the interface: the table is made there, with
+    /// those of them that the program calls through it (see `reach`).
     pub fn table_targets(&self, expr: &Expr) -> Vec<String> {
         match &expr.kind {
             ExprKind::AsInterface { from, interface, .. } => match from.method_owner() {
