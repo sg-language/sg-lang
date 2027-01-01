@@ -2676,6 +2676,15 @@ fn compiled_source_moved_as_it_fires() {
     clock_program("moved", "cancelled by a time that was moved: 0\n");
 }
 
+/// A source whose time was moved, let go of while the clock puts it back for the later time
+/// (`tests/clock/put_back.sg`), built the same way (choice 4659): the clock has done with the source
+/// before it is freed. Once it was back on the clock whoever let it go last freed it, and the clock
+/// wrote to it once more.
+#[test]
+fn compiled_source_let_go_as_it_is_put_back() {
+    clock_program("put_back", "40 rounds\n");
+}
+
 /// Builds `tests/clock/{name}.sg` as it is and, with the pauses of `-DSG_PAUSE_WAKES`, under the
 /// address sanitizer and the thread sanitizer, and asks each to print `expected`.
 fn clock_program(name: &str, expected: &str) {

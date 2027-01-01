@@ -3687,11 +3687,14 @@ static void sg_cancel_disarm(sg_cancel* c) {
     sg_mtx_unlock(&c->limits->lock);
 }
 /* The clock's lock is held, and the source's own delay is not on the clock: it goes there for
-   the moment `want` says, and stays there until that moment holds still (see `sg_cancel`). */
+   the moment `want` says, and stays there until that moment holds still (see `sg_cancel`). The caller
+   has a reference of its own: once the delay is there, whoever lets the last other one go frees the source. */
 static void sg_cancel_arm(sg_cancel* c, const char* loc) {
     for (;;) {
         int64_t want = __atomic_load_n(&c->want, __ATOMIC_SEQ_CST);
         sg_limits_put(c, want, loc);
+        /* In the tests with pauses: a source let go now is on the clock already (`tests/clock/put_back.sg`). */
+        SG_WAKE_PAUSE();
         __atomic_store_n(&c->armed, want, __ATOMIC_SEQ_CST);
         /* A `cancelAfter` that wrote a sooner time while `armed` was being changed saw the old
            `armed` and went on; it is seen here. */
@@ -3707,7 +3710,9 @@ static void sg_cancel_clock_over(sg_delay* d) {
     int64_t want = __atomic_load_n(&c->want, __ATOMIC_SEQ_CST);
     do {
         if (!c->cancelled && want > d->due) {
+            (void)sg_cancel_more(c);
             sg_cancel_arm(c, NULL);
+            sg_cancel_less_held(c);
             return;
         }
         /* And one whose time is moved now (`tests/clock/moved.sg`). */
