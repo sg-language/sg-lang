@@ -45,6 +45,10 @@ struct Shop : IHttpApplication {
             }
             Error(Answered(status)) => {
                 served.status = status
+                if status == 499 {
+                    // Its client is gone, and hears nothing of this.
+                    ctx.abort()
+                }
                 return Ok()
             }
             Error(Client(cause)) => {

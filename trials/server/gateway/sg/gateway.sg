@@ -42,6 +42,8 @@ struct Gateway : IHttpApplication {
                 }
                 Error(_) => {
                     if ctx.aborted.isCancelled() {
+                        // Closed without an answer: one that closed its sending side alone is not told a 200.
+                        ctx.abort()
                         return Ok()
                     }
                     this.leaveAlone(one)
@@ -118,6 +120,7 @@ struct Gateway : IHttpApplication {
             }
             Error(_) => {
                 if ctx.aborted.isCancelled() {
+                    ctx.abort()
                     return Ok()
                 }
                 this.leaveAlone(one)

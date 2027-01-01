@@ -1,7 +1,9 @@
-/gone: waited false, soon true, answered false
-the client that closed its sending half read ``
-/first: waited false, soon true, answered false
+/gone: waited false, soon true, answered true
+/half: waited false, soon true, answered true
+the client that closed its sending half was answered: true
+/first: waited false, soon true, answered true
+/second: waited false, soon true, answered true
 /unix: waited false, soon true, answered false
 /body: whole false, aborted true
 answered: true
-aborted requests: 4
+aborted requests: 5

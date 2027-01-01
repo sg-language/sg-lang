@@ -163,12 +163,25 @@ static inline uint32_t sg_udp_interface(sg_str name) {
     text[name.len] = 0;
     return (uint32_t)if_nametoindex(text);
 }
-/* `System.socketAddress` and `System.streamAddress`: false when the socket has no such address. */
+/* `System.socketAddress` and `System.streamAddress`: false when the socket has no such address. Linux
+   still knows the other side of a connection that side broke off, by another name than `getpeername`
+   (`SO_PEERNAME`, asked for as many bytes as the address has: those of v6, then those of v4): the
+   server of HTTP serves what came of it (choice 4688). */
 static inline bool sg_udp_name(int fd, bool remote, uint64_t* out, int64_t n) {
     sg_sockaddr at;
     memset(&at, 0, sizeof at);
     socklen_t len = sizeof at;
     int r = remote ? getpeername(SG_SOCK(fd), (struct sockaddr*)&at, &len) : getsockname(SG_SOCK(fd), (struct sockaddr*)&at, &len);
+#if defined(SO_PEERNAME)
+    if (r != 0 && remote) {
+        len = sizeof at.v6;
+        r = getsockopt(fd, SOL_SOCKET, SO_PEERNAME, &at, &len);
+    }
+    if (r != 0 && remote) {
+        len = sizeof at.v4;
+        r = getsockopt(fd, SOL_SOCKET, SO_PEERNAME, &at, &len);
+    }
+#endif
     if (r != 0) return false;
     sg_udp_bits(&at, out, n);
     return true;

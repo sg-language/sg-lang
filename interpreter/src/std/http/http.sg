@@ -576,7 +576,10 @@ struct HttpReading {
                 try await this.refuseAsync(ref stream, ref writing, step, token)
                 return Ok(false)
             }
-            try await writing.sendOutAsync(ref stream, token)
+            var sent = await writing.sendOutAsync(ref stream, token)
+            if !writing.mute {
+                try sent
+            }
             if firstByte is null && this.filled > this.start {
                 firstByte = Instant.now()
             }
@@ -1183,7 +1186,10 @@ struct HttpReading {
                 }
                 return Error(IoError.InvalidData)
             }
-            try await writing.sendOutAsync(ref stream, token)
+            var sent = await writing.sendOutAsync(ref stream, token)
+            if !writing.mute {
+                try sent
+            }
             var ms = this.rateWait(writing)
             if ms < 0 {
                 try await this.tooSlowAsync(ref stream, ref writing, false, token)
@@ -1260,7 +1266,10 @@ struct HttpReading {
             if n == -2 {
                 this.roomForPart()
             }
-            try await writing.sendOutAsync(ref stream, token)
+            var sent = await writing.sendOutAsync(ref stream, token)
+            if !writing.mute {
+                try sent
+            }
             var ms = this.rateWait(writing)
             if ms < 0 {
                 writing.open = false
@@ -1676,6 +1685,9 @@ struct HttpWriting {
     bool open
     // Closed by a limit of the answer: a client that did not take it in time.
     bool cut
+    // A write failed: the client takes nothing in, and nothing more is written. The requests it sent before
+    // that are still received (choice 4688).
+    bool mute
     int? refusedWith
     // A body nobody read that cannot be let go of: one the client waits to send, or one over the
     // limit; the connection then closes after the answer.
@@ -1708,7 +1720,7 @@ struct HttpWriting {
 
     HttpWriting create(HttpOptions options, bool overHttp2) {
         return HttpWriting {
-            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, status = 0, owed = 0, open = true, cut = false, refusedWith = null,
+            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, status = 0, owed = 0, open = true, cut = false, mute = false, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = overHttp2 ? List<byte>.withCapacity(256) : List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>(),
             sentBytes = 0, sentWaited = 0, limit = null, closing = CancellationToken.None, trailersAsked = false, overHttp2 = overHttp2,
             trailing = List<byte>()
@@ -2248,6 +2260,10 @@ struct HttpWriting {
     // did not take it in time and the connection is closed. How long it took counts for the next
     // writes of the answer, of which there are none after the `last`.
     async Result<bool, IoError> sendTimedAsync<T>(ref this, ref T stream, read byte[] part, bool last, read CancellationToken token) where T : IStream {
+        if this.mute {
+            this.emptyOut()
+            return Error(IoError.ConnectionReset)
+        }
         long bytes = this.out.length() + part.length()
         var due = httpRateWait(this.sentBytes + bytes, this.sentWaited, this.rate(), this.options.answerRateGrace)
         if due < 0 {
@@ -2284,7 +2300,10 @@ struct HttpWriting {
                 this.cut = true
                 return Ok(false)
             }
-            Error(e) => return Error(e)
+            Error(e) => {
+                this.mute = true
+                return Error(e)
+            }
         }
     }
 
@@ -2292,6 +2311,10 @@ struct HttpWriting {
     // system itself: what `httpSendFileAsync` gives. It comes back once the client took some, so that
     // each of these waits has the time of one piece, as those of `sendWithAsync` have.
     async Result<long, IoError> sendFileAsync<T>(ref this, ref T stream, ref IAsyncReader source, long most, read CancellationToken token) where T : IStream {
+        if this.mute {
+            this.emptyOut()
+            return Error(IoError.ConnectionReset)
+        }
         long waits = this.out.length()
         var due = httpRateWait(this.sentBytes + waits + most.min(HttpRatePiece), this.sentWaited, this.rate(), this.options.answerRateGrace)
         if due < 0 {
@@ -2333,6 +2356,8 @@ struct HttpWriting {
             }
             Error(e) => {
                 this.emptyOut()
+                // Another error may be the file's.
+                this.mute = e == IoError.ConnectionReset
                 return Error(e)
             }
         }

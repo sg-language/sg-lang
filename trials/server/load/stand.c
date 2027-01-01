@@ -37,8 +37,9 @@
                 the answer is awaited, in the middle of an answer of 1 MB (RESP) or of 2,000
                 (HTTP) (b)
      half       requests, then the sending half closed: every answer must come, then the close (c);
-                an HTTP server may take the client for gone and close sooner, as nginx and Kestrel do
-                (choice 3437), the answers that came held to what they must be
+                an HTTP server may take the client for gone and close sooner, as nginx and Kestrel
+                do, unless --whole is given: the answers that came are held to what they must be,
+                and the clients it left unanswered are counted
      split      requests sent a byte at a time and answers read a byte at a time through a small
                 receive buffer; in RESP, the first connection of the first round sets a value of
                 1 MB sent in pieces of random size and reads it back a byte at a time (in the
@@ -78,6 +79,7 @@
      --value BYTES    noread, RESP: the value the clients ask for (1 MB)
      --deadline MS    fuzz: the time after a request to its answer or close (1000)
      --sanity MS      the time a plain client may wait for its answer (2000)
+     --whole          half: an HTTP server too must give every answer, as SG's and Go's do
      --most-growth MB noread: the most the server's memory may grow
      --no-memory      no check of memory (a server built with the address sanitizer)
      --most-rss MB    a server that holds more is told of and stopped, before the machine runs out
@@ -137,7 +139,7 @@ static int total = 1000, at_once = 100, rounds = 4, nofile = 0, grace_ms = 0, ma
 static int value_size = 0, gap_ms = 20, deadline_ms = 1000, sanity_ms = 2000, sources = 1, timeout_s = 600;
 static int64_t most_growth_mb = 0, most_rss_mb = 0;
 static uint32_t seed = 1;
-static bool memory = true;
+static bool memory = true, whole;
 static char** server_argv;
 static pid_t server = -1;
 static int server_status;
@@ -490,7 +492,7 @@ static conn* slots;
 static int nslots, *free_slots, nfree;
 static int pollfd = -1;
 static int64_t conn_ms = 60000;
-static uint64_t made, retried, cuts, finished_badly, ports_waited;
+static uint64_t made, retried, cuts, unanswered, finished_badly, ports_waited;
 /* On macOS, in the scenarios whose clients must be answered, a connection refused, reset or closed
    before any answer came is made again (see the head): the queue of the listener holds 128 there. */
 static bool queue_retry;
@@ -558,6 +560,9 @@ static void want_out(conn* c, bool on) {
     p_set(c, false);
 }
 
+/* What each client of noread sends: one text for them all, since 10,000 of them have megabytes each. */
+static buf asked_much;
+
 static void finish(conn* c, bool ok, bool reset) {
     if (c->fd >= 0) {
         if (reset) {
@@ -567,7 +572,7 @@ static void finish(conn* c, bool ok, bool reset) {
         close(c->fd);
         c->fd = -1;
     }
-    free(c->out);
+    if (c->out != asked_much.p) free(c->out);
     c->out = NULL;
     if (c->own_expect) free(c->expect);
     c->expect = NULL;
@@ -775,6 +780,7 @@ static void do_recv(conn* c) {
             return;
         }
         if (c->close_ok && c->shut && (n == 0 || errno == ECONNRESET)) {
+            unanswered++;
             finish(c, true, false);
             return;
         }
@@ -1165,7 +1171,7 @@ static void make_half(conn* c) {
     requests(c, 8, 1500);
     c->shut_after = true;
     c->want_eof = true;
-    c->close_ok = kind == HTTP;
+    c->close_ok = kind == HTTP && !whole;
 }
 
 static void make_split(conn* c) {
@@ -1227,15 +1233,14 @@ static void make_reset(conn* c) {
 }
 
 static void make_noread(conn* c) {
-    buf o = {0};
-    if (kind == RESP) {
+    if (!asked_much.p && kind == RESP) {
         const char* get[2] = {"GET", value_size ? "stand:value" : "stand:big"};
         int n = value_size ? (int)((1 << 30) / value_size) : 1000;
-        for (int j = 0; j < n; j++) resp(&o, 2, get, NULL);
-    } else {
-        for (int j = 0; j < 100000; j++) puts_(&o, PING_HTTP);
+        for (int j = 0; j < n; j++) resp(&asked_much, 2, get, NULL);
+    } else if (!asked_much.p) {
+        for (int j = 0; j < 100000; j++) puts_(&asked_much, PING_HTTP);
     }
-    give(c, &o, NULL);
+    give(c, &asked_much, NULL);
     c->no_read = true;
     c->hold = true;
 }
@@ -1603,6 +1608,7 @@ int main(int argc, char** argv) {
         else if (strcmp(a, "--sources") == 0) sources = arg_int(argv, &i, argc);
         else if (strcmp(a, "--timeout") == 0) timeout_s = arg_int(argv, &i, argc);
         else if (strcmp(a, "--no-memory") == 0) memory = false;
+        else if (strcmp(a, "--whole") == 0) whole = true;
         else if (strcmp(a, "--most-rss") == 0) most_rss_mb = arg_int(argv, &i, argc);
         else usage("an unknown option");
     }
@@ -1687,8 +1693,8 @@ int main(int argc, char** argv) {
     double seconds = (double)(now_ns() - started) / 1e9;
     stop_server();
     printf("{\"kind\":\"%s\",\"scenario\":\"%s\",\"stood\":%s,\"failures\":%d,\"connections\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"retried\":%" PRIu64
-           ",\"cut\":%" PRIu64 ",\"ports_waited\":%" PRIu64 ",\"fds_base\":%d,\"fds_after\":[",
-           kind == RESP ? "resp" : "http", scenario, failures == 0 ? "true" : "false", failures, made, finished_badly, retried, cuts, ports_waited, base);
+           ",\"cut\":%" PRIu64 ",\"unanswered\":%" PRIu64 ",\"ports_waited\":%" PRIu64 ",\"fds_base\":%d,\"fds_after\":[",
+           kind == RESP ? "resp" : "http", scenario, failures == 0 ? "true" : "false", failures, made, finished_badly, retried, cuts, unanswered, ports_waited, base);
     for (int k = 0; k < done_rounds; k++) printf("%s%d", k ? "," : "", fds_after[k]);
     printf("],\"idle_kb\":[");
     for (int k = 0; k < done_rounds; k++) printf("%s%lld", k ? "," : "", (long long)idle[k]);

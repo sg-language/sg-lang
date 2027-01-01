@@ -239,6 +239,31 @@ pub fn address_of(v6: bool, high: u64, low: u64, port: u16, scope: u32) -> Socke
     }
 }
 
+/// The other side of a connection. Linux still knows that of one the other side broke off, by another
+/// name than `getpeername` (`SO_PEERNAME`), and compiled code asks for it alike (choice 4688).
+pub fn peer_of(stream: &TcpStream) -> io::Result<SocketAddr> {
+    let told = stream.peer_addr();
+    #[cfg(target_os = "linux")]
+    if told.is_err() {
+        // As many bytes as the address has: those of v6, then those of v4.
+        for room in [28, 16] {
+            let (mut at, mut length) = ([0u8; 28], room);
+            // SAFETY: `at` has at least `length` bytes, and the system writes no more.
+            if unsafe { getsockopt(stream.as_raw_fd(), 1, 28, at.as_mut_ptr().cast(), &mut length) } == 0 {
+                let word = |from: usize| u64::from_be_bytes(at[from..from + 8].try_into().unwrap());
+                let (port, scope) = (u16::from_be_bytes([at[2], at[3]]), u32::from_ne_bytes([at[24], at[25], at[26], at[27]]));
+                return Ok(if room == 28 { address_of(true, word(8), word(16), port, scope) } else { address_of(false, 0, word(4) >> 32, port, 0) });
+            }
+        }
+    }
+    told
+}
+
+#[cfg(target_os = "linux")]
+extern "C" {
+    fn getsockopt(socket: std::ffi::c_int, level: std::ffi::c_int, name: std::ffi::c_int, value: *mut std::ffi::c_void, length: *mut u32) -> std::ffi::c_int;
+}
+
 /// The five numbers of an address, as `address_of` takes them: v6 (1 or 0), high, low, port, scope.
 pub fn bits_of(at: SocketAddr) -> [u64; 5] {
     match at {

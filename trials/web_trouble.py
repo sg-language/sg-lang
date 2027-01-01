@@ -251,12 +251,15 @@ def read_stand(said, why, took):
 
 
 def told(seen, took):
-    """The bytes a server held idle after the last round, the most it held, and how much it grew by for clients that do not read."""
+    """The bytes a server held idle after the last round, the most it held, how much it grew by for clients that do not read, and how many of those
+    who closed their half it left without their answers."""
     numbers = {"took": took}
     if seen.get("idle_kb"):
         numbers |= {"left": seen["idle_kb"][-1] * 1024, "peak": max(seen["peak_kb"]) * 1024}
     if seen.get("growth_kb", -1) >= 0:
         numbers["grew"] = seen["growth_kb"] * 1024
+    if seen.get("scenario") == "half":
+        numbers["unanswered"] = seen["unanswered"]
     return numbers
 
 
@@ -537,7 +540,8 @@ def report(result):
 def stood_table(_, rounds, builds, fell):
     print("| | " + " | ".join(builds) + " |\n|---|" + "---:|" * len(builds))
     print("| Stood | " + " | ".join("**no**" if fell[b] else "yes" for b in builds) + " |")
-    for key, what, unit in (("left", "Memory held idle after it, MB", MB), ("peak", "The most memory, MB", MB), ("grew", "Grew by, for clients that do not read, MB", MB), ("took", "Seconds", 1)):
+    for key, what, unit in (("left", "Memory held idle after it, MB", MB), ("peak", "The most memory, MB", MB), ("grew", "Grew by, for clients that do not read, MB", MB),
+                            ("unanswered", "Clients not given every answer", 1), ("took", "Seconds", 1)):
         if any(key in r[b] for r in rounds for b in builds):
             middle = {b: [r[b][key] for r in rounds if key in r[b]] for b in builds}
             print(f"| {what} | " + " | ".join(f"{statistics.median(middle[b]) / unit:,.1f}" if middle[b] else "—" for b in builds) + " |")
@@ -570,6 +574,7 @@ def self_test():
     assert scaled("reset --conns 250000 --at-once 100000 --rounds 4".split(), 0.02) == "reset --conns 5000 --at-once 2000 --rounds 4".split()
     line = {"kind": "http", "stood": True, "idle_kb": [2048, 3072], "peak_kb": [9216, 8192], "growth_kb": -1}
     assert read_stand("a word\n" + json.dumps(line), "", 5.0) == {"took": 5.0, "left": 3 * MB, "peak": 9 * MB}
+    assert read_stand(json.dumps({**line, "scenario": "half", "unanswered": 7}), "", 5.0)["unanswered"] == 7
     try:
         read_stand(json.dumps({**line, "stood": False, "growth_kb": 1024}), "one\ntwo\nthree\nfour", 5.0)
         raise SystemExit("a server that fell is taken for one that stood")

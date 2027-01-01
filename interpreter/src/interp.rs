@@ -13436,7 +13436,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             SystemCall::SocketName | SystemCall::StreamName => {
                 let remote = flag(1);
                 let found = match &values[0] {
-                    Value::Socket(stream) if remote => stream.peer_addr(),
+                    Value::Socket(stream) if remote => crate::net::peer_of(stream),
                     Value::Socket(stream) => stream.local_addr(),
                     _ if remote => socket().peer_addr(),
                     _ => socket().local_addr(),

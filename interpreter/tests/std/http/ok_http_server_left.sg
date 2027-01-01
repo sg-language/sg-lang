@@ -1,0 +1,197 @@
+// Clients that close as soon as their requests are sent (choice 4688): the application is called for each
+// request that came whole, and reads its body to the end, also with `ctx.aborted`, which their close cancels,
+// given to the reads. So are the requests behind one whose answer finds nobody, and over HTTP/2 those of a
+// connection that ended and of streams the client took back. A client that closed its sending side alone reads
+// its answer. On a listener of HTTP/1.1, one of both versions, one of HTTPS and a socket of the machine.
+
+struct Seen {
+    atomic int called
+    atomic int whole
+}
+
+const int BodyBytes = 10
+// An answer of this size goes out at once, and is not held for those of the requests behind it.
+const int AnswerBytes = 20000
+
+struct Counter : IHttpApplication {
+    shared Seen seen
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        _ = this.seen.called.fetchAdd(1)
+        var body = ctx.request.bodyReader()
+        var buffer = byte[4](0)
+        nint came = 0
+        while true {
+            var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+            if n == 0 {
+                break
+            }
+            came += n
+        }
+        if came == BodyBytes {
+            _ = this.seen.whole.fetchAdd(1)
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "x".repeat(AnswerBytes).asBytes())
+    }
+}
+
+const string Request = "POST / HTTP/1.1\r\nhost: server.example.com\r\ncontent-length: 10\r\n\r\n0123456789"
+
+// Says how many of the requests the application was called for, once it read every body, or 10 s later.
+async void tell(shared Seen seen, string what, int asked) {
+    var began = Instant.now()
+    while seen.whole.load() < asked && began.elapsed().milliseconds() < 10000 {
+        await Task.delay(2)
+    }
+    print($"{what}: {asked} sent, {seen.called.exchange(0)} called, {seen.whole.exchange(0)} bodies whole")
+}
+
+async Result<TcpStream, IoError> sends(int port, read byte[] bytes) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(bytes)
+    return Ok(conn)
+}
+
+async Result<void, IoError> leaves(int port, int clients, read byte[] bytes) {
+    for _ in 0..clients {
+        _ = try await sends(port, bytes)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> leavesUnix(read string socket, int clients) {
+    for _ in 0..clients {
+        var conn = try await UnixStream.connectAsync(socket)
+        try await conn.writeBytesAsync(Request.asBytes())
+    }
+    return Ok()
+}
+
+async Result<void, IoError> leavesSecured(int port, int clients, read string root) {
+    for _ in 0..clients {
+        var tcp = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+        var roots = Roots.fromPem(root) ?? panic("the roots")
+        match await TlsStream.connectAsync(tcp, "server.example.com", TlsClientOptions { roots = roots, protocols = List<string> { "http/1.1" } }) {
+            Ok(tls) => {
+                try await tls.writeBytesAsync(Request.asBytes())
+                _ = await tls.closeAsync()
+            }
+            Error(e) => print($"over TLS: {e}")
+        }
+    }
+    return Ok()
+}
+
+// How many clients that closed their sending side alone read their whole answer.
+async Result<int, IoError> waits(int port, int clients) {
+    var answered = 0
+    var buffer = byte[4096]
+    for _ in 0..clients {
+        var conn = try await sends(port, Request.asBytes())
+        try conn.closeSending()
+        var answer = List<byte>()
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer)
+            if n == 0 {
+                break
+            }
+            answer.addAll(buffer[..n])
+        }
+        if (string.fromUtf8(answer[..]) ?? "").startsWith("HTTP/1.1 200 ") && answer.length() > AnswerBytes {
+            answered += 1
+        }
+    }
+    return Ok(answered)
+}
+
+// A frame of HTTP/2 (RFC 9113 section 4.1).
+void putFrame(ref List<byte> out, byte kind, byte flags, uint stream, read byte[] payload) {
+    var length = (uint)payload.length()
+    out.addAll(List<byte> { (byte)(length >> 16 & 0xff), (byte)(length >> 8 & 0xff), (byte)(length & 0xff), kind, flags })
+    out.addAll(List<byte> { (byte)(stream >> 24 & 0xff), (byte)(stream >> 16 & 0xff), (byte)(stream >> 8 & 0xff), (byte)(stream & 0xff) })
+    out.addAll(payload)
+}
+
+// What a client of HTTP/2 says that asks `count` times at once; with `back` it takes back each request once it is sent.
+List<byte> streams(int count, bool back) {
+    var out = List<byte>()
+    out.addAll("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".asBytes())
+    putFrame(ref out, 4, 0, 0, "".asBytes())
+    for i in 0..count {
+        var stream = (uint)(2 * i + 1)
+        // `:method: POST`, `:scheme: http` and `:path: /` of the static table, and `:authority: x`.
+        putFrame(ref out, 1, 4, stream, List<byte> { 0x83, 0x86, 0x84, 0x01, 0x01, 'x' })
+        putFrame(ref out, 0, 1, stream, "0123456789".asBytes())
+        if back {
+            putFrame(ref out, 3, 0, stream, List<byte> { 0, 0, 0, 8 })
+        }
+    }
+    return out
+}
+
+async Result<void, IoError> asking(List<int> ports, string socket, string root, shared Seen seen, CancellationSource stop) {
+    try await leaves(ports[0], 40, Request.asBytes())
+    await tell(share seen, "HTTP/1.1", 40)
+    try await leaves(ports[0], 10, Request.repeat(5).asBytes())
+    await tell(share seen, "five behind each other", 50)
+    print($"who closed the sending side alone: {try await waits(ports[0], 10)} of 10 answered")
+    await tell(share seen, "theirs", 10)
+    try await leaves(ports[1], 40, Request.asBytes())
+    await tell(share seen, "a listener of both versions", 40)
+    try await leaves(ports[1], 4, streams(25, false))
+    await tell(share seen, "HTTP/2", 100)
+    var open = try await sends(ports[1], streams(5, true))
+    await tell(share seen, "HTTP/2, each taken back", 5)
+    _ = open
+    try await leavesSecured(ports[2], 5, root)
+    await tell(share seen, "HTTPS", 5)
+    try await leavesUnix(socket, 40)
+    await tell(share seen, "a socket of the machine", 40)
+    stop.cancel()
+    return Ok()
+}
+
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    var certificate = match TlsCertificate.create(Certificate.fromPem(pems["p256"]) ?? panic("the chain"), keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    var seen = new shared Seen { called = atomic 0, whole = atomic 0 }
+    var server = HttpServer(Counter { seen = share seen }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
+    try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    var folder = try await Directory.createTempAsync()
+    var socket = $"{folder}/left.sock".toString()
+    try server.listenUnix(socket)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var clients = asking(server.ports(), socket, pems["root"].clone(), seen, stop)
+    try await server.runAsync(token)
+    try await clients
+    return await Directory.deleteAllAsync(folder)
+}

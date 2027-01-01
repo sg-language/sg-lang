@@ -412,6 +412,8 @@ async Result<void, IoError> slowAsync(ref HttpContext ctx) {
         return await refuse(ref ctx, 400)
     }
     if await Task.delay((int)ms, ctx.aborted) is Error(_) {
+        // Its client has closed, and hears nothing of this.
+        ctx.abort()
         return Ok()
     }
     return await answer(ref ctx, 200, Json.encode(Slept { slept = ms }) ?? "")
