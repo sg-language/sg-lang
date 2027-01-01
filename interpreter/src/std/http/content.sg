@@ -121,11 +121,13 @@ public struct HttpMultipartContent {
         return bytes
     }
 
-    // Whether a part is a stream, which is read once.
-    bool once(read this) {
-        for piece in read this.pieces {
-            if piece is Stream(_, _) {
-                return true
+    // Whether a part is a stream that is read once.
+    bool once(ref this) {
+        for i in 0..this.pieces.length() {
+            if ref this.pieces[i] is Stream(reader, _) {
+                if reader.seek(SeekFrom.Current(0)) is Error(_) {
+                    return true
+                }
             }
         }
         return false
@@ -225,9 +227,9 @@ async Result<long?, HttpClientError> httpPartsLengthAsync(read HttpMultipartCont
 }
 
 // Sends a body of parts after its head, and ends it: the bytes held as they are, each file opened
-// and read to the size it had when the length was counted, each stream as `HttpBody.Stream` is. `taken` is set once a stream
-// may have been read.
-async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<HttpStream> conn, ref HttpMultipartContent parts, read List<long> sizes, ref bool taken, read CancellationToken token) {
+// and read to the size it had when the length was counted, each stream as `HttpBody.Stream` is. `spent`
+// is set once one was read that does not go back.
+async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<HttpStream> conn, ref HttpMultipartContent parts, read List<long> sizes, ref bool spent, read CancellationToken token) {
     nint files = 0
     for i in 0..parts.pieces.length() {
         if conn.sendBroke {
@@ -242,15 +244,22 @@ async Result<void, HttpClientError> httpPartsBodyAsync(ref HttpClientConnection<
             match await File.openRegularAsync(path, token) {
                 Ok(opened) => {
                     var file = opened
-                    try await conn.copyAsync(ref file, HttpCopy.body(size), token)
+                    var copy = HttpCopy.body(size)
+                    try await conn.copyAsync(ref file, ref copy, token)
                 }
                 Error(Cancelled(_)) => return Error(HttpClientError.Cancelled)
                 Error(e) => return Error(HttpClientError.Io(e))
             }
         }
         if ref parts.pieces[i] is Stream(reader, length) {
-            taken = true
-            try await conn.copyAsync(ref reader, HttpCopy.body(length), token)
+            var copy = HttpCopy.body(length)
+            var gone = false
+            var sent = await httpLentAsync(ref conn, ref reader, ref copy, ref gone, token)
+            if gone {
+                spent = true
+                parts.pieces[i] = HttpPartPiece.Stream(new HttpSpent {}, length)
+            }
+            try sent
         }
     }
     if !conn.sendBroke {

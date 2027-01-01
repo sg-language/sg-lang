@@ -255,12 +255,13 @@ server, which `TestServer` does not.
    | Signature | What it does |
    |---|---|
    | `HttpBodyReader bodyReader(ref this)` | The body as a stream, an `IAsyncReader` that borrows the request, of any length up to the limit ([part 5, proposal 17](http-server.md#what-the-application-is-given)) |
+   | `void keepBody(ref this, long most = 1048576)` | Keeps the body in memory as it is read, so that it is read more than once: each reader begins at its start ([choice 4674](../../decisions/2027-01-01.md#a-body-is-lent-to-a-request-and-the-body-of-a-request-is-kept)) |
    | `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | The body read into `T` over the stream, only the value held; `try` in an endpoint turns its error into `HttpError.Json`, answered 400, or 422 with where it went wrong ([proposal 20](#errors)) |
 
    `readJsonAsync` does not look at the type the request says: the 415 of a body that is not JSON belongs to the
    body an endpoint asks for, in [part 7](http-routing.md#what-an-endpoint-asks-for), as ASP.NET Core answers it
-   where it binds a parameter from the body. The framework reads no body whole and none in place: a body held whole
-   lets a client make the server hold as much as its limit allows, and an async call gives no borrow back
+   where it binds a parameter from the body. Unless it is asked to (`keepBody`), the framework reads no body whole
+   and none in place: a body held whole lets a client make the server hold as much as its limit allows, and an async call gives no borrow back
    ([what an async call is given](../../rules/concurrency.md#what-an-async-call-is-given)). A program that reads
    JSON in place reads the body into a list of its own through `bodyReader()` and gives it to
    [`Json.inPlace(ref bytes)`](json.md#reading-in-place).

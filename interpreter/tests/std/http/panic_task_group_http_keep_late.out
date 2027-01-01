@@ -1,0 +1,8 @@
+panic: a body is kept from its first byte on: `keepBody()` comes before the first read
+  --> http/panic_task_group_http_keep_late.sg:9:9
+ 9 |         ctx.request.keepBody()
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Reads>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, new stream, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

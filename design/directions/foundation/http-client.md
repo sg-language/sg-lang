@@ -174,8 +174,9 @@ open: a bound on connections and on their life, a time on every call, and trying
    | The breaker | Opens for 5 s when a tenth of the calls to an origin failed in 30 s, with 100 calls at least |
 
    .NET's set tries a `POST` again unless told not to, and a payment sent twice is a payment made twice; SG's tries
-   only a request that says it may be repeated. A body is tried again only when it is held whole; a body streamed
-   is sent once.
+   only a request that says it may be repeated. A body is tried again only when it can be sent whole: one that is
+   held, and since [choice 4674](../../decisions/2027-01-01.md#a-body-is-lent-to-a-request-and-the-body-of-a-request-is-kept)
+   a stream that goes back to where it stood; any other stream is sent once.
 
 ## Redirects
 
@@ -187,7 +188,7 @@ open: a bound on connections and on their life, a time on every call, and trying
     chain, as .NET's, so that the handlers see the first request and the last answer; `maxRedirects = 10`;
     `cookie2` dropped too, and the origin is the scheme, the host and the port, with no exception for a subdomain;
     301 and 302 change a `POST` alone, 303 every method but `GET` and `HEAD`; a redirect to `http`, one without
-    `location` and one that would send a streamed body again are given as answered; `answer.url()` says where the
+    `location` and one that would send again a body that is read once are given as answered; `answer.url()` says where the
     answer came from.*
 
 ## Reaching only what may be reached

@@ -30,11 +30,16 @@ public interface IWriter : IClosable {
 // that is cancelled ends the wait with `IoError.Cancelled`. `remainingBytes` says how many bytes
 // are still to be read, for a reader that knows (choice 4675): a file knows its size, bytes in
 // memory are there, a body of HTTP has its length. A reader that does not write it says `null`, so
-// nothing is promised for it: whoever needs the count reads to the end.
+// nothing is promised for it: whoever needs the count reads to the end. `seek` goes to a place, as
+// that of an `ISeekableReader` does (choice 4674), so that whoever read from a reader it was lent
+// puts it back where it stood; a reader that does not write it is `NotSeekable`.
 public interface IAsyncReader {
     async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None)
     long? remainingBytes(read this) {
         return null
+    }
+    Result<long, IoError> seek(ref this, SeekFrom to) {
+        return Error(IoError.NotSeekable)
     }
 }
 
@@ -345,6 +350,10 @@ struct TcpStreamAs {
         return null
     }
 
+    Result<long, IoError> seek(ref TcpStream stream, SeekFrom to) {
+        return Error(IoError.NotSeekable)
+    }
+
     Result<void, IoError> writeBytes(ref TcpStream stream, read byte[] bytes) {
         return stream.writeBytes(bytes)
     }
@@ -408,6 +417,10 @@ struct UnixStreamAs {
     // What is still to come is known to the other side alone.
     long? remainingBytes(read UnixStream stream) {
         return null
+    }
+
+    Result<long, IoError> seek(ref UnixStream stream, SeekFrom to) {
+        return Error(IoError.NotSeekable)
     }
 
     Result<void, IoError> writeBytes(ref UnixStream stream, read byte[] bytes) {

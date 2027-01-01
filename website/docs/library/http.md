@@ -640,12 +640,13 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none. A name is found whatever the case of its letters of ASCII, as ASP.NET Core finds it: `query("page")` reads `?Page=2` |
 | `yield string queryAll(read this, read string name)` | Every value of the query with that name, decoded, in the order written: `for tag in ctx.request.queryAll("tag")` gives `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`. A pair with no `=` has an empty value |
 | `string? cookie(read this, read string name)` | The value of the [cookie](#cookies) with that name, its escapes decoded (`%41` an `A`; a `+` stays); `null` when there is none. A name is found whatever the case of its letters of ASCII, and of several of one name the last is taken, as ASP.NET Core reads them |
-| `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own |
+| `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own. A panic once a byte of the body was read, unless it is [kept](#a-body-read-more-than-once) |
+| `void keepBody(ref this, long most = 1048576)` | Keeps the body in memory as it is read, `most` bytes at most, so that it is [read more than once](#a-body-read-more-than-once). A panic once a byte of a body that is not kept was read, and for a `most` below 0 |
 | `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | Reads the body as the JSON of one `T`, through `Json.decodeFromAsync` over `bodyReader()`, so that only the value is held, `options.maxBytes` (1 MiB unless said) bounding it. An error of the stream is `JsonErrorKind.Read`, and closes the connection as a read of `bodyReader()` does; a text that is not JSON, or not a `T`, is the error `Json.decodeBytes` gives, for the program to answer. The type the request says is not looked at |
 | `void setMaxBodyBytes(ref this, long? bytes)` | Sets the most bytes of this request's body in place of `maxBodyBytes`, as an application that takes uploads does; `null` for no limit, the rate still held. A panic once the body is read |
-| `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, as a stream into a block of the form's own, `maxTextBytes` at most, and decodes it there: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8, or chunks that break HTTP), or the client went or a rate ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too. A panic once a part of the body was read as a stream |
+| `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, as a stream into a block of the form's own, `maxTextBytes` at most, and decodes it there: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8, or chunks that break HTTP), or the client went or a rate ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too. A panic once the body was read otherwise, unless it is kept |
 | `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before |
-| `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read as a form |
+| `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read otherwise, unless it is kept |
 | `void setScheme(ref this, read string scheme)` | Writes the scheme of this request over the connection's, as a link behind a proxy that ends TLS does: `http` or `https`, else a panic |
 | `Result<void, HttpHeaderError> setHost(ref this, read string host)` | Writes the host of this request over its own, as a link does with the host a proxy named. `InvalidHost`, and nothing written, for one the head of a request would not carry: a name, an address of v4, or one of v6 in `[` and `]`, with a port or without |
 | `Result<void, HttpHeaderError> setPathBase(ref this, read string base)` | Writes the path base, decoded: `/shop` or `/eu/shop`, with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#`, `%` or byte below a space; empty for none. `InvalidPath`, and nothing written, for anything else |
@@ -834,8 +835,102 @@ An item of a list of RFC 9110 with its weight, as [`weighed`](#httpserverrequest
 
 `IAsyncReader`: `async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken
 token = None)` reads bytes of the body into `buffer`, at least one while there are more, and 0 at its end;
-`long? remainingBytes(read this)` is how many are still to come, `null` for a body in chunks.
+`long? remainingBytes(read this)` is how many are still to come, `null` for a body in chunks before its end; and
+`Result<long, IoError> seek(ref this, SeekFrom to)` goes to a place in a body that is
+[kept](#a-body-read-more-than-once), and is `NotSeekable` in one that is not.
 `ctx.request.bodyReader()` gives one, lent from the request.
+
+### A body read more than once
+
+The bytes of a body are gone once they were read: the connection holds none of them. A link that reads the body
+before the endpoint does, to check its signature, to log it or to send it on, says `ctx.request.keepBody()` first.
+What is read from then on stays in memory, and every `bodyReader()`, `readJsonAsync`, `receiveFormAsync` and
+`multipartReader` begins at the start of the body, as with `EnableBuffering` of ASP.NET Core:
+
+```sg
+struct Order : IDecodable {
+    string item
+    int count
+}
+
+// Lets through only the requests whose body was signed with the key both sides have, as a payment service
+// signs the calls it makes.
+struct Signed<N> : IHttpApplication where N : IHttpApplication {
+    N next
+    string key
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.keepBody()
+        var body = ctx.request.bodyReader()
+        var all = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+            if n == 0 {
+                break
+            }
+            all.addAll(buffer[..n])
+        }
+        var tag = Hex.encode(Hmac.sha256(this.key.asBytes(), all[..])[..])
+        if !Bytes.equalInConstantTime(tag.asBytes(), ctx.request.header("x-signature") ?? "".asBytes()) {
+            return await ctx.response.respondAsync(401, "text/plain", "not signed".asBytes())
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+struct Orders : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        match await ctx.request.readJsonAsync<Order>() {
+            Ok(order) => return await ctx.response.respondAsync(200, "text/plain", $"{order.count} of {order.item}".toString().asBytes())
+            Error(e) => return await ctx.response.respondAsync(400, "text/plain", $"{e}".toString().asBytes())
+        }
+    }
+}
+
+async void ask(int port, CancellationSource stop) {
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var order = "{\"item\": \"pen\", \"count\": 3}".asBytes()
+    for key in (List<string> { "the key", "another" }) {
+        var request = HttpRequestMessage(HttpMethod.Post, Url.parse($"http://127.0.0.1:{port}/orders".toString()) ?? panic("not an address"))
+        _ = request.headers.set("x-signature", Hex.encode(Hmac.sha256(key.asBytes(), order)[..]))
+        var bytes = List<byte>()
+        bytes.addAll(order)
+        request.body = HttpBody.Bytes(bytes)
+        match await api.sendAsync(request, CancellationToken.None) {
+            Ok(answer) => print($"{answer.status()} {await answer.readAllTextAsync(CancellationToken.None) ?? "?"}")
+            Error(e) => print($"{e}")
+        }
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var app = Signed { next = Orders {}, key = "the key" }
+    var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    await client
+    return Ok()
+}
+```
+
+```text
+200 3 of pen
+401 not signed
+```
+
+- **How much.** 1 MB, or the `most` that is given. A longer body is one past its limit: `IoError.TooLong`, answered
+  413, by its `content-length` before the client sends it. Nothing is written to a file. The limit of the body holds
+  beside it, whichever is less, so `setMaxBodyBytes(null)` does not lift this one. The last `keepBody` says the most.
+- **For how long.** Until the application returns; the next request of the connection is not kept.
+- **A place in it.** A reader of a kept body has `seek`: to a place from its start, from where it stands and, once its
+  length is known, from its end. A place further on than was read is read up to.
+- **Without it.** A second reader, after a byte was read, is a panic that names `keepBody`, since it would read the
+  rest of the body and take it for the whole. A body that broke off gives an error to every reader.
 
 ## Forms and files
 
@@ -1380,7 +1475,8 @@ the body into `buffer`, at least one while there are more, and 0 at its end; `re
 without the rate. `conn.bodyReader()` gives one, lent from the connection. A body past `maxBodyBytes` gives
 `IoError.TooLong` and is answered 413 when no answer has begun, chunks that break HTTP `InvalidData` and 400, a
 body slower than its rate `Cancelled` and 408, a client that closed before its end `ConnectionReset`; each closes the
-connection. A read of a body in chunks, or at its end, is given 1 KB of room at least.
+connection. A read of a body in chunks, or at its end, is given 1 KB of room at least. The body is read once: another
+`conn.bodyReader()` goes on where the one before it stopped, and `seek` is `NotSeekable`.
 
 ## What the module refuses
 
@@ -1621,9 +1717,10 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 |---|---|
 | `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative, for limits below 1, for `protocols` empty, and for protocols given in `tls` |
 | `async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token)` | Sends the request through the handlers and gives its answer, whatever its status; a relative address is put on `base`, and is a panic without one |
+| `async Result<HttpAnswer, HttpClientError> sendFromAsync(read this, HttpRequestMessage request, ref IAsyncReader body, read CancellationToken token)` | The same, its body read from `body`, which is [lent for the call](#a-body-that-is-lent): an open file, the body of a request the program serves, the answer of another server. A panic for a request that has a body of its own |
 | `async Result<T, HttpClientError> getJsonAsync<T>(read this, Url url, read CancellationToken token)` | `GET` with `accept: application/json`, the body read as a `T`; a status that is not 2xx is `Status`, a body that is not a `T` is `Json` |
 | `async Result<TOut, HttpClientError> postJsonAsync<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token)` | `POST` of `value` written as JSON, and the answer read as a `TOut` |
-| `send`, `getJson`, `postJson` | The same, waiting on the thread: called from a function that is not async, or through `Task.run` |
+| `send`, `getJson`, `postJson` | `sendAsync`, `getJsonAsync` and `postJsonAsync`, waiting on the thread: called from a function that is not async, or through `Task.run` |
 
 ## `HttpClientOptions`
 
@@ -1648,17 +1745,22 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 
 A request: `HttpRequestMessage(HttpMethod.Post, url)` makes one with no headers and no body, and its public fields
 `method`, `url`, `headers` (an `HttpHeaders`) and `body` are set after. `body` is an `HttpBody`, an `open union` of
-`None`, `Bytes(List<byte> bytes)`, `Stream(IHttpBodyStream* reader, long? length)`, `Form(HttpFormContent form)`
-and `Multipart(HttpMultipartContent parts)` ([Forms and parts sent](#forms-and-parts-sent)). A request that carries
+`None`, `Bytes(List<byte> bytes)`, `Stream(IHttpBodyStream* reader, long? length)`, `Form(HttpFormContent form)`,
+`Multipart(HttpMultipartContent parts)` ([Forms and parts sent](#forms-and-parts-sent)) and `Lent(long? length)`, which
+is what a handler sees of [a body that is lent](#a-body-that-is-lent). A request that carries
 `idempotency-key` says it may be sent again.
 
-A body that is a stream is read as it is sent, in pieces of 64 KB, and never held whole, so a file of any size goes
-out in the memory of one piece. With `length` the request says `content-length`, and the stream gives exactly that
+A body that is a stream is read as it is sent, in pieces of 64 KB, which grow to 256 KB while the stream fills them,
+and never held whole, so a file of any size goes out in the memory of one piece. With `length` the request says `content-length`, and the stream gives exactly that
 many bytes: fewer or more is `Io(InvalidInput)`, and the server sees the body cut, never a part of it as the whole,
 since the last piece waits until the stream has ended. Without it the body goes in chunks. A stream that fails is
-`Io` of its error, a read whose token is cancelled `Cancelled`, and the connection is closed after each. A stream is
-read once, so a request whose stream was read is not sent again, whatever its method; the pool does not take a
-connection its server let go of while it was idle, so such a request does not fail on one. The stream is an
+`Io` of its error, a read whose token is cancelled `Cancelled`, and the connection is closed after each.
+
+A stream that can go back, one whose `seek` is not `NotSeekable`, is put back where it stood once it was sent, so its
+request is sent again where one with bytes is: on a new connection, by a redirect of 307 and 308, by a handler that
+asks again. One that cannot is read once. Its request is not sent again after a byte of it was read, whatever its
+method, and a handler that does so is given `Io(NotSeekable)`, never a request with an empty body; the pool does not
+take a connection its server let go of while it was idle, so such a request does not fail on one. The stream is an
 `IHttpBodyStream`, an `IAsyncReader` that may go to another task, since the call runs as one:
 
 ```sg
@@ -1743,6 +1845,107 @@ line 2
 
 ```
 
+## A body that is lent
+
+`sendFromAsync` reads the body of its request from a reader the program lends for as long as the call runs, so an open
+file, the body of a request that is being served and the answer of another server go out without being gathered in
+memory, and without a task of their own. It takes every `IAsyncReader`, one of the program's own too:
+
+```sg
+// Takes an upload and sends it on to the server that stores it, as it comes.
+struct Passing : IHttpApplication {
+    shared HttpClient client
+    Url store
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        ctx.request.setMaxBodyBytes(null)
+        var body = ctx.request.bodyReader()
+        match await this.client.sendFromAsync(HttpRequestMessage(HttpMethod.Put, this.store.clone()), ref body, ctx.aborted) {
+            Ok(answer) => {
+                try await ctx.response.beginAsync(answer.status(), "text/plain", answer.remainingBytes())
+                try await ctx.response.writeFromAsync(ref answer)
+                _ = await answer.closeAsync()
+                return await ctx.response.endAsync()
+            }
+            Error(_) => return await ctx.response.respondAsync(502, "text/plain", "the store did not answer".asBytes())
+        }
+    }
+}
+
+// The server that stores: it counts here.
+struct Store : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var body = ctx.request.bodyReader()
+        var buffer = byte[16384](0)
+        long size = 0
+        while true {
+            var n = try await body.readBytesAsync(ref buffer[..], ctx.aborted)
+            if n == 0 {
+                break
+            }
+            size += n
+        }
+        return await ctx.response.respondAsync(201, "text/plain", $"{size} bytes stored".toString().asBytes())
+    }
+}
+
+async Result<void, IoError> run(HttpServer<Store> store, CancellationToken token) {
+    return await store.runAsync(token)
+}
+
+// Sends a file, lent from here.
+async Result<void, IoError> ask(shared HttpClient api, int port, CancellationSource stop) {
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "film")
+    try await File.writeBytesAsync(path, List<byte>.repeat(7, 3000000))
+    var film = try await File.openAsync(path)
+    var to = Url.parse($"http://127.0.0.1:{port}/films/7".toString()) ?? panic("not an address")
+    match await api.sendFromAsync(HttpRequestMessage(HttpMethod.Put, to), ref film, CancellationToken.None) {
+        Ok(answer) => print($"{answer.status()} {await answer.readAllTextAsync(CancellationToken.None) ?? "?"}")
+        Error(e) => print($"{e}")
+    }
+    // The file stands at its start again.
+    print($"{film.remainingBytes() ?? 0} bytes to read")
+    stop.cancel()
+    return await Directory.deleteAllAsync(folder)
+}
+
+async Result<void, IoError> main() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var stop = CancellationSource()
+    var store = HttpServer(Store {}, HttpServerOptions { stopOnSignals = false })
+    try store.listen("127.0.0.1:0")
+    var behind = Url.parse($"http://127.0.0.1:{store.ports()[0]}/".toString()) ?? panic("not an address")
+    var front = HttpServer(Passing { client = share api, store = behind }, HttpServerOptions { stopOnSignals = false })
+    try front.listen("127.0.0.1:0")
+    var token = stop.token()
+    var client = ask(api, front.ports()[0], stop)
+    var storing = run(store, token.clone())
+    try await front.runAsync(token)
+    try await storing
+    return await client
+}
+```
+
+```text
+201 3000000 bytes stored
+3000000 bytes to read
+```
+
+- **The length** is what `body.remainingBytes()` tells, from where the reader stands; it goes as `content-length`, and
+  as many bytes are sent, also of a file that grows meanwhile. A reader that does not tell sends its body in chunks. One
+  that ends before its length is `Io(InvalidInput)`. Over `http` the system sends an open file itself, where it can.
+- **Where the reader stands.** When the call has ended, also with an error, the reader is back where it stood. So the
+  body goes out whole on a new connection, by a redirect of 307 and 308 and for a handler that asks again, and the
+  program may send it to another server. That takes a reader that goes back (`seek`): an open file, a `MemoryReader`
+  and the body of a request that is [kept](#a-body-read-more-than-once) do. Any other is read once, as the stream of
+  an `HttpBody.Stream` is.
+- **The body of a request** that is not kept can be lent once. Lent again after a byte of it was read, it is a panic that
+  names `keepBody`, before the second server is asked. `HttpClientError.Connect` says that nothing was read, so after it
+  the next server may be asked.
+- **The handlers** see `HttpBody.Lent(length)` in the request, `null` for a length that is not told. One may put another
+  body in its place, and the lent one is then not read.
+
 ## Forms and parts sent
 
 A form of `application/x-www-form-urlencoded` is an [`HttpFormContent`](#httpformcontent), and parts of
@@ -1758,7 +1961,8 @@ the disk is opened when the request is sent and read as it goes, never held whol
 before the head went: a file whose size changes on the way is `Io(InvalidInput)`, one that cannot be opened `Io`
 of its error, a folder `Io(IsDirectory)`. Parts that are not streams, and streams with a length, say
 `content-length`; a stream without one sends the body in chunks. A form and parts are sent again on a redirect of
-307 or 308, or on a new connection, as bytes are, each file opened again, unless a stream among the parts was read.
+307 or 308, or on a new connection, as bytes are, each file opened again, unless a stream among the parts is read
+once.
 
 ```sg
 // A server in the same program, so that the example ends: it says what it read.
@@ -1867,9 +2071,9 @@ and the last answer, and `answer.url()` says where the answer came from.
 - **Who the caller is.** When the scheme, the host or the port changes, `authorization`, `proxy-authorization`,
   `cookie` and `cookie2` are dropped, and not given back on a later step. The other headers go on; no `referer`
   is added.
-- **Given as answered.** A redirect from `https` to `http`, one with no `location`, and one that would send a
-  body of `HttpBody.Stream`, or parts with a stream among them, again are not followed: the call gives the 3xx answer itself. So does any redirect when
-  `maxRedirects` is 0.
+- **Given as answered.** A redirect from `https` to `http`, one with no `location`, and one that would send again a
+  body that is read once (a stream that does not go back, in its place, lent or among the parts) are not followed: the
+  call gives the 3xx answer itself. So does any redirect when `maxRedirects` is 0.
 - **The fragment.** An address with a fragment keeps it when `location` names none.
 
 ```sg nocheck

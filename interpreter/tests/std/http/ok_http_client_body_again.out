@@ -1,0 +1,48 @@
+/busy, a stream, goes back:
+  the server was given [cdefghi] and answers 503
+  the server was given [cdefghi] and answers 200
+  200
+/busy, a stream, is read once:
+  the server was given [cdefghi] and answers 503
+  a read or a write failed: cannot seek
+/busy, a stream of a length, goes back:
+  the server was given [cdefghi] and answers 503
+  the server was given [cdefghi] and answers 200
+  200
+/busy, a stream of a length, is read once:
+  the server was given [cdefghi] and answers 503
+  a read or a write failed: cannot seek
+/busy, parts, goes back:
+  the server was given [cdefghi] and answers 503
+  the server was given [cdefghi] and answers 200
+  200
+/busy, parts, is read once:
+  the server was given [cdefghi] and answers 503
+  a read or a write failed: cannot seek
+/busy, parts of a length, goes back:
+  the server was given [cdefghi] and answers 503
+  the server was given [cdefghi] and answers 200
+  200
+/busy, parts of a length, is read once:
+  the server was given [cdefghi] and answers 503
+  a read or a write failed: cannot seek
+/moved, a stream, goes back:
+  the server was given [cdefghi] and answers 200
+  200
+/moved, a stream, is read once:
+  307
+/moved, a stream of a length, goes back:
+  the server was given [cdefghi] and answers 200
+  200
+/moved, a stream of a length, is read once:
+  307
+/moved, parts, goes back:
+  the server was given [cdefghi] and answers 200
+  200
+/moved, parts, is read once:
+  307
+/moved, parts of a length, goes back:
+  the server was given [cdefghi] and answers 200
+  200
+/moved, parts of a length, is read once:
+  307

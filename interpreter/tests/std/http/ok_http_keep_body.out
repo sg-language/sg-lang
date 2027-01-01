@@ -1,0 +1,28 @@
+/signed/json: 200, signed 24 bytes, 436381: 3 of pen; 3 of pen; then 24 bytes, 436381
+/signed/form: 200, signed 16 bytes, 843990: [item] = [pen]; [count] = [3]; then 16 bytes, 843990
+/signed/parts: 200, signed 120 bytes, 387612: [item] = [pen]; [count] = [3]; [item] = [pen]; [count] = [3]; then 120 bytes, 387612
+/signed/places: 200, signed 24 bytes, 436381: 24 left; at 9 [9: pen",], three back [11: n",], the last four [20: ":3}], 0 left; past the end 1000 [], 0 left; before the start invalid input, invalid input, invalid input; too far invalid input; still at 1000; then 24 bytes, 436381
+/ahead: 200, signed nothing: its end 24, from 9 [pen",], 10 left; from 0 [{"item":"pen","count":3}]; its end 24; then 24 bytes, 436381
+  HTTP/1.1 in chunks: 200, signed nothing: its end cannot seek, from 9 [pen",], nobody knows how many left; from 0 [{"item":"pen","count":3}]; its end 24; then 24 bytes, 436381
+  HTTP/2 in chunks: 200, signed nothing: its end cannot seek, from 9 [pen",], nobody knows how many left; from 0 [{"item":"pen","count":3}]; its end 24; then 24 bytes, 436381
+/signed/empty: 200, signed 0 bytes, 7: then 0 bytes, 7
+/signed/little: 413, signed nothing: Content Too Large
+  by length: too long after 0; then cancelled after 0
+  in chunks: too long after 0; then cancelled after 0
+  by length, HTTP/2: too long after 0; then cancelled after 0
+  in chunks, HTTP/2: too long after 0; then cancelled after 0
+/signed/exact: 200, signed 24 bytes, 436381: then 24 bytes, 436381
+/signed/lifted: 413, signed nothing: Content Too Large
+/signed/narrow: 413, signed nothing: Content Too Large
+/signed/fewer: 200, signed 24 bytes, 436381: then 24 bytes, 436381
+/more: 200, signed nothing: then 24 bytes, 436381
+/once: 200, signed nothing: its place cannot seek; then 24 bytes, 436381
+/signed/long: 200, signed 300000 bytes, 546245: then 300000 bytes, 546245
+/signed/most: 200, signed 1048576 bytes, 734623: then 1048576 bytes, 734623
+/signed/past: 413, signed nothing: Content Too Large
+in halves: cancelled after 10
+  then 20 bytes, 184966
+  its place cannot seek; then 5 bytes, 138118
+begun, then broken off:
+  the link is given an error after 24 bytes: true
+  the endpoint is given an error after 24 bytes: true

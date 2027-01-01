@@ -1,0 +1,8 @@
+panic: the body of this request was read and is not kept, so it is not read again: `ctx.request.keepBody()`, before the first read, keeps it
+  --> http/panic_task_group_http_read_twice.sg:10:21
+ 10 |         var again = ctx.request.bodyReader()
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Reads>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, new stream, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

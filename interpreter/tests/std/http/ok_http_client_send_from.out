@@ -1,0 +1,54 @@
+a file to /echo: 200 PUT length 18, lent 18: 18 [abcdefghijklmnopqr]; at 0, 18 left
+a file to /s/307: 200 POST length 18, lent 18: 18 [abcdefghijklmnopqr]; at 0, 18 left
+a file to /s/308: 200 POST length 18, lent 18: 18 [abcdefghijklmnopqr]; at 0, 18 left
+a file to /s/303: 200 GET length untold, lent 18: 0 []; at 0, 18 left
+a file to /busy: 200 PUT length 18, lent 18: 18 [abcdefghijklmnopqr]; at 0, 18 left
+a file to /swap: 200 PUT length 5: 5 [abcde]; at 0, 18 left
+a file to /drop: 200 PUT length 0: 0 []; at 0, 18 left
+a file from 4 to /echo: 200 PUT length 14, lent 14: 14 [efghijklmnopqr]; at 4, 14 left
+a file from 4 to /s/307: 200 POST length 14, lent 14: 14 [efghijklmnopqr]; at 4, 14 left
+a file from 4 to /s/308: 200 POST length 14, lent 14: 14 [efghijklmnopqr]; at 4, 14 left
+a file from 4 to /s/303: 200 GET length untold, lent 14: 0 []; at 4, 14 left
+a file from 4 to /busy: 200 PUT length 14, lent 14: 14 [efghijklmnopqr]; at 4, 14 left
+a file from 4 to /swap: 200 PUT length 5: 5 [abcde]; at 4, 14 left
+a file from 4 to /drop: 200 PUT length 0: 0 []; at 4, 14 left
+a file at its end to /echo: 200 PUT length 0, lent 0: 0 []; at 18, 0 left
+a long file to /echo: 200 PUT length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
+a long file to /s/307: 200 POST length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
+a long file to /busy: 200 PUT length 3000000, lent 3000000: 3000000 bytes, 6097; at 0, 3000000 left
+memory to /echo: 200 PUT length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
+memory to /s/308: 200 POST length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
+memory to /busy: 200 PUT length 200000, lent 200000: 200000 bytes, 167423; at 0, 200000 left
+memory near its end to /echo: 200 PUT length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
+memory near its end to /s/307: 200 POST length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
+memory near its end to /s/308: 200 POST length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
+memory near its end to /s/303: 200 GET length untold, lent 10: 0 []; at 199990, 10 left
+memory near its end to /busy: 200 PUT length 10, lent 10: 10 [yzabcdefgh]; at 199990, 10 left
+memory near its end to /swap: 200 PUT length 5: 5 [abcde]; at 199990, 10 left
+memory near its end to /drop: 200 PUT length 0: 0 []; at 199990, 10 left
+told nothing to /echo: 200 PUT length untold, lent untold: 7 [abcdefg]; cannot seek, untold left
+told nothing to /s/307: 307 moved; cannot seek, untold left
+told nothing to /s/308: 308 moved; cannot seek, untold left
+told nothing to /s/303: 200 GET length untold, lent untold: 0 []; cannot seek, untold left
+told nothing to /busy: a read or a write failed: cannot seek; cannot seek, untold left
+told nothing to /swap: 200 PUT length 5: 5 [abcde]; cannot seek, untold left
+told nothing to /drop: 200 PUT length 0: 0 []; cannot seek, untold left
+nothing in it to /echo: 200 PUT length untold, lent untold: 0 []; cannot seek, untold left
+goes back to /echo: 200 PUT length untold, lent untold: 5 [cdefg]; at 2, untold left
+goes back to /s/307: 200 POST length untold, lent untold: 5 [cdefg]; at 2, untold left
+goes back to /s/308: 200 POST length untold, lent untold: 5 [cdefg]; at 2, untold left
+goes back to /s/303: 200 GET length untold, lent untold: 0 []; at 2, untold left
+goes back to /busy: 200 PUT length untold, lent untold: 5 [cdefg]; at 2, untold left
+goes back to /swap: 200 PUT length 5: 5 [abcde]; at 2, untold left
+goes back to /drop: 200 PUT length 0: 0 []; at 2, untold left
+told 10 of 20 to /echo: 200 PUT length 10, lent 10: 10 [abcdefghij]; at 0, 10 left
+told 20 of 10 to /echo: a read or a write failed: invalid input; at 0, 20 left
+fails once at 5 to /echo: a read or a write failed: permission denied; at 1, 8 left
+fails once at 5 to /echo: 200 PUT length 8, lent 8: 8 [bcdefghi]; at 1, 8 left
+fails at 5, goes not back to /echo: a read or a write failed: permission denied; cannot seek, untold left
+an answer to /echo: 200 PUT length 25, lent 25: 25 [what the other server has]; cannot seek, 0 left
+/pass: [200 PUT length 26, lent 26: 26 [abcdefghijklmnopqrstuvwxyz]]
+/pass: [200 PUT length untold, lent untold: 26 [abcdefghijklmnopqrstuvwxyz]]
+/pass/kept: [503 moved], then [200 PUT length 26, lent 26: 26 [abcdefghijklmnopqrstuvwxyz]], and it reads 26 [abcdefghijklmnopqrstuvwxyz]
+/pass/kept: [503 moved], then [200 PUT length untold, lent untold: 26 [abcdefghijklmnopqrstuvwxyz]], and it reads 26 [abcdefghijklmnopqrstuvwxyz]
+many at once: 88 of 88 alike

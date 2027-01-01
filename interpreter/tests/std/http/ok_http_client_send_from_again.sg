@@ -1,0 +1,216 @@
+// A body that is lent (choice 4674) where its connection fails. The server closes a connection that was open when
+// it has read a request on it: one that may be sent again goes whole on a new connection, from a reader that
+// goes back, and one that may not, or whose body is read once, gives its error. A server of HTTP/2 that refuses
+// the stream is sent the body again as well. An answer that comes before the body was read is given, over HTTP/2
+// also where the server resets the stream after it, once and once more; and a call that is cancelled or past its
+// time ends. The reader stands where it stood after each of them.
+
+// Letters that go back, or do not.
+struct Own : IAsyncReader {
+    long at
+    long has
+    bool goes
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = (this.has - this.at).min(buffer.length())
+        for i in 0..n {
+            buffer[(nint)i] = (byte)('a' + (this.at + i) % 26)
+        }
+        this.at += n
+        return Ok((nint)n)
+    }
+
+    public long? remainingBytes(read this) {
+        return this.has - this.at
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        if !this.goes {
+            return Error(IoError.NotSeekable)
+        }
+        match to {
+            Start(place) => this.at = place
+            Current(by) => this.at += by
+            End(by) => this.at = this.has + by
+        }
+        return Ok(this.at)
+    }
+}
+
+async string callAsync(read shared HttpClient api, HttpMethod method, int port, ref IAsyncReader body, read CancellationToken token) {
+    var url = Url.parse($"http://127.0.0.1:{port}/".toString()) ?? panic("a url")
+    match await api.sendFromAsync(HttpRequestMessage(method, url), ref body, token) {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllTextAsync(CancellationToken.None) {
+                Ok(text) => return $"{status} [{text}]".toString()
+                Error(e) => return $"{status}, {e}".toString()
+            }
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// Reads a request with a body of `length` bytes and gives the body back as text.
+async Result<string, IoError> requestOf(ref TcpStream conn, nint length) {
+    var came = List<byte>()
+    var some = byte[4096](0)
+    while true {
+        var text = string.fromUtf8(came[..]) ?? ""
+        var end = text.indexOf("\r\n\r\n")
+        if end is not null && came.length() >= end + 4 + length {
+            return Ok(text[end + 4..].clone())
+        }
+        var n = try await conn.readBytesAsync(ref some[..])
+        if n == 0 {
+            return Error(IoError.ConnectionReset)
+        }
+        came.addAll(some[..n])
+    }
+}
+
+async Result<void, IoError> answer(ref TcpStream conn, read string text) {
+    return await conn.writeBytesAsync($"HTTP/1.1 200 OK\r\ncontent-length: {text.length()}\r\n\r\n{text}".toString().asBytes())
+}
+
+// Answers a request with no body, reads the next on the same connection and closes it; the requests of the
+// connection after it are answered with what came.
+async Result<void, IoError> closes(TcpListener listener, CancellationToken token) {
+    var first = try await listener.acceptAsync(token)
+    _ = try await requestOf(ref first, 0)
+    try await answer(ref first, "hello")
+    _ = try await requestOf(ref first, 18)
+    _ = first
+    var second = try await listener.acceptAsync(token)
+    var text = try await requestOf(ref second, 18)
+    return await answer(ref second, text)
+}
+
+async Result<void, IoError> closing() {
+    for method in (List<HttpMethod> { HttpMethod.Put, HttpMethod.Post }) {
+        for goes in (List<bool> { true, false }) {
+            var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+            var listener = try TcpListener.bind("127.0.0.1:0")
+            var port = listener.port()
+            var stop = CancellationSource()
+            var serving = closes(listener, stop.token())
+            var empty = MemoryReader(List<byte>())
+            var hello = await callAsync(api, HttpMethod.Get, port, ref empty, CancellationToken.None)
+            var body = Own { at = 2, has = 20, goes = goes }
+            var second = await callAsync(api, method.clone(), port, ref body, CancellationToken.None)
+            stop.cancel()
+            _ = await serving
+            print($"{method}, {(goes ? "goes back" : "is read once")}: {hello}, then {second}; at {body.at}")
+        }
+    }
+    return Ok()
+}
+
+// Speaks HTTP/2 by hand: refuses the first stream once its body has come, and answers the next with its body; or,
+// `early`, answers 413 as the head comes, says it wants no more of the body (`NO_ERROR`), and answers what is on
+// its way with one more reset (`STREAM_CLOSED`), all at once.
+async Result<void, IoError> refuses(TcpListener listener, bool early, CancellationToken token) {
+    var refused = false
+    while true {
+        var conn = try await listener.acceptAsync(token)
+        // Its settings, and its word that it has those of the client.
+        try await conn.writeBytesAsync((List<byte> { 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 })[..])
+        var got = List<byte>()
+        var some = byte[4096](0)
+        var body = List<byte>()
+        nint at = 24
+        while true {
+            if got.length() >= at + 9 {
+                var length = ((nint)got[at + 1] << 8) + (nint)got[at + 2]
+                if got.length() >= at + 9 + length {
+                    var stream = got[at + 8]
+                    if early && got[at + 3] == 1 {
+                        var out = List<byte> { 0, 0, 5, 1, 5, 0, 0, 0, stream, 8, 3 }
+                        out.addAll("413".asBytes())
+                        out.addAll((List<byte> { 0, 0, 4, 3, 0, 0, 0, 0, stream, 0, 0, 0, 0 })[..])
+                        out.addAll((List<byte> { 0, 0, 4, 3, 0, 0, 0, 0, stream, 0, 0, 0, 5 })[..])
+                        try await conn.writeBytesAsync(out[..])
+                    } else if !early && got[at + 3] == 0 {
+                        body.addAll(got[at + 9..at + 9 + length])
+                        if (got[at + 4] & 1) == 1 {
+                            var out = List<byte>()
+                            if refused {
+                                // `:status` 200, and the body that came.
+                                out.addAll((List<byte> { 0, 0, 1, 1, 4, 0, 0, 0, stream, 0x88, 0, 0, (byte)body.length(), 0, 1, 0, 0, 0, stream })[..])
+                                out.addAll(body)
+                            } else {
+                                out.addAll((List<byte> { 0, 0, 4, 3, 0, 0, 0, 0, stream, 0, 0, 0, 7 })[..])
+                            }
+                            refused = true
+                            body.clear()
+                            try await conn.writeBytesAsync(out[..])
+                        }
+                    }
+                    at += 9 + length
+                    continue
+                }
+            }
+            match await conn.readBytesAsync(ref some[..], token) {
+                Ok(0) => break
+                Ok(n) => got.addAll(some[..n])
+                Error(_) => break
+            }
+        }
+    }
+}
+
+async Result<void, IoError> refusing() {
+    for way in (List<string> { "refused, goes back", "refused, is read once", "answered early over HTTP/2" }) {
+        var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+        var listener = try TcpListener.bind("127.0.0.1:0")
+        var port = listener.port()
+        var stop = CancellationSource()
+        var early = way.startsWith("answered")
+        var serving = refuses(listener, early, stop.token())
+        var body = Own { at = 2, has = early ? 200000000 : 20, goes = !way.endsWith("once") }
+        var said = await callAsync(api, HttpMethod.Post, port, ref body, CancellationToken.None)
+        print($"{way}: {said}; at {body.at}")
+        stop.cancel()
+        _ = await serving
+    }
+    return Ok()
+}
+
+// Takes a connection and reads nothing of it, or answers at once; then waits for the word to end.
+async Result<void, IoError> reads(TcpListener listener, bool answers, CancellationToken token) {
+    var conn = try await listener.acceptAsync(token)
+    if answers {
+        try await conn.writeBytesAsync("HTTP/1.1 413 Content Too Large\r\ncontent-length: 7\r\nconnection: close\r\n\r\ntoo big".asBytes())
+    }
+    _ = await Task.delay(60000, token)
+    _ = conn
+    return Ok()
+}
+
+async Result<void, IoError> stopping() {
+    for way in (List<string> { "answered early", "cancelled", "past its time" }) {
+        var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, timeout = way == "past its time" ? 200 : 60000 })
+        var listener = try TcpListener.bind("127.0.0.1:0")
+        var port = listener.port()
+        var stop = CancellationSource()
+        var serving = reads(listener, way == "answered early", stop.token())
+        // More than the connection holds while nobody reads it.
+        var body = Own { at = 5, has = 200000000, goes = true }
+        var wait = CancellationSource()
+        if way == "cancelled" {
+            wait.cancelAfter(200)
+        }
+        var said = await callAsync(api, HttpMethod.Put, port, ref body, wait.token())
+        print($"{way}: {said}; at {body.at}")
+        stop.cancel()
+        _ = await serving
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    try await closing()
+    try await refusing()
+    try await stopping()
+    return Ok()
+}

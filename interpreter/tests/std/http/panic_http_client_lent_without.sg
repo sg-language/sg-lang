@@ -1,0 +1,9 @@
+// `HttpBody.Lent` stands in a request for the body `sendFromAsync` was lent (choice 4674), so a request that
+// says it and was lent none has no body to send.
+
+async void main() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+    var request = HttpRequestMessage(HttpMethod.Post, Url.parse("http://127.0.0.1:1/") ?? panic("a url"))
+    request.body = HttpBody.Lent(5)
+    _ = await api.sendAsync(request, CancellationToken.None)
+}

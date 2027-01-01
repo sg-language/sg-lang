@@ -1,0 +1,294 @@
+// A body read more than once (choice 4674). `keepBody()` before the first read keeps what is read of it: a
+// link reads the whole, and the endpoint reads it again as a stream, as JSON, as a form and as parts, and goes
+// to any place in it; alike by length and in chunks, over HTTP/1.1 and HTTP/2. A body longer than is kept gives
+// `TooLong` and is answered 413, also where the limit of the body was lifted, and that limit holds beside it;
+// another `keepBody` says the most anew. A body that broke off, or was too long, gives an error to every reader,
+// so that what came of it is never taken for the whole; one a reader stopped waiting for is read on by the
+// next. The next request of the connection is not kept.
+
+struct Order : IDecodable {
+    string item
+    int count
+}
+
+// Reads the body before the endpoint does, as one that checks its signature would.
+struct Signed<N> : IHttpApplication where N : IHttpApplication {
+    N next
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path.startsWith("/signed/") {
+            if path == "/signed/lifted" {
+                ctx.request.setMaxBodyBytes(null)
+            } else if path == "/signed/narrow" {
+                ctx.request.setMaxBodyBytes(10)
+            }
+            ctx.request.keepBody(path == "/signed/little" || path == "/signed/lifted" ? 10 : path == "/signed/exact" ? 24 : 1048576)
+            if path == "/signed/broken" {
+                _ = await this.told.sendAsync("begun".clone())
+            }
+            var sum = await sumAsync(ref ctx)
+            _ = ctx.response.headers.set("x-signed", sum)
+            if path == "/signed/halves" || path == "/signed/little" || path == "/signed/broken" {
+                _ = await this.told.sendAsync(sum.clone())
+            }
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+struct Shop : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        var said = ""
+        if path == "/signed/json" {
+            for _ in 0..2 {
+                match await ctx.request.readJsonAsync<Order>() {
+                    Ok(order) => said.write($"{order.count} of {order.item}; ")
+                    Error(e) => said.write($"{e}; ")
+                }
+            }
+        } else if path == "/signed/form" {
+            if !(try await ctx.request.receiveFormAsync()) {
+                return Ok()
+            }
+            var form = ctx.request.form()
+            for i in 0..form.count() {
+                said.write($"[{form.name(i)}] = [{form.valueAt(i)}]; ")
+            }
+        } else if path == "/signed/parts" {
+            for _ in 0..2 {
+                var parts = ctx.request.multipartReader()
+                while try await parts.nextAsync() {
+                    said.write($"[{parts.name()}] = ")
+                    said.write($"[{try await parts.readTextAsync()}]; ")
+                }
+            }
+        } else if path == "/signed/places" {
+            said = try await placesAsync(ref ctx)
+        } else if path == "/ahead" {
+            // Nothing was read: a place further on is read up to, and what lies before it is kept.
+            ctx.request.keepBody()
+            var body = ctx.request.bodyReader()
+            said.write($"its end {placeOf(body.seek(SeekFrom.End(0)))}, ")
+            _ = try body.seek(SeekFrom.Start(9))
+            said.write($"from 9 [{try await textAsync(ref body, 5)}], {leftOf(body)}; ")
+            _ = try body.seek(SeekFrom.Start(0))
+            said.write($"from 0 [{try await textAsync(ref body, 100)}]; its end {placeOf(body.seek(SeekFrom.End(0)))}; ")
+        } else if path == "/signed/fewer" {
+            // What was read stays, also when less is to be kept from now on.
+            ctx.request.keepBody(5)
+        } else if path == "/more" {
+            ctx.request.keepBody(5)
+            ctx.request.keepBody(5000)
+        } else if path == "/once" {
+            var body = ctx.request.bodyReader()
+            said.write($"its place {placeOf(body.seek(SeekFrom.Current(0)))}; ")
+        }
+        said.write($"then {await sumAsync(ref ctx)}")
+        if path == "/signed/little" || path == "/signed/broken" {
+            // Answered already, or nobody is there to be answered.
+            _ = await this.told.sendAsync(said.clone())
+        }
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+// Every kind of place, in a body of 24 bytes that was read.
+async Result<string, IoError> placesAsync(ref HttpContext ctx) {
+    var said = ""
+    var body = ctx.request.bodyReader()
+    said.write($"{leftOf(body)}; at 9 [{try body.seek(SeekFrom.Start(9))}: {try await textAsync(ref body, 5)}]")
+    said.write($", three back [{try body.seek(SeekFrom.Current(-3))}: {try await textAsync(ref body, 3)}]")
+    said.write($", the last four [{try body.seek(SeekFrom.End(-4))}: {try await textAsync(ref body, 100)}], {leftOf(body)}")
+    said.write($"; past the end {placeOf(body.seek(SeekFrom.Start(1000)))} [{try await textAsync(ref body, 5)}], {leftOf(body)}")
+    said.write($"; before the start {placeOf(body.seek(SeekFrom.Start(-1)))}, {placeOf(body.seek(SeekFrom.Current(-1001)))}, {placeOf(body.seek(SeekFrom.End(-25)))}")
+    said.write($"; too far {placeOf(body.seek(SeekFrom.Current(long.MaxValue)))}; still at {placeOf(body.seek(SeekFrom.Current(0)))}; ")
+    return Ok(said)
+}
+
+string placeOf(Result<long, IoError> place) {
+    match place {
+        Ok(at) => return $"{at}".toString()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+string leftOf(read HttpBodyReader body) {
+    var left = body.remainingBytes()
+    return left is null ? "nobody knows how many left" : $"{left} left".toString()
+}
+
+// Up to `most` bytes, fewer at the end, two at a time.
+async Result<string, IoError> textAsync(ref HttpBodyReader body, nint most) {
+    var got = List<byte>()
+    var some = byte[2](0)
+    while got.length() < most {
+        var n = try await body.readBytesAsync(ref some[..(most - got.length()).min(2)])
+        if n == 0 {
+            break
+        }
+        got.addAll(some[..n])
+    }
+    return Ok((string.fromUtf8(got[..]) ?? "?").clone())
+}
+
+// How long the body is and what its bytes come to, or what broke it off and after how many. The link that
+// reads `/signed/halves` waits for the second half for a short while only.
+async string sumAsync(ref HttpContext ctx) {
+    var wait = CancellationSource()
+    var brief = ctx.request.path() == "/signed/halves" && ctx.response.headers.get("x-signed") is null
+    var body = ctx.request.bodyReader()
+    var buffer = byte[1000](0)
+    long n = 0
+    ulong sum = 7
+    while true {
+        match await body.readBytesAsync(ref buffer[..], wait.token()) {
+            Ok(0) => return $"{n} bytes, {sum}".toString()
+            Ok(got) => {
+                for b in buffer[..got] {
+                    sum = (sum * 31 + b) % 1000003
+                }
+                n += got
+                if brief {
+                    wait.cancelAfter(20)
+                }
+            }
+            Error(e) => return $"{e} after {n}".toString()
+        }
+    }
+}
+
+const string Json = "{\"item\":\"pen\",\"count\":3}"
+const string Parts = "--B\r\ncontent-disposition: form-data; name=\"item\"\r\n\r\npen\r\n--B\r\ncontent-disposition: form-data; name=\"count\"\r\n\r\n3\r\n--B--\r\n"
+
+List<byte> letters(nint count) {
+    var bytes = List<byte>.withCapacity(count)
+    for i in 0..count {
+        bytes.add((byte)('a' + i % 26))
+    }
+    return bytes
+}
+
+// The answer to a body sent with its length or in chunks, as one line.
+async string post(read shared HttpClient api, read string origin, read string path, read string kind, read byte[] bytes, bool inChunks) {
+    var request = HttpRequestMessage(HttpMethod.Post, Url.parse($"{origin}{path}".toString()) ?? panic("a url"))
+    _ = request.headers.set("content-type", kind)
+    var held = List<byte>()
+    held.addAll(bytes)
+    request.body = inChunks ? HttpBody.Stream(new Held { bytes = MemoryReader(held) }, null) : HttpBody.Bytes(held)
+    match await api.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => {
+            var signed = (answer.headers().get("x-signed") ?? "nothing").clone()
+            var status = answer.status()
+            match await answer.readAllTextAsync(CancellationToken.None) {
+                Ok(text) => return $"{status}, signed {signed}: {text}".toString()
+                Error(e) => return $"{status}, {e}".toString()
+            }
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+struct Held : IHttpBodyStream {
+    MemoryReader bytes
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.bytes.readBytesAsync(ref buffer[..buffer.length().min(7000)], token)
+    }
+}
+
+// The same body four ways: what the first gives, and what another gives where it is not the same.
+async void show(read List<shared HttpClient> apis, read List<string> origins, read string path, read string kind, read byte[] bytes) {
+    var first = await post(apis[0], origins[0], path, kind, bytes, false)
+    print($"{path}: {first}")
+    for way in 1..4 {
+        var other = await post(apis[way / 2], origins[way / 2], path, kind, bytes, way % 2 == 1)
+        if other != first {
+            print($"  {(way / 2 == 0 ? "HTTP/1.1" : "HTTP/2")} {(way % 2 == 0 ? "by length" : "in chunks")}: {other}")
+        }
+    }
+}
+
+// Bodies that come by hand: one in halves, the second sent once nobody waits for it, and the next request of
+// its connection; and one that breaks off.
+async Result<void, IoError> byHand(int port, Channel<string> told) {
+    var halves = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await halves.writeBytesAsync("POST /signed/halves HTTP/1.1\r\nhost: x\r\ncontent-length: 20\r\n\r\n0123456789".asBytes())
+    print($"in halves: {await told.receiveAsync() ?? "?"}")
+    try await halves.writeBytesAsync("9876543210POST /once HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: 5\r\n\r\nafter".asBytes())
+    var came = List<byte>()
+    var some = byte[1000](0)
+    while true {
+        var n = try await halves.readBytesAsync(ref some[..])
+        if n == 0 {
+            break
+        }
+        came.addAll(some[..n])
+    }
+    for line in (string.fromUtf8(came[..]) ?? "?").split("\r\n") {
+        if line.contains("then ") {
+            print($"  {line[..line.indexOf("HTTP/1.1") ?? line.length()]}")
+        }
+    }
+    var broken = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await broken.writeBytesAsync("POST /signed/broken HTTP/1.1\r\nhost: x\r\ncontent-length: 48\r\n\r\n".asBytes())
+    try await broken.writeBytesAsync(Json.asBytes())
+    print($"{await told.receiveAsync() ?? "?"}, then broken off:")
+    _ = broken
+    for reader in (List<string> { "the link", "the endpoint" }) {
+        // `ConnectionReset`, or `Cancelled` where the server saw the connection end before it read on.
+        var sum = await told.receiveAsync() ?? "?"
+        var error = (sum.contains("connection reset") || sum.contains("cancelled")) && sum.endsWith(" after 24")
+        print($"  {reader} is given an error after 24 bytes: {error}")
+    }
+    return Ok()
+}
+
+async void asking(List<int> ports, CancellationSource stop, Channel<string> told) {
+    var apis = List<shared HttpClient>()
+    apis.add(new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http1 }))
+    apis.add(new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 }))
+    var origins = List<string>()
+    for i in 0..2 {
+        origins.add($"http://127.0.0.1:{ports[i]}".toString())
+    }
+    var json = "application/json"
+    await show(apis, origins, "/signed/json", json, Json.asBytes())
+    await show(apis, origins, "/signed/form", "application/x-www-form-urlencoded", "item=pen&count=3".asBytes())
+    await show(apis, origins, "/signed/parts", "multipart/form-data; boundary=B", Parts.asBytes())
+    await show(apis, origins, "/signed/places", json, Json.asBytes())
+    await show(apis, origins, "/ahead", json, Json.asBytes())
+    await show(apis, origins, "/signed/empty", json, "".asBytes())
+    await show(apis, origins, "/signed/little", json, Json.asBytes())
+    for way in (List<string> { "by length", "in chunks", "by length, HTTP/2", "in chunks, HTTP/2" }) {
+        print($"  {way}: {await told.receiveAsync() ?? "?"}; {await told.receiveAsync() ?? "?"}")
+    }
+    for path in (List<string> { "/signed/exact", "/signed/lifted", "/signed/narrow", "/signed/fewer", "/more", "/once" }) {
+        await show(apis, origins, path, json, Json.asBytes())
+    }
+    await show(apis, origins, "/signed/long", json, letters(300000)[..])
+    await show(apis, origins, "/signed/most", json, letters(1048576)[..])
+    await show(apis, origins, "/signed/past", json, letters(1048577)[..])
+    if await byHand(ports[0], told) is Error(e) {
+        print($"by hand: {e}")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(8)
+    var options = HttpServerOptions { connection = HttpOptions { maxBodyBytes = 4194304 }, stopOnSignals = false }
+    var server = HttpServer(Signed { next = Shop { told = told.sender() }, told = told.sender() }, options)
+    try server.listen("127.0.0.1:0")
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports(), stop, told)
+    try await server.runAsync(token)
+    await client
+    return Ok()
+}

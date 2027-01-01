@@ -1,0 +1,113 @@
+// A body of the request that is a stream, or parts with one among them, sent more than once (choice 4674): by a
+// redirect of 307 and by a handler that asks again where the server was busy. A stream that goes back (`seek`) is
+// sent whole each time. One that does not is sent once: the redirect is given as it was answered, and the
+// handler is given `Io(NotSeekable)`, where a second request would go out with an empty body, or an empty part.
+
+// Busy until it is asked again.
+struct Busy : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/moved" {
+            _ = ctx.response.headers.set("location", "/")
+            return await ctx.response.respondAsync(307, "text/plain", "moved".asBytes())
+        }
+        var body = ctx.request.bodyReader()
+        var all = List<byte>()
+        var some = byte[1000](0)
+        while true {
+            var n = try await body.readBytesAsync(ref some[..])
+            if n == 0 {
+                break
+            }
+            all.addAll(some[..n])
+        }
+        var busy = ctx.request.path() == "/busy" && ctx.request.header("x-again") is null
+        var said = string.fromUtf8(all[..]) ?? "?"
+        // What is in a part, without its head and the boundary the client chose.
+        var start = said.indexOf("\r\n\r\n")
+        var text = start is null ? said : said[start + 4..]
+        text = text[..text.indexOf("\r\n--") ?? text.length()]
+        print($"  the server was given [{text}] and answers {(busy ? 503 : 200)}")
+        return await ctx.response.respondAsync(busy ? 503 : 200, "text/plain", "".asBytes())
+    }
+}
+
+struct Again : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        var answer = try await next.sendAsync(ref request, token)
+        if answer.status() != 503 {
+            return Ok(answer)
+        }
+        _ = await answer.closeAsync()
+        _ = request.headers.set("x-again", "yes")
+        return await next.sendAsync(ref request, token)
+    }
+}
+
+// Seven letters, from the third on.
+struct Letters : IHttpBodyStream {
+    long at
+    bool goes
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.at == 9 || buffer.length() == 0 {
+            return Ok(0)
+        }
+        buffer[0] = (byte)('a' + this.at)
+        this.at += 1
+        return Ok(1)
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        if !this.goes {
+            return Error(IoError.NotSeekable)
+        }
+        match to {
+            Start(place) => this.at = place
+            Current(by) => this.at += by
+            End(by) => this.at = 9 + by
+        }
+        return Ok(this.at)
+    }
+}
+
+async void asking(int port, CancellationSource stop) {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new Again {})
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, handlers = handlers })
+    for path in (List<string> { "/busy", "/moved" }) {
+        for kind in (List<string> { "a stream", "a stream of a length", "parts", "parts of a length" }) {
+            for goes in (List<bool> { true, false }) {
+                var letters = new Letters { at = 2, goes = goes }
+                long? length = kind.endsWith("length") ? 7 : null
+                var request = HttpRequestMessage(HttpMethod.Post, Url.parse($"http://127.0.0.1:{port}{path}".toString()) ?? panic("a url"))
+                if kind.startsWith("parts") {
+                    var parts = HttpMultipartContent()
+                    _ = parts.addStream("log", "log", "text/plain", letters, length)
+                    request.body = HttpBody.Multipart(parts)
+                } else {
+                    request.body = HttpBody.Stream(letters, length)
+                }
+                print($"{path}, {kind}, {(goes ? "goes back" : "is read once")}:")
+                match await api.sendAsync(request, CancellationToken.None) {
+                    Ok(answer) => {
+                        print($"  {answer.status()}")
+                        _ = await answer.closeAsync()
+                    }
+                    Error(e) => print($"  {e}")
+                }
+            }
+        }
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Busy {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop)
+    try await server.runAsync(token)
+    await client
+    return Ok()
+}

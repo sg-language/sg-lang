@@ -1,0 +1,13 @@
+a file: abc, back at 0
+a file from its middle: efg, back at 4, then efgh
+its tail: at 6: gh
+memory: ABC, back at 0, 8 left
+its tail: at 6: GH
+no place: edc, cannot seek
+asked itself: false, 2 left
+its tail: cannot seek
+a place of its own: 123, back at 1, 1
+its tail: at 3: 3
+a connection: ove, cannot seek
+its tail: cannot seek
+its reader: r t, cannot seek

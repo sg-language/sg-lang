@@ -207,6 +207,8 @@ nint httpUnescapeForm(ref List<byte> block, nint from, nint to, nint put) {
 // again. The errors of the body as a stream (`bodyReader()`) come through as they are.
 public struct HttpMultipartReader<from request> : IAsyncReader {
     ref HttpServerRequest request
+    // Where in the body the next read of it begins.
+    long place
     HttpFormOptions options
     // CR LF `--` and the boundary: what ends the body of a part.
     List<byte> delimiter
@@ -411,10 +413,11 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
     async Result<nint, IoError> readHere(ref this, ref byte[] buffer, read CancellationToken token) {
         var held = this.filled - this.at
         buffer[0..held].copyFrom(this.block[this.at..this.filled])
-        var got = match await this.request.readPartAsync(ref buffer[held..buffer.length().min(HttpMostPart)], token) {
+        var got = match await this.request.readPartAsync(this.place, ref buffer[held..buffer.length().min(HttpMostPart)], token) {
             Ok(n) => n
             Error(e) => return Error(this.fell(e, token))
         }
+        this.place += got
         if got == 0 {
             return Error(await this.fail(400))
         }
@@ -506,10 +509,11 @@ public struct HttpMultipartReader<from request> : IAsyncReader {
         if this.filled == this.block.length() {
             panic("no room in the block of a body of parts")
         }
-        var n = match await this.request.readPartAsync(ref this.block[this.filled..], token) {
+        var n = match await this.request.readPartAsync(this.place, ref this.block[this.filled..], token) {
             Ok(n) => n
             Error(e) => return Error(this.fell(e, token))
         }
+        this.place += n
         this.filled += n
         return Ok(n > 0)
     }

@@ -1,0 +1,9 @@
+the server behind answers 503
+panic: the body of this request was read and is not kept, so it is not read again: `ctx.request.keepBody()`, before the first read, keeps it
+  --> http/panic_task_group_http_lent_twice.sg:12:25
+ 12 |             match await this.client.sendFromAsync(request, ref body, ctx.aborted) {
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Forwards>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, new stream, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

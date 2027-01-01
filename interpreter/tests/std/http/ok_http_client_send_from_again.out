@@ -1,0 +1,10 @@
+PUT, goes back: 200 [hello], then 200 [cdefghijklmnopqrst]; at 2
+PUT, is read once: 200 [hello], then a read or a write failed: connection reset; at 20
+POST, goes back: 200 [hello], then a read or a write failed: connection reset; at 2
+POST, is read once: 200 [hello], then a read or a write failed: connection reset; at 20
+refused, goes back: 200 [cdefghijklmnopqrst]; at 2
+refused, is read once: a read or a write failed: connection reset; at 20
+answered early over HTTP/2: 413 []; at 2
+answered early: 413 [too big]; at 5
+cancelled: the call was cancelled; at 5
+past its time: the remote was silent past the time limit; at 5

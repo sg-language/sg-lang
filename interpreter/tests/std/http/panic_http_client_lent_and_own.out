@@ -1,0 +1,4 @@
+panic: `sendFromAsync` sends the body it is lent, and the request has one of its own
+  --> http/panic_http_client_lent_and_own.sg:9:15
+ 9 |     _ = await api.sendFromAsync(request, ref lent, CancellationToken.None)
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

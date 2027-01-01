@@ -1,0 +1,107 @@
+// `seek` of the contract `IAsyncReader` (choice 4674): whoever is lent a reader puts it back where it
+// stood, knowing nothing else of it. A file and bytes in memory go anywhere; a reader of the program that
+// does not write it, a connection, its reader and a pipe are `NotSeekable` and give their bytes on.
+
+// A reader that says nothing of a place.
+struct Drip : IAsyncReader {
+    int left
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.left == 0 || buffer.length() == 0 {
+            return Ok(0)
+        }
+        this.left -= 1
+        buffer[0] = (byte)('a' + this.left)
+        return Ok(1)
+    }
+}
+
+// One that goes back, and says so.
+struct Count : IAsyncReader {
+    int at
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.at == 5 || buffer.length() == 0 {
+            return Ok(0)
+        }
+        buffer[0] = (byte)('0' + this.at)
+        this.at += 1
+        return Ok(1)
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        match to {
+            Start(place) => this.at = (int)place
+            Current(by) => this.at += (int)by
+            End(by) => this.at = 5 + (int)by
+        }
+        return Ok(this.at)
+    }
+}
+
+// Reads up to three bytes and puts the reader back.
+async Result<string, IoError> peekAsync(ref IAsyncReader source) {
+    var stood = source.seek(SeekFrom.Current(0))
+    var some = byte[3](0)
+    nint n = 0
+    while n < 3 {
+        var got = try await source.readBytesAsync(ref some[n..])
+        if got == 0 {
+            break
+        }
+        n += got
+    }
+    var text = string.fromUtf8(some[0..n]) ?? "?"
+    match stood {
+        Ok(at) => return Ok($"{text}, back at {try source.seek(SeekFrom.Start(at))}".toString())
+        Error(e) => return Ok($"{text}, {e}".toString())
+    }
+}
+
+// The same through a type parameter, where a connection has what its contract gives it.
+async Result<string, IoError> tailOf<T>(ref T source) where T : IAsyncReader {
+    match source.seek(SeekFrom.End(-2)) {
+        Ok(at) => {
+            var some = byte[8](0)
+            var n = try await source.readBytesAsync(ref some[..])
+            return Ok($"at {at}: {string.fromUtf8(some[0..n]) ?? "?"}".toString())
+        }
+        Error(e) => return Ok($"{e}".toString())
+    }
+}
+
+async Result<void, IoError> main() {
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "letters")
+    try await File.writeTextAsync(path, "abcdefgh")
+    var file = try await File.openAsync(path)
+    print($"a file: {try await peekAsync(ref file)}")
+    _ = try file.seek(SeekFrom.Start(4))
+    print($"a file from its middle: {try await peekAsync(ref file)}, then {try await file.readTextAsync()}")
+    print($"its tail: {try await tailOf(ref file)}")
+
+    var bytes = List<byte>()
+    bytes.addAll("ABCDEFGH".asBytes())
+    var memory = MemoryReader(bytes)
+    print($"memory: {try await peekAsync(ref memory)}, {memory.remainingBytes() ?? -1} left")
+    print($"its tail: {try await tailOf(ref memory)}")
+
+    var drip = Drip { left = 5 }
+    print($"no place: {try await peekAsync(ref drip)}")
+    print($"asked itself: {drip.seek(SeekFrom.Start(0)) is Ok(_)}, {drip.left} left")
+    print($"its tail: {try await tailOf(ref drip)}")
+    var count = Count { at = 1 }
+    print($"a place of its own: {try await peekAsync(ref count)}, {count.at}")
+    print($"its tail: {try await tailOf(ref count)}")
+
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var far = try await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString())
+    var near = try await listener.acceptAsync()
+    try await far.writeBytesAsync("over the wire".asBytes())
+    print($"a connection: {try await peekAsync(ref near)}")
+    print($"its tail: {try await tailOf(ref near)}")
+    var first = near.reader()
+    print($"its reader: {try await peekAsync(ref first)}")
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}
