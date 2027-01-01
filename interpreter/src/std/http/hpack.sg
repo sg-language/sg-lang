@@ -126,61 +126,75 @@ void hpackPutString(ref List<byte> out, read byte[] text) {
 // the code of the end of the string inside it, or padding longer than 7 bits or not of ones, is
 // `Broken`.
 HpackEnd hpackHuffmanDecode(read byte[] text, ref List<byte> out, nint room) {
+    // The first `have` bits of `held` are those read and not yet decoded.
     ulong held = 0
     int have = 0
-    nint made = 0
-    for b in text {
-        held = (held << 8) | b
-        have += 8
-        // 30 bits hold a whole code, of any length.
-        while have >= 30 {
-            int symbol = hpackHuffmanSymbol(held, ref have, 30)
+    nint at = 0
+    nint most = out.length() + room
+    while true {
+        // With eight bytes to read there are bits for seven short codes.
+        while text.length() - at >= 8 && most - out.length() >= 7 {
+            held |= ulong.fromBigEndian(text[at..at + 8]) >> have
+            at += (63 - have) >> 3
+            have |= 56
+            ulong made = 0
+            nint count = 0
+            while count < 7 {
+                int code = HpackHuffmanShort[held >> 56]
+                if code == 0 {
+                    break
+                }
+                made = (made << 8) | (ulong)(code >> 8)
+                held = held << (code & 63)
+                have -= code & 63
+                count += 1
+            }
+            if count < 7 {
+                for i in 0..count {
+                    out.add((byte)((made >> (int)(8 * (count - 1 - i))) & 0xff))
+                }
+                break
+            }
+            var bytes = made.toBigEndian()
+            out.addAll(bytes[1..8])
+        }
+        // A longer code, or one of the last.
+        while have <= 56 && at < text.length() {
+            held |= (ulong)text[at] << (56 - have)
+            have += 8
+            at += 1
+        }
+        int code = HpackHuffmanShort[held >> 56]
+        int length = code & 63
+        int symbol = code >> 8
+        if have < 8 && (code == 0 || length > have) {
+            break
+        }
+        if code == 0 {
+            symbol = hpackHuffmanLonger(held, have, ref length)
             if symbol < 0 || symbol == 256 {
                 return HpackEnd.Broken
             }
-            if made == room {
-                return HpackEnd.TooLarge
-            }
-            out.add((byte)symbol)
-            made += 1
         }
-        held &= ((ulong)1 << have) - 1
-    }
-    // The codes the last bits hold, then the padding.
-    while have >= 5 {
-        int symbol = hpackHuffmanSymbol(held, ref have, have)
-        if symbol < 0 {
-            break
-        }
-        if symbol == 256 {
-            return HpackEnd.Broken
-        }
-        if made == room {
+        if out.length() == most {
             return HpackEnd.TooLarge
         }
         out.add((byte)symbol)
-        made += 1
-        held &= ((ulong)1 << have) - 1
+        held = held << length
+        have -= length
     }
-    if have > 7 || held != ((ulong)1 << have) - 1 {
-        return HpackEnd.Broken
-    }
-    return HpackEnd.Whole
+    return have > 0 && held >> (64 - have) != ((ulong)1 << have) - 1 ? HpackEnd.Broken : HpackEnd.Whole
 }
 
-// The symbol whose code begins the `have` bits at the bottom of `held`, of a length up to
-// `longest`, with `have` less its length; -1 when no code of those lengths begins them.
-int hpackHuffmanSymbol(ulong held, ref int have, int longest) {
-    for length in 5..longest + 1 {
-        nint count = HpackHuffmanCount[length]
-        if count == 0 {
-            continue
-        }
-        ulong code = (held >> (have - length)) & (((ulong)1 << length) - 1)
-        ulong first = HpackHuffmanFirst[length]
-        if code >= first && code - first < (ulong)count {
-            have -= length
-            return HpackHuffmanSymbols[HpackHuffmanOffset[length] + (nint)(code - first)]
+// The symbol whose code, longer than eight bits, begins the first `have` bits of `held`, and the length
+// of that code; -1 when none does.
+int hpackHuffmanLonger(ulong held, int have, ref int length) {
+    for longer in 9..(have < 30 ? have : 30) + 1 {
+        ulong code = held >> (64 - longer)
+        ulong first = HpackHuffmanFirst[longer]
+        if code >= first && code - first < HpackHuffmanCount[longer] {
+            length = longer
+            return HpackHuffmanSymbols[HpackHuffmanOffset[longer] + (nint)(code - first)]
         }
     }
     return -1
@@ -188,13 +202,20 @@ int hpackHuffmanSymbol(ulong held, ref int have, int longest) {
 
 // ---- the static table
 
-// Where the name of the static entry `index` (1 to 61) starts in `HpackStaticText`.
-nint hpackStaticStart(nint index) {
-    nint start = 0
-    for i in 0..index - 1 {
-        start += (nint)HpackStaticNameLengths[i] + HpackStaticValueLengths[i]
+// What the name of the static entry `index` (1 to 61) is.
+HpackName hpackStaticName(nint index) {
+    return match index {
+        1 => HpackName.Authority
+        2 or 3 => HpackName.Method
+        4 or 5 => HpackName.Path
+        6 or 7 => HpackName.Scheme
+        8 or 9 or 10 or 11 or 12 or 13 or 14 => HpackName.Status
+        28 => HpackName.ContentLength
+        32 => HpackName.Cookie
+        38 => HpackName.Host
+        57 => HpackName.Wrong
+        _ => HpackName.Other
     }
-    return start
 }
 
 // The static entry of `name` and `value`, else the first of `name` as a number below zero; 0 when
@@ -213,6 +234,9 @@ nint hpackStaticFind(read byte[] name, read byte[] value) {
             if named == 0 {
                 named = -(i + 1)
             }
+        } else if named != 0 {
+            // The entries of one name lie together.
+            break
         }
         start += nameLength + valueLength
     }
@@ -221,20 +245,120 @@ nint hpackStaticFind(read byte[] name, read byte[] value) {
 
 // ---- the fields of a block
 
-// The fields of a block of headers: each name and its value one after another in `bytes`, and four
-// marks for each, where its name starts and ends and where its value starts and ends.
+// What a field is by its name: those HTTP/2 itself goes by, every other one, and one it does not
+// allow (RFC 9113 section 8.2): a pseudo-field it does not know, a name with a byte of upper case or no
+// token, a header of a connection of HTTP/1.1.
+enum HpackName : byte, ICopyable, IEquatable {
+    Other
+    Method
+    Scheme
+    Path
+    Authority
+    Status
+    Host
+    Cookie
+    ContentLength
+    Te
+    Wrong
+
+    bool pseudo(this) {
+        return this == HpackName.Method || this == HpackName.Scheme || this == HpackName.Path || this == HpackName.Authority || this == HpackName.Status
+    }
+
+    HpackName of(read byte[] name) {
+        if name.length() > 0 && name[0] == ':' {
+            if name == ":method".asBytes() {
+                return HpackName.Method
+            }
+            if name == ":path".asBytes() {
+                return HpackName.Path
+            }
+            if name == ":scheme".asBytes() {
+                return HpackName.Scheme
+            }
+            if name == ":authority".asBytes() {
+                return HpackName.Authority
+            }
+            return name == ":status".asBytes() ? HpackName.Status : HpackName.Wrong
+        }
+        for b in name {
+            if !httpIsToken(b) || (b >= 'A' && b <= 'Z') {
+                return HpackName.Wrong
+            }
+        }
+        if name.length() == 0 || http2OfConnection(name) {
+            return HpackName.Wrong
+        }
+        if name == "host".asBytes() {
+            return HpackName.Host
+        }
+        if name == "cookie".asBytes() {
+            return HpackName.Cookie
+        }
+        if name == "content-length".asBytes() {
+            return HpackName.ContentLength
+        }
+        return name == "te".asBytes() ? HpackName.Te : HpackName.Other
+    }
+}
+
+// What the value of a field holds, the worst of it: nothing odd, a byte of control HTTP/1.1 allows in
+// none, a space at an end, or a line feed, a return or a zero, which HTTP/2 allows in none.
+enum HpackValue : byte, ICopyable, IEquatable {
+    Plain
+    Odd
+    Spaced
+    Wrong
+
+    HpackValue of(read byte[] value) {
+        var found = HpackValue.Plain
+        for b in value {
+            if b < ' ' || b == 0x7f {
+                if b == 0 || b == '\r' || b == '\n' {
+                    return HpackValue.Wrong
+                }
+                if b != '\t' {
+                    found = HpackValue.Odd
+                }
+            }
+        }
+        nint last = value.length() - 1
+        if last >= 0 && (value[0] == ' ' || value[0] == '\t' || value[last] == ' ' || value[last] == '\t') {
+            return HpackValue.Spaced
+        }
+        return found
+    }
+}
+
+struct HpackKind : ICopyable {
+    HpackName name
+    HpackValue value
+}
+
+// The fields of a block of headers: each name and its value one after another in `bytes`, four marks
+// for each, where its name starts and ends and where its value starts and ends, and what it is, which is
+// looked at once: a field that points at an entry of a table is what the entry was.
 struct HpackFields {
     List<byte> bytes
     List<nint> marks
+    List<HpackKind> kinds
     // Their size as RFC 9113 section 6.5.2 counts it: the bytes of each name and value, and 32.
     nint size
+    // How many of them are `cookie`.
+    nint cookies
 
     HpackFields create() {
-        return HpackFields { bytes = List<byte>(), marks = List<nint>(), size = 0 }
+        return HpackFields { bytes = List<byte>(), marks = List<nint>(), kinds = List<HpackKind>(), size = 0, cookies = 0 }
     }
 
     nint count(read this) {
-        return this.marks.length() / 4
+        return this.kinds.length()
+    }
+
+    // How many headers they are: a client may send each cookie as a field of its own, and all of them
+    // are one header (RFC 9113 section 8.2.3).
+    nint headers(read this) {
+        return this.cookies > 1 ? this.count() - this.cookies + 1 : this.count()
     }
 
     read byte[] name(read this, nint i) from this {
@@ -248,16 +372,20 @@ struct HpackFields {
     void clear(ref this) {
         this.bytes.clear()
         this.marks.clear()
+        this.kinds.clear()
         this.size = 0
+        this.cookies = 0
     }
 
     // The field whose name starts at `nameStart` and whose value at `valueStart`, ending at the
     // end of the bytes.
-    void mark(ref this, nint nameStart, nint valueStart) {
-        this.marks.add(nameStart)
-        this.marks.add(valueStart)
-        this.marks.add(valueStart)
-        this.marks.add(this.bytes.length())
+    void mark(ref this, nint nameStart, nint valueStart, HpackKind kind) {
+        this.kinds.add(kind)
+        if kind.name == HpackName.Cookie {
+            this.cookies += 1
+        }
+        var marks = nint[4] { nameStart, valueStart, valueStart, this.bytes.length() }
+        this.marks.addAll(marks)
         this.size += this.bytes.length() - nameStart + 32
     }
 }
@@ -268,6 +396,7 @@ struct HpackFields {
 struct HpackEntry {
     List<byte> bytes
     nint nameLength
+    HpackKind kind
 }
 
 // The most entries a table of 4 KB holds, each of 32 bytes at least.
@@ -289,9 +418,9 @@ struct HpackDecoder {
     HpackDecoder create() {
         var entries = List<HpackEntry>.withCapacity(HpackMostEntries)
         for _ in 0..HpackMostEntries {
-            entries.add(HpackEntry { bytes = List<byte>(), nameLength = 0 })
+            entries.add(HpackEntry { bytes = List<byte>(), nameLength = 0, kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain } })
         }
-        return HpackDecoder { entries = entries, newest = 0, count = 0, size = 0, maxSize = 4096, limit = 4096 }
+        return HpackDecoder { entries = entries, newest = 0, count = 0, size = 0, maxSize = HpackFirstTable, limit = HpackFirstTable }
     }
 
     // The place in the ring of the entry at `index` of the table (62 the newest), -1 when the table
@@ -331,25 +460,27 @@ struct HpackDecoder {
         this.entries[this.newest].bytes.addAll(name)
         this.entries[this.newest].bytes.addAll(value)
         this.entries[this.newest].nameLength = name.length()
+        this.entries[this.newest].kind = fields.kinds[i]
         this.count += 1
         this.size += size
     }
 
     // Copies the entry at `index` of either table onto the end of `out`, its name alone or its name
-    // and its value: the length of its name; -1 when no entry is at `index`, -2 when it is longer
-    // than `room`.
-    nint copy(read this, nint index, bool whole, ref List<byte> out, nint room) {
+    // and its value, and says what it is: the length of its name; -1 when no entry is at `index`, -2
+    // when it is longer than `room`.
+    nint copy(read this, nint index, bool whole, ref List<byte> out, nint room, ref HpackKind kind) {
         if index <= 0 {
             return -1
         }
         if index <= 61 {
-            nint start = hpackStaticStart(index)
+            nint start = HpackStaticStarts[index - 1]
             nint nameLength = HpackStaticNameLengths[index - 1]
             nint length = whole ? nameLength + HpackStaticValueLengths[index - 1] : nameLength
             if length > room {
                 return -2
             }
             out.addAll(HpackStaticText.asBytes()[start..start + length])
+            kind = HpackKind { name = hpackStaticName(index), value = HpackValue.Plain }
             return nameLength
         }
         nint place = this.place(index)
@@ -362,12 +493,13 @@ struct HpackDecoder {
             return -2
         }
         out.addAll(this.entries[place].bytes[..length])
+        kind = this.entries[place].kind
         return nameLength
     }
 
     // Decodes a whole block of headers onto the end of `fields`: no more than `maxBytes` as
-    // RFC 9113 counts them, and no more than `maxFields` fields.
-    HpackEnd decode(ref this, read byte[] block, ref HpackFields fields, nint maxBytes, nint maxFields) {
+    // RFC 9113 counts them, and no more than `maxHeaders` headers.
+    HpackEnd decode(ref this, read byte[] block, ref HpackFields fields, nint maxBytes, nint maxHeaders) {
         nint at = 0
         bool first = true
         while at < block.length() {
@@ -387,18 +519,19 @@ struct HpackDecoder {
             }
             first = false
             nint room = maxBytes - fields.size - 32
-            if fields.count() == maxFields || room < 0 {
+            if fields.headers() > maxHeaders || room < 0 {
                 return HpackEnd.TooLarge
             }
             nint nameStart = fields.bytes.length()
+            var kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain }
             if b & 0x80 != 0 {
                 // A field of either table (section 6.1).
                 nint index = hpackInteger(block, ref at, 7)
-                nint nameLength = this.copy(index, true, ref fields.bytes, room)
+                nint nameLength = this.copy(index, true, ref fields.bytes, room, ref kind)
                 if nameLength < 0 {
                     return nameLength == -1 ? HpackEnd.Broken : HpackEnd.TooLarge
                 }
-                fields.mark(nameStart, nameStart + nameLength)
+                fields.mark(nameStart, nameStart + nameLength, kind)
                 continue
             }
             // A field written out, its name from a table or written too (section 6.2): added to the
@@ -413,8 +546,9 @@ struct HpackDecoder {
                 if named != HpackEnd.Whole {
                     return named
                 }
+                kind.name = HpackName.of(fields.bytes[nameStart..])
             } else {
-                nint nameLength = this.copy(index, false, ref fields.bytes, room)
+                nint nameLength = this.copy(index, false, ref fields.bytes, room, ref kind)
                 if nameLength < 0 {
                     return nameLength == -1 ? HpackEnd.Broken : HpackEnd.TooLarge
                 }
@@ -424,16 +558,25 @@ struct HpackDecoder {
             if valued != HpackEnd.Whole {
                 return valued
             }
-            fields.mark(nameStart, valueStart)
+            kind.value = HpackValue.of(fields.bytes[valueStart..])
+            fields.mark(nameStart, valueStart, kind)
             if added {
                 this.insert(fields)
             }
         }
-        return HpackEnd.Whole
+        return fields.headers() > maxHeaders ? HpackEnd.TooLarge : HpackEnd.Whole
     }
 }
 
 // ---- the encoder
+
+// The bytes the table of a side holds until it says otherwise (RFC 9113 section 6.5.2).
+const nint HpackFirstTable = 4096
+
+// What a block begins with that says that its sender keeps no table, as this encoder never does: the
+// first one after the other side said that its own holds less than it began with (RFC 7541 section
+// 4.2), which refuses a block that says nothing of it.
+const byte HpackNoTable = 0x20
 
 // Writes a field of headers onto the end of a block, by the static table and Huffman (choice
 // 3514): a whole entry of the table as its index; else written out, its name by the table's index
@@ -558,9 +701,37 @@ const ushort[257] HpackHuffmanSymbols = {
     256
 }
 
+// For each eight bits, the symbol whose code of eight bits at most begins them, above the eight bits
+// of the length of that code; 0 for the two that begin a longer one.
+const ushort[256] HpackHuffmanShort = {
+    12293, 12293, 12293, 12293, 12293, 12293, 12293, 12293, 12549, 12549, 12549, 12549, 12549, 12549, 12549, 12549,
+    12805, 12805, 12805, 12805, 12805, 12805, 12805, 12805, 24837, 24837, 24837, 24837, 24837, 24837, 24837, 24837,
+    25349, 25349, 25349, 25349, 25349, 25349, 25349, 25349, 25861, 25861, 25861, 25861, 25861, 25861, 25861, 25861,
+    26885, 26885, 26885, 26885, 26885, 26885, 26885, 26885, 28421, 28421, 28421, 28421, 28421, 28421, 28421, 28421,
+    29445, 29445, 29445, 29445, 29445, 29445, 29445, 29445, 29701, 29701, 29701, 29701, 29701, 29701, 29701, 29701,
+    8198, 8198, 8198, 8198, 9478, 9478, 9478, 9478, 11526, 11526, 11526, 11526, 11782, 11782, 11782, 11782,
+    12038, 12038, 12038, 12038, 13062, 13062, 13062, 13062, 13318, 13318, 13318, 13318, 13574, 13574, 13574, 13574,
+    13830, 13830, 13830, 13830, 14086, 14086, 14086, 14086, 14342, 14342, 14342, 14342, 14598, 14598, 14598, 14598,
+    15622, 15622, 15622, 15622, 16646, 16646, 16646, 16646, 24326, 24326, 24326, 24326, 25094, 25094, 25094, 25094,
+    25606, 25606, 25606, 25606, 26118, 26118, 26118, 26118, 26374, 26374, 26374, 26374, 26630, 26630, 26630, 26630,
+    27654, 27654, 27654, 27654, 27910, 27910, 27910, 27910, 28166, 28166, 28166, 28166, 28678, 28678, 28678, 28678,
+    29190, 29190, 29190, 29190, 29958, 29958, 29958, 29958, 14855, 14855, 16903, 16903, 17159, 17159, 17415, 17415,
+    17671, 17671, 17927, 17927, 18183, 18183, 18439, 18439, 18695, 18695, 18951, 18951, 19207, 19207, 19463, 19463,
+    19719, 19719, 19975, 19975, 20231, 20231, 20487, 20487, 20743, 20743, 20999, 20999, 21255, 21255, 21511, 21511,
+    21767, 21767, 22023, 22023, 22279, 22279, 22791, 22791, 27143, 27143, 27399, 27399, 28935, 28935, 30215, 30215,
+    30471, 30471, 30727, 30727, 30983, 30983, 31239, 31239, 9736, 10760, 11272, 15112, 22536, 23048, 0, 0
+}
+
 // The static table (RFC 7541 appendix A): its 61 names and values, one after another in
 // `HpackStaticText`, and for each the length of its name and of its value.
 const string HpackStaticText = ":authority:methodGET:methodPOST:path/:path/index.html:schemehttp:schemehttps:status200:status204:status206:status304:status400:status404:status500accept-charsetaccept-encodinggzip, deflateaccept-languageaccept-rangesacceptaccess-control-allow-originageallowauthorizationcache-controlcontent-dispositioncontent-encodingcontent-languagecontent-lengthcontent-locationcontent-rangecontent-typecookiedateetagexpectexpiresfromhostif-matchif-modified-sinceif-none-matchif-rangeif-unmodified-sincelast-modifiedlinklocationmax-forwardsproxy-authenticateproxy-authorizationrangerefererrefreshretry-afterserverset-cookiestrict-transport-securitytransfer-encodinguser-agentvaryviawww-authenticate"
+// Where each entry starts in `HpackStaticText`.
+const ushort[61] HpackStaticStarts = {
+    0, 10, 20, 31, 37, 53, 64, 76, 86, 96, 106, 116, 126, 136, 146, 160,
+    188, 203, 216, 222, 249, 252, 257, 270, 283, 302, 318, 334, 348, 364, 377, 389,
+    395, 399, 403, 409, 416, 420, 424, 432, 449, 462, 470, 489, 502, 506, 514, 526,
+    544, 563, 568, 575, 582, 593, 599, 609, 634, 651, 661, 665, 668
+}
 const byte[61] HpackStaticNameLengths = {
     10, 7, 7, 5, 5, 7, 7, 7, 7, 7, 7, 7, 7, 7, 14, 15,
     15, 13, 6, 27, 3, 5, 13, 13, 19, 16, 16, 14, 16, 13, 12, 6,

@@ -1550,15 +1550,16 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     }
 
     // A token of the connection's own source, set to cancel `ms` from now; no token for 0, which is
-    // no limit. A source that has cancelled is made again.
+    // no limit. A source that has cancelled is made again, asked after its time was moved: the time
+    // before may have come just then.
     CancellationToken armed(ref this, int ms) {
         if ms <= 0 {
             return CancellationToken.None
         }
-        if this.limit.isCancelled() {
-            this.limit = CancellationSource()
-        }
         this.limit.cancelAfter(ms)
+        if this.limit.isCancelled() {
+            this.limit = CancellationSource.after(ms)
+        }
         return this.limit.token()
     }
 }

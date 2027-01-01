@@ -11,9 +11,9 @@ ENV RUSTUP_TOOLCHAIN=nightly-2026-11-01
 RUN rustup toolchain install nightly-2026-11-01 --profile minimal \
  && cargo install cargo-fuzz --version 0.13.2 --locked
 # Clang with libFuzzer and the sanitizers' run times, for the programs of SG fuzzed compiled
-# (`compiled.sh`, choice 2679).
+# (`compiled.sh`, choice 2679), and `xxd`, with which some of them write their first inputs.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends clang libclang-rt-19-dev \
+ && apt-get install -y --no-install-recommends clang libclang-rt-19-dev xxd \
  && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 sg \
  && mkdir /data \

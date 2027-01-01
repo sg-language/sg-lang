@@ -187,7 +187,7 @@ not found
 | `Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine |
 | `List<int> ports(read this)` | The ports it listens at for TCP, in the order of `listen`: the one the system chose for port 0 |
 | `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
-| `async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {})`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, as a listener with `options` serves one: its name, TLS, its versions of HTTP, the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), its links and the log of its bytes; ends when the connection ends. It is not counted against `maxConnections`; a panic for options of TLS that `listen` would refuse |
+| `async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {})`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, as a listener with `options` serves one: its name, TLS, its versions of HTTP, the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), its links and the log of its bytes; ends when the connection ends. Over HTTP/2 such a stream is read and written in turn, where a socket is read while it is written to: its other end must read while it writes, and no time of a write is held against a body. It is not counted against `maxConnections`; a panic for options of TLS that `listen` would refuse |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
 | `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
@@ -330,7 +330,11 @@ streams of a connection are answered at once, those with something to write taki
 priority, and the header `priority` and the frame `PRIORITY` are read and passed over. A body comes within windows
 that follow the reading: a connection may send `connectionWindow` bytes the program has not read, a stream
 `streamWindow`, and each is opened again as the program reads. An answer is sent no faster than the client's
-windows let it; one whose window stays shut is held to `minAnswerRate`, then its stream is reset.
+windows let it, and `minAnswerRate` is held to for the time they are shut: a stream whose own window stays shut is
+reset, and a connection whose window stays shut, or that takes in nothing of what is sent to it, is closed. An answer
+that waits for the others of its connection is held to no rate. `minBodyRate` is held to by all that a connection
+brings of its bodies, for a client may send them one behind the other, and not while less than half of
+`connectionWindow` is open, for then it waits for the program to read.
 
 `ctx.response.trailers` go after the body of any answer over HTTP/2, as gRPC sends its status; over HTTP/1.1 only
 in an answer in chunks to a request that said `te: trailers`. `ctx.response.supportsTrailers()` tells which.
@@ -340,10 +344,11 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 
 | Attack | Bound |
 |---|---|
-| Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), and a stream reset counts until its request ends |
+| Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), a stream reset counts until its request ends. Refused as well is a stream opened while the answers of `maxStreams` others that ended wait to be sent, which a client that keeps to the bound never meets |
 | Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole; a stream reset once its whole answer went counts as answered |
 | Headers continued without end (`CONTINUATION`) | `maxHeadBytes` and 1 KB, checked at each frame, in 8 frames and one more for each 16 KB of `maxHeadBytes`; the headers decoded are held to `maxHeadBytes` and `maxHeaders` |
 | Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, `PRIORITY`, `GOAWAY`, empty `DATA`, and, for a stream that has ended, `HEADERS`, `RST_STREAM` and `DATA` of less than 1 KB) | More than 1,000 in 10 s, and more than the requests, the KB of bodies sent, and 3 for each frame of a body that the client's windows did not cut short |
+| Frames the server answers (`PING`, `SETTINGS`, a stream refused), from a client that does not read the answers | 64 KB of those answers that wait to be sent |
 
 When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
 comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are
@@ -1334,10 +1339,10 @@ its whole body may still lose it to the reset when it sends more than that, as s
 | `int maxHeaders` | 100 | The most headers |
 | `long maxBodyBytes` | 30000000 | The most bytes of a body, read as a stream; `HttpServer`'s `ctx.request.setMaxBodyBytes` sets it for one request |
 | `int headTimeout` | 30000 | Milliseconds a head may take from its first byte, counted once however slowly the rest comes; past it, 408; 0 for none |
-| `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; under it, 408; 0 for none |
-| `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
-| `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
-| `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to |
+| `int minBodyRate` | 240 | The fewest bytes a second a body comes in once `bodyRateGrace` has passed; under it, 408; 0 for none. Over HTTP/2 counted for all the bodies of the connection |
+| `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to, 100 at the least |
+| `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none. Over HTTP/2 counted for a stream by its window, and for the connection by its own |
+| `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to, 100 at the least |
 | `int idleTimeout` | 130000 | Milliseconds a connection may wait for the next request, one of HTTP/2 with no stream open; 0 for none |
 | `int tcpKeepAlive` | 15000 | Milliseconds with no byte either way after which the system asks a client of `HttpServer` over TCP whether it is still there, and between two asks, in whole seconds rounded up; 0 to not ask |
 | `Http2Options http2` | the defaults | The limits of a connection of [HTTP/2](#http2), those of [`Http2Options`](#http2options) |

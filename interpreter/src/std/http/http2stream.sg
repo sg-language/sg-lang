@@ -3,13 +3,11 @@
 //
 // A stream is served over a stream in memory, as HTTP/1.1 is: the side's own code of HTTP/1.1
 // writes its message into it, a request on the client and an answer on the server, which is turned
-// into frames, a block of headers by HPACK and a body by `DATA`; what comes in from the other side
-// is written into it as HTTP/1.1 would have it.
+// into frames, a block of headers by HPACK and a body by `DATA`; what comes in from the other side is
+// read from it as HTTP/1.1 would have it, but for the head of a request, which the server is given as
+// its fields.
 
-// The bytes of an answer a stream holds before its writes wait for the client's windows.
-const nint Http2QueuedBytes = 65536
-
-// The bytes the connection gathers from its streams before it writes them.
+// The bytes of frames gathered before they are written.
 const nint Http2GatheredBytes = 65536
 
 // ---- a stream, as the connection and its task share it
@@ -32,23 +30,91 @@ enum Http2Answering : ICopyable, IEquatable {
     Done
 }
 
-// A block of headers to send: of an answer of 1xx, or of the answer.
-struct Http2Block {
-    List<byte> bytes
-    bool final
+// What a stretch of what a stream's task wrote came to (`Http2Stream.next`).
+enum Http2Piece : IEquatable, ICopyable {
+    // All of it was taken.
+    Taken
+    // A whole head, its fields put onto the end of the block given.
+    Head
+    // Bytes of the body come next, `Http2Stream.left` at most.
+    Body
+    // It is not what this side writes.
+    Broken
 }
 
-// What the call of a stream of the client waits for: bytes to read, or room for what it writes.
+// What the task of a stream waits for.
 enum Http2Wait : IEquatable, ICopyable {
     Nothing
+    // Bytes to read.
     Read
+    // The client's: room for what it writes.
     Write
+    // The server's: that the client opens the window of the stream.
+    Window
+    // The server's: its turn in the line of those that wait for room among the frames to write, or for
+    // the window of the connection; told to go on, it has room for a frame kept.
+    Room
+    Called
 }
 
-// What the call of a stream of the client is told by to look at the connection again: a value of
-// its own, so that what comes for one stream wakes its call alone, however many wait (choice 4618).
+// What the task of a stream is told by to look at the connection again: a value of its own, so
+// that what comes for one stream wakes its task alone, however many wait (choices 4618, 4640).
 struct Http2Turn {
     bool come
+}
+
+// How a client takes in what it asked for, a stream or a connection, held to `minAnswerRate`: the bytes
+// of bodies sent, and the milliseconds the rest waited for it to open a window. That is the client's to do:
+// a wait for the frames of other streams is not, and is not counted (choice 4640).
+struct Http2Pace : ICopyable {
+    long sent = 0
+    long waited = 0
+    // Since when a window keeps something waiting, `null` while none does.
+    Instant? since = null
+
+    // Whether a window keeps something waiting from now on.
+    void waits(ref this, bool waiting) {
+        var since = this.since
+        if since is null {
+            if waiting {
+                this.since = Instant.now()
+            }
+        } else if !waiting {
+            this.waited += since.elapsed().milliseconds()
+            this.since = null
+        }
+    }
+
+    // The milliseconds waited so far.
+    long total(read this) {
+        var since = this.since
+        return this.waited + (since is null ? 0 : since.elapsed().milliseconds())
+    }
+
+    // The milliseconds the window may stay shut from now on (`httpRateWait`): -1 when it did too long.
+    long left(read this, int rate, int grace) {
+        return httpRateWait(this.sent, this.total(), rate, grace)
+    }
+}
+
+// How long the task of a stream waited for its body, held to `minBodyRate` by what its connection brings
+// (`Http2Served.coming`): a client sends its bodies one behind the other, so a stream whose turn has not come
+// waits for as long as the others bring theirs (choice 4640).
+struct Http2BodyWait : ICopyable {
+    // The bytes of bodies the connection had brought as the stream began.
+    long before = 0
+    long waited = 0
+    // What `coming` had counted as the wait that is on began.
+    long since = 0
+}
+
+// Tells the tasks that go on, out of the connection's lock.
+void http2Tell(List<shared locked Http2Turn> told) {
+    for turn in told {
+        lock turn as t {
+            t.come = true
+        }
+    }
 }
 
 struct Http2Stream {
@@ -60,17 +126,15 @@ struct Http2Stream {
     // The client's: what goes out is a request, sent over `scheme`.
     bool requesting
     string scheme
-    // Cancelled when the stream is reset, or the connection ends: the task's `ctx.aborted` is
-    // linked to it.
-    CancellationSource abortion
-    // What comes in: the head of the request as HTTP/1.1 would have it, then its body, in chunks
-    // when the client gave no length; `inputEnded` once the client ended the stream.
+    // Cancelled when the stream is reset, or the connection ends: the source of the task's
+    // `ctx.aborted`, on the server.
+    shared CancellationSource abortion
+    // What comes in: on the client the head of the answer as HTTP/1.1 would have it, then a body, in
+    // chunks when the other side gave no length; `inputEnded` once it ended the stream.
     List<byte> input
     nint inputAt
     bool inputEnded
     bool chunked
-    // The bytes of the head not yet read, which open no window.
-    nint headLeft
     // The length the client gave, -1 for none, and the bytes of body that came.
     long declared
     long received
@@ -79,18 +143,28 @@ struct Http2Stream {
     long unread
     long credit
     long window
-    // What goes out: the answer as it is read, the blocks of headers to send, the bytes of body,
-    // and the trailers once they came.
+    // What goes out, as it is read: a line of a head not yet whole, and the trailers once they came.
     Http2Answering answering
     long left
     List<byte> head
     bool isHead
-    List<Http2Block> blocks
+    List<byte>? trailers
+    // The client's: the head of its request until its frame is made, and the bytes of the body to
+    // send.
+    List<byte>? opening
     List<byte> data
     nint dataAt
-    List<byte>? trailers
-    // What the client's window lets the server send.
+    // The server's: its last frame, which may still say the end of the stream or take more of its
+    // body: where it starts, its bytes of body, -1 for a head, and in which list of frames
+    // (`Http2Served.lists`).
+    nint frameAt
+    nint frameBytes
+    long frameIn
+    // What the client's window lets the server send, and how the client takes it in.
     long sendWindow
+    Http2Pace pace
+    // The server's: how long its task waited for the body.
+    Http2BodyWait body
     // The task that serves the stream ended; the end of the answer was sent.
     bool taskEnded
     bool endSent
@@ -103,7 +177,7 @@ struct Http2Stream {
     // its `GOAWAY` names. Its request was not served, and may be sent again (RFC 9113 section
     // 8.7).
     bool refused
-    // The client's: what its call is told by, and what that call waits for now (choice 4618).
+    // What its task is told by, and what that task waits for now (choices 4618, 4640).
     shared locked Http2Turn? turn
     Http2Wait waits
     // The client's: since when it waits for the server to say its end, its call gone with a whole
@@ -115,64 +189,141 @@ struct Http2Stream {
         return this.answering == Http2Answering.Done || (this.answering == Http2Answering.Trailers && this.head.length() == 0)
     }
 
-    // Whether all of the answer was sent but its end, which goes when the task ends.
-    bool sent(read this) {
-        return this.whole() && this.blocks.length() == 0 && this.data.length() == 0 && this.trailers is null
-    }
-
     // The client's: whether all of the answer came by the length its head gave, or by having no
     // body, whether or not the server said its end.
     bool came(read this) {
         return this.declared != -2 && !this.chunked && (this.declared < 0 || this.received == this.declared)
     }
 
-    // Takes what the stream's task wrote of its answer, as `HttpWriting` writes it; `false` for
-    // what it does not write.
-    bool take(ref this, read byte[] bytes) {
-        nint at = 0
+    // Whether a read of the stream goes on: bytes came, the other side ended it, or it was reset.
+    bool readable(read this) {
+        return this.inputAt < this.input.length() || this.inputEnded || this.reset
+    }
+
+    // Gives what came, 0 at the end, `body` how many of those are of the body, whose windows open
+    // again.
+    nint give(ref this, ref byte[] buffer, ref nint body) {
+        nint n = this.input.length() - this.inputAt
+        if buffer.length() < n {
+            n = buffer.length()
+        }
+        buffer[..n].copyFrom(this.input[this.inputAt..this.inputAt + n])
+        this.inputAt += n
+        nint left = this.input.length() - this.inputAt
+        if left == 0 {
+            this.input.clear()
+            this.inputAt = 0
+        } else if this.inputAt >= Http2GatheredBytes && this.inputAt >= left {
+            // What was read goes: a body that comes as fast as it is read never ends here, and its
+            // stream holds no more than its window lets come, and as much again.
+            var rest = List<byte>.withCapacity(left)
+            rest.addAll(this.input[this.inputAt..])
+            this.input = rest
+            this.inputAt = 0
+        }
+        // The head and the framing of chunks open no window: of the body, what is not surely read yet is
+        // as much as what is left here can hold.
+        body = this.unread > left ? (nint)(this.unread - left) : 0
+        this.unread -= body
+        this.credit += body
+        return n
+    }
+
+    // Reads what the stream's task wrote from `at` on, as `HttpWriting` and the client's connection
+    // write a message of HTTP/1.1: to the end of a head, whose fields go onto the end of `block`,
+    // or to the next bytes of the body, which the caller takes (`tookBody`).
+    Http2Piece next(ref this, read byte[] bytes, ref nint at, ref List<byte> block) {
         while at < bytes.length() {
             var state = this.answering
             if state == Http2Answering.Length || state == Http2Answering.ChunkData {
+                return Http2Piece.Body
+            }
+            if state == Http2Answering.Done {
+                return Http2Piece.Broken
+            }
+            if state == Http2Answering.Trailers && this.isHead && !this.requesting {
+                // An answer to `HEAD` has no body: what a refusal written before its method was read says
+                // of one goes no further.
+                at = bytes.length()
+                break
+            }
+            if state == Http2Answering.ChunkEnd {
+                at += 1
+                this.left -= 1
+                if this.left == 0 {
+                    this.answering = Http2Answering.ChunkSize
+                }
+                continue
+            }
+            // A line of a head, of the size of a chunk or of the trailers.
+            nint end = bytes.length()
+            var found = bytes[at..].indexOf('\n')
+            if found is not null {
+                end = at + found + 1
+            }
+            this.head.addAll(bytes[at..end])
+            at = end
+            if found is null {
+                break
+            }
+            if state == Http2Answering.Head {
+                if this.headWhole() {
+                    return this.headEnded(ref block) ? Http2Piece.Head : Http2Piece.Broken
+                }
+            } else if !this.line() {
+                return Http2Piece.Broken
+            }
+        }
+        return Http2Piece.Taken
+    }
+
+    // `n` bytes of the body `next` came to were taken.
+    void tookBody(ref this, nint n) {
+        this.left -= n
+        if this.left > 0 {
+            return
+        }
+        if this.answering == Http2Answering.Length {
+            this.answering = Http2Answering.Trailers
+        } else {
+            this.answering = Http2Answering.ChunkEnd
+            this.left = 2
+        }
+    }
+
+    // The client's: takes what its call wrote of its request, its body held to be sent; `false`
+    // for what it does not write.
+    bool take(ref this, read byte[] bytes) {
+        nint at = 0
+        while true {
+            var block = List<byte>()
+            var piece = this.next(bytes, ref at, ref block)
+            if piece == Http2Piece.Head {
+                this.opening = block
+            } else if piece == Http2Piece.Body {
                 nint n = bytes.length() - at
                 if this.left < n {
                     n = (nint)this.left
                 }
                 this.data.addAll(bytes[at..at + n])
                 at += n
-                this.left -= n
-                if this.left == 0 {
-                    if state == Http2Answering.Length {
-                        this.answering = Http2Answering.Trailers
-                    } else {
-                        this.answering = Http2Answering.ChunkEnd
-                        this.left = 2
-                    }
-                }
-            } else if state == Http2Answering.ChunkEnd {
-                at += 1
-                this.left -= 1
-                if this.left == 0 {
-                    this.answering = Http2Answering.ChunkSize
-                }
-            } else if state == Http2Answering.Done {
-                return false
+                this.tookBody(n)
             } else {
-                byte b = bytes[at]
-                at += 1
-                this.head.add(b)
-                if b == '\n' && !this.line() {
-                    return false
-                }
+                return piece == Http2Piece.Taken
             }
         }
-        return true
     }
 
-    // A line of the head, of the size of a chunk or of the trailers ended.
-    bool line(ref this) {
-        var state = this.answering
+    // Whether the head or the trailers gathered so far end with an empty line.
+    bool headWhole(read this) {
         nint length = this.head.length()
-        if state == Http2Answering.ChunkSize {
+        return (length == 2 && this.head[0] == '\r') || (length >= 4 && this.head[length - 4..] == "\r\n\r\n".asBytes())
+    }
+
+    // A line of the size of a chunk or of the trailers ended.
+    bool line(ref this) {
+        nint length = this.head.length()
+        if this.answering == Http2Answering.ChunkSize {
             nint size = 0
             nint digits = 0
             for b in read this.head {
@@ -198,12 +349,7 @@ struct Http2Stream {
             }
             return true
         }
-        // A head and the trailers end with an empty line.
-        bool ended = (length == 2 && this.head[0] == '\r') || (length >= 4 && this.head[length - 4..] == "\r\n\r\n".asBytes())
-        if !ended {
-            return true
-        }
-        if state == Http2Answering.Trailers {
+        if this.headWhole() {
             if length > 2 {
                 var block = List<byte>()
                 http2FieldsOf(this.head, length - 2, ref block)
@@ -211,15 +357,14 @@ struct Http2Stream {
             }
             this.head.clear()
             this.answering = Http2Answering.Done
-            return true
         }
-        return this.headEnded()
+        return true
     }
 
     // The head of an answer, `HTTP/1.1 200 OK` and its headers, as a block of HPACK.
-    bool headEnded(ref this) {
+    bool headEnded(ref this, ref List<byte> block) {
         if this.requesting {
-            return this.requestEnded()
+            return this.requestEnded(ref block)
         }
         var head = read this.head
         if head.length() < 14 || head[..9] != "HTTP/1.1 ".asBytes() {
@@ -233,7 +378,6 @@ struct Http2Stream {
             status = status * 10 + (head[i] - '0')
         }
         nint start = httpNextLine(head, httpLineEnd(head, 0, head.length()))
-        var block = List<byte>()
         hpackPutField(ref block, ":status".asBytes(), head[9..12], false)
         long length = -1
         bool chunked = false
@@ -264,11 +408,10 @@ struct Http2Stream {
             at = httpNextLine(head, eol)
         }
         this.head.clear()
+        // The answer comes after one of 1xx.
         if status < 200 {
-            this.blocks.add(Http2Block { bytes = block, final = false })
             return true
         }
-        this.blocks.add(Http2Block { bytes = block, final = true })
         if this.isHead || status == 204 || status == 304 {
             this.answering = Http2Answering.Trailers
         } else if chunked {
@@ -286,7 +429,7 @@ struct Http2Stream {
     // `host` and the headers, as a block of HPACK: the method, the scheme, the authority from
     // `host` and the path first (RFC 9113 section 8.3.1), then the headers but those of a
     // connection of HTTP/1.1 and a `te` other than `trailers`.
-    bool requestEnded(ref this) {
+    bool requestEnded(ref this, ref List<byte> block) {
         var head = read this.head
         nint lineEnd = httpLineEnd(head, 0, head.length())
         nint space = 0
@@ -318,7 +461,6 @@ struct Http2Stream {
         if authority < 0 {
             return false
         }
-        var block = List<byte>()
         bool asksHead = head[..space] == "HEAD".asBytes()
         hpackPutField(ref block, ":method".asBytes(), head[..space], false)
         hpackPutField(ref block, ":scheme".asBytes(), this.scheme.asBytes(), false)
@@ -348,7 +490,6 @@ struct Http2Stream {
             at = httpNextLine(head, eol)
         }
         this.head.clear()
-        this.blocks.add(Http2Block { bytes = block, final = true })
         this.isHead = asksHead
         if chunked {
             this.answering = Http2Answering.ChunkSize
@@ -417,345 +558,4 @@ void http2PutField(ref List<byte> block, read byte[] name, read byte[] value) {
 // section 8.2.2).
 bool http2OfConnection(read byte[] name) {
     return httpSameName(name, "connection".asBytes()) || httpSameName(name, "keep-alive".asBytes()) || httpSameName(name, "proxy-connection".asBytes()) || httpSameName(name, "transfer-encoding".asBytes()) || httpSameName(name, "upgrade".asBytes())
-}
-
-// A client opens its windows as it reads an answer, and one that measures its path sends a `PING`
-// with it (choice 4501): each KB of a body lets it send one frame that brings no request, and each
-// frame of a body lets it send three more, for the window of the stream, that of the connection and
-// the `PING`. A frame the client's windows cut short lets it none: a client that opens them a byte
-// at a time would earn with each byte what it needs to go on (CVE-2019-9511).
-const long Http2EarnedByFrame = 3072
-const long Http2EarnedForEach = 1024
-
-// What a connection and the tasks of its streams share.
-struct Http2Shared {
-    List<Http2Stream> streams
-    // Cancelled to wake the connection's task as it waits to read: a stream has something to
-    // write, or the server stops.
-    CancellationSource wake
-    // The server's stop began.
-    bool stopping
-    // The connection ended: a stream reads and writes no more.
-    bool over
-    // Bytes of bodies read, or let go of, not yet given back to the connection's window, and the
-    // most held back before they are given back, for the connection and for a stream.
-    long credit
-    long creditMost
-    long streamCreditMost
-    // The answers sent whole, for the bound on resets.
-    long answered
-    // What the bodies sent let the other side send of frames that bring no request, in bytes, for
-    // the bound on those (`Http2EarnedByFrame`).
-    long earned
-    // The client's side: the number of its next stream, the blocks of headers that open streams,
-    // in the order of their numbers, the largest frame the server takes, and whether the server
-    // takes no new stream (`GOAWAY`).
-    bool client
-    uint nextId
-    List<byte> heads
-    nint maxFrame
-    bool refusing
-    // The window the server gives a stream it opens, for a stream opened while another task
-    // reads the connection.
-    long peerWindow
-    // The most streams the server takes at once: a client's stream whose head is whole waits for
-    // its number while as many are open (RFC 9113 section 5.1.2).
-    long peerStreams
-
-    // The stream of a number on the wire, -1 for none.
-    nint find(read this, uint id) {
-        if id == 0 {
-            return -1
-        }
-        for i in 0..this.streams.length() {
-            if this.streams[i].id == id {
-                return i
-            }
-        }
-        return -1
-    }
-
-    // The stream of a pipe, -1 for none.
-    // A stream the program cut with `ctx.abort()`: reset with `INTERNAL_ERROR`, as Kestrel's `Abort`.
-    void resetKey(ref this, uint key) {
-        var at = this.findKey(key)
-        if at >= 0 {
-            this.resetAt(at, Http2Code.InternalError)
-        }
-    }
-
-    nint findKey(read this, uint key) {
-        for i in 0..this.streams.length() {
-            if this.streams[i].key == key {
-                return i
-            }
-        }
-        return -1
-    }
-
-    // Whether a read of the stream goes on: bytes came, its body ended, or it did.
-    bool readable(read this, uint key) {
-        var at = this.findKey(key)
-        if at < 0 || this.over {
-            return true
-        }
-        return this.streams[at].inputAt < this.streams[at].input.length() || this.streams[at].inputEnded || this.streams[at].reset
-    }
-
-    // Gives what came of the stream's request, 0 at its end, and opens its windows again as its
-    // body is read. What came whole before the connection ended is still given.
-    Result<nint, IoError> give(ref this, uint key, ref byte[] buffer) {
-        var at = this.findKey(key)
-        if at < 0 || (this.over && !this.streams[at].inputEnded) {
-            return Error(IoError.ConnectionReset)
-        }
-        var s = ref this.streams[at]
-        if s.reset {
-            return Error(IoError.ConnectionReset)
-        }
-        nint n = s.input.length() - s.inputAt
-        if buffer.length() < n {
-            n = buffer.length()
-        }
-        if n == 0 {
-            return Ok(0)
-        }
-        buffer[..n].copyFrom(s.input[s.inputAt..s.inputAt + n])
-        s.inputAt += n
-        if s.inputAt == s.input.length() {
-            s.input.clear()
-            s.inputAt = 0
-        }
-        nint body = n
-        if s.headLeft > 0 {
-            nint ofHead = s.headLeft
-            if body < ofHead {
-                ofHead = body
-            }
-            s.headLeft -= ofHead
-            body -= ofHead
-        }
-        if s.unread < body {
-            body = (nint)s.unread
-        }
-        s.unread -= body
-        s.credit += body
-        bool streamDue = s.credit >= this.streamCreditMost && !s.inputEnded
-        this.credit += body
-        if this.credit >= this.creditMost || streamDue {
-            this.wake.cancel()
-        }
-        return Ok(n)
-    }
-
-    // Whether a write of the stream goes on: what it holds of its answer is under the bound, or it
-    // ended.
-    bool writable(read this, uint key) {
-        var at = this.findKey(key)
-        if at < 0 || this.over {
-            return true
-        }
-        return this.streams[at].reset || this.streams[at].data.length() - this.streams[at].dataAt < Http2QueuedBytes
-    }
-
-    // Takes what the stream's task wrote of its answer.
-    Result<void, IoError> answer(ref this, uint key, read byte[] bytes) {
-        var at = this.findKey(key)
-        if at < 0 || this.over {
-            return Error(IoError.ConnectionReset)
-        }
-        var s = ref this.streams[at]
-        if s.reset {
-            return Error(IoError.ConnectionReset)
-        }
-        if !s.take(bytes) {
-            this.resetAt(at, Http2Code.InternalError)
-            return Error(IoError.InvalidData)
-        }
-        if this.client && this.streams[at].id == 0 && this.streams[at].blocks.length() > 0 && this.openStreams() < this.peerStreams {
-            this.opened(at)
-        }
-        this.wake.cancel()
-        return Ok()
-    }
-
-    // The client's stream at `at` has the head of its request: it takes the next number, and its
-    // `HEADERS` go after those of the streams before it, ending the stream when there is no body.
-    // A server that takes no new stream refuses it.
-    void opened(ref this, nint at) {
-        if this.refusing {
-            this.resetAt(at, null)
-            return
-        }
-        var s = ref this.streams[at]
-        s.id = this.nextId
-        this.nextId += 2
-        bool ends = s.whole() && s.data.length() == 0 && s.trailers is null
-        http2PutHeaders(ref this.heads, s.id, s.blocks[0].bytes[..], ends, this.maxFrame)
-        s.blocks.clear()
-        s.endSent = ends
-    }
-
-    // The client's streams the server counts against its bound: opened, and neither ended both
-    // ways nor reset with the reset sent.
-    long openStreams(read this) {
-        long open = 0
-        for st in read this.streams {
-            if st.id != 0 && !(st.endSent && st.inputEnded) && !(st.reset && (st.resetWith is null || st.resetSent)) {
-                open += 1
-            }
-        }
-        return open
-    }
-
-    // Opens the client's streams whose head waits for a number, the first written first, as the
-    // server's bound lets them.
-    void openWaiting(ref this) {
-        var open = this.openStreams()
-        while open < this.peerStreams {
-            nint first = -1
-            for i in 0..this.streams.length() {
-                var st = read this.streams[i]
-                if st.id == 0 && !st.reset && st.blocks.length() > 0 && (first < 0 || st.key < this.streams[first].key) {
-                    first = i
-                }
-            }
-            if first < 0 {
-                return
-            }
-            this.opened(first)
-            open += 1
-        }
-    }
-
-    // Sends what the streams have, as their windows and the connection's allow, a frame of each
-    // in turn, after the blocks that open the client's streams; gives back the windows of what was
-    // read. A server's stream ends once its task ended and its answer is whole; a client's once its
-    // request is whole.
-    void gatherStreams(ref this, nint maxFrame, ref long sendWindow, ref long receiveWindow, ref List<byte> out) {
-        if this.client {
-            this.openWaiting()
-        }
-        long streamCreditMost = this.streamCreditMost
-        out.addAll(this.heads)
-        this.heads.clear()
-        bool going = true
-        while going && out.length() < Http2GatheredBytes {
-            going = false
-            for i in 0..this.streams.length() {
-                var st = ref this.streams[i]
-                if st.id == 0 {
-                    continue
-                }
-                if st.reset {
-                    var code = st.resetWith
-                    if code is not null && !st.resetSent {
-                        http2PutReset(ref out, st.id, code)
-                        st.resetSent = true
-                    }
-                    continue
-                }
-                bool finishing = (st.requesting || st.taskEnded) && st.whole()
-                for b in 0..st.blocks.length() {
-                    bool endsHere = st.blocks[b].final && finishing && st.data.length() == 0 && st.trailers is null
-                    http2PutHeaders(ref out, st.id, st.blocks[b].bytes[..], endsHere, maxFrame)
-                    if endsHere {
-                        st.endSent = true
-                    }
-                }
-                st.blocks.clear()
-                nint waiting = st.data.length() - st.dataAt
-                if waiting > 0 {
-                    long n = waiting
-                    if st.sendWindow < n {
-                        n = st.sendWindow
-                    }
-                    if sendWindow < n {
-                        n = sendWindow
-                    }
-                    if maxFrame < n {
-                        n = maxFrame
-                    }
-                    if n > 0 {
-                        nint count = (nint)n
-                        bool last = count == waiting && finishing && st.trailers is null
-                        http2PutHead(ref out, count, Http2Data, last ? Http2EndStream : 0, st.id)
-                        out.addAll(st.data[st.dataAt..st.dataAt + count])
-                        st.dataAt += count
-                        st.sendWindow -= n
-                        sendWindow -= n
-                        this.earned += n
-                        if count == waiting || count == maxFrame {
-                            this.earned += Http2EarnedByFrame
-                        }
-                        if st.dataAt == st.data.length() {
-                            st.data.clear()
-                            st.dataAt = 0
-                        }
-                        if last {
-                            st.endSent = true
-                        }
-                        going = true
-                    }
-                } else if finishing && !st.endSent {
-                    var trailers = read st.trailers
-                    if trailers is not null {
-                        http2PutHeaders(ref out, st.id, trailers[..], true, maxFrame)
-                    } else {
-                        http2PutHead(ref out, 0, Http2Data, Http2EndStream, st.id)
-                    }
-                    st.endSent = true
-                }
-                if st.credit >= streamCreditMost && !st.inputEnded {
-                    http2PutWindowUpdate(ref out, st.id, (uint)st.credit)
-                    st.window += st.credit
-                    st.credit = 0
-                }
-            }
-        }
-        if this.credit >= this.creditMost {
-            http2PutWindowUpdate(ref out, 0, (uint)this.credit)
-            receiveWindow += this.credit
-            this.credit = 0
-        }
-    }
-
-    // The task of the stream ended: an answer not begun, as after a panic of the application, is
-    // answered 500 as over HTTP/1.1, and an answer not whole is reset.
-    void taskEnded(ref this, uint key) {
-        var at = this.findKey(key)
-        if at < 0 {
-            return
-        }
-        this.streams[at].taskEnded = true
-        if !this.streams[at].reset && this.streams[at].answering == Http2Answering.Head && this.streams[at].head.length() == 0 {
-            _ = this.streams[at].take("HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\n\r\n".asBytes())
-        }
-        if !this.streams[at].reset && !this.streams[at].whole() {
-            this.resetAt(at, Http2Code.InternalError)
-        }
-        this.wake.cancel()
-    }
-
-    // Resets a stream: its task's `ctx.aborted` is cancelled, what it holds is dropped and the
-    // window its body took is given back to the connection; `code` is sent, `null` for a reset of
-    // the client's.
-    void resetAt(ref this, nint at, Http2Code? code) {
-        var s = ref this.streams[at]
-        if s.reset {
-            return
-        }
-        s.reset = true
-        s.resetWith = code
-        s.abortion.cancel()
-        s.blocks.clear()
-        s.data.clear()
-        s.dataAt = 0
-        long unread = s.unread
-        s.unread = 0
-        s.input.clear()
-        s.inputAt = 0
-        this.credit += unread
-        this.wake.cancel()
-    }
 }

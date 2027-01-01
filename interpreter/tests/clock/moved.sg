@@ -1,0 +1,34 @@
+// A source whose time is moved while the clock is about to cancel it (`compiled_source_moved_as_it_
+// fires` in tests/golden.rs): of the two one comes first. Where the clock did, the source is
+// cancelled once `cancelAfter` returns; where the move did, the time before never cancels it, so that
+// one source may bound one wait after another. Each round sets two sources to the same time; once the
+// first is seen cancelled the clock is at the second, and the time of that one is moved, a little
+// later in each round. Built with the pauses of the tests (`-DSG_PAUSE_WAKES`), the clock waits after it
+// looked at the time and before it cancels.
+//
+// Compiled only: the interpreter's clock cancels a source when a task waits, not while a loop
+// looks at it.
+void main() {
+    var wrong = 0
+    for round in 0..40 {
+        var first = CancellationSource.after(1)
+        var second = CancellationSource.after(1)
+        while !first.isCancelled() {
+        }
+        var seen = Instant.now()
+        while seen.elapsed().microseconds() < round * 10 {
+        }
+        second.cancelAfter(60000)
+        if second.isCancelled() {
+            continue
+        }
+        // Longer than the clock takes to end what it began.
+        var moved = Instant.now()
+        while moved.elapsed().milliseconds() < 3 {
+        }
+        if second.isCancelled() {
+            wrong += 1
+        }
+    }
+    print($"cancelled by a time that was moved: {wrong}")
+}

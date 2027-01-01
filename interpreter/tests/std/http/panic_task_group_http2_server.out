@@ -6,15 +6,15 @@ panic: the application broke
   --> http/panic_task_group_http2_server.sg:10:13
  10 |             panic("the application broke")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `httpServe<Fragile>` started here:
-  --> <built-in>/std/http/http2.sg:1144:17
- 1144 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, Http2Pipe { conn = share state, id = id }, Random.fromSeed(seed)))
-      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `http2Stream<Fragile>` started here:
+  --> <built-in>/std/http/http2.sg:1937:27
+ 1937 |                 tasks.add(http2Stream(share core, share state, stream, share info, seed))
+      |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 panic: the application broke after its answer began
   --> http/panic_task_group_http2_server.sg:15:13
  15 |             panic("the application broke after its answer began")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `httpServe<Fragile>` started here:
-  --> <built-in>/std/http/http2.sg:1144:17
- 1144 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, Http2Pipe { conn = share state, id = id }, Random.fromSeed(seed)))
-      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `http2Stream<Fragile>` started here:
+  --> <built-in>/std/http/http2.sg:1937:27
+ 1937 |                 tasks.add(http2Stream(share core, share state, stream, share info, seed))
+      |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

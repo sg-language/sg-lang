@@ -6,6 +6,6 @@ panic: the application broke
  9 |             panic("the application broke")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `httpServeTaken<Fragile>` started here:
-  --> <built-in>/std/http/server.sg:397:49
- 397 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
-     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> <built-in>/std/http/server.sg:398:49
+ 398 |                         null => connections.add(httpServeTaken(share core, new stream, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

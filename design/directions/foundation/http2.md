@@ -55,7 +55,9 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
 2. **The same context:** a stream of HTTP/2 is a request with the `HttpContext` of
    [part 6](http-framework.md#the-context-of-a-request), its body a stream, its answer written as an answer of
    HTTP/1.1 is, its trailers (`ctx.response.trailers`) sent after its body for gRPC. A stream runs as a task of its
-   own; the connection has one task that reads frames and one writer that sends them. *Choice 3511:* with
+   own, and writes the frames of its answer itself into what the connection sends next; the connection has one task
+   that reads frames and one that sends them ([choice 4640](../../decisions/2027-01-01.md#a-connection-of-http2-reads-while-it-writes)).
+   *Choice 3511:* with
    `ctx.request.majorVersion()`, and `ctx.response.supportsTrailers()`, true over HTTP/1.1 only for a chunked
    answer to a request that said `te: trailers`.
 
