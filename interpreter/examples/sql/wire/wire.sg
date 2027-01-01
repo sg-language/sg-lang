@@ -38,7 +38,7 @@ public struct WireDriver : IDriver {
                 })
             }
             Error(Cancelled(_)) => return Error(DbError.Cancelled)
-            Error(e) => return Error(DbError.CannotConnect(DbFailure { message = $"{server}: {e}".toString() }))
+            Error(e) => return Error(DbError.CannotConnect(new DbFailure { message = $"{server}: {e}".toString() }))
         }
     }
 }
@@ -402,7 +402,7 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
         }
         match await connection.batchAsync(commands, stop) {
             Ok(true) => return await rowsAsync(ref wire, ref connection, true, stop)
-            Ok(false) => return await sendAsync(wire, failed(DbError.Statement(DbFailure { message = "the driver behind the server sends no batch" }), connection.isAtRest()), stop)
+            Ok(false) => return await sendAsync(wire, failed(DbError.Statement(new DbFailure { message = "the driver behind the server sends no batch" }), connection.isAtRest()), stop)
             Error(e) => return await sendAsync(wire, failed(e, connection.isAtRest()), stop)
         }
     }
@@ -583,7 +583,7 @@ struct Wire {
 }
 
 DbError lost(read string message) {
-    return DbError.Lost(DbFailure { message = message.clone() })
+    return DbError.Lost(new DbFailure { message = message.clone() })
 }
 
 DbError fromIo(read IoError e) {
@@ -947,14 +947,14 @@ struct Reading {
         return Ok(command)
     }
 
-    Result<DbFailure, DbError> failure(ref this) {
+    Result<DbFailure*, DbError> failure(ref this) {
         var message = try this.text()
         var code = try this.text()
         var rule = try this.maybe()
         var table = try this.maybe()
         var column = try this.maybe()
         var transient = try this.byte() != 0
-        return Ok(DbFailure { message = message, code = code, rule = rule, table = table, column = column, transient = transient })
+        return Ok(new DbFailure { message = message, code = code, rule = rule, table = table, column = column, transient = transient })
     }
 
     Result<DbError, DbError> error(ref this) {

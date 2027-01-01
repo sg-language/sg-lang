@@ -16,7 +16,7 @@ struct PoolDriver : IDriver {
     // `pool:` and the name of the source, or `pool:refused`, which the database refuses.
     public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
         if address == "pool:refused" {
-            return Error(DbError.CannotConnect(DbFailure { message = "password authentication failed", code = "28P01" }))
+            return Error(DbError.CannotConnect(new DbFailure { message = "password authentication failed", code = "28P01" }))
         }
         nint number = this.opened.fetchAdd(1) + 1
         var id = $"{address["pool:".length()..]}#{number}".toString()
@@ -51,14 +51,14 @@ struct Counted : IConnection, IDisposable {
         }
         if text == "rollback" && this.refusing {
             this.refusing = false
-            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+            return Error(DbError.Lost(new DbFailure { message = "the connection broke", code = "08006", transient = true }))
         }
         if text == "update unreachable" {
             this.refusing = true
-            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+            return Error(DbError.Lost(new DbFailure { message = "the connection broke", code = "08006", transient = true }))
         }
         if text == "update missing" {
-            return Error(DbError.Statement(DbFailure { message = "relation \"missing\" does not exist", code = "42P01" }))
+            return Error(DbError.Statement(new DbFailure { message = "relation \"missing\" does not exist", code = "42P01" }))
         }
         if text == "select pg_sleep(1)" {
             if await Task.delay(1000, token) is Error(_) {
@@ -92,7 +92,7 @@ struct Counted : IConnection, IDisposable {
         this.reading = false
         if this.refusing {
             this.refusing = false
-            return Error(DbError.Constraint(DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
+            return Error(DbError.Constraint(new DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
         }
         return Ok(false)
     }

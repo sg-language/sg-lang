@@ -47,7 +47,7 @@ union Token : IFormattable {
 // A statement that cannot run: its text, or what it met. `code` is the SQLSTATE PostgreSQL gives for
 // the same mistake.
 DbError failed(read string code, string message) {
-    return DbError.Statement(DbFailure { message = message, code = code.clone() })
+    return DbError.Statement(new DbFailure { message = message, code = code.clone() })
 }
 
 // A text the driver cannot read: SQLSTATE's syntax error.

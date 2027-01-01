@@ -91,8 +91,8 @@ and 19.
   and gives `false`, for a driver of one result.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
-- A cancelled token gives `DbError.Cancelled`, and a failure of the database a `DbFailure` with its code, `Conflict`
-  and `transient` where a second try may work, on which `transactionAsync` runs a transaction again. `std` gives
+- A cancelled token gives `DbError.Cancelled`, and a failure of the database a `new DbFailure` with its code,
+  `Conflict` and `transient` where a second try may work, on which `transactionAsync` runs a transaction again. `std` gives
   the driver a token that `commandTimeout` cancels too, so a driver sets no time limit of its own.
 - `isValid()` says whether a connection can still be used, which a source asks before it gives one again, so it makes
   no trip: the PostgreSQL of the example reads what has come to its socket (choice 4513). Its body gives `true`. `isAtRest()` says whether nothing of its commands goes on, no row or result left to read, no batch to

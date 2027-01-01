@@ -151,7 +151,7 @@ Result<T, DbError> documentOf<T>(read DbValue value) where T : IDecodable {
 }
 
 DbError unread(string message) {
-    return DbError.Read(DbReadFailure { column = "", code = DecodeError.WrongKind, message = message })
+    return DbError.Read(new DbReadFailure { column = "", code = DecodeError.WrongKind, message = message })
 }
 
 async Result<void, DbError> wideAsync(string address, long times) {

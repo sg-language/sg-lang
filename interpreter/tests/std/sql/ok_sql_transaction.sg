@@ -32,17 +32,17 @@ struct Log : IConnection {
         var text = command.pieces()[0]
         if text == "rollback" && this.refusing {
             this.refusing = false
-            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+            return Error(DbError.Lost(new DbFailure { message = "the connection broke", code = "08006", transient = true }))
         }
         if text.startsWith("update unreachable") {
             this.refusing = true
-            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+            return Error(DbError.Lost(new DbFailure { message = "the connection broke", code = "08006", transient = true }))
         }
         if (text == "commit" && this.conflicts > 0) || text.startsWith("update contested") {
             if text == "commit" {
                 this.conflicts -= 1
             }
-            return Error(DbError.Conflict(DbFailure { message = "could not serialize access", code = "40001", transient = true }))
+            return Error(DbError.Conflict(new DbFailure { message = "could not serialize access", code = "40001", transient = true }))
         }
         return Ok(1)
     }

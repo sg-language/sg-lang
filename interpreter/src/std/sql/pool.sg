@@ -533,7 +533,7 @@ struct DbOpening : IDisposable {
 
     void dispose(ref this) {
         while this.goes {
-            this.told(Error(DbError.CannotConnect(DbFailure { message = "the driver panicked as it opened a connection" })))
+            this.told(Error(DbError.CannotConnect(new DbFailure { message = "the driver panicked as it opened a connection" })))
         }
     }
 }

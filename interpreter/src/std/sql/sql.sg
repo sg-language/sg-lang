@@ -116,32 +116,34 @@ public struct DbFailure : IFormattable, IClonable {
 }
 
 // What went wrong, the same for every driver. A failure of the database carries a `DbFailure`, so
-// that what it says grows without breaking a pattern that names the variant (choice 3149).
+// that what it says grows without breaking a pattern that names the variant (choice 3149). It stands
+// on the heap, made by the driver with `new`: each call for a row gives a `Result` of this type,
+// which stays small while nothing goes wrong (choice 4668).
 public open union DbError : IFormattable {
     // No driver given to `Sql.openAsync` takes the address: its scheme, what stands before its
     // first `:`, and the empty text for an address with none. The address itself is not kept: it
     // may hold a password, and an error is written to a log (choice 4026).
     NoDriver(string scheme)
     // The database could not be reached, or refused the connection.
-    CannotConnect(DbFailure failure)
+    CannotConnect(DbFailure* failure)
     // The command could not run: its text, a value, or what it met while it ran.
-    Statement(DbFailure failure)
+    Statement(DbFailure* failure)
     // A rule of a table refused a row: a unique key, a foreign key, a `not null`, a check.
-    Constraint(DbFailure failure)
+    Constraint(DbFailure* failure)
     // The database ended the command for a conflict with another, which a second try may not meet:
     // a failure of serialization, a deadlock.
-    Conflict(DbFailure failure)
+    Conflict(DbFailure* failure)
     // The token was cancelled while the command ran, or before it.
     Cancelled
     // No connection of a pool came free in time.
     PoolTimeout
     // The connection broke while it was used.
-    Lost(DbFailure failure)
+    Lost(DbFailure* failure)
     // The system failed under the driver: a full disk, an error of a file.
     Io(IoError cause)
     // A value of a row could not be read as the type asked for: a column of another kind, a null where
     // the type is not a `T?`, a number its type does not hold, a field of a struct with no column.
-    Read(DbReadFailure failure)
+    Read(DbReadFailure* failure)
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -428,7 +430,7 @@ public struct DbConnection : IDisposable {
         var within = this.limit(token)
         try await this.sendAsync(command, within)
         if !try await this.nextAsync(within) {
-            var none = DbError.Read(DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" })
+            var none = DbError.Read(new DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" })
             return await this.endingAsync<T>(Error(none), within)
         }
         var value = columnOf<T>(this.seen(), 0)

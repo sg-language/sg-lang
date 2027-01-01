@@ -114,7 +114,7 @@ public struct SqliteDriver : IDriver {
 }
 
 DbError cannotConnect(read string message, int code) {
-    return DbError.CannotConnect(DbFailure { message = message.clone(), code = code == 0 ? "" : $"{code}".toString() })
+    return DbError.CannotConnect(new DbFailure { message = message.clone(), code = code == 0 ? "" : $"{code}".toString() })
 }
 
 string lastText(raw sqlite3 db) {
@@ -129,12 +129,12 @@ string codeText(int code) {
 
 // A statement that cannot run, said by the driver and not by SQLite.
 DbError refused(read string message) {
-    return DbError.Statement(DbFailure { message = message.clone() })
+    return DbError.Statement(new DbFailure { message = message.clone() })
 }
 
 // What SQLite says went wrong, as an error of `sql`, with its extended code.
 DbError failure(raw sqlite3 db, int code) {
-    var failure = DbFailure { message = lastText(db), code = $"{code}".toString() }
+    var failure = new DbFailure { message = lastText(db), code = $"{code}".toString() }
     // The first byte of a code is its kind; the rest says more (SQLITE_CONSTRAINT_UNIQUE is 19 | 8 << 8).
     var kind = code & 0xFF
     if kind == 19 {
@@ -702,7 +702,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         this.db = null
         var code = unsafe sqlite3_close_v2(db)
         if code != 0 {
-            return Error(DbError.Statement(DbFailure { message = codeText(code), code = $"{code}".toString() }))
+            return Error(DbError.Statement(new DbFailure { message = codeText(code), code = $"{code}".toString() }))
         }
         return Ok()
     }
