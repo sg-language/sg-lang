@@ -199,8 +199,10 @@ static bool sg_log_ended = false;
 /* The thread holds `sg_log_lock`: what it writes to the output and the standard error does not wait
    for the lines of the log, which it is writing. */
 static _Thread_local bool sg_log_inside = false;
-/* The writer waits for lines: a thread that puts one in wakes it. */
+/* The writer waits for lines: a thread that puts one in wakes it, or with `SG_LOG_RESTS` the one whose ring
+   holds a quarter of what it may (`sg_log_sleep`). */
 static int sg_log_asleep = 0;
+#define SG_LOG_RESTS 2
 /* The level the console's lines are written from (`Log.setConsoleLevel`, choice 4013), under
    `sg_log_lock`. */
 static int sg_log_console = 0;
@@ -210,7 +212,7 @@ static void sg_log_feed_line(const uint8_t* line);
 #endif
 /* `IoError`'s sentence for an error of the system, from the table of `check.rs` (the glue). */
 static void sg_log_cause(sg_string* out, int code);
-static void sg_log_flush(void);
+static int64_t sg_log_flush(void);
 static void sg_log_flush_held(void);
 
 /* Where the lines go (choices 3009 and 3981): the standard error, or the file `Log.toFile` opened,
@@ -414,9 +416,11 @@ static sg_cnd sg_log_woken = SG_CND_INIT;
 #else
 static int sg_log_ends[2] = { -1, -1 };
 #endif
-static void sg_log_wake(void) {
+/* By the thread whose ring holds `held` bytes that the writer has not taken. */
+static void sg_log_wake(int64_t held) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (!__atomic_load_n(&sg_log_asleep, __ATOMIC_RELAXED)) return;
+    int asleep = __atomic_load_n(&sg_log_asleep, __ATOMIC_RELAXED);
+    if (!asleep || (asleep == SG_LOG_RESTS && held < SG_LOG_RING / 4)) return;
 #if defined(_WIN32)
     sg_mtx_lock(&sg_log_sleep_lock);
     if (__atomic_exchange_n(&sg_log_asleep, 0, __ATOMIC_SEQ_CST)) sg_cnd_signal(&sg_log_woken);
@@ -429,28 +433,33 @@ static void sg_log_wake(void) {
     }
 #endif
 }
-/* A ring holds a line the writer has not taken, or a count of lines it dropped. */
-static bool sg_log_waiting(void) {
+/* A ring holds `bytes` or more that the writer has not taken, or a count of lines it dropped. */
+static bool sg_log_waiting(int64_t bytes) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (sg_log_ring* r = __atomic_load_n(&sg_log_rings, __ATOMIC_ACQUIRE); r; r = r->next) {
-        if (__atomic_load_n(&r->head, __ATOMIC_ACQUIRE) != __atomic_load_n(&r->tail, __ATOMIC_RELAXED) || __atomic_load_n(&r->dropped, __ATOMIC_RELAXED)) return true;
+        if (__atomic_load_n(&r->head, __ATOMIC_ACQUIRE) - __atomic_load_n(&r->tail, __ATOMIC_RELAXED) >= bytes || __atomic_load_n(&r->dropped, __ATOMIC_RELAXED)) return true;
     }
     return false;
 }
-static void sg_log_sleep(void) {
+/* The writer sleeps until there is a line. Where it `rests`, since lines keep coming, it sleeps for a millisecond, unless
+   a ring fills up, and then writes what has come: in a server with a line for each answer it was woken for every fourth
+   of them (choice 4671). On Windows a wait so short takes up to 16 ms: there it sleeps until the next line. */
+static void sg_log_sleep(bool rests) {
 #if defined(_WIN32)
+    (void)rests;
     sg_mtx_lock(&sg_log_sleep_lock);
     __atomic_store_n(&sg_log_asleep, 1, __ATOMIC_SEQ_CST);
-    if (!sg_log_waiting()) sg_cnd_wait(&sg_log_woken, &sg_log_sleep_lock);
+    if (!sg_log_waiting(1)) sg_cnd_wait(&sg_log_woken, &sg_log_sleep_lock);
     __atomic_store_n(&sg_log_asleep, 0, __ATOMIC_RELAXED);
     sg_mtx_unlock(&sg_log_sleep_lock);
 #else
-    __atomic_store_n(&sg_log_asleep, 1, __ATOMIC_SEQ_CST);
-    if (!sg_log_waiting()) {
+    __atomic_store_n(&sg_log_asleep, rests ? SG_LOG_RESTS : 1, __ATOMIC_SEQ_CST);
+    if (!sg_log_waiting(rests ? SG_LOG_RING / 4 : 1)) {
         struct pollfd p = { sg_log_ends[0], POLLIN, 0 };
-        while (poll(&p, 1, -1) < 0 && errno == EINTR) {}
+        int told;
+        while ((told = poll(&p, 1, rests ? 1 : -1)) < 0 && errno == EINTR) {}
         char sink[64];
-        while (read(sg_log_ends[0], sink, sizeof sink) > 0) {}
+        if (told > 0) while (read(sg_log_ends[0], sink, sizeof sink) > 0) {}
     }
     __atomic_store_n(&sg_log_asleep, 0, __ATOMIC_RELAXED);
 #endif
@@ -534,7 +543,7 @@ static void sg_log_commit(const uint8_t* line, int64_t size, int64_t padded) {
         }
         if (head + padded + (room < padded ? room : 0) - tail > SG_LOG_RING) {
             __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
-            sg_log_wake();
+            sg_log_wake(SG_LOG_RING);
             return;
         }
     }
@@ -545,7 +554,7 @@ static void sg_log_commit(const uint8_t* line, int64_t size, int64_t padded) {
     memcpy(r->bytes + at, line, (size_t)size);
     __atomic_store_n(&r->head, head + padded, __ATOMIC_RELEASE);
     if (__builtin_expect(__atomic_load_n(&sg_log_alone, __ATOMIC_RELAXED), 0)) sg_log_flush();
-    else sg_log_wake();
+    else sg_log_wake(head + padded - tail);
 }
 /* The line made at `at` of the block, timed and put into the ring. */
 static void sg_log_put_in(sg_log_block* b, int64_t at) {
@@ -1203,7 +1212,9 @@ static void sg_log_skip(sg_log_ring* r, int64_t limit) {
 /* One round: the lines the rings hold, in the order of their stamps. The heads are read twice, and
    a line is taken only where it was seen the first time and no line seen the second has a stamp
    before it: a line made after another the writer saw (by a task that moved to another thread) is
-   seen by the second reading, and so the lines of a task keep its order (choice 3978). */
+   seen by the second reading, and so the lines of a task keep its order (choice 3978).
+   `sg_log_taken`: the bytes of all lines taken out of the rings so far. */
+static int64_t sg_log_taken = 0;
 static bool sg_log_round(bool colour, sg_string* scratch) {
     for (sg_log_ring* r = sg_log_rings; r; r = r->next) r->upto = __atomic_load_n(&r->head, __ATOMIC_ACQUIRE);
     for (sg_log_ring* r = sg_log_rings; r; r = r->next) r->seen = __atomic_load_n(&r->head, __ATOMIC_ACQUIRE);
@@ -1231,6 +1242,7 @@ static bool sg_log_round(bool colour, sg_string* scratch) {
         if (!(h.shape & SG_LOG_QUIET)) sg_log_feed_line(line);
 #endif
         __atomic_store_n(&first->tail, first->tail + h.size, __ATOMIC_RELEASE);
+        sg_log_taken += h.size;
         any = true;
         if (sg_log_writing.batch.len >= SG_LOG_BATCH) sg_log_put_out();
     }
@@ -1259,14 +1271,17 @@ static void sg_log_flush_held(void) {
         sg_log_writing.batch = (sg_string){ NULL, 0, 0 };
     }
 }
-static void sg_log_flush(void) {
-    if (__atomic_load_n(&sg_log_ended, __ATOMIC_ACQUIRE)) return;
+/* The same; gives `sg_log_taken`. */
+static int64_t sg_log_flush(void) {
+    if (__atomic_load_n(&sg_log_ended, __ATOMIC_ACQUIRE)) return 0;
     sg_mtx_lock(&sg_log_lock);
     bool inside = sg_log_inside;
     sg_log_inside = true;
     sg_log_flush_held();
+    int64_t taken = sg_log_taken;
     sg_log_inside = inside;
     sg_mtx_unlock(&sg_log_lock);
+    return taken;
 }
 /* `Log.setConsoleLevel`: the lines made before the call are written by the level before it. */
 static void sg_log_set_console(int32_t level) {
@@ -1321,12 +1336,17 @@ static bool sg_log_blocks_left(const char* ended, int64_t before) {
     return left;
 }
 #endif
-/* The writer: it writes what the rings hold, then sleeps until a line comes. */
+/* The writer: it writes what the rings hold, then sleeps until a line comes, or rests while lines come (`sg_log_sleep`).
+   It does not rest where they come faster than a byte in eight nanoseconds: a program that does little but log filled its
+   ring before the writer was up again, and took twice as long with long lines. */
 static SG_THREAD_MAIN(sg_log_main, arg) {
     (void)arg;
+    int64_t taken = 0, at = sg_monotonic();
     for (;;) {
-        sg_log_flush();
-        sg_log_sleep();
+        int64_t more = sg_log_flush() - taken, now = sg_monotonic();
+        sg_log_sleep(more > 0 && more * 8 < now - at);
+        taken += more;
+        at = now;
     }
     return SG_THREAD_END;
 }
@@ -1350,7 +1370,7 @@ static void sg_log_at_exit(void) {
 static void sg_log_wait_out(void) {
     if (!__atomic_load_n(&sg_log_rings, __ATOMIC_ACQUIRE) || __atomic_load_n(&sg_log_ended, __ATOMIC_ACQUIRE)) return;
 #if defined(_WIN32)
-    sg_log_wake();
+    sg_log_wake(SG_LOG_RING);
 #else
     if (__atomic_load_n(&sg_log_ends[1], __ATOMIC_ACQUIRE) < 0) return;
     char one = 1;
