@@ -11,9 +11,9 @@ not part of `cargo test`.
 | `parse` | the lexer and the parser (`sg::parser::parse`), which read a file to its end whatever is wrong in it, and the message of an error |
 | `check` | all `sg build` does before the C compiler runs (`sg::emit_c_sources`), and the message of an error |
 | `examine` | what the language server does with a file being written (`sg::examine`, choices 2516-2520): the parser reads it to its end whatever is wrong in it, the checker reads the tree of what could be read, and the index of the names is built; the message of each mistake |
-| `regex` | `Regex` of the language's own module (choice 1468): the input up to its first line break is a pattern compiled when the program runs, the rest a text it is matched against every way (`isMatch`, `find`, `findAll`, `captures`, `replaceAll`, `split`), in the interpreter |
-| `inflate` | the decompressors of the language's own module (choice 1492): the first byte chooses DEFLATE, zlib or gzip, the rest is opened with a limit of a megabyte; an input of up to 2 KB is also compressed at the level its second byte chooses and must open into itself, in the interpreter |
-| `zip` | the reader of zip archives of the language's own module (choice 1512): the input is written to a file and opened by `ZipReader`, each entry read with a limit of a megabyte; an input of up to 2 KB is also written by `ZipWriter` as an entry stored and one deflated, and must read back as itself, in the interpreter |
+| `regex` | `Regex` of the language's own module (choice 1468): the input up to its first line break is a pattern compiled when the program runs, the rest a text it is matched against every way (`isMatch`, `find`, `findAll`, `captures`, `replaceAll`, `split`), in the interpreter (`programs/regex.sg`) |
+| `inflate` | the decompressors of the language's own module (choice 1492): the first byte chooses DEFLATE, zlib or gzip, the rest is opened with a limit of 64 KB; an input of up to 256 bytes is also compressed at the level its second byte chooses and must open into itself, in the interpreter (`programs/inflate.sg`) |
+| `zip` | the reader of zip archives of the language's own module (choice 1512): the input is opened by `ZipReader`, each entry read with a limit of 64 KB; an input of up to 256 bytes is also written by `ZipWriter` as an entry stored and one deflated, and must read back as itself, in the interpreter (`programs/zip.sg`) |
 | `lsp` | the language server (`sg::lsp::serve`, choice 2678) on what an editor could send: the headers of each message, its `Content-Length`, the JSON of its body and the request it makes; an input whose first byte is odd is a message a line, each given its `Content-Length`. It ends with 0 or 1, never a panic on any of its threads |
 | `project` | `sg.project` and `sg.lock` (`sg::project::parse`, `sg::fetch::parse_lock`, choice 2678): a lock read is written again as `sg lock` writes it, and must read back as the same lines |
 | `fmt` | `sg fmt` (`sg::fmt::format`, choice 2678): the input up to its first NUL byte is an `sg.format`, the rest the file; what is laid out keeps its tokens and lays out again as itself, and the names against the naming rule are found |
@@ -25,12 +25,25 @@ the same on every run.
 
 What counts as a finding: a panic of Rust (the targets are built with debug assertions, so an
 overflow that a release build of `sg` would wrap is one), a stack run out, more than 2 GB of
-memory, or an input that takes more than 10 seconds. A message of `sg` about the program is the
+memory, or an input that takes more than 30 seconds: the longest of the programs that start the
+corpus takes 3 on a processor of GitHub. A message of `sg` about the program is the
 answer expected. For `fmt` a file laid out that changes when laid out again, or a message that `sg fmt` made a mistake, is a finding too, and for `project` a lock that does not read back as it was. For `regex` a panic of the SG program is a finding as well: a pattern and a text
 end with a match or a `RegexError`; for `inflate` too: any bytes end with what they open into or a
 `CompressError`; and for `zip`: any bytes end with the entries or a `ZipError`. While the targets are built (`cfg(fuzzing)`), the check of a pattern of `Regex` when
 the program is compiled, the one place the compiler runs code (the `std` module's own, choice 1607), may
 take 1 000 000 steps instead of 100 000 000 (choice 1352); `sg` itself is built as before.
+
+`regex`, `inflate`, `zip` and `lsp` run under the sanitizer of addresses and its look for leaks: the
+interpreter looks after the memory of a program with `unsafe` code, and the language server lives as
+long as the editor does. `parse`, `check`, `examine`, `project` and `fmt` run safe code alone, in a
+process that ends with its file, and are built without it: a program is checked in a fifth of the
+time it takes with it (choice 4655). In such a build an input that runs the stack out ends the process
+before libFuzzer writes it down, so each process writes what it is about to try to a file, and `run.sh`
+runs what was left in those files once more at its end.
+
+What the targets do is in `src/lib.rs`, a function for each. `interpreter/tests/fuzz.rs` calls them
+on a few inputs with the tests of `sg`, builds the C of each harness of `compiled/`, and holds the
+lists of `night.sh` to the targets there are, so a change that breaks one of them is seen with it.
 
 ## Running
 
@@ -87,8 +100,8 @@ minutes before its merge (choice 3761), on a machine of a person:
 build, whose overflow is a panic, with libFuzzer's counters and the address and undefined-behaviour
 sanitizers added to its C flags; `driver.c` is libFuzzer's way into it and gives it the input, which
 the program takes with a function of an `extern` block given `bytes.pointer()`. What guides the
-fuzzer is the branches of the module's own C, and an input takes microseconds, where the targets
-above check the program again in the interpreter for each input.
+fuzzer is the branches of the module's own C, and an input takes microseconds, where one of the
+targets above that run a program in the interpreter takes milliseconds.
 
 | Module | What it runs on each input |
 |---------|----------------------------|
@@ -108,11 +121,13 @@ above check the program again in the interpreter for each input.
 | `tlsclient` | any bytes given as a server's to a handshake of `TlsStream.connectAsync` over a stream of memory, in records cut at the places the first byte chooses (all at once, one byte, five, 300), with or without ALPN, to a name or an address, checked by a key of Ed25519 pinned; a handshake that ends is a failure of the target, since no server's key is known, and every other ends with a `TlsError` and nothing kept (choices 3379 to 3382). Its first corpus is made by `seeds.sh`: a server's hello with a share of X25519, a request to try again with P-256 and one with a cookie, an alert, a hello without the version of TLS 1.3, and the first flight of a server of TLS 1.2, which is in the clear: its hello, a certificate that holds the pinned key, its share signed and the end of its hellos. Past the server's hello of TLS 1.3, and past its share in TLS 1.2, whose signature the fuzzer cannot make, what follows is held by `ok_tls_client` and `ok_tls12_client`, and by BoGo |
 | `tlsserver` | any bytes given as a client's to a handshake of `TlsStream.acceptAsync` over a stream of memory, in records cut at the places the first byte chooses (all at once, one byte, five, 300), with or without protocols of ALPN, with a certificate of P-256 alone or one of Ed25519 beside it; a handshake that ends is a failure of the target, since no client's key is known, and every other ends with a `TlsError` and nothing kept (choices 3496 to 3508). Its first corpus is made by `seeds.sh`: a client's hello with a share of X25519, one with a share of P-256, one with no share followed by a second hello, one that names a server, offers protocols and passes a value of GREASE, one with early data, one of TLS 1.2 by `supported_versions` alone, and an alert; and hellos of TLS 1.2 without `supported_versions` followed by a client's share and its change of cipher spec: one with the extended master secret, one that also names a server and offers protocols, one with the signal of safe renegotiation, one with the signal of a fallback. The server's flight is made and signed for each hello it takes; past it, what follows is held by `ok_tls_server` and `ok_tls12_server` |
 | `compression` | `Decompression` and `Compression` of `std.compression` (choice 3494): the input after its first byte, given a piece at a time (or read through a `Decompressor` over a reader in memory), opens into what opening it all at once gives, the same bytes, or an error, `TooLarge` where the other says it; and, compressed a piece at a time with a flush after every third piece, opens back into itself. The first byte chooses the format (DEFLATE, zlib, gzip), the bytes of a piece (1, 7, 64 or all), the bytes a read asks for (1, 7, 64 or 4096), a limit of 4 KB or 1 MB, and the pieces by hand or the reader |
+| `patterns` | `Regex` of `std.regex` (choice 4655): the input up to its first line break is a pattern, which is compiled or refused with a `RegexError`, the rest what it is matched against, as bytes and, when it is a text, as a text. What the ways of matching say agrees: `isMatch` with `find`, `find` with the first of `findAll` and with the group 0 of `captures`, a text with its bytes; the matches are in order and do not lie over one another, the parts of `split` and the matches are the text, and each match replaced by itself gives the text. Its first corpus is the patterns of RE2's search tests |
+| `archives` | `ZipReader` and `ZipWriter` of `std.compression` in memory (choice 4655): the input is opened as an archive or refused with a `ZipError`, and each entry is read with a limit of a megabyte by `readBytes` and by `copyTo`, which give the same bytes or both fail; an input of up to 4 KB is also written as an archive, whole and a piece at a time, stored and deflated, and the archive gives it back. Its first corpus is the archives the tests of `ZipReader` read and refuse |
 
 What counts as a finding: a panic of the program (the modules give a `Result`, never a panic, for
 what they are given), a report of a sanitizer, a leak, more than 2 GB or more than 10 seconds.
 
-    fuzz/compiled.sh json 3600      # json, encoding, unicode, commandline, http, http2, http2client, httpclient, form, proxy, url, crypto, tls, tlsclient, tlsserver or compression, and how many seconds; JOBS=6 by default
+    fuzz/compiled.sh json 3600      # json, encoding, unicode, commandline, http, http2, http2client, httpclient, form, proxy, url, crypto, tls, tlsclient, tlsserver, compression, patterns or archives, and how many seconds; JOBS=6 by default
 
 It runs in the image of `Containerfile`, which has Clang with libFuzzer, builds `sg` in the volume
 (`/data/target-sg`), and keeps the corpus and what is found in `/data/corpus/compiled-<module>`

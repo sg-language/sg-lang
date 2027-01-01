@@ -1,46 +1,6 @@
-//! `Regex` of `std.regex`, on any pattern and text (choice 1468): the input up to its
-//! first line break is the pattern, the rest the text. The pattern is compiled when the program
-//! runs, and a regular expression is then matched every way there is. Each ends with a result
-//! or a `RegexError`, never a panic of SG or of Rust, a hang or a stack run out.
+//! `Regex` of `std.regex`, on any pattern and text (choice 1468), in the interpreter:
+//! `programs/regex.sg` says what is run. Each input ends with a result or a `RegexError`, never a
+//! panic of SG or of Rust, a hang or a stack run out.
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
-use std::fmt::Write as _;
-
-/// The text as an SG literal, each character written by its code.
-fn literal(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        let _ = write!(out, "\\u{{{:x}}}", c as u32);
-    }
-    out.push('"');
-    out
-}
-
-fuzz_target!(|data: &[u8]| {
-    let Ok(input) = std::str::from_utf8(data) else { return };
-    let (pattern, text) = input.split_once('\n').unwrap_or((input, ""));
-    let program = format!(
-        "void main() {{
-    var pattern = {}
-    var text = {}
-    match Regex.compile(pattern) {{
-        Ok(re) => {{
-            _ = re.isMatch(text)
-            _ = re.find(text)
-            _ = re.findAll(text)
-            _ = re.captures(text)
-            _ = re.replaceAll(text, \"[$0]\")
-            _ = re.split(text)
-        }}
-        Error(e) => _ = $\"{{e}}\".toString()
-    }}
-}}
-",
-        literal(pattern),
-        literal(text)
-    );
-    if sg_fuzz::run_with_std(&program).is_err() {
-        panic!("the program stopped");
-    }
-});
+libfuzzer_sys::fuzz_target!(|data: &[u8]| sg_fuzz::tried(data, sg_fuzz::regex));

@@ -1,0 +1,110 @@
+// `Regex` of `std.regex` fuzzed compiled (choice 4655): the input up to its first line break is a
+// pattern, the rest what it is matched against, as bytes and, when it is a text, as a text. A pattern
+// is compiled or ends with a `RegexError`, never a panic, and nothing that is matched is one. The ways
+// of matching say the same of one text:
+//   - `isMatch` is whether `find` finds, and what it finds is the first of `findAll` and the group 0
+//     of `captures`, which an engine of its own gives
+//   - the matches of `findAll` are in order, lie in the text, begin and end at a character and do not
+//     lie over one another
+//   - the parts of `split` and the matches are the text; each match replaced by itself is the text
+//   - a text is matched as its bytes are
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+void agree(RegexMatch? found, RegexMatch? other, read string what) {
+    if found != other {
+        var none = RegexMatch { start = -1, end = -1 }
+        panic($"{what}: {found ?? none}, not {other ?? none}")
+    }
+}
+
+// The matches in order, each after the one before: how many bytes they are.
+nint inOrder(read List<RegexMatch> all, nint length) {
+    nint end = 0
+    nint matched = 0
+    for found in all {
+        assert(found.start >= end && found.end >= found.start && found.end <= length)
+        matched += found.length()
+        end = found.end
+    }
+    return matched
+}
+
+// What the groups of a match say: group 0 is the match, and each other lies in it.
+void inside(read Regex re, read RegexCaptures groups, RegexMatch? first) {
+    agree(groups.get(0), first, "the group 0")
+    assert(groups.length() == re.groupCount() + 1)
+    var whole = groups.get(0) ?? panic("a match has no group 0")
+    for i in 1..groups.length() {
+        var group = groups.get(i) ?? whole
+        assert(group.start >= whole.start && group.end <= whole.end && group.start <= group.end)
+    }
+}
+
+void asBytes(read Regex re, read byte[] text) {
+    var first = re.findBytes(text)
+    assert(re.isMatchBytes(text) == (first is not null))
+    var all = re.findAllBytes(text)
+    agree(all.length() > 0 ? all[0] : null, first, "the first of findAllBytes")
+    _ = inOrder(all, text.length())
+    var groups = re.capturesBytes(text)
+    assert((groups is null) == (first is null))
+    if groups is not null {
+        inside(re, groups, first)
+    }
+}
+
+void asText(read Regex re, read string text) {
+    var first = re.find(text)
+    assert(re.isMatch(text) == (first is not null))
+    agree(re.findBytes(text.asBytes()), first, "findBytes")
+    var all = re.findAll(text)
+    agree(all.length() > 0 ? all[0] : null, first, "the first of findAll")
+    var matched = inOrder(all, text.length())
+    for found in all {
+        // A panic where it does not begin and end at a character.
+        _ = found.of(text).length()
+    }
+    var groups = re.captures(text)
+    assert((groups is null) == (first is null))
+    if groups is not null {
+        inside(re, groups, first)
+    }
+    nint apart = 0
+    for part in re.split(text) {
+        apart += part.length()
+    }
+    if apart + matched != text.length() {
+        panic($"the parts of split are {apart} bytes and the matches {matched}, of {text.length()}")
+    }
+    assert(re.replaceAll(text, "$0") == text)
+}
+
+export int sgFuzz(nint length) {
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var end = bytes.indexOf((byte)'\n') ?? length
+    var rest = bytes[(end + 1).min(length)..]
+    match string.fromUtf8(bytes[..end]) {
+        Ok(pattern) => {
+            match Regex.compile(pattern) {
+                Ok(re) => {
+                    assert(re.pattern() == pattern)
+                    asBytes(re, rest)
+                    match string.fromUtf8(rest) {
+                        Ok(text) => asText(re, text)
+                        Error(_) => {}
+                    }
+                }
+                Error(e) => {
+                    assert(e.column >= 1 && e.column <= pattern.length() + 1)
+                    _ = $"{e}".toString()
+                }
+            }
+        }
+        Error(_) => {}
+    }
+    return 0
+}

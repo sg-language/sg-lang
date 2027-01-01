@@ -1,0 +1,72 @@
+// What the target `zip` runs on each input (choice 1512): the input is opened by `ZipReader`, and each
+// entry is read with a limit of 64 KB; each ends with the bytes or a `ZipError`. An input of up
+// to 256 bytes is also written by `ZipWriter` as two entries, stored and deflated, and the archive must
+// give it back.
+
+List<byte> given() {
+    var bytes = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var count = Stdin.readBytes(ref buffer) ?? panic("the input cannot be read")
+        if count == 0 {
+            return bytes
+        }
+        bytes.addAll(buffer[..count])
+    }
+}
+
+// A writer whose bytes outlive it: `ZipWriter` owns what it writes to and closes it.
+struct Lasting : IWriter {
+    shared checked List<byte> bytes
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        ref this.bytes as held {
+            held.addAll(bytes)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+Result<List<byte>, ZipError> written(read byte[] data) {
+    var bytes = new shared checked List<byte>()
+    var writer = ZipWriter.create(new Lasting { bytes = share bytes })
+    var when = DateTime.fromUnixSeconds(1700000000)
+    try writer.add("a/stored", data, ZipMethod.Stored, when)
+    try writer.add("a/deflated", data, ZipMethod.Deflated, when)
+    try writer.close()
+    read bytes as held {
+        return Ok(held.clone())
+    }
+}
+
+void main() {
+    var data = given()
+    match ZipReader.of(new MemoryReader(data.clone())) {
+        Ok(reader) => {
+            for entry in read reader.entries() {
+                match reader.readBytes(entry, 1 << 16) {
+                    Ok(opened) => _ = opened.length()
+                    Error(e) => _ = $"{e}".toString()
+                }
+            }
+        }
+        Error(e) => _ = $"{e}".toString()
+    }
+    if data.length() <= 256 {
+        var archive = written(data) ?? panic("the archive is not written")
+        var back = ZipReader.of(new MemoryReader(archive)) ?? panic("the archive written is not read")
+        assert(back.entries().length() == 2)
+        for entry in read back.entries() {
+            var opened = back.readBytes(entry, 4096) ?? panic("an entry written is not read")
+            assert(opened == data)
+        }
+    }
+}

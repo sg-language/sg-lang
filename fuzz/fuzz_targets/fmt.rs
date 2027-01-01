@@ -7,21 +7,4 @@
 //! the naming rule are found as `sg fmt` finds them.
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
-
-fuzz_target!(|data: &[u8]| {
-    // `sg` does not read a file that is not UTF-8.
-    let Ok(text) = std::str::from_utf8(data) else { return };
-    let (settings, src) = match text.split_once('\0') {
-        Some((format, src)) => (sg::fmt::parse_settings(format).0, src),
-        None => (sg::fmt::Settings::default(), text),
-    };
-    match sg::fmt::format(src, &settings, &[]) {
-        Ok(out) => match sg::fmt::format(&out, &settings, &[]) {
-            Ok(again) => assert!(again == out, "laid out again, it changes ({settings:?}):\n--- once\n{out}\n--- twice\n{again}"),
-            Err(diag) => panic!("laid out again: {} ({settings:?})", diag.msg),
-        },
-        Err(diag) => assert!(!diag.msg.contains("mistake in sg fmt"), "{} ({settings:?})", diag.msg),
-    }
-    let _ = sg::fmt::misnamed(src);
-});
+libfuzzer_sys::fuzz_target!(|data: &[u8]| sg_fuzz::tried(data, sg_fuzz::fmt));

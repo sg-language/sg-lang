@@ -1,0 +1,56 @@
+// What the target `inflate` runs on each input (choice 1492): the first byte chooses the format
+// (DEFLATE, zlib or gzip), the rest is opened with a limit of 64 KB, and ends with the bytes or
+// a `CompressError`. An input of up to 256 bytes is also compressed, at the level its second byte
+// chooses, and must open into itself.
+
+List<byte> given() {
+    var bytes = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var count = Stdin.readBytes(ref buffer) ?? panic("the input cannot be read")
+        if count == 0 {
+            return bytes
+        }
+        bytes.addAll(buffer[..count])
+    }
+}
+
+Result<List<byte>, CompressError> opened(int format, read byte[] data, nint limit) {
+    if format == 0 {
+        return Deflate.decompress(data, limit)
+    }
+    if format == 1 {
+        return Zlib.decompress(data, limit)
+    }
+    return Gzip.decompress(data, limit)
+}
+
+List<byte> packed(int format, read byte[] data, int level) {
+    if format == 0 {
+        return Deflate.compress(data, level)
+    }
+    if format == 1 {
+        return Zlib.compress(data, level)
+    }
+    return Gzip.compress(data, level)
+}
+
+void main() {
+    var input = given()
+    if input.length() == 0 {
+        return
+    }
+    var format = (int)(input[0] % 3)
+    var data = input[1..]
+    match opened(format, data, 1 << 16) {
+        Ok(bytes) => _ = bytes.length()
+        Error(e) => _ = $"{e}".toString()
+    }
+    if data.length() <= 256 {
+        var level = data.length() > 0 ? (int)(data[0] % 10) : 6
+        match opened(format, packed(format, data, level), data.length()) {
+            Ok(back) => assert(back[..] == data)
+            Error(e) => panic($"what was compressed does not open: {e}")
+        }
+    }
+}

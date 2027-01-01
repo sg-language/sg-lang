@@ -19,8 +19,9 @@
 set -uo pipefail
 total=${1:?the seconds for all the targets}
 shift
-of_run=(parse check examine regex inflate zip lsp project fmt)
-of_compiled=(json encoding unicode commandline http http2 http2client httpclient form proxy url crypto tls tlsclient tlsserver compression)
+# In this order each quarter has targets of one of the two builds of `run.sh`, and makes one of them.
+of_run=(parse check regex inflate examine project zip lsp fmt)
+of_compiled=(json encoding unicode commandline http http2 http2client httpclient form proxy url crypto tls tlsclient tlsserver compression patterns archives)
 named=$#
 if [ $# -gt 0 ]; then targets=("$@"); else targets=("${of_run[@]}" "${of_compiled[@]}"); fi
 if [ -n "${PART:-}" ]; then
