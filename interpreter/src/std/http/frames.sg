@@ -193,7 +193,7 @@ struct Http2Content : ICopyable {
 
 // The settings of a side (section 6.5.2), as RFC 9113 starts them until the side sends its own.
 struct Http2Peer : ICopyable {
-    nint headerTableSize = 4096
+    nint headerTableSize = HpackFirstTable
     bool enablePush = true
     // `null` when the side sets no limit.
     long? maxStreams = null
@@ -203,13 +203,16 @@ struct Http2Peer : ICopyable {
 
     // Takes the settings of a `SETTINGS` frame's payload, a multiple of 6 bytes: what breaks
     // RFC 9113, else `NoError`. A setting it does not know is passed over (section 6.5.2).
-    Http2Code apply(ref this, read byte[] payload) {
+    // `tell`: whether the next block of headers is to begin with `HpackNoTable`, set where the table of
+    // the side gets smaller than it began.
+    Http2Code apply(ref this, read byte[] payload, ref bool tell) {
         nint at = 0
         while at + 6 <= payload.length() {
             ushort id = ((ushort)payload[at] << 8) | payload[at + 1]
             uint value = http2Uint(payload, at + 2)
             at += 6
             if id == Http2HeaderTableSize {
+                tell = tell || (this.headerTableSize >= HpackFirstTable && (nint)value < HpackFirstTable)
                 this.headerTableSize = (nint)value
             } else if id == Http2EnablePush {
                 if value > 1 {
@@ -279,20 +282,25 @@ void http2PutWindowUpdate(ref List<byte> out, uint stream, uint increment) {
 }
 
 // A block of headers, as a `HEADERS` frame and the `CONTINUATION` frames it takes, each no longer
-// than `maxFrame`.
-void http2PutHeaders(ref List<byte> out, uint stream, read byte[] block, bool endStream, nint maxFrame) {
+// than `maxFrame`. `tell`: it is to begin with `HpackNoTable`, which the next one is not.
+void http2PutHeaders(ref List<byte> out, uint stream, read byte[] block, bool endStream, nint maxFrame, ref bool tell) {
     nint at = 0
     bool first = true
     while first || at < block.length() {
+        nint told = tell ? 1 : 0
         nint length = block.length() - at
-        if length > maxFrame {
-            length = maxFrame
+        if length + told > maxFrame {
+            length = maxFrame - told
         }
         byte flags = at + length == block.length() ? Http2EndHeaders : 0
         if first && endStream {
             flags |= Http2EndStream
         }
-        http2PutHead(ref out, length, first ? Http2Headers : Http2Continuation, flags, stream)
+        http2PutHead(ref out, length + told, first ? Http2Headers : Http2Continuation, flags, stream)
+        if tell {
+            out.add(HpackNoTable)
+            tell = false
+        }
         out.addAll(block[at..at + length])
         at += length
         first = false

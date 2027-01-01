@@ -197,7 +197,7 @@ public struct HttpConnection<S> : IClosable where S : IStream {
 
     public HttpConnection<S> create(S stream, HttpOptions options = HttpOptions {}) {
         options.check()
-        return HttpConnection { stream = stream, reading = HttpReading.create(options), writing = HttpWriting.create(options) }
+        return HttpConnection { stream = stream, reading = HttpReading.create(options, null), writing = HttpWriting.create(options, false) }
     }
 
     // The request being served, where it lies; a panic when none is.
@@ -357,6 +357,20 @@ public struct HttpConnectionBodyReader<from conn, S> : IReader, IAsyncReader whe
 
 // ---- reading
 
+// The head of a request that was not read from the stream, as a stream of HTTP/2 begins with one: bytes
+// its parts lie in, where the method starts, and the marks `HttpReading.marks` has.
+struct HttpGivenHead {
+    List<byte> bytes
+    nint start
+    List<nint> marks
+
+    // A header of the head, by where its name and its value lie.
+    void header(ref this, nint nameStart, nint nameEnd, nint valueStart, nint valueEnd) {
+        var header = nint[4] { nameStart, nameEnd, valueStart, valueEnd }
+        this.marks.addAll(header)
+    }
+}
+
 // What a connection has read: the request being served where it lies in the block, and the next
 // coming in behind it. `HttpConnection` holds one beside its `HttpWriting`, and `HttpServer`'s
 // request holds one while the answer holds the writing (choice 3423), so a call is given the
@@ -408,9 +422,14 @@ struct HttpReading {
     // (choice 3427); set again for each such wait. `null` for `HttpConnection`.
     CancellationSource? idle
 
-    HttpReading create(HttpOptions options) {
+    HttpReading create(HttpOptions options, HttpGivenHead? given) {
+        nint filled = 0
+        var first = given ?? HttpGivenHead { bytes = List<byte>.repeat(0, HttpFirstBytes), start = 0, marks = List<nint>.withCapacity(32) }
+        if first.marks.length() > 0 {
+            filled = first.bytes.length()
+        }
         return HttpReading {
-            options = options, block = List<byte>.repeat(0, HttpFirstBytes), start = 0, filled = 0, headStop = 0, marks = List<nint>.withCapacity(32),
+            options = options, block = first.bytes, start = first.start, filled = filled, headStop = 0, marks = first.marks,
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
             next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
             trailers = 0, came = 0, waited = 0, idle = null
@@ -453,6 +472,12 @@ struct HttpReading {
         return httpText(this.block[this.marks[at]..this.marks[at + 1]])
     }
 
+    // Whether the header `i` is named `want`, whatever the case of its letters.
+    bool headerIs(read this, nint i, read byte[] want) {
+        var at = this.httpHeaderAt(i)
+        return httpSameName(this.block[this.marks[at]..this.marks[at + 1]], want)
+    }
+
     read byte[] headerValue(read this, nint i) {
         var at = this.httpHeaderAt(i)
         return this.block[this.marks[at + 2]..this.marks[at + 3]]
@@ -491,8 +516,7 @@ struct HttpReading {
         }
         // `headTimeout` counts from the first byte of the head, once: a client that sends it a
         // byte at a time does not make it start again.
-        var started = false
-        var firstByte = Instant.now()
+        Instant? firstByte = null
         while true {
             var step = this.headStep(ref writing)
             if step == 0 {
@@ -503,12 +527,11 @@ struct HttpReading {
                 return Ok(false)
             }
             try await writing.sendOutAsync(ref stream, token)
-            if !started && this.filled > this.start {
-                started = true
+            if firstByte is null && this.filled > this.start {
                 firstByte = Instant.now()
             }
             var ms = this.options.idleTimeout
-            if started {
+            if firstByte is not null {
                 ms = this.options.headTimeout
                 if ms > 0 {
                     var left = ms - firstByte.elapsed().milliseconds()
@@ -520,14 +543,14 @@ struct HttpReading {
                 }
             }
             this.roomForHead()
-            if !started && !token.canBeCancelled() && this.idle is not null {
+            if firstByte is null && !token.canBeCancelled() && this.idle is not null {
                 if !try await this.fillIdleAsync(ref stream, ms) {
                     writing.open = false
                     return Ok(false)
                 }
             } else {
                 var n = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], ms, token)
-                if n < 0 && started {
+                if n < 0 && firstByte is not null {
                     try await this.tooSlowAsync(ref stream, ref writing, true, token)
                     return Ok(false)
                 }
@@ -605,9 +628,10 @@ struct HttpReading {
     // size once what is left of it fits, so that a connection does not keep what one request
     // needed for as long as it stays open.
     void startNext(ref this, ref HttpWriting writing) {
-        if this.headStop > 0 {
-            this.start = this.next
+        if this.headStop == 0 {
+            return
         }
+        this.start = this.next
         this.headStop = 0
         this.marks.clear()
         writing.extra.clear()
@@ -652,6 +676,11 @@ struct HttpReading {
     // 0 when the head of a request is whole in the block and read, 1 when more is needed, or the
     // status to refuse it with.
     int headStep(ref this, ref HttpWriting writing) {
+        // A head that was given: the length its request line would have, up to the line feed.
+        if this.marks.length() > 0 {
+            var line = this.marks[0] - this.start + this.marks[2] - this.marks[1] + 11
+            return line < this.options.maxRequestLineBytes ? this.understand(this.filled, ref writing) : 414
+        }
         // Empty lines before a request are let go (RFC 9112, 2.2).
         while this.start < this.filled && (this.block[this.start] == '\n' || (this.block[this.start] == '\r' && this.start + 1 < this.filled && this.block[this.start + 1] == '\n')) {
             this.start += 1
@@ -683,26 +712,9 @@ struct HttpReading {
 
     // ---- reading a head
 
+    // Finds the lines of a head whose empty line ends before `stop`, and where their parts lie.
     int parse(ref this, nint stop, ref HttpWriting writing) {
         var b = read this.block
-        this.marks.clear()
-        writing.keep = true
-        writing.isHead = false
-        this.bodyKind = HttpBodyKind.NoBody
-        this.bodyLength = 0
-        this.expectContinue = false
-        this.bodyRead = false
-        this.bodyMost = this.options.maxBodyBytes
-        this.streamed = false
-        this.given = 0
-        this.trailers = 0
-        this.came = 0
-        this.waited = 0
-        writing.refusedWith = null
-        writing.trailersAsked = false
-        writing.trailing.clear()
-        this.hostStart = 0
-        this.hostEnd = 0
         // The request line.
         var q = this.start
         while q < stop && httpIsToken(b[q]) {
@@ -743,52 +755,9 @@ struct HttpReading {
         if major != '1' {
             return 505
         }
-        this.minor = 1
-        if minor == '0' {
-            this.minor = 0
-            writing.keep = false
-        }
-        writing.minor = this.minor
-        var method = b[this.start..this.marks[0]]
-        if httpSame(method, "CONNECT") {
-            return 501
-        }
-        writing.isHead = httpSame(method, "HEAD")
-        // The form of the target (1791): a path, a whole `http` or `https` URL, whose host stands
-        // for `Host`'s, or `*` for `OPTIONS`.
-        nint authorityStart = -1
-        nint authorityEnd = -1
-        var target = b[targetStart..this.marks[2]]
-        if target[0] == '*' {
-            if target.length() != 1 || !httpSame(method, "OPTIONS") {
-                return 400
-            }
-        } else if target[0] != '/' {
-            nint scheme = 0
-            if target.length() >= 7 && httpSameName(target[0..7], "http://".asBytes()) {
-                scheme = 7
-            } else if target.length() >= 8 && httpSameName(target[0..8], "https://".asBytes()) {
-                scheme = 8
-            } else {
-                return 400
-            }
-            var end = scheme
-            while end < target.length() && target[end] != '/' && target[end] != '?' && target[end] != '#' {
-                end += 1
-            }
-            // An `http` URL has a host (RFC 9110, 4.2.1).
-            if end == scheme || !httpHostValid(target[scheme..end]) {
-                return 400
-            }
-            authorityStart = targetStart + scheme
-            authorityEnd = targetStart + end
-        }
+        this.minor = minor == '0' ? 0 : 1
         q = httpNextLine(b, q)
         // The headers.
-        var hosts = 0
-        var lengths = 0
-        var chunked = false
-        var coded = false
         while true {
             var eol = httpLineEnd(b, q, stop)
             if eol < 0 || (b[eol] == '\r') != crlf {
@@ -831,8 +800,81 @@ struct HttpReading {
             this.marks.add(nameEnd)
             this.marks.add(valueStart)
             this.marks.add(valueEnd)
-            var name = b[nameStart..nameEnd]
+            q = httpNextLine(b, eol)
+        }
+        return this.understand(stop, ref writing)
+    }
+
+    // What a head whose parts are marked says: its method, the form of its target, its host, its body
+    // and whether the connection stays open. The bytes before `stop` are the head's.
+    int understand(ref this, nint stop, ref HttpWriting writing) {
+        var b = read this.block
+        writing.keep = this.minor == 1
+        writing.minor = this.minor
+        writing.refusedWith = null
+        writing.trailersAsked = false
+        writing.trailing.clear()
+        this.bodyKind = HttpBodyKind.NoBody
+        this.bodyLength = 0
+        this.expectContinue = false
+        this.bodyRead = false
+        this.bodyMost = this.options.maxBodyBytes
+        this.streamed = false
+        this.given = 0
+        this.trailers = 0
+        this.came = 0
+        this.waited = 0
+        this.hostStart = 0
+        this.hostEnd = 0
+        var method = b[this.start..this.marks[0]]
+        if httpSame(method, "CONNECT") {
+            return 501
+        }
+        writing.isHead = httpSame(method, "HEAD")
+        // The form of the target (1791): a path, a whole `http` or `https` URL, whose host stands
+        // for `Host`'s, or `*` for `OPTIONS`.
+        nint authorityStart = -1
+        nint authorityEnd = -1
+        var targetStart = this.marks[1]
+        var target = b[targetStart..this.marks[2]]
+        if target.length() == 0 || this.headerCount() > this.options.maxHeaders {
+            return target.length() == 0 ? 400 : 431
+        }
+        if target[0] == '*' {
+            if target.length() != 1 || !httpSame(method, "OPTIONS") {
+                return 400
+            }
+        } else if target[0] != '/' {
+            nint scheme = 0
+            if target.length() >= 7 && httpSameName(target[0..7], "http://".asBytes()) {
+                scheme = 7
+            } else if target.length() >= 8 && httpSameName(target[0..8], "https://".asBytes()) {
+                scheme = 8
+            } else {
+                return 400
+            }
+            var end = scheme
+            while end < target.length() && target[end] != '/' && target[end] != '?' && target[end] != '#' {
+                end += 1
+            }
+            // An `http` URL has a host (RFC 9110, 4.2.1).
+            if end == scheme || !httpHostValid(target[scheme..end]) {
+                return 400
+            }
+            authorityStart = targetStart + scheme
+            authorityEnd = targetStart + end
+        }
+        // The headers the server itself goes by.
+        var hosts = 0
+        var lengths = 0
+        var chunked = false
+        nint at = 3
+        while at < this.marks.length() {
+            var name = b[this.marks[at]..this.marks[at + 1]]
+            var valueStart = this.marks[at + 2]
+            var valueEnd = this.marks[at + 3]
             var value = b[valueStart..valueEnd]
+            at += 4
             if httpSameName(name, "host".asBytes()) {
                 // `host[:port]`, or empty (RFC 9112, 3.2; 1790).
                 if value.length() > 0 && !httpHostValid(value) {
@@ -860,7 +902,6 @@ struct HttpReading {
                     return 400
                 }
                 chunked = true
-                coded = true
             } else if httpSameName(name, "connection".asBytes()) {
                 if httpHasToken(value, "close") {
                     writing.keep = false
@@ -874,7 +915,6 @@ struct HttpReading {
             } else if httpSameName(name, "te".asBytes()) {
                 writing.trailersAsked = writing.trailersAsked || httpHasToken(value, "trailers")
             }
-            q = httpNextLine(b, eol)
         }
         if (this.minor == 1 && hosts != 1) || hosts > 1 {
             return 400
@@ -883,7 +923,7 @@ struct HttpReading {
             this.hostStart = authorityStart
             this.hostEnd = authorityEnd
         }
-        if coded && (lengths > 0 || this.minor == 0) {
+        if chunked && (lengths > 0 || this.minor == 0) {
             return 400
         }
         if chunked {
@@ -986,7 +1026,7 @@ struct HttpReading {
                 return Error(IoError.InvalidData)
             }
             try await writing.sendOutAsync(ref stream, token)
-            var ms = this.rateWait()
+            var ms = this.rateWait(writing)
             if ms < 0 {
                 try await this.tooSlowAsync(ref stream, ref writing, false, token)
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1063,7 +1103,7 @@ struct HttpReading {
                 this.roomForPart()
             }
             try await writing.sendOutAsync(ref stream, token)
-            var ms = this.rateWait()
+            var ms = this.rateWait(writing)
             if ms < 0 {
                 writing.open = false
                 return Ok(false)
@@ -1183,9 +1223,10 @@ struct HttpReading {
     }
 
     // The milliseconds the next wait for the body may take by `minBodyRate`: 0 for no limit, -1
-    // when the body is already slower than it.
-    long rateWait(read this) {
-        return httpRateWait(this.came, this.waited, this.options.minBodyRate, this.options.bodyRateGrace)
+    // when the body is already slower than it. Over HTTP/2 a body waits for other streams too, and the
+    // connection tells what of that is the client's doing (`Http2Served.patience`).
+    long rateWait(read this, read HttpWriting writing) {
+        return writing.overHttp2 ? 0 : httpRateWait(this.came, this.waited, this.options.minBodyRate, this.options.bodyRateGrace)
     }
 
     // Gives bytes of a body read as a stream that lie in the block, `most` at most: how many (at
@@ -1487,15 +1528,16 @@ struct HttpWriting {
     // Answers that wait to be sent, and the headers `addHeader` gave for the next one.
     List<byte> out
     List<byte> extra
-    // The `Date` of the second `dateSecond`, written out (1784).
+    // The `Date` of the second `dateSecond`, written out (1784); over HTTP/2 the connection writes
+    // it (`Http2Served.putDate`).
     long dateSecond
     List<byte> date
     // The bytes of this answer sent so far, and the milliseconds their writes waited, which
     // `minAnswerRate` is held to (choice 3426).
     long sentBytes
     long sentWaited
-    // The time limits of the calls made without a token (1785).
-    CancellationSource limit
+    // The time limits of the calls made without a token (1785), once one had a limit.
+    CancellationSource? limit
     // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
     // 3427). `None` for `HttpConnection`.
     CancellationToken closing
@@ -1506,11 +1548,11 @@ struct HttpWriting {
     bool overHttp2
     List<byte> trailing
 
-    HttpWriting create(HttpOptions options) {
+    HttpWriting create(HttpOptions options, bool overHttp2) {
         return HttpWriting {
             options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, status = 0, owed = 0, open = true, cut = false, refusedWith = null,
-            bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
-            sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None, trailersAsked = false, overHttp2 = false,
+            bodyUnreadable = false, nextWhole = false, out = overHttp2 ? List<byte>.withCapacity(256) : List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>(),
+            sentBytes = 0, sentWaited = 0, limit = null, closing = CancellationToken.None, trailersAsked = false, overHttp2 = overHttp2,
             trailing = List<byte>()
         }
     }
@@ -1872,7 +1914,6 @@ struct HttpWriting {
         httpDecimal(ref this.out, status)
         this.out.add(' ')
         this.out.addAll(httpReason(status).asBytes())
-        this.out.addAll("\r\ndate: ".asBytes())
         this.writeDate()
         this.out.addAll("\r\n".asBytes())
         if type.length() > 0 {
@@ -1894,13 +1935,17 @@ struct HttpWriting {
         this.out.addAll("\r\n".asBytes())
     }
 
-    // `Date` as RFC 9110 writes it, `Sun, 06 Nov 1994 08:49:37 GMT`, made again once a second.
+    // The end of the status line and `date`, made again once a second.
     void writeDate(ref this) {
+        if this.overHttp2 {
+            return
+        }
         var now = DateTime.now().unixSeconds()
         if now != this.dateSecond {
             this.dateSecond = now
-            httpDate(ref this.date, now)
+            this.date = httpDate(now)
         }
+        this.out.addAll("\r\ndate: ".asBytes())
         this.out.addAll(this.date)
     }
 
@@ -1938,7 +1983,6 @@ struct HttpWriting {
         httpDecimal(ref this.out, status)
         this.out.add(' ')
         this.out.addAll(text.asBytes())
-        this.out.addAll("\r\ndate: ".asBytes())
         this.writeDate()
         this.out.addAll("\r\nconnection: close\r\ncontent-type: text/plain\r\ncontent-length: ".asBytes())
         httpDecimal(ref this.out, text.length())
@@ -1955,7 +1999,7 @@ struct HttpWriting {
     // `Cancelled`. The connection closes once an answer that ends it is sent.
     async Result<void, IoError> sendOutAsync<T>(ref this, ref T stream, read CancellationToken token) where T : IStream {
         if this.out.length() > 0 {
-            if !try await this.sendTimedAsync(ref stream, "".asBytes(), token) {
+            if !try await this.sendTimedAsync(ref stream, "".asBytes(), this.answer == HttpAnswerState.Answered, token) {
                 return Ok()
             }
         }
@@ -1982,10 +2026,11 @@ struct HttpWriting {
         nint at = 0
         while true {
             var end = part.length()
-            if this.options.minAnswerRate > 0 && end - at > HttpRatePiece {
+            if this.rate() > 0 && end - at > HttpRatePiece {
                 end = at + HttpRatePiece
             }
-            if !try await this.sendTimedAsync(ref stream, part[at..end], token) {
+            var last = end == part.length() && this.answer == HttpAnswerState.Answered
+            if !try await this.sendTimedAsync(ref stream, part[at..end], last, token) {
                 return Ok()
             }
             at = end
@@ -1995,32 +2040,42 @@ struct HttpWriting {
         }
     }
 
+    // The rate its writes are held to, 0 for none: over HTTP/2 a write waits for other streams too, and
+    // the connection tells what of that is the client's doing (`Http2Served.patience`).
+    int rate(read this) {
+        return this.overHttp2 ? 0 : this.options.minAnswerRate
+    }
+
     // One write of what waits and `part`, its time from `minAnswerRate`; `false` when the client
-    // did not take it in time and the connection is closed.
-    async Result<bool, IoError> sendTimedAsync<T>(ref this, ref T stream, read byte[] part, read CancellationToken token) where T : IStream {
+    // did not take it in time and the connection is closed. How long it took counts for the next
+    // writes of the answer, of which there are none after the `last`.
+    async Result<bool, IoError> sendTimedAsync<T>(ref this, ref T stream, read byte[] part, bool last, read CancellationToken token) where T : IStream {
         long bytes = this.out.length() + part.length()
-        var due = httpRateWait(this.sentBytes + bytes, this.sentWaited, this.options.minAnswerRate, this.options.answerRateGrace)
+        var due = httpRateWait(this.sentBytes + bytes, this.sentWaited, this.rate(), this.options.answerRateGrace)
         if due < 0 {
             this.emptyOut()
             this.open = false
             this.cut = true
             return Ok(false)
         }
-        var began = Instant.now()
+        Instant? began = null
+        if due > 0 && !last {
+            began = Instant.now()
+        }
         Result<void, IoError> sent = Ok()
-        if !token.canBeCancelled() {
-            var mine = this.armed((int)due)
+        if due == 0 || !token.canBeCancelled() {
+            var mine = due == 0 ? token.clone() : this.armed((int)due)
             sent = await this.writeOut(ref stream, part, mine)
         } else {
             var linked = CancellationSource.linked(token)
-            if due > 0 {
-                linked.cancelAfter((int)due)
-            }
+            linked.cancelAfter((int)due)
             sent = await this.writeOut(ref stream, part, linked.token())
         }
         this.emptyOut()
         this.sentBytes += bytes
-        this.sentWaited += began.elapsed().milliseconds()
+        if began is not null {
+            this.sentWaited += began.elapsed().milliseconds()
+        }
         match sent {
             Ok => return Ok(true)
             Error(Cancelled(c)) => {
@@ -2046,16 +2101,23 @@ struct HttpWriting {
     }
 
     // A token of the connection's own source, set to cancel `ms` from now; no token for 0, which is
-    // no limit. A source that has cancelled is made again.
+    // no limit. A source that has cancelled is made again, asked after its time was moved: the time
+    // before may have come just then.
     CancellationToken armed(ref this, int ms) {
         if ms <= 0 {
             return CancellationToken.None
         }
-        if this.limit.isCancelled() {
-            this.limit = CancellationSource()
+        var limit = read this.limit
+        if limit is not null {
+            limit.cancelAfter(ms)
+            if !limit.isCancelled() {
+                return limit.token()
+            }
         }
-        this.limit.cancelAfter(ms)
-        return this.limit.token()
+        var made = CancellationSource.after(ms)
+        var token = made.token()
+        this.limit = made
+        return token
     }
 }
 
@@ -2172,6 +2234,10 @@ const int HttpFarOff = 2000000000
 // takes it in slowly is at most this far behind the rate when it is let go of.
 const nint HttpRatePiece = 65536
 
+// The least grace of a rate in milliseconds, whatever the options say: a wait shorter than the way to the
+// client and back says nothing of it.
+const int HttpLeastGrace = 100
+
 // The milliseconds the next wait of a body or an answer may take by a rate: `bytes` at `rate` a
 // second, `grace` at least, less what the waits took so far; 0 for no rate, -1 when the time has
 // run out already.
@@ -2179,11 +2245,7 @@ long httpRateWait(long bytes, long waited, int rate, int grace) {
     if rate == 0 {
         return 0
     }
-    var due = bytes * 1000 / rate
-    if due < grace {
-        due = grace
-    }
-    var left = due - waited
+    var left = (bytes * 1000 / rate).max(grace.max(HttpLeastGrace)) - waited
     if left <= 0 {
         return -1
     }
@@ -2193,24 +2255,20 @@ long httpRateWait(long bytes, long waited, int rate, int grace) {
     return left
 }
 
-// Reads from the stream into `into`, waiting `ms` at most (0 for no limit): how many bytes, 0 when
-// the stream has ended, -1 when the time ran out. The wait looks at the connection's own source,
+// Reads from the stream into `into`, waiting `ms` at most (0 for no limit, or one the stream has): how many
+// bytes, 0 when the stream has ended, -1 when the time ran out. The wait looks at the connection's own source,
 // set to cancel `ms` from now, when no token is given, and at one linked to the token given
 // otherwise (1785); that token cancelled is `Cancelled`.
 async Result<nint, IoError> httpTakeAsync<T>(ref T stream, ref HttpWriting writing, ref byte[] into, int ms, read CancellationToken token) where T : IStream {
-    if !token.canBeCancelled() {
-        var mine = writing.armed(ms)
-        match await stream.readBytesAsync(ref into, mine) {
-            Ok(n) => return Ok(n)
-            Error(Cancelled(_)) => return Ok(-1)
-            Error(e) => return Error(e)
-        }
-    }
-    var linked = CancellationSource.linked(token)
-    if ms > 0 {
+    CancellationSource? linked = ms > 0 && token.canBeCancelled() ? CancellationSource.linked(token) : null
+    var mine = token.clone()
+    if linked is not null {
         linked.cancelAfter(ms)
+        mine = linked.token()
+    } else if ms > 0 {
+        mine = writing.armed(ms)
     }
-    match await stream.readBytesAsync(ref into, linked.token()) {
+    match await stream.readBytesAsync(ref into, mine) {
         Ok(n) => return Ok(n)
         Error(Cancelled(c)) => {
             if token.isCancelled() {
@@ -2539,9 +2597,10 @@ void httpHex(ref List<byte> out, nint n) {
     out.addAll(digits[i..16])
 }
 
-// `Sun, 06 Nov 1994 08:49:37 GMT` for so many seconds since 1970 in UTC, written over the 29
-// bytes of `out` (days to the date as Howard Hinnant's `civil_from_days`).
-void httpDate(ref List<byte> out, long seconds) {
+// `Sun, 06 Nov 1994 08:49:37 GMT` for so many seconds since 1970 in UTC (days to the date as Howard
+// Hinnant's `civil_from_days`).
+List<byte> httpDate(long seconds) {
+    var out = List<byte>.repeat(0, 29)
     var days = seconds / 86400
     var rest = seconds % 86400
     if rest < 0 {
@@ -2606,6 +2665,7 @@ void httpDate(ref List<byte> out, long seconds) {
     out[26] = 'G'
     out[27] = 'M'
     out[28] = 'T'
+    return out
 }
 
 // The reason a status is written with; empty for one with none known, which HTTP allows.

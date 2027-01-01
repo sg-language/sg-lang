@@ -544,16 +544,20 @@ public struct DbConnection : IDisposable {
 
     // A token for one command: cancelled with `token`, and when `commandTimeout` has gone by. The
     // source of the last is set again for the next while the program gives the same token (choice
-    // 3962), which costs a tenth of a new one; another token is linked to a new one.
+    // 3962), which costs a tenth of a new one; another token is linked to a new one, as is the same one
+    // where the time of the last command came by now.
     CancellationToken limit(ref this, read CancellationToken token) {
         if this.commandTimeout < 1 {
             panic($"DbConnection.commandTimeout is {this.commandTimeout}: it is at least 1")
         }
+        if this.linkedTo == token {
+            this.timer.cancelAfter(this.commandTimeout)
+        }
         if this.linkedTo != token || this.timer.isCancelled() {
             this.timer = token.canBeCancelled() ? CancellationSource.linked(token) : CancellationSource()
             this.linkedTo = token.clone()
+            this.timer.cancelAfter(this.commandTimeout)
         }
-        this.timer.cancelAfter(this.commandTimeout)
         return this.timer.token()
     }
 

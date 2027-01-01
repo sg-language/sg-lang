@@ -7,8 +7,9 @@
 // client of HTTP/1.1 alone speaks it to a server of both, and a client of HTTP/2 alone fails
 // against a server without it. A server that takes two streams at once answers ten requests sent
 // together, the streams it refuses sent again; a connection the server closed while idle is left
-// for a new one; and a server that goes on for ever with the head of an answer, with nothing in it, is
-// given up (choice 4642).
+// for a new one; a server that goes on for ever with the head of an answer, with nothing in it, is
+// given up (choice 4642); and one that keeps no table of headers is told of it once, by the first head
+// sent after it said so (choice 4640).
 
 struct Site : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -304,13 +305,69 @@ async Result<void, IoError> hollow(Sender<int> opened, CancellationToken token) 
     }
 }
 
-async void talk(int alone, int both, int older, int narrowed, int closing, int hollow, string root, CancellationSource stop) {
+// A server written here that keeps no table of headers, and answers each request with the first byte of its
+// block of headers.
+async Result<void, IoError> tableless(Sender<int> opened, CancellationToken token) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    _ = await opened.sendAsync(listener.port())
+    while true {
+        match await listener.acceptAsync(token) {
+            Ok(client) => {
+                // `SETTINGS_HEADER_TABLE_SIZE` 0, and its word that it has the client's settings.
+                var out = List<byte> { 0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 }
+                _ = await client.writeBytesAsync(out[..])
+                // The frames come after the preface of 24 bytes.
+                var got = List<byte>()
+                var buffer = byte[4096](0)
+                nint at = 24
+                while true {
+                    if got.length() >= at + 9 {
+                        nint length = ((nint)got[at + 1] << 8) + (nint)got[at + 2]
+                        if got.length() >= at + 9 + length {
+                            if got[at + 3] == 1 {
+                                // `:status: 200`, and `x-first` with the byte, which ends the stream.
+                                out = List<byte> { 0, 0, 12, 1, 5, 0, 0, 0, got[at + 8], 0x88, 0, 7 }
+                                out.addAll("x-first".asBytes())
+                                out.add(1)
+                                out.add(got[at + 9] == 0x20 ? 'T' : 'F')
+                                _ = await client.writeBytesAsync(out[..])
+                            }
+                            at += 9 + length
+                            continue
+                        }
+                    }
+                    match await client.readBytesAsync(ref buffer[..], token) {
+                        Ok(0) => break
+                        Ok(n) => got.addAll(buffer[0..n])
+                        Error(_) => break
+                    }
+                }
+            }
+            Error(_) => return Ok()
+        }
+    }
+}
+
+// The first request goes before the client can know what the server keeps.
+async Result<void, HttpClientError> untabled(int port) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    print("a server that keeps no table of headers:")
+    for _ in 0..3 {
+        var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"http://127.0.0.1:{port}".toString(), "/")), CancellationToken.None)
+        print($"  {answer.status()}, told by this request: {answer.headers().get("x-first") ?? "?"}")
+        _ = await answer.closeAsync()
+    }
+    return Ok()
+}
+
+async void talk(int alone, int both, int older, int narrowed, int closing, int hollow, int tableless, string root, CancellationSource stop) {
     var steps = List<Result<void, HttpClientError>>()
     steps.add(await prior(alone))
     steps.add(await secured(both, older, root))
     steps.add(await narrow(narrowed))
     steps.add(await idle(closing))
     steps.add(await endless(hollow))
+    steps.add(await untabled(tableless))
     for step in steps {
         if step is Error(e) {
             print($"failed: {e}")
@@ -355,19 +412,23 @@ async Result<void, IoError> main() {
     var narrowPort = Channel<int>(1)
     var closingPort = Channel<int>(1)
     var hollowPort = Channel<int>(1)
+    var tablelessPort = Channel<int>(1)
     var narrowed = other(HttpOptions { http2 = Http2Options { maxStreams = 2 } }, narrowPort.sender(), token.clone())
     var closing = other(HttpOptions { idleTimeout = 300 }, closingPort.sender(), token.clone())
     var narrow = await narrowPort.receiveAsync() ?? panic("a port")
     var idler = await closingPort.receiveAsync() ?? panic("a port")
     var nothing = hollow(hollowPort.sender(), token.clone())
     var endless = await hollowPort.receiveAsync() ?? panic("a port")
+    var none = tableless(tablelessPort.sender(), token.clone())
+    var untabled = await tablelessPort.receiveAsync() ?? panic("a port")
 
     var ports = server.ports()
-    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, endless, pems["root"].clone(), stop)
+    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, endless, untabled, pems["root"].clone(), stop)
     try await server.runAsync(token)
     await asking
     try await narrowed
     try await closing
     try await nothing
+    try await none
     return Ok()
 }

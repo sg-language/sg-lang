@@ -5245,7 +5245,7 @@ impl<'a> Emitter<'a> {
                     "static inline {held}* sg_ats_{name}({array}* v, int64_t at, const sg_sum* sum, const char* loc) {{ if (__builtin_expect((uint64_t)at >= (uint64_t){length}, 0)) sg_item_sum_fail(at, {length}, sum, loc); return &v->items[at]; }}"
                 );
                 if self.droppable(item) {
-                    let (drop, forget) = (self.item_drop(item, "v->items[i]"), self.move_of(item, "v->items[i]"));
+                    let (drop, forget) = (self.item_drop(item, "v->items[i]"), self.emptied(item, "v->items[i]"));
                     let run = self.end_may_panic(item).then(|| self.run_glue(item, &held));
                     let _ = writeln!(
                         self.glue_protos,
@@ -5275,7 +5275,7 @@ impl<'a> Emitter<'a> {
                         let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ {ended} }}");
                     }
                     let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ {array} ended = *v; sg_drop_from_{name}(&ended, 0); }}");
-                    let _ = writeln!(self.glue, "static inline {array} sg_move_{name}({array}* v) {{ {array} out = *v; for (int64_t i = 0; i < {length}; i++) (void){forget}; return out; }}");
+                    let _ = writeln!(self.glue, "static inline {array} sg_move_{name}({array}* v) {{ {array} out = *v; for (int64_t i = 0; i < {length}; i++) {forget} return out; }}");
                 }
             }
             // A window onto items that something else holds: where they are and how many.
@@ -6689,6 +6689,15 @@ impl<'a> Emitter<'a> {
     /// The C expression that takes the value out of `place` and leaves it empty.
     fn move_of(&self, ty: &Ty, place: &str) -> String {
         format!("sg_move_{}(&{place})", mangle(ty).expect("what is moved has a C type"))
+    }
+
+    /// The C statement that leaves `place` empty, a part of a value that was copied out whole: a
+    /// struct is not copied once more for it.
+    fn emptied(&self, ty: &Ty, place: &str) -> String {
+        match ty {
+            Ty::Struct(_) => format!("sg_empty_{}(&{place});", mangle(ty).expect("what is moved has a C type")),
+            _ => format!("(void){};", self.move_of(ty, place)),
+        }
     }
 
     /// The address of what the static `name` holds, as a `T*`: where it lies, or, for one whose
@@ -9238,7 +9247,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(drops, "    {}", self.part_drop(&ty, &place, false, later));
                 let _ = writeln!(deep_drops, "    {}", self.part_drop(&ty, &place, true, later));
                 steps.push(self.step_part(&ty, &place, later));
-                let _ = writeln!(forgets, "    (void){};", self.move_of(&ty, &place));
+                let _ = writeln!(forgets, "    {}", self.emptied(&ty, &place));
                 parts.push(Ending { ty, place, later });
             }
         }
@@ -9318,9 +9327,10 @@ impl<'a> Emitter<'a> {
             drops = format!("    sg_dropd_S_{name}(v, 0);\n");
         }
         if !drops.is_empty() {
-            let _ = writeln!(self.glue_protos, "static inline void sg_drop_S_{name}(S_{name}* v);\nstatic inline S_{name} sg_move_S_{name}(S_{name}* v);");
+            let _ = writeln!(self.glue_protos, "static inline void sg_drop_S_{name}(S_{name}* v);\nstatic inline void sg_empty_S_{name}(S_{name}* v);\nstatic inline S_{name} sg_move_S_{name}(S_{name}* v);");
             let _ = writeln!(self.glue, "static inline void sg_drop_S_{name}(S_{name}* v) {{\n{drops}}}");
-            let _ = writeln!(self.glue, "static inline S_{name} sg_move_S_{name}(S_{name}* v) {{\n    S_{name} out = *v;\n{forgets}    return out;\n}}");
+            let _ = writeln!(self.glue, "static inline void sg_empty_S_{name}(S_{name}* v) {{\n{forgets}}}");
+            let _ = writeln!(self.glue, "static inline S_{name} sg_move_S_{name}(S_{name}* v) {{ S_{name} out = *v; sg_empty_S_{name}(v); return out; }}");
         }
         Ok(())
     }

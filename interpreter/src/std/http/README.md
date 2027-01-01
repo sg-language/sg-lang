@@ -24,13 +24,15 @@ The types are seen from every file of a program, with no `require` line and no `
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the second try of an address that says nothing (choice 4408), the policy of addresses, the handlers, HTTPS, redirects, the opening of a compressed body, and an answer over a stream of a handler (choices 4037 to 4039).
 - `url.sg`: `Url`.
 - `headers.sg`: `HttpHeaders` and `HttpMethod`.
-- `http2.sg`: the server of HTTP/2 (choices 3509 to 3518): a connection's task reads and writes its frames, and each
-  stream is served by the server of HTTP/1.1 over a pipe of its own, whose request the connection writes from the
-  headers HPACK decoded and whose answer it turns into frames; the bounds against attacks and the stop.
+- `http2.sg`: the server of HTTP/2 (choices 3509 to 3518 and 4640): a connection's stream is split into its halves, and
+  one task reads its frames while another writes them. Each stream is served by the server of HTTP/1.1 in a task of its
+  own, over a pipe: the request is given as the fields HPACK decoded, and the answer is written by that task as frames
+  straight into what the connection writes next, as far as the client's windows and the room there go. The bounds
+  against attacks and the stop. A stream that cannot be split, a program's own, is read and written in turn.
 - `http2client.sg`: the client of HTTP/2 (choice 3517): a connection the pool holds, read and written in turn by the
   tasks that wait on it, and the pipe each request goes over through the client of HTTP/1.1, its head turned into
   `HEADERS` and its answer's frames back into HTTP/1.1.
-- `http2stream.sg`: what both sides keep of a stream, its windows, and the queue of its frames.
+- `http2stream.sg`: what both sides keep of a stream: its windows, its body, and its head as `HEADERS`.
 - `frames.sg` and `hpack.sg`: the frames of HTTP/2 and HPACK (choices 3509 and 3514), which the server and the client
   speak; nothing public. `interpreter/tests/probes/http2.sg` tests them from inside the module, run by
   `cargo test --release --lib the_frames_of_http2`.

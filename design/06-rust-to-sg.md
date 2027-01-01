@@ -802,7 +802,6 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | Versions of an API: axum has none; a `Router` nested for each of `/v1` and `/v2`, a `Path` or a header read and matched by hand, or a layer of `tower` that picks a router | a router or a framework of a package, serving an `IHttpApplication` | not in SG | `std` has no router, no endpoints of functions and no versions of an API |
 | What an API says of its versions: axum has none; headers `Sunset` and `Deprecation` set by hand in a handler or a layer of `tower` for each version | a router or a framework of a package, serving an `IHttpApplication` | not in SG | `std` has no router, no endpoints of functions and no versions of an API |
 | A check that needs the handler's values: axum's `middleware::from_fn` that takes `Path<OrderKey>` itself, added with `route_layer` | a router or a framework of a package, serving an `IHttpApplication` | not in SG | `std` has no router, no endpoints of functions and no versions of an API |
-| hyper's client, HTTP/2 | none yet | designed | <!-- site: leave out -->Later slices (1765)<!-- site: end --> |
 
 ## Time
 

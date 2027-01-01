@@ -2665,15 +2665,29 @@ fn compiled_small_pools() {
 /// task waits, not while a loop looks at it.
 #[test]
 fn compiled_source_let_go_as_it_fires() {
+    clock_program("let_go", "20 rounds\ndone\n");
+}
+
+/// A source whose time is moved (`cancelAfter`) while the clock is about to cancel it
+/// (`tests/clock/moved.sg`), built the same way, so that the clock waits between looking at the
+/// time and cancelling: the time before never cancels a source that `cancelAfter` left uncancelled.
+#[test]
+fn compiled_source_moved_as_it_fires() {
+    clock_program("moved", "cancelled by a time that was moved: 0\n");
+}
+
+/// Builds `tests/clock/{name}.sg` as it is and, with the pauses of `-DSG_PAUSE_WAKES`, under the
+/// address sanitizer and the thread sanitizer, and asks each to print `expected`.
+fn clock_program(name: &str, expected: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Err(error) = sg::cc::compiler() {
         panic!("{error}: the back end cannot be tested");
     }
-    let work = root.join("target").join("compiled-clock");
+    let work = root.join("target").join(format!("compiled-clock-{name}"));
     std::fs::create_dir_all(&work).unwrap();
-    let source = std::fs::read_to_string(root.join("tests/clock/let_go.sg")).unwrap();
-    let c_file = work.join("let_go.c");
-    std::fs::write(&c_file, sg::emit_c(&source, "let_go.sg", true).unwrap()).unwrap();
+    let source = std::fs::read_to_string(root.join(format!("tests/clock/{name}.sg"))).unwrap();
+    let c_file = work.join(format!("{name}.c"));
+    std::fs::write(&c_file, sg::emit_c(&source, &format!("{name}.sg"), true).unwrap()).unwrap();
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
     // (the label, the flags of the sanitizer)
     let mut builds: Vec<(&str, Vec<String>)> = vec![("plain", Vec::new())];
@@ -2684,23 +2698,23 @@ fn compiled_source_let_go_as_it_fires() {
         }
     }
     let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
-        let binary = program_at(&work, &format!("let_go-{label}"));
+        let binary = program_at(&work, &format!("{name}-{label}"));
         let mut cc = c_command();
         cc.args(["-std=c11", "-O1", "-g"]);
         if label.starts_with("paused") {
             cc.arg("-DSG_PAUSE_WAKES");
         }
         let built = cc.args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
-        assert!(built.status.success(), "the C compiler rejected let_go.sg ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
-        let run = output_within(&mut std::process::Command::new(&binary), &format!("let_go-{label}"));
+        assert!(built.status.success(), "the C compiler rejected {name}.sg ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("{name}-{label}"));
         let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
-        (actual != "20 rounds\ndone\n").then(|| format!("--- let_go ({label})\n{actual}"))
+        (actual != expected).then(|| format!("--- {name} ({label})\n{actual}"))
     })
     .into_iter()
     .flatten()
     .collect();
     if sanitizers && cfg!(windows) {
-        eprintln!("thread sanitizer: not on Windows; the source let go as it fires ran under the others");
+        eprintln!("thread sanitizer: not on Windows; {name}.sg ran under the others");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

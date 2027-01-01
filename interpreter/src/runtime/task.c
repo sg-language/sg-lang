@@ -2879,7 +2879,10 @@ enum { SG_WAITING, SG_OVER, SG_CANCELLED };
 /* `armed`: when the source's own delay (`clock`) is due on the clock, 0 while it is not there;
    `want`: when it is to cancel itself, as `after` or the last `cancelAfter` said. A `want` later
    than `armed` is only written down, and the clock puts the delay back for it when `armed`
-   comes (1720). */
+   comes (1720). `want` is `SG_WANT_OVER` once the clock has begun to cancel the source, for good: that
+   and a new time are written in one step each, so that of a clock and a `cancelAfter` which meet one
+   comes first, and a source whose time was moved is never cancelled by the time before (4640). */
+enum { SG_WANT_OVER = -1 };
 typedef struct sg_cancel {
     int64_t refs;
     int cancelled;
@@ -3701,10 +3704,15 @@ static void sg_cancel_clock_over(sg_delay* d) {
     /* In the tests with pauses: a reference to the source let go now finds the clock between
        taking the source off and cancelling it (`ok_cancel_let_go_as_it_fires`). */
     SG_WAKE_PAUSE();
-    if (!c->cancelled && __atomic_load_n(&c->want, __ATOMIC_SEQ_CST) > d->due) {
-        sg_cancel_arm(c, NULL);
-        return;
-    }
+    int64_t want = __atomic_load_n(&c->want, __ATOMIC_SEQ_CST);
+    do {
+        if (!c->cancelled && want > d->due) {
+            sg_cancel_arm(c, NULL);
+            return;
+        }
+        /* And one whose time is moved now (`tests/clock/moved.sg`). */
+        SG_WAKE_PAUSE();
+    } while (!__atomic_compare_exchange_n(&c->want, &want, SG_WANT_OVER, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST));
     __atomic_store_n(&c->armed, 0, __ATOMIC_SEQ_CST);
     sg_cancel_held(c);
     SG_KEPT(-1);
@@ -3728,17 +3736,19 @@ static sg_cancel* sg_cancel_after(int32_t ms, const char* loc) {
     return c;
 }
 /* `source.cancelAfter(ms)` (1720): the source cancels itself `ms` from now, in place of the time
-   it had, as C#'s `CancelAfter`; a cancelled source stays as it is. A time no sooner than the one
-   on the clock is one atomic store, which a server can make before each request: the clock puts
-   the source back for it when the earlier time comes. A sooner time, or a source not on the
-   clock yet, takes the clock's lock. */
+   it had, as C#'s `CancelAfter`; a cancelled source stays as it is, as does one the clock has begun to
+   cancel, which is cancelled when this returns: whoever sets a source again asks after it whether the
+   time before came first. A time no sooner than the one on the clock is one atomic step, which a server
+   can make before each request: the clock puts the source back for it when the earlier time comes. A
+   sooner time, or a source not on the clock yet, takes the clock's lock. */
 static void sg_cancel_after_again(sg_cancel* c, int32_t ms, const char* loc) {
     if (ms < 0) sg_panicf(loc, "`cancelAfter(%d)`: a time is not negative", (int)ms);
     if (sg_cancelled(c)) return;
     int64_t due = sg_now_late() + (int64_t)ms * 1000000;
-    __atomic_store_n(&c->want, due, __ATOMIC_SEQ_CST);
+    int64_t want = __atomic_load_n(&c->want, __ATOMIC_SEQ_CST);
+    while (want != SG_WANT_OVER && !__atomic_compare_exchange_n(&c->want, &want, due, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
     int64_t armed = __atomic_load_n(&c->armed, __ATOMIC_SEQ_CST);
-    if (ms > 0 && armed != 0 && armed <= due) return;
+    if (ms > 0 && want != SG_WANT_OVER && armed != 0 && armed <= due) return;
     sg_mtx_lock(&sg_clock_lock);
     if (ms == 0) {
         sg_cancel_held(c);

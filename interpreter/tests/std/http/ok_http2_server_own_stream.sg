@@ -1,0 +1,282 @@
+// `HttpServer` over HTTP/2 on a stream of the program's own (`serveConnectionAsync`), which nobody
+// can split: its reading and its writing half take it in turns, and a write goes before the read
+// that waits (choice 4640). Forty tasks call over one connection, with small requests, answers
+// larger than a window, and bodies that come back as they are sent. The stream says that no two
+// calls are ever in it at the same time, and that it was closed once. Then a client that reads nothing for
+// a while has the server write, and so not read: no time of that is held against the body it still sends.
+//
+// The windows of the server are as small as they may be: on such a stream it does not read while it
+// writes, and the client of the library does not either, so what the client has on its way has to
+// find room in the buffers of the system.
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/back" {
+            // Each piece goes back as it comes.
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            try await ctx.response.beginAsync(200, "text/plain")
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                try await ctx.response.writeAsync(buffer[0..n])
+            }
+            return await ctx.response.endAsync()
+        }
+        if path == "/big" {
+            return await ctx.response.respondAsync(200, "text/plain", "b".repeat(Big).asBytes())
+        }
+        return await ctx.response.respondAsync(200, "text/plain", path.asBytes())
+    }
+}
+
+// More than the window of a stream.
+const nint Big = 900000
+// More than the window of the connection to the server.
+const nint Body = 100000
+
+// What the stream was asked for: calls in it now, whether two ever were, and how often it was closed.
+struct Seen {
+    int inside
+    bool together
+    int closed
+}
+
+// A connection that is no more than an `IStream`.
+struct Own<T> : IStream where T : IStream {
+    T inner
+    shared locked Seen seen
+
+    void enter(read this) {
+        lock this.seen as s {
+            s.inside += 1
+            s.together = s.together || s.inside > 1
+        }
+    }
+
+    void leave(read this) {
+        lock this.seen as s {
+            s.inside -= 1
+        }
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        this.enter()
+        var done = await this.inner.readBytesAsync(ref buffer, token)
+        this.leave()
+        return done
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        this.enter()
+        var done = await this.inner.writeBytesAsync(bytes, token)
+        this.leave()
+        return done
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.inner.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        this.enter()
+        var done = await this.inner.writePiecesAsync(pieces, token)
+        this.leave()
+        return done
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    // The connection closes as it goes.
+    public Result<void, IoError> close(this) {
+        lock this.seen as s {
+            s.closed += 1
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.close()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.inner.closeSending()
+    }
+}
+
+async Result<List<byte>, HttpClientError> call(read HttpClient api, HttpRequestMessage request) {
+    var answer = try await api.sendAsync(request, CancellationToken.None)
+    return await answer.readAllBytesAsync(CancellationToken.None)
+}
+
+// How many of its four calls came back right.
+async int calls(shared HttpClient api, string base, int number) {
+    var right = 0
+    for round in 0..4 {
+        var kind = (number + round) % 4
+        var path = kind == 0 && number < 2 ? "/big" : kind == 1 && number < 8 ? "/back" : $"/text/{number}/{round}".toString()
+        var url = Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+        var request = HttpRequestMessage(path == "/back" ? HttpMethod.Post : HttpMethod.Get, url)
+        var expected = path.clone()
+        if path == "/big" {
+            expected = "b".repeat(Big)
+        } else if path == "/back" {
+            expected = $"{(char)('a' + number % 26)}".toString().repeat(Body)
+            var body = List<byte>()
+            body.addAll(expected.asBytes())
+            request.body = HttpBody.Bytes(body)
+        }
+        if (await call(api, request)) is Ok(came) && came[..] == expected.asBytes() {
+            right += 1
+        }
+    }
+    return right
+}
+
+async void talk(string base, CancellationSource stop) {
+    // No limit of time: a slow machine that interprets this takes long.
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, maxConnectionsPerOrigin = 1, timeout = 0 }
+    var api = new shared HttpClient(options)
+    var tasks = List<Task<int>>()
+    for i in 0..40 {
+        tasks.add(calls(share api, base.clone(), i))
+    }
+    var right = 0
+    for one in await Task.whenAll(tasks) {
+        right += one
+    }
+    print($"{right} of 160 calls came back right")
+    stop.cancel()
+}
+
+void putFrame(ref List<byte> out, byte kind, byte flags, byte stream, read byte[] payload) {
+    var n = payload.length()
+    var head = byte[9] { (byte)(n >> 16 & 255), (byte)(n >> 8 & 255), (byte)(n & 255), kind, flags, 0, 0, 0, stream }
+    out.addAll(head)
+    out.addAll(payload)
+}
+
+// The headers of a request, `method` by its number in the static table.
+List<byte> request(byte method, read string path) {
+    var block = List<byte> { method, 0x86, 0x04, (byte)path.length() }
+    block.addAll(path.asBytes())
+    block.add(0x01)
+    block.add(4)
+    block.addAll("here".asBytes())
+    return block
+}
+
+// Asks for an answer larger than the buffers of the socket and reads nothing for three times as long as the
+// server gives a body; then sends the body of its other request, and reads.
+async Result<void, IoError> late(string socket) {
+    var unix = try await UnixStream.connectAsync(socket)
+    var out = List<byte>()
+    out.addAll("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".asBytes())
+    // Windows of 1 MB, of each stream and of the connection.
+    putFrame(ref out, 4, 0, 0, byte[6] { 0, 4, 0, 16, 0, 0 })
+    putFrame(ref out, 8, 0, 0, byte[4] { 0, 16, 0, 0 })
+    var big = request(0x82, "/big")
+    var back = request(0x83, "/back")
+    putFrame(ref out, 1, 5, 1, big[..])
+    putFrame(ref out, 1, 4, 3, back[..])
+    try await unix.writeBytesAsync(out[..])
+    await Task.delay(900)
+    var body = List<byte>()
+    putFrame(ref body, 0, 1, 3, "late".asBytes())
+    try await unix.writeBytesAsync(body[..])
+    var got = List<byte>()
+    var buffer = byte[16384](0)
+    nint at = 0
+    nint large = 0
+    var said = ""
+    var ended = 0
+    while ended < 2 {
+        var left = got.length() - at
+        var length = left < 9 ? 0 : (nint)got[at] << 16 | (nint)got[at + 1] << 8 | (nint)got[at + 2]
+        if left < 9 || left < 9 + length {
+            var rest = List<byte>()
+            rest.addAll(got[at..])
+            got = rest
+            at = 0
+            var n = try await unix.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[..n])
+            continue
+        }
+        var kind = got[at + 3]
+        var mine = got[at + 8] == 3
+        if kind == 0 && mine {
+            said.write(string.fromUtf8(got[at + 9..at + 9 + length]) ?? "?")
+        } else if kind == 0 {
+            large += length
+        } else if kind == 3 {
+            said.write(mine ? " reset" : "")
+        }
+        ended += kind == 3 || (kind < 2 && (got[at + 4] & 1) != 0) ? 1 : 0
+        at += 9 + length
+    }
+    print($"read late: {large} bytes of one answer, and '{said}' of the other")
+    return Ok()
+}
+
+async void lateOne(string socket) {
+    if await late(socket) is Error(e) {
+        print($"the late client failed: {e}")
+    }
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    // No limit of time here either.
+    var options = HttpOptions { http2 = Http2Options { connectionWindow = 65535, streamWindow = 65535 }, minBodyRate = 0, minAnswerRate = 0 }
+    var server = HttpServer(Site {}, HttpServerOptions { connection = options, stopOnSignals = false })
+    var seen = new shared locked Seen { inside = 0, together = false, closed = 0 }
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = talk($"http://127.0.0.1:{listener.port()}".toString(), stop)
+    var stream = try await listener.acceptAsync(token)
+    // The client's connection ends with the client, and with it the serving of it.
+    await server.serveConnectionAsync(Own { inner = stream, seen = share seen }, ListenOptions { protocols = HttpProtocols.Http2 })
+    await asking
+    lock seen as s {
+        print($"two calls in the stream at once: {s.together}, closed {s.closed} time, {s.inside} left in it")
+        s.closed = 0
+    }
+
+    var folder = try await Directory.createTempAsync()
+    var socket = $"{folder}/own.sock".toString()
+    var local = try UnixListener.bind(socket)
+    var quick = HttpServer(Site {}, HttpServerOptions { connection = HttpOptions { minBodyRate = 1000, bodyRateGrace = 300 }, stopOnSignals = false })
+    var slow = lateOne(socket)
+    var other = try await local.acceptAsync(CancellationToken.None)
+    await quick.serveConnectionAsync(Own<UnixStream> { inner = other, seen = share seen }, ListenOptions { protocols = HttpProtocols.Http2 })
+    await slow
+    try await Directory.deleteAllAsync(folder)
+    lock seen as s {
+        print($"two calls in the stream at once: {s.together}, closed {s.closed} time, {s.inside} left in it")
+    }
+    return Ok()
+}

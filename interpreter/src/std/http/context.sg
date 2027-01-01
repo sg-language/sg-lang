@@ -44,7 +44,7 @@ TraceId httpTraceOf(read HttpReading reading, ref Random random) {
     nint found = -1
     var seen = 0
     for i in 0..reading.headerCount() {
-        if httpSameName(reading.headerName(i).asBytes(), "traceparent".asBytes()) {
+        if reading.headerIs(i, "traceparent".asBytes()) {
             seen += 1
             found = i
         }
@@ -93,7 +93,7 @@ public struct HttpWeighed<from request> {
 // is left out.
 yield HttpWeighed httpWeighed(read HttpReading reading, read string name) from reading {
     for i in 0..reading.headerCount() {
-        if !httpSameName(reading.headerName(i).asBytes(), name.asBytes()) {
+        if !reading.headerIs(i, name.asBytes()) {
             continue
         }
         var list = reading.headerValue(i)
@@ -230,7 +230,7 @@ string? httpCookie(read HttpReading reading, read string name) {
     nint from = 0
     nint to = 0
     for i in 0..reading.headerCount() {
-        if !httpSameName(reading.headerName(i).asBytes(), "cookie".asBytes()) {
+        if !reading.headerIs(i, "cookie".asBytes()) {
             continue
         }
         var line = reading.headerValue(i)
@@ -349,11 +349,8 @@ Result<string, HttpHeaderError> httpSetCookie(read string name, read string valu
         }
         var expires = options.expires
         if expires is not null {
-            // `httpDate` writes over the 29 bytes of its list.
-            var date = List<byte>.repeat(0, 29)
-            httpDate(ref date, expires.unixSeconds())
             line.addAll("; Expires=".asBytes())
-            line.addAll(date[..])
+            line.addAll(httpDate(expires.unixSeconds()))
         }
     }
     if options.secure {

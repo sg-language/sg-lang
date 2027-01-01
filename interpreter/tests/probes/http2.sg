@@ -22,8 +22,9 @@ string tableOf(read HpackDecoder decoder) {
     var fields = HpackFields.create()
     for i in 0..decoder.count {
         nint nameStart = fields.bytes.length()
-        nint nameLength = decoder.copy(62 + i, true, ref fields.bytes, 1000000)
-        fields.mark(nameStart, nameStart + nameLength)
+        var kind = HpackKind { name = HpackName.Other, value = HpackValue.Plain }
+        nint nameLength = decoder.copy(62 + i, true, ref fields.bytes, 1000000, ref kind)
+        fields.mark(nameStart, nameStart + nameLength, kind)
     }
     return linesOf(fields)
 }
@@ -48,7 +49,8 @@ Http2Code headChecked(read string hex) {
 
 Http2Code applied(read string hex) {
     var peer = Http2Peer {}
-    return peer.apply(bytesOf(hex))
+    bool tell = false
+    return peer.apply(bytesOf(hex), ref tell)
 }
 
 string huffman(read string text) {
@@ -149,6 +151,96 @@ test "every byte through Huffman and back" {
     assert(hpackString(out, ref at, ref back, 511) == HpackEnd.TooLarge)
 }
 
+// Huffman at its simplest, a bit at a time.
+HpackEnd slowly(read byte[] text, ref List<byte> out, nint room) {
+    uint code = 0
+    int length = 0
+    nint made = 0
+    for i in 0..text.length() * 8 {
+        code = (code << 1) | ((uint)text[i / 8] >> (int)(7 - i % 8)) & 1
+        length += 1
+        if length > 30 {
+            return HpackEnd.Broken
+        }
+        if code < HpackHuffmanFirst[length] || code - HpackHuffmanFirst[length] >= HpackHuffmanCount[length] {
+            continue
+        }
+        int symbol = HpackHuffmanSymbols[HpackHuffmanOffset[length] + (nint)(code - HpackHuffmanFirst[length])]
+        if symbol == 256 {
+            return HpackEnd.Broken
+        }
+        if made == room {
+            return HpackEnd.TooLarge
+        }
+        out.add((byte)symbol)
+        made += 1
+        code = 0
+        length = 0
+    }
+    return length > 7 || code != ((uint)1 << length) - 1 ? HpackEnd.Broken : HpackEnd.Whole
+}
+
+test "Huffman by eight bytes at once, beside a bit at a time" {
+    var random = Random.fromSeed(7541)
+    var ends = nint[3] { 0, 0, 0 }
+    for _ in 0..500 {
+        // Letters, whose codes are short, and one byte in eight of any kind; then the bytes of their
+        // codes, some of them cut or changed.
+        var text = List<byte>()
+        for _ in 0..random.nextInt(0, 60) {
+            text.add((byte)(random.nextInt(0, 8) == 0 ? random.nextInt(0, 256) : random.nextInt(97, 123)))
+        }
+        var coded = List<byte>()
+        hpackPutString(ref coded, text)
+        nint at = 0
+        _ = hpackInteger(coded, ref at, 7)
+        nint end = coded.length()
+        if end > at && random.nextInt(0, 4) == 0 {
+            end -= 1
+        }
+        if end > at && random.nextInt(0, 4) == 0 {
+            coded[random.nextInt((int)at, (int)end)] = (byte)random.nextInt(0, 256)
+        }
+        nint room = random.nextInt(0, 4) == 0 ? random.nextInt(0, 30) : 1000
+        var fast = List<byte>()
+        var slow = List<byte>()
+        var said = hpackHuffmanDecode(coded[at..end], ref fast, room)
+        assert(said == slowly(coded[at..end], ref slow, room))
+        assert(said == HpackEnd.Broken || fast == slow)
+        ends[said == HpackEnd.Whole ? 0 : said == HpackEnd.TooLarge ? 1 : 2] += 1
+    }
+    assert(ends[0] > 100 && ends[1] > 20 && ends[2] > 100)
+}
+
+test "what a field is, by its name, whichever way it comes" {
+    for i in 1..62 {
+        nint start = HpackStaticStarts[i - 1]
+        nint length = HpackStaticNameLengths[i - 1]
+        assert(hpackStaticName(i) == HpackName.of(HpackStaticText.asBytes()[start..start + length]))
+    }
+    assert(HpackName.of("te".asBytes()) == HpackName.Te)
+    assert(HpackName.of("x-other".asBytes()) == HpackName.Other)
+    var refused = string[8] { "", "X-Upper", "a b", ":other", "connection", "keep-alive", "upgrade", "proxy-connection" }
+    for wrong in refused {
+        assert(HpackName.of(wrong.asBytes()) == HpackName.Wrong)
+    }
+    assert(HpackValue.of("".asBytes()) == HpackValue.Plain)
+    assert(HpackValue.of("a\tb c".asBytes()) == HpackValue.Plain)
+    assert(HpackValue.of("a\u{1}b".asBytes()) == HpackValue.Odd)
+    assert(HpackValue.of(" a".asBytes()) == HpackValue.Spaced)
+    assert(HpackValue.of("a\t".asBytes()) == HpackValue.Spaced)
+    assert(HpackValue.of("a\rb ".asBytes()) == HpackValue.Wrong)
+    // Written out into the table, its name alone from the table with another value, and pointed at.
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    assert(decoder.decode(bytesOf("4002746501200f2f0178be"), ref fields, 65536, 100) == HpackEnd.Whole)
+    assert(fields.count() == 3)
+    for i in 0..3 {
+        assert(fields.kinds[i].name == HpackName.Te)
+        assert(fields.kinds[i].value == (i == 1 ? HpackValue.Plain : HpackValue.Spaced))
+    }
+}
+
 test "the encoder: the static table, Huffman, and what is never indexed" {
     assert(field(":status", "200") == "88")
     assert(field(":status", "404") == "8d")
@@ -230,6 +322,43 @@ test "a block past the limits stops where it passes them" {
     assert(decoded($"000161ff49{all}".toString(), 60) == HpackEnd.TooLarge)
     // With room for it, the same string is the code of the end of a string, and broken.
     assert(decoded($"000161ff49{all}".toString(), 1000) == HpackEnd.Broken)
+}
+
+test "the cookies of a request are one header, however many fields bring them" {
+    // `cookie: a=b`, its name from the static table, two hundred times after three other fields.
+    var cookies = "0f1103613d62".repeat(200)
+    assert(decoded($"828486{cookies}".toString(), 65536, 4) == HpackEnd.Whole)
+    assert(decoded($"828486{cookies}".toString(), 65536, 3) == HpackEnd.TooLarge)
+    assert(decoded($"{cookies}828486".toString(), 65536, 3) == HpackEnd.TooLarge)
+}
+
+// Whether a request with these fields is one that RFC 9113 lets be: a name and its value, one after
+// the other.
+bool taken(read List<string> named) {
+    var block = ""
+    for i in 0..named.length() / 2 {
+        block.write(field(named[2 * i], named[2 * i + 1]))
+    }
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    assert(decoder.decode(bytesOf(block), ref fields, 65536, 100) == HpackEnd.Whole)
+    long declared = -1
+    bool chunked = false
+    bool isHead = false
+    return http2Request(ref fields, true, ref declared, ref chunked, ref isHead) is not null
+}
+
+test "a request names a path, and one host that is not empty" {
+    assert(taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/a?b", ":authority", "x" }))
+    assert(taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/", "host", "x" }))
+    assert(taken(List<string> { ":method", "OPTIONS", ":scheme", "http", ":path", "*", ":authority", "x" }))
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "*", ":authority", "x" }))
+    // A whole URL, whose host would stand for the one named.
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "http://y/a", ":authority", "x" }))
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "a", ":authority", "x" }))
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/", ":authority", "" }))
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/", "host", "" }))
+    assert(!taken(List<string> { ":method", "GET", ":scheme", "http", ":path", "/", ":authority", "x", "host", "y" }))
 }
 
 test "the table takes the oldest away, and a field larger than it empties it" {
@@ -337,8 +466,9 @@ test "settings, as a side sends them" {
     ids.add(Http2EnablePush)
     values.add(0)
     http2PutSettings(ref out, ids, values)
+    bool tell = false
     assert(Http2Head.of(out).check(16384) == Http2Code.NoError)
-    assert(peer.apply(out[9..]) == Http2Code.NoError)
+    assert(peer.apply(out[9..], ref tell) == Http2Code.NoError && !tell)
     assert(peer.maxStreams == 100 && peer.initialWindow == 786432 && peer.maxFrame == 16777215 && !peer.enablePush)
     assert(peer.headerTableSize == 4096 && peer.maxHeaderList is null)
     assert(applied("000200000002") == Http2Code.ProtocolError)
@@ -347,6 +477,12 @@ test "settings, as a side sends them" {
     assert(applied("000500003fff") == Http2Code.ProtocolError)
     assert(applied("000501000000") == Http2Code.ProtocolError)
     assert(applied("000500004000") == Http2Code.NoError)
+    // A table of headers that gets smaller than it began is told of by the next block, once: not one of
+    // 8,192 bytes, nor one of 4,096 after it; one of 1,024, and then not one of 0.
+    assert(peer.apply(bytesOf("000100002000000100001000"), ref tell) == Http2Code.NoError && !tell)
+    assert(peer.apply(bytesOf("000100000400"), ref tell) == Http2Code.NoError && tell)
+    tell = false
+    assert(peer.apply(bytesOf("000100000000"), ref tell) == Http2Code.NoError && !tell)
 }
 
 test "the frames a side writes" {
@@ -362,17 +498,102 @@ test "the frames a side writes" {
     for i in 0..25 {
         block.add((byte)i)
     }
+    bool tell = false
     out.clear()
-    http2PutHeaders(ref out, 1, block, true, 10)
+    http2PutHeaders(ref out, 1, block, true, 10, ref tell)
     assert(Hex.encode(out[..9]) == "00000a010100000001")
     assert(Hex.encode(out[19..28]) == "00000a090000000001")
     assert(Hex.encode(out[38..47]) == "000005090400000001")
     assert(out.length() == 47 + 5)
+    // One that says first that this side keeps no table, as the one after it does not.
+    tell = true
+    out.clear()
+    http2PutHeaders(ref out, 1, block, true, 10, ref tell)
+    assert(Hex.encode(out[..11]) == "00000a0101000000012000")
+    assert(Hex.encode(out[38..47]) == "000006090400000001")
+    assert(out.length() == 47 + 6 && !tell)
     // An empty block is one `HEADERS` frame.
     out.clear()
-    http2PutHeaders(ref out, 3, List<byte>(), false, 16384)
+    http2PutHeaders(ref out, 3, List<byte>(), false, 16384, ref tell)
     assert(Hex.encode(out) == "000000010400000003")
     assert(http2CodeNumber(Http2Code.Http11Required) == 13)
+}
+
+// A stream of the server's whose request has a body, of no length told when `chunked`.
+Http2Stream receiving(bool chunked) {
+    return Http2Stream {
+        key = 1, id = 1, requesting = false, scheme = "", abortion = new shared CancellationSource(), input = List<byte>(), inputAt = 0, inputEnded = false, chunked = chunked,
+        declared = -1, received = 0, unread = 0, credit = 0, window = 786432, answering = Http2Answering.Head, left = 0, head = List<byte>(), isHead = false, trailers = null,
+        opening = null, data = List<byte>(), dataAt = 0, frameAt = 0, frameBytes = -1, frameIn = -1, sendWindow = 65535, pace = Http2Pace {}, taskEnded = false,
+        endSent = false, reset = false, resetWith = null, resetSent = false, refused = false, turn = null, waits = Http2Wait.Nothing, ending = null
+    }
+}
+
+// `bytes` of its body come in one frame, as the connection keeps them.
+void come(ref Http2Stream stream, nint bytes) {
+    if stream.chunked {
+        httpHex(ref stream.input, bytes)
+        stream.input.addAll("\r\n".asBytes())
+    }
+    stream.input.addAll(List<byte>.repeat('x', bytes))
+    if stream.chunked {
+        stream.input.addAll("\r\n".asBytes())
+    }
+    stream.unread += bytes
+}
+
+test "a body that comes as fast as it is read is let go of as it is read" {
+    var stream = receiving(false)
+    var buffer = List<byte>.repeat(0, 16384)
+    nint body = 0
+    nint most = 0
+    // 200,000 bytes wait to be read all the while that 8 MB come and go.
+    come(ref stream, 200000)
+    for _ in 0..500 {
+        come(ref stream, 16384)
+        assert(stream.give(ref buffer, ref body) == 16384 && body == 16384)
+        most = most.max(stream.input.length())
+    }
+    assert(most < 500000)
+    assert(stream.unread == 200000 && stream.input.length() - stream.inputAt == 200000)
+}
+
+test "the framing of chunks opens no window" {
+    var stream = receiving(true)
+    // A thousand bytes, each of them framed as a chunk of 6.
+    for _ in 0..1000 {
+        come(ref stream, 1)
+    }
+    var buffer = List<byte>.repeat(0, 5000)
+    nint body = 0
+    assert(stream.give(ref buffer, ref body) == 5000 && body == 0)
+    // 500 bytes of framing and body are left, and at least the other 500 of the body were read.
+    assert(stream.give(ref buffer[..500], ref body) == 500 && body == 500)
+    assert(stream.give(ref buffer, ref body) == 500 && body == 500)
+    assert(stream.unread == 0 && stream.credit == 1000)
+}
+
+test "a client is held to the rate for the time its windows were shut" {
+    var pace = Http2Pace {}
+    assert(pace.left(0, 5000) == 0)
+    assert(pace.left(240, 5000) == 5000)
+    // A grace of 0 is a tenth of a second, and no answer is late before it was waited for.
+    assert(pace.left(240, 0) == 100)
+    // 10,000 seconds of 240 bytes.
+    pace.sent = 2400000
+    pace.waited = 9999999
+    assert(pace.left(240, 5000) == 1)
+    pace.waited += 1
+    assert(pace.left(240, 5000) == -1)
+    pace.waited = 0
+    pace.waits(false)
+    assert(pace.since is null)
+    pace.waits(true)
+    var since = pace.since
+    pace.waits(true)
+    assert(since is not null && pace.since == since)
+    pace.waits(false)
+    assert(pace.since is null)
 }
 
 // Decodes every cut of `hex`, and `hex` with each of its bytes changed to each of `into`: each

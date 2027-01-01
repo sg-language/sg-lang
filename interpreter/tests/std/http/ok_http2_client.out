@@ -34,3 +34,7 @@ a connection the server closed while idle:
   connections: 2
 a server that goes on with nothing:
   a read or a write failed: connection reset
+a server that keeps no table of headers:
+  200, told by this request: F
+  200, told by this request: T
+  200, told by this request: F

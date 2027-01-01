@@ -6,7 +6,8 @@
 // The application sees `ctx.request.majorVersion()` 2, reads bodies as streams, sends trailers;
 // streams of one connection are answered at once; `ctx.abort()` resets its stream alone, with
 // `INTERNAL_ERROR`, and the trace and the host come from the stream's head; an answer larger than the client's window waits
-// for its `WINDOW_UPDATE`. A client that opens its windows every 4 KB, and one that answers each small
+// for its `WINDOW_UPDATE`, and an answer behind three of those goes past them. Bodies that the application does not read, more
+// than the window of the connection together, open it again. A client that opens its windows every 4 KB, and one that answers each small
 // frame with a `PING`, send thousands of frames that bring no request and are answered whole
 // (choice 4501); one that lets go of three hundred streams, each after its whole answer and before
 // its end, is no attack (choice 4619). Each bound against an attacker ends its connection with
@@ -18,9 +19,22 @@
 // of the server's, which it never opens, ends its connection with `PROTOCOL_ERROR`. A stop sends
 // the two `GOAWAY` of RFC 9113, and the stream already on its way is answered, as is one that is
 // opened between the two.
+//
+// What a client does that is odd and no attack is served (choice 4640): one that keeps no table of headers
+// is told of it by the first head it gets, each of two hundred cookies comes as a field of its own, trailers
+// come after an answer that did not wait for them, a window of one byte opens a byte at a time. A small answer
+// waits for the window of the connection, which a download that is paused keeps shut, longer than a slow
+// client is given; a client that never opens it is let go of. One that asks and takes nothing in is
+// read no more once enough waits for it.
+
+// How many heads of answers were written (`/head`).
+struct Written {
+    atomic long heads
+}
 
 struct Site : IHttpApplication {
     Sender<string> told
+    shared Written written
 
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var path = ctx.request.path().clone()
@@ -72,11 +86,56 @@ struct Site : IHttpApplication {
             var counts = $"abusive {ctx.server.abusiveConnections()}".toString()
             return await ctx.response.respondAsync(200, "text/plain", counts.asBytes())
         }
+        if path == "/cookie" {
+            var cookie = ctx.request.header("cookie")
+            return await ctx.response.respondAsync(200, "text/plain", $"{(cookie is null ? 0 : cookie.length())} bytes of cookies".toString().asBytes())
+        }
+        if path == "/head" {
+            // An answer of a head alone, 16 KB of it, which no window holds back.
+            _ = this.written.heads.fetchAdd(1)
+            _ = ctx.response.headers.set("x-long", "X".repeat(16000))
+            return await ctx.response.respondAsync(204, "", "".asBytes())
+        }
+        if path == "/bursts" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            for i in 0..2 {
+                await Task.delay(i * 700)
+                try await ctx.response.writeAsync("b".repeat(200).asBytes())
+                try await ctx.response.flushAsync()
+            }
+            return await ctx.response.endAsync()
+        }
+        if path == "/deaf" {
+            // Its task goes on for a while whatever its client does.
+            var answered = await ctx.response.respondAsync(200, "text/plain", "deaf".asBytes())
+            await Task.delay(500)
+            return answered
+        }
         if path == "/held" {
             // Its task goes on after the answer, until the client lets go of the stream.
             var answered = await ctx.response.respondAsync(200, "text/plain", "held".asBytes())
             _ = await Task.delay(20000, ctx.aborted)
             return answered
+        }
+        if path == "/later" {
+            // By now the whole body of the request came, and nobody reads it.
+            await Task.delay(5)
+            return await ctx.response.respondAsync(200, "text/plain", "later".asBytes())
+        }
+        if path == "/unhurried" {
+            // Reads nothing of its body for a while.
+            await Task.delay(900)
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            var came = 0
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                came += (int)n
+            }
+            return await ctx.response.respondAsync(200, "text/plain", $"{came} bytes".toString().asBytes())
         }
         if path == "/slow" {
             _ = await this.told.sendAsync("the slow request came")
@@ -154,7 +213,12 @@ void putString(ref List<byte> out, read string text) {
 // `:authority` written with the name of the table and not indexed, then the headers given.
 List<byte> requestBlock(read string method, read string path, read List<string> headers) {
     var block = List<byte>()
-    block.add(method == "POST" ? 0x83 : 0x82)
+    if method == "HEAD" {
+        block.add(0x02)
+        putString(ref block, method)
+    } else {
+        block.add(method == "POST" ? 0x83 : 0x82)
+    }
     block.add(0x86)
     block.add(0x04)
     putString(ref block, path)
@@ -170,12 +234,16 @@ List<byte> requestBlock(read string method, read string path, read List<string> 
     return block
 }
 
-// The status of an answer, from the first field of its block: the statuses of the static table.
+// The status of an answer, from the first field of its block: a status of the static table, or one written
+// out behind the name there.
 string statusOf(read byte[] block) {
     if block.length() == 0 {
         return "none"
     }
     var first = block[0]
+    if first == 0x08 && block.length() >= 5 && block[1] == 3 {
+        return (string.fromUtf8(block[2..5]) ?? "?").clone()
+    }
     if first == 0x88 {
         return "200"
     }
@@ -312,6 +380,22 @@ struct Client<S> where S : IStream {
             putFrame(ref this.out, Data, EndStream, stream, body.asBytes())
             this.out.addAll(body.asBytes())
         }
+        return await this.flushAsync()
+    }
+
+    // A `POST` whose body comes after.
+    async Result<void, IoError> openedAsync(ref this, uint stream, read string path) {
+        var block = requestBlock("POST", path, List<string>())
+        putFrame(ref this.out, Headers, EndHeaders, stream, block[..])
+        this.out.addAll(block)
+        return await this.flushAsync()
+    }
+
+    // A frame of `bytes` of a body.
+    async Result<void, IoError> bodyAsync(ref this, uint stream, byte flags, nint bytes) {
+        var body = List<byte>.repeat('x', bytes)
+        putFrame(ref this.out, Data, flags, stream, body[..])
+        this.out.addAll(body)
         return await this.flushAsync()
     }
 
@@ -454,6 +538,88 @@ async Result<void, IoError> requests(int port) {
         }
     }
     print($"once the window opened: {came} bytes, ended {ended}".toString())
+    return Ok()
+}
+
+// Three answers wait, each for the window of its stream, which are opened the last first; one asked
+// for behind them is answered before that.
+async Result<void, IoError> past(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    // The window of the connection alone.
+    var million = List<byte>()
+    putWord(ref million, 1000000)
+    putFrame(ref client.out, WindowUpdate, 0, 0, million[..])
+    client.out.addAll(million)
+    for i in 0..3 {
+        try await client.requestAsync(2 * (uint)i + 1, "GET", "/big", List<string>(), "")
+    }
+    var came = List<long> { 0, 0, 0 }
+    while came[0] + came[1] + came[2] < 3 * 65535 {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        if frame.kind == Data {
+            came[(nint)frame.stream / 2] += frame.payload.length()
+        }
+    }
+    print($"three answers wait for their windows: {came[0]}, {came[1]}, {came[2]} bytes")
+    try await client.requestAsync(7, "GET", "/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+    for place in (List<nint> { 2, 0, 1 }) {
+        try await client.openAsync(2 * (uint)place + 1, (uint)BigBytes)
+        bool ended = false
+        while !ended {
+            var frame = try await client.nextAsync(5000)
+            if frame is null {
+                break
+            }
+            if frame.kind == Data {
+                came[(nint)frame.stream / 2] += frame.payload.length()
+                ended = (frame.flags & EndStream) != 0
+            }
+        }
+        print($"  {2 * place + 1}: {came[place]} bytes, ended {ended}")
+    }
+    return Ok()
+}
+
+// Twenty-four requests, each with a body that nobody reads, sent within the window of the connection:
+// more than it lets through once.
+async Result<void, IoError> unread(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    var body = "x".repeat(60000)
+    long window = 65535
+    for i in 0..24 {
+        uint id = 2 * (uint)i + 1
+        var block = requestBlock("POST", "/later", List<string>())
+        putFrame(ref client.out, Headers, EndHeaders, id, block[..])
+        client.out.addAll(block)
+        nint sent = 0
+        bool ended = false
+        while !ended {
+            while sent < body.length() && window > 0 {
+                nint n = (body.length() - sent).min(16384).min((nint)window)
+                putFrame(ref client.out, Data, sent + n == body.length() ? EndStream : 0, id, body.asBytes()[sent..sent + n])
+                client.out.addAll(body.asBytes()[sent..sent + n])
+                sent += n
+                window -= n
+            }
+            try await client.flushAsync()
+            var frame = try await client.nextAsync(3000)
+            if frame is null || frame.kind == GoAway {
+                print($"bodies nobody reads: {i} of 24 answered, then nothing, with {window} bytes of the window left")
+                return Ok()
+            }
+            if frame.kind == WindowUpdate && frame.stream == 0 {
+                window += (long)wordAt(frame.payload[..], 0)
+            }
+            ended = frame.stream == id && (frame.kind == Headers || frame.kind == Data) && (frame.flags & EndStream) != 0
+        }
+    }
+    print("bodies nobody reads: 24 of 24 answered")
     return Ok()
 }
 
@@ -635,6 +801,280 @@ async Result<void, IoError> harmless(int port) {
     return Ok()
 }
 
+// What a client may do that few do.
+async Result<void, IoError> unusual(int port) {
+    var client = try await connect(port)
+    // `SETTINGS_HEADER_TABLE_SIZE` 0: the first block of headers says so too, before its fields (0x20).
+    _ = try await client.startAsync(List<uint> { 1, 0 })
+    print("a client that keeps no table of headers:")
+    try await client.requestAsync(1, "GET", "/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+    try await client.requestAsync(3, "GET", "/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+
+    print("two hundred cookies, each a field:")
+    var cookies = List<string>()
+    for _ in 0..200 {
+        cookies.add("cookie")
+        cookies.add("a=b")
+    }
+    try await client.requestAsync(5, "GET", "/cookie", cookies, "")
+    try await printAnswers(ref client, 1)
+
+    // Refused for its path, with 400 as over HTTP/1.1, and no body.
+    print("a HEAD refused:")
+    try await client.requestAsync(7, "HEAD", "/caf\u{e9}", List<string>(), "")
+    try await printAnswers(ref client, 1)
+
+    // A path that names another host than `:authority`.
+    print("a whole URL for a path:")
+    try await client.requestAsync(9, "GET", "http://other.example/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+
+    // Answered before its body came; the trailers that end the body were on their way.
+    print("trailers after the answer:")
+    var block = requestBlock("POST", "/hi", List<string>())
+    putFrame(ref client.out, Headers, EndHeaders, 11, block[..])
+    client.out.addAll(block)
+    try await client.flushAsync()
+    bool let = false
+    while !let {
+        var frame = try await client.nextAsync(5000)
+        let = frame is null || (frame.kind == Reset && frame.stream == 11)
+    }
+    var trailers = List<byte>()
+    trailers.add(0x00)
+    putString(ref trailers, "x-sum")
+    putString(ref trailers, "1")
+    putFrame(ref client.out, Headers, EndHeaders | EndStream, 11, trailers[..])
+    client.out.addAll(trailers)
+    try await client.requestAsync(13, "GET", "/hi", List<string>(), "")
+    try await printAnswers(ref client, 1)
+    return Ok()
+}
+
+// A client that asks for answers with no body, which no window holds back, and takes nothing in: the
+// server serves it no more once the buffers of the system are full and the answers of as many streams as
+// it may open wait, far before it asked for 3,000 heads of 16 KB.
+async Result<void, IoError> deafened(int port, shared Written written) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    var block = requestBlock("GET", "/head", List<string>())
+    uint stream = 1
+    long asked = 0
+    bool going = true
+    while going && asked < 3000 {
+        for _ in 0..50 {
+            putFrame(ref client.out, Headers, EndHeaders | EndStream, stream, block[..])
+            client.out.addAll(block)
+            stream += 2
+        }
+        asked += 50
+        try await client.flushAsync()
+        // As long as one more is written within half a second, the server goes on.
+        var last = written.heads.load()
+        var since = Instant.now()
+        while going && last < asked {
+            await Task.delay(1)
+            var now = written.heads.load()
+            if now != last {
+                last = now
+                since = Instant.now()
+            }
+            going = since.elapsed().milliseconds() < 500
+        }
+    }
+    print($"a client that takes nothing in, served to its end: {going}")
+    return Ok()
+}
+
+// A download whose reader pauses keeps the window of the connection shut, longer than the 300
+// milliseconds this server gives a slow client: a small answer behind it waits as long, and both are
+// whole. Then a body in frames of a byte, each of which the window of the stream lets come.
+async Result<void, IoError> paused(int port) {
+    var client = try await connect(port)
+    // The windows of its streams are of 1 MB: that of the connection is the one that shuts.
+    _ = try await client.startAsync(List<uint> { 4, 1048576 })
+    try await client.requestAsync(1, "GET", "/big", List<string>(), "")
+    long came = 0
+    while came < 65535 {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        if frame.kind == Data {
+            came += frame.payload.length()
+        }
+    }
+    try await client.requestAsync(3, "GET", "/hi", List<string>(), "")
+    await Task.delay(700)
+    try await client.openAsync(1, 1000000)
+    var small = ""
+    nint ended = 0
+    while ended < 2 {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        if frame.kind == Reset {
+            print($"  stream {frame.stream} was reset with {codeName(wordAt(frame.payload[..], 0))}")
+            ended += 1
+        } else if frame.kind == Data {
+            if frame.stream == 1 {
+                came += frame.payload.length()
+            } else {
+                small.write(string.fromUtf8(frame.payload[..]) ?? "?")
+            }
+            ended += (frame.flags & EndStream) != 0 ? 1 : 0
+        }
+    }
+    print($"behind a download that was paused: {came} bytes, and '{small}'")
+
+    // An answer in two bursts, 700 milliseconds apart, each larger than the window of its stream, which the
+    // client opens at once: the time between them is not the client's.
+    client = try await connect(port)
+    _ = try await client.startAsync(List<uint> { 4, 100 })
+    try await client.requestAsync(1, "GET", "/bursts", List<string>(), "")
+    came = 0
+    var end = ""
+    while end.isEmpty() {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        if frame.kind == Reset {
+            end = $"reset {codeName(wordAt(frame.payload[..], 0))}".toString()
+        } else if frame.kind == Data {
+            came += frame.payload.length()
+            if (frame.flags & EndStream) != 0 {
+                end = "whole"
+            } else if frame.payload.length() > 0 {
+                try await client.openAsync(1, (uint)frame.payload.length())
+            }
+        }
+    }
+    print($"two bursts behind a window opened at once: {came} bytes, {end}")
+
+    var block = requestBlock("POST", "/echo", List<string>())
+    putFrame(ref client.out, Headers, EndHeaders, 5, block[..])
+    client.out.addAll(block)
+    var opened = List<uint>()
+    for i in 0..3 {
+        putFrame(ref client.out, Data, i == 2 ? EndStream : 0, 5, "abc".asBytes()[i..i + 1])
+        client.out.addAll("abc".asBytes()[i..i + 1])
+        try await client.flushAsync()
+        while i < 2 && opened.length() <= i {
+            var frame = try await client.nextAsync(5000)
+            if frame is null {
+                break
+            }
+            if frame.kind == WindowUpdate && frame.stream == 5 {
+                opened.add(wordAt(frame.payload[..], 0))
+            }
+        }
+    }
+    print($"a window of a byte, opened by {opened[0]} and {opened[1]}:")
+    try await printAnswers(ref client, 1)
+    return Ok()
+}
+
+// A client that sends all it may before it reads anything, over a socket of the machine, whose buffers are
+// small: requests for ten answers of 100 KB, more than those hold, for twelve heads of 16 KB, which wait
+// behind them, and a body of 600 KB, which the windows take. The server reads it to its end, however much
+// of what it says waits.
+async Result<void, IoError> writing(read string socket) {
+    var client = Client<UnixStream> { io = try await UnixStream.connectAsync(socket), got = List<byte>(), at = 0, out = List<byte>(), closed = false }
+    _ = try await client.startAsync(List<uint> { 4, 1048576 })
+    var wide = List<byte>()
+    putWord(ref wide, 2097152)
+    putFrame(ref client.out, WindowUpdate, 0, 0, wide[..])
+    client.out.addAll(wide)
+    for i in 0..22 {
+        var block = requestBlock("GET", i < 10 ? "/big" : "/head", List<string>())
+        putFrame(ref client.out, Headers, EndHeaders | EndStream, (uint)(2 * i + 1), block[..])
+        client.out.addAll(block)
+        if i == 9 || i == 21 {
+            try await client.flushAsync()
+            await Task.delay(300)
+        }
+    }
+    try await client.openedAsync(45, "/unhurried")
+    var body = List<byte>.repeat('x', 16384)
+    for i in 0..37 {
+        putFrame(ref client.out, Data, i == 36 ? EndStream : 0, 45, body[..])
+        client.out.addAll(body)
+    }
+    var limit = CancellationSource()
+    limit.cancelAfter(20000)
+    var written = await client.io.writeBytesAsync(client.out[..], limit.token()) is Ok
+    var heads = 0
+    long large = 0
+    var said = ""
+    var ended = 0
+    while written && ended < 23 {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        ended += (frame.kind == Headers || frame.kind == Data) && (frame.flags & EndStream) != 0 ? 1 : 0
+        heads += frame.kind == Headers ? 1 : 0
+        if frame.kind == Data && frame.stream == 45 {
+            said.write(string.fromUtf8(frame.payload[..]) ?? "?")
+        } else if frame.kind == Data {
+            large += frame.payload.length()
+        }
+    }
+    print($"all of it written before a byte is read: {written}; then {heads} heads, {large} bytes of bodies, and '{said}'")
+    return Ok()
+}
+
+// Bodies on a server that gives a slow one 300 milliseconds: one that stops is answered 408. One is waited for as
+// long as the handler of another keeps the window of the connection shut, and while the client sends that of
+// another, whose turn it is.
+async Result<void, IoError> sending(int port) {
+    var client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    try await client.openedAsync(1, "/echo")
+    try await client.bodyAsync(1, 0, 2)
+    print("a body that stops:")
+    try await printAnswers(ref client, 2)
+
+    client = try await connect(port)
+    _ = try await client.startAsync(List<uint>())
+    try await client.openedAsync(1, "/unhurried")
+    for i in 0..4 {
+        try await client.bodyAsync(1, i == 3 ? EndStream : 0, i == 3 ? 16383 : 16384)
+    }
+    try await client.openedAsync(3, "/echo")
+    // The window opens once the handler of the first reads.
+    var opened = false
+    while !opened {
+        var frame = try await client.nextAsync(5000)
+        if frame is null {
+            break
+        }
+        opened = frame.kind == WindowUpdate && frame.stream == 0
+        if frame.kind == Headers {
+            print($"  {frame.stream} was answered {statusOf(frame.payload[..])} before its window opened")
+        }
+    }
+    try await client.bodyAsync(3, EndStream, 3)
+    print("a body behind one the server does not read yet:")
+    try await printAnswers(ref client, 2)
+
+    try await client.openedAsync(5, "/unhurried")
+    try await client.openedAsync(7, "/echo")
+    for _ in 0..14 {
+        try await client.bodyAsync(5, 0, 1000)
+        await Task.delay(50)
+    }
+    try await client.bodyAsync(5, EndStream, 1000)
+    try await client.bodyAsync(7, EndStream, 3)
+    print("a body behind one the client sends first:")
+    try await printAnswers(ref client, 2)
+    return Ok()
+}
+
 // Each attack on a connection of its own.
 async Result<void, IoError> attacks(int port) {
     // Streams opened and reset at once, past the 100 a client has and 2 for each answer.
@@ -694,6 +1134,15 @@ async Result<void, IoError> attacks(int port) {
     var none = List<byte>()
     try await idling(port, "DATA with nothing in it for a stream that ended", Data, 1, none[..])
     try await idling(port, "RST_STREAM for a stream that ended", Reset, 1, reset[..])
+    // The client ended stream 3, whose task goes on after its answer.
+    var deaf = try await connect(port)
+    _ = try await deaf.startAsync(List<uint>())
+    try await deaf.requestAsync(3, "GET", "/deaf", List<string>(), "")
+    for _ in 0..1100 {
+        putFrame(ref deaf.out, Data, 0, 3, none[..])
+    }
+    _ = await deaf.flushAsync()
+    print($"DATA with nothing in it past the end of a stream being served: {try await deaf.endingAsync()}")
     var goes = List<byte>.repeat(0, 8)
     try await idling(port, "GOAWAY after GOAWAY", GoAway, 0, goes[..])
 
@@ -783,6 +1232,23 @@ async Result<void, IoError> shut(int port) {
     if !within {
         print($"  took {took} ms".toString())
     }
+
+    // The window of the connection, 65,535 bytes, shuts with those of its streams open: the connection
+    // ends in the same time, its streams waiting for the client alone.
+    client = try await connect(port)
+    _ = try await client.startAsync(List<uint> { 4, 1048576 })
+    try await client.requestAsync(1, "GET", "/big", List<string>(), "")
+    long came = 0
+    while true {
+        var frame = try await client.nextAsync(10000)
+        if frame is null {
+            break
+        }
+        if frame.kind == Data {
+            came += frame.payload.length()
+        }
+    }
+    print($"the window of a connection that never opens: {came} bytes, then {(client.closed ? "closed" : "left open")}")
     return Ok()
 }
 
@@ -881,22 +1347,44 @@ async Result<void, IoError> secured(int port, read string root) {
     return Ok()
 }
 
-async void clients(int alone, int mixed, int secure, string root, CancellationSource stop) {
-    match await talk(alone, mixed, secure, root) {
+async void clients(int alone, int mixed, int secure, string socket, string root, shared Written written, CancellationSource stop) {
+    match await talk(alone, mixed, secure, socket, root, written) {
         Ok() => {}
         Error(e) => print($"the client failed: {e}")
     }
     stop.cancel()
 }
 
-async Result<void, IoError> talk(int alone, int mixed, int secure, read string root) {
+async Result<void, IoError> talk(int alone, int mixed, int secure, read string socket, read string root, shared Written written) {
     try await requests(alone)
+    try await past(alone)
+    try await unread(alone)
     try await readers(alone)
     try await harmless(alone)
+    try await unusual(alone)
+    try await deafened(alone, written)
+    try await writing(socket)
     try await attacks(alone)
     try await both(mixed)
     try await secured(secure, root)
     return Ok()
+}
+
+async Result<void, IoError> serve(HttpServer<Site> server, CancellationToken stop) {
+    return await server.runAsync(stop)
+}
+
+async void patient(int taking, int giving, CancellationSource stop) {
+    match await slowClients(taking, giving) {
+        Ok() => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> slowClients(int taking, int giving) {
+    try await paused(taking)
+    return await sending(giving)
 }
 
 async Result<void, IoError> shutThenStop(int port, CancellationSource stop, Channel<string> told) {
@@ -930,21 +1418,43 @@ async Result<void, IoError> main() {
     }
 
     var told = Channel<string>(4)
-    var server = HttpServer(Site { told = told.sender() }, HttpServerOptions { stopOnSignals = false })
+    var written = new shared Written { heads = atomic 0 }
+    var server = HttpServer(Site { told = told.sender(), written = share written }, HttpServerOptions { stopOnSignals = false })
     try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
     try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
     try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    var folder = try await Directory.createTempAsync()
+    var socket = $"{folder}/h2.sock".toString()
+    try server.listenUnix(socket, ListenOptions { protocols = HttpProtocols.Http2 })
     var ports = server.ports()
     var stop = CancellationSource()
     var token = stop.token()
-    var asking = clients(ports[0], ports[1], ports[2], pems["root"].clone(), stop)
+    var asking = clients(ports[0], ports[1], ports[2], socket, pems["root"].clone(), share written, stop)
     try await server.runAsync(token)
     await asking
+    try await Directory.deleteAllAsync(folder)
     print($"abusive connections: {server.abusiveConnections()}")
+
+    // One that gives a slow client 300 milliseconds, and lets a stream send a byte at a time; and one whose
+    // windows take a body of 64 KB.
+    var slowly = HttpOptions { minAnswerRate = 1000, answerRateGrace = 300, http2 = Http2Options { streamWindow = 1 } }
+    var pausing = HttpServer(Site { told = told.sender(), written = share written }, HttpServerOptions { connection = slowly, stopOnSignals = false })
+    try pausing.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var gathering = HttpOptions { minBodyRate = 1000, bodyRateGrace = 300, http2 = Http2Options { connectionWindow = 65535, streamWindow = 65535 } }
+    var taking = HttpServer(Site { told = told.sender(), written = share written }, HttpServerOptions { connection = gathering, stopOnSignals = false })
+    try taking.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var enough = CancellationSource()
+    var over = enough.token()
+    var also = enough.token()
+    var slow = patient(pausing.ports()[0], taking.ports()[0], enough)
+    var other = serve(taking, also)
+    try await pausing.runAsync(over)
+    try await other
+    await slow
 
     // A stop while a stream is on its way.
     var options = HttpOptions { minAnswerRate = 1000000, answerRateGrace = 300 }
-    var stopped = HttpServer(Site { told = told.sender() }, HttpServerOptions { connection = options, stopOnSignals = false })
+    var stopped = HttpServer(Site { told = told.sender(), written = written }, HttpServerOptions { connection = options, stopOnSignals = false })
     try stopped.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
     var halt = CancellationSource()
     var ended = halt.token()

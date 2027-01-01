@@ -34,9 +34,9 @@ public interface IConnectionMiddleware : ISendable {
 // A connection as its links see it: its number, its listener, the addresses of both ends (the
 // client's as the PROXY header gave it), and a token cancelled when it closes.
 public struct ConnectionContext {
-    HttpConnectionInfo info
+    HttpConnectionFacts info
     // The connection, until the server takes it to serve it.
-    HttpStream? stream
+    ISplitStream*? stream
     CancellationSource source
     // Cancelled when the connection closes: its client went, `abort` was called, or the server's time
     // to stop ran out.
@@ -126,7 +126,7 @@ Result<shared HttpListenSetup, IoError> httpSetupOf(ListenOptions options, read 
 // Serves a connection whose listener reads a PROXY header, runs links or logs bytes: the header
 // within the time of a head, then the chain. A connection without a header, or with one that does not
 // read, is closed.
-async void httpServeChained<A>(shared HttpServerCore<A> core, HttpStream stream, shared HttpListenSetup setup, HttpConnectionInfo info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
+async void httpServeChained<A>(shared HttpServerCore<A> core, ISplitStream* stream, shared HttpListenSetup setup, HttpConnectionFacts info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
     var given = stream
     if setup.proxy {
         var limit = CancellationSource.linked(aborted.token())
@@ -139,7 +139,7 @@ async void httpServeChained<A>(shared HttpServerCore<A> core, HttpStream stream,
                     info.remoteAt = header.remote
                     info.localAt = header.local
                 }
-                given = HttpStream { inner = new HttpPrefixed { first = header.after, at = 0, inner = given } }
+                given = new HttpPrefixed { first = header.after, at = 0, inner = given }
             }
             Refused => {
                 _ = await given.closeAsync()
@@ -174,17 +174,13 @@ struct HttpRest<A> : IConnectionRest where A : IHttpApplication {
             _ = await stream.closeAsync()
             return Ok()
         }
-        var info = HttpConnectionInfo { number = conn.info.number, name = conn.info.name.clone(), remoteAt = conn.info.remoteAt, localAt = conn.info.localAt, secured = null, unix = conn.info.unix }
+        var info = HttpConnectionFacts { number = conn.info.number, name = conn.info.name.clone(), remoteAt = conn.info.remoteAt, localAt = conn.info.localAt, unix = conn.info.unix }
         // Cancelled with the connection's, and by HTTP when it closes the connection itself.
         var serving = CancellationSource.linked(conn.source.token())
         match read this.setup.tls {
-            null => {
-                if this.setup.logBytes {
-                    stream = HttpStream { inner = new HttpLoggedStream { inner = stream, number = info.number } }
-                }
-                await httpServePlain(share this.core, stream, this.setup.protocols, info, serving)
-            }
-            var tls => await httpSecure(share this.core, stream, share tls, info, serving, this.setup.logBytes)
+            null => await httpServePlain(share this.core, stream, this.setup.protocols, info, serving, this.setup.logBytes)
+            // A stream of one type, for TLS: with nothing read before it.
+            var tls => await httpSecure(share this.core, HttpPrefixed { first = List<byte>(), at = 0, inner = stream }, share tls, info, serving, this.setup.logBytes)
         }
         return Ok()
     }
@@ -223,7 +219,7 @@ const nint HttpProxyLineMost = 107
 
 // Reads the PROXY header at the start of a connection, versions 1 and 2, until `token` is cancelled;
 // what follows it in the reads is kept for HTTP.
-async HttpProxyRead httpReadProxy(ref HttpStream stream, read CancellationToken token) {
+async HttpProxyRead httpReadProxy(ref ISplitStream* stream, read CancellationToken token) {
     var got = List<byte>()
     var buffer = byte[512](0)
     while true {
@@ -408,22 +404,96 @@ SocketAddress? httpProxyV6(read byte[] host, read byte[] port) {
 // A connection whose reads and writes are written in the log at the level of debugging, as
 // Kestrel's `UseConnectionLogging`: what HTTP reads and writes, after TLS, so that what a client
 // really sent is seen. It writes passwords and cookies as they pass: a tool of development.
+HttpStream httpLogged(HttpStream stream, long number, bool logBytes) {
+    return logBytes ? HttpStream { inner = new HttpLoggedStream { inner = stream, number = number } } : stream
+}
+
+// The halves of a connection of HTTP/2, the same way.
+StreamHalves httpLoggedHalves(StreamHalves halves, long number, bool logBytes) {
+    if !logBytes {
+        return halves
+    }
+    return StreamHalves { reader = new HttpLoggedReader { inner = halves.reader, number = number }, writer = new HttpLoggedWriter { inner = halves.writer, number = number } }
+}
+
+void httpLogBytes(long number, read string way, read byte[] bytes) {
+    HttpLog.debug($"connection {number} {way} {bytes.length()} bytes: {httpBytesText(bytes)}")
+}
+
+struct HttpLoggedReader : IReadHalf {
+    IReadHalf* inner
+    long number
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var n = try this.inner.readBytes(ref buffer)
+        httpLogBytes(this.number, "read", buffer[..n])
+        return Ok(n)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = try await this.inner.readBytesAsync(ref buffer, token)
+        httpLogBytes(this.number, "read", buffer[..n])
+        return Ok(n)
+    }
+}
+
+struct HttpLoggedWriter : IWriteHalf {
+    IWriteHalf* inner
+    long number
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        httpLogBytes(this.number, "wrote", bytes)
+        return this.inner.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        httpLogBytes(this.number, "wrote", bytes)
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            httpLogBytes(this.number, "wrote", piece)
+        }
+        return this.inner.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            httpLogBytes(this.number, "wrote", piece)
+        }
+        return await this.inner.writePiecesAsync(pieces, token)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.inner.flush()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.flushAsync(token)
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.inner.closeAsync()
+    }
+}
+
 struct HttpLoggedStream : IStream {
     HttpStream inner
     long number
 
-    void logged(read this, read string way, read byte[] bytes) {
-        HttpLog.debug($"connection {this.number} {way} {bytes.length()} bytes: {httpBytesText(bytes)}")
-    }
-
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
         var n = try this.inner.readBytes(ref buffer)
-        this.logged("read", buffer[..n])
+        httpLogBytes(this.number, "read", buffer[..n])
         return Ok(n)
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
-        this.logged("wrote", bytes)
+        httpLogBytes(this.number, "wrote", bytes)
         return this.inner.writeBytes(bytes)
     }
 
@@ -437,12 +507,12 @@ struct HttpLoggedStream : IStream {
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
         var n = try await this.inner.readBytesAsync(ref buffer, token)
-        this.logged("read", buffer[..n])
+        httpLogBytes(this.number, "read", buffer[..n])
         return Ok(n)
     }
 
     public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
-        this.logged("wrote", bytes)
+        httpLogBytes(this.number, "wrote", bytes)
         return await this.inner.writeBytesAsync(bytes, token)
     }
 
@@ -456,14 +526,14 @@ struct HttpLoggedStream : IStream {
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
         for piece in pieces {
-            this.logged("wrote", piece)
+            httpLogBytes(this.number, "wrote", piece)
         }
         return this.inner.writePieces(pieces)
     }
 
     public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
         for piece in pieces {
-            this.logged("wrote", piece)
+            httpLogBytes(this.number, "wrote", piece)
         }
         return await this.inner.writePiecesAsync(pieces, token)
     }
