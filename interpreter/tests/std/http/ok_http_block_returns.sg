@@ -1,28 +1,34 @@
 // The block a connection reads into starts at 1 KB and is of 4 KB from the first read that fills it
-// (choice 4643); it grows further for a large head, never for a body, which is read as a stream
-// through it or straight into the reader's buffer (choice 3461). Once the request is answered it goes
-// back to 4 KB, with the bytes of a next request that came already moved to its start, or, when those
-// do not fit, after that request. The block of a client is the same. The stream of the test
+// (choice 4643); it grows further for a large head. A body is read as a stream through it or straight
+// into the reader's buffer (choice 3461), and while each read fills the room it has, the block has room
+// for 32 KB more of it (choice 4697). A body that comes slowly, or slowly from some byte on, is waited
+// for with 4 KB, and one that stops just then with 32 KB for 100 ms at most; so is the rest of a body
+// that the program did not read, which is let go of before the next request. Once the request is
+// answered the block goes back to 4 KB, with the bytes of a next request that came already moved to its
+// start, or, when those do not fit, after that request. The block of a client is the same. The stream of the test
 // says how large a room each read is given, which is what is left of the block. A body of 16 KB or
 // more given to `respondAsync`, and a part of 16 KB or more in chunks, go out as they lie, in one
 // send of pieces, the size of the chunk before it and the end of its line with what comes next;
 // HEAD sends none of either.
 
-// Requests in memory, given `step` bytes at each read at most. Each read says the room it is given
-// when that room is not the one the read before was given.
+// Requests in memory, given `step` bytes at each read at most, and 100 from the byte `slowFrom` on. Where
+// it `stops`, the first read given more than 4 KB of room is given nothing for as long as its token lets it
+// wait. Each read says the room it is given when that room is not the one the read before was given.
 struct Script : IStream {
     List<byte> input
     nint at
     nint step
+    nint slowFrom
+    bool stops
     nint room
     List<byte> output
     int writes
     int pieces
 
-    public Script create(read List<byte> requests, nint step) {
+    public Script create(read List<byte> requests, nint step, nint slowFrom = 1000000, bool stops = false) {
         var input = List<byte>()
         input.addAll(requests)
-        return Script { input = input, at = 0, step = step, room = 0, output = List<byte>(), writes = 0, pieces = 0 }
+        return Script { input = input, at = 0, step = step, slowFrom = slowFrom, stops = stops, room = 0, output = List<byte>(), writes = 0, pieces = 0 }
     }
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
@@ -30,13 +36,24 @@ struct Script : IStream {
             this.room = buffer.length()
             print($"  a read given {this.room} bytes of room")
         }
-        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        nint most = this.at < this.slowFrom ? this.step.min(this.slowFrom - this.at) : 100
+        nint count = buffer.length().min(most).min(this.input.length() - this.at)
         buffer[0..count].copyFrom(this.input[this.at..this.at + count])
         this.at += count
         return Ok(count)
     }
 
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.stops && buffer.length() > 4096 {
+            this.stops = false
+            this.room = buffer.length()
+            print($"  a read given {this.room} bytes of room, and nothing comes")
+            var began = Instant.now()
+            if await Task.delay(60000, token) is Error(cause) {
+                print($"  it ended within a second: {began.elapsed().milliseconds() < 1000}")
+                return Error(IoError.Cancelled(cause))
+            }
+        }
         return this.readBytes(ref buffer)
     }
 
@@ -166,9 +183,12 @@ async Result<void, IoError> serve(Script stream) {
         var path = req.target().clone()
         var method = req.method()
         var size = (nint)0
-        if req.hasBody() {
+        if path == "/part" {
+            var buffer = byte[500](0)
+            size = try await conn.bodyReader().readBytesAsync(ref buffer)
+        } else if req.hasBody() {
             var body = List<byte>()
-            if !try await receiveWhole(ref conn, ref body) {
+            if !try await receiveWhole(ref conn, ref body, path == "/slows" ? 500 : 4096) {
                 break
             }
             size = body.length()
@@ -197,7 +217,11 @@ Result<void, IoError> serveWaiting(Script stream) {
         var path = conn.request().target().clone()
         var method = conn.request().method()
         print($"{method} {path}, waiting")
-        if path == "/large" {
+        if path == "/part" || path == "/after" {
+            var buffer = byte[500](0)
+            var size = path == "/part" ? try conn.bodyReader().readBytes(ref buffer) : 0
+            try conn.respond(200, "text/plain", $"{size} bytes read".toString().asBytes())
+        } else if path == "/large" {
             try conn.respond(200, "text/plain", "y".repeat(20000).asBytes())
         } else {
             try conn.begin(200, "text/plain")
@@ -228,6 +252,40 @@ async Result<void, IoError> main() {
     // The client then closes its side, so that the connection reads once more.
     get(ref second, "GET", "/after")
     try await serve(Script(second, 300000))
+
+    print("The two bodies, 3,000 bytes at a time:")
+    try await serve(Script(first, 3000))
+    try await serve(Script(second, 3000))
+
+    print("A body of 50 KB at once but for its last 400 bytes, which come slowly, with its length and in chunks:")
+    var fourth = List<byte>()
+    post(ref fourth, "/slows", 50000)
+    try await serve(Script(fourth, 65536, fourth.length() - 400))
+    var fifth = List<byte>()
+    fifth.addAll("POST /slows HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nc350\r\n".asBytes())
+    for _ in 0..50000 {
+        fifth.add('b')
+    }
+    fifth.addAll("\r\n0\r\n\r\n".asBytes())
+    try await serve(Script(fifth, 65536, fifth.length() - 400))
+
+    print("The same two, whose client stops once the block has grown, and then sends the rest:")
+    try await serve(Script(fourth, 65536, 1000000, true))
+    try await serve(Script(fifth, 65536, 1000000, true))
+
+    print("The one in chunks, of which the program reads 500 bytes; its end comes slowly, or the client stops:")
+    var sixth = List<byte>()
+    sixth.addAll("POST /part HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nc350\r\n".asBytes())
+    for _ in 0..50000 {
+        sixth.add('b')
+    }
+    sixth.addAll("\r\n0\r\n\r\n".asBytes())
+    nint slow = sixth.length() - 400
+    get(ref sixth, "GET", "/after", 0, true)
+    try await serve(Script(sixth, 65536, slow))
+    try await serve(Script(sixth, 65536, 1000000, true))
+    print("The same whose end comes slowly, from the calls that wait:")
+    try serveWaiting(Script(sixth, 65536, slow))
 
     print("Answers of 20 KB, whole and in chunks, and to HEAD:")
     var third = List<byte>()
@@ -288,13 +346,14 @@ async Result<void, HttpClientError> ask(Script stream, int count) {
     return Ok()
 }
 
-// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// The whole body into `body`, read from the stream `most` bytes at a time (one of fewer than 1 KB is never
+// read into, so that the block is what each read is given): `false` when a limit or the client closed the
 // connection.
-async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body, nint most) where S : IStream {
     var reader = conn.bodyReader()
     var buffer = byte[4096](0)
     while true {
-        match await reader.readBytesAsync(ref buffer[..]) {
+        match await reader.readBytesAsync(ref buffer[..most]) {
             Ok(n) => {
                 if n == 0 {
                     return Ok(true)

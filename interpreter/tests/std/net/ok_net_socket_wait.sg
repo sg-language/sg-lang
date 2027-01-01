@@ -331,9 +331,10 @@ string told(Result<SocketReady, IoError> ended) {
 
 // A wait that is cancelled leaves its socket to C, which closes it while a copy keeps it open: the next socket
 // gets its number, except on Windows, and a byte that comes to the one before is nothing to those who wait for it.
+// The number is asked for, and is a high one: the lowest free one may go to another program of the same process.
 async Result<void, IoError> numberOfAnother() {
     var listener = try TcpListener.bind("127.0.0.1:0")
-    var before = connected(listener.port())
+    var before = numbered(connected(listener.port()), 301)
     var toBefore = try await listener.acceptAsync()
     var soon = CancellationSource()
     soon.cancelAfter(20)
@@ -343,7 +344,7 @@ async Result<void, IoError> numberOfAnother() {
         copy = unsafe dup((int)before)
     }
     closeFromC(before)
-    var handle = connected(listener.port())
+    var handle = numbered(connected(listener.port()), 301)
     assert(OperatingSystem.isWindows() || handle == before)
     var peer = try await listener.acceptAsync()
     try await toBefore.writeBytesAsync("x".asBytes())
