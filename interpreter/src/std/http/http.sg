@@ -448,6 +448,9 @@ struct HttpReading {
     long trailers
     long came
     long waited
+    // The last read filled all the room it was given, and that was not the first KB of a connection: more
+    // is there already, most likely (`roomForPart`).
+    bool flows
     // A body that is kept (`keepBody`, choice 4674), so that it is read more than once: what was read
     // of it, and the most it may be, -1 for one that is not kept. `lost`: one that is not kept was to
     // be read again, so it is not read on.
@@ -469,7 +472,7 @@ struct HttpReading {
             options = options, block = first.bytes, start = first.start, filled = filled, headStop = 0, marks = first.marks,
             hostStart = 0, hostEnd = 0, minor = 1, bodyKind = HttpBodyKind.NoBody, bodyLength = 0, expectContinue = false, bodyRead = false,
             next = 0, bodyMost = options.maxBodyBytes, streamed = false, at = 0, partAt = 0, left = 0, given = 0,
-            trailers = 0, came = 0, waited = 0, kept = List<byte>(), keptMost = -1, lost = false, idle = null
+            trailers = 0, came = 0, waited = 0, flows = false, kept = List<byte>(), keptMost = -1, lost = false, idle = null
         }
     }
 
@@ -1200,6 +1203,11 @@ struct HttpReading {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             var direct = this.directPart(n, buffer.length())
+            // With a large block it is waited for a moment, and then with a small one.
+            bool moment = this.flows && direct == 0 && (ms == 0 || ms > HttpLargeWait)
+            if moment {
+                ms = HttpLargeWait
+            }
             var waiting = Instant.now()
             nint got = 0
             if direct > 0 {
@@ -1208,6 +1216,10 @@ struct HttpReading {
                 got = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], (int)ms, token)
             }
             this.waited += waiting.elapsed().milliseconds()
+            if got < 0 && moment {
+                this.flows = false
+                continue
+            }
             if got == 0 {
                 writing.open = false
                 return Error(IoError.ConnectionReset)
@@ -1217,6 +1229,7 @@ struct HttpReading {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
             this.came += got
+            this.flows = got == (direct > 0 ? direct : this.block.length() - this.filled)
             if direct > 0 {
                 this.gave(got)
                 if this.bodyRead {
@@ -1279,14 +1292,23 @@ struct HttpReading {
                 writing.open = false
                 return Ok(false)
             }
+            bool moment = this.flows && (ms == 0 || ms > HttpLargeWait)
+            if moment {
+                ms = HttpLargeWait
+            }
             var waiting = Instant.now()
             var got = try await httpTakeAsync(ref stream, ref writing, ref this.block[this.filled..], (int)ms, token)
             this.waited += waiting.elapsed().milliseconds()
+            if got < 0 && moment {
+                this.flows = false
+                continue
+            }
             if got <= 0 {
                 writing.open = false
                 return Ok(false)
             }
             this.came += got
+            this.flows = got == this.block.length() - this.filled
             this.filled += got
         }
     }
@@ -1294,7 +1316,9 @@ struct HttpReading {
     // Where the next read of a body as a stream goes once `partStep` gave `n`: into the caller's
     // buffer, as many bytes as this gives, when the block is empty within the data and the read
     // would be given `HttpLeastRoom` at least; 0 for the block otherwise, with that room in it, so
-    // that the end of a chunk or of a short buffer does not make reads of a few bytes.
+    // that the end of a chunk or of a short buffer does not make reads of a few bytes. While the body
+    // flows, a buffer of fewer than `HttpDirectBytes` is read into only where it takes all that is left: one
+    // read into the block stands for many such (choice 4697).
     nint directPart(ref this, nint n, nint buffer) {
         if n != -2 {
             return 0
@@ -1303,7 +1327,11 @@ struct HttpReading {
         if most > this.left {
             most = (nint)this.left
         }
-        if most >= HttpLeastRoom {
+        bool rest = this.bodyKind == HttpBodyKind.OfLength && most == this.left
+        if most >= HttpLeastRoom && (!this.flows || rest || most >= HttpDirectBytes) {
+            if !this.flows {
+                this.resize(this.calmSize())
+            }
             return most
         }
         this.roomForPart()
@@ -1354,6 +1382,7 @@ struct HttpReading {
                 return Error(IoError.ConnectionReset)
             }
             this.came += got
+            this.flows = got == (direct > 0 ? direct : this.block.length() - this.filled)
             if direct > 0 {
                 this.gave(got)
                 if this.bodyRead {
@@ -1390,6 +1419,7 @@ struct HttpReading {
                 return Ok(false)
             }
             this.came += got
+            this.flows = got == this.block.length() - this.filled
             this.filled += got
         }
     }
@@ -1511,21 +1541,57 @@ struct HttpReading {
         this.next = this.at
     }
 
-    // Room to receive more of a line of chunks, `HttpLeastRoom` at least: what is not read yet
-    // moves to where the body starts, and the block grows when that is not enough.
+    // Room to receive more of a body, `HttpLeastRoom` at least: what is not read yet, a part of a line of
+    // chunks, moves to where the body starts, and the block grows when that is not enough. Where the last read
+    // filled the room it had, the next is given `HttpBodyBytes`, or what is left of a body of a length
+    // (choice 4697). After one that did not, the block goes back to its size, so that a body that comes slowly
+    // is waited for with no more than any connection has.
     void roomForPart(ref this) {
-        if this.block.length() - this.filled >= HttpLeastRoom {
-            return
+        nint kept = this.filled - this.at
+        nint size = this.calmSize()
+        if this.flows {
+            nint most = HttpBodyBytes
+            if this.bodyKind == HttpBodyKind.OfLength && this.left < most {
+                most = ((nint)this.left).max(HttpLeastRoom)
+            }
+            size = this.block.length().max(this.headStop + kept + most)
+        } else if size == this.block.length() {
+            if size - this.filled >= HttpLeastRoom {
+                return
+            }
+            if size - this.headStop - kept < HttpLeastRoom {
+                size = httpMoreRoom(size)
+            }
         }
-        if this.at > this.headStop {
-            var n = this.filled - this.at
-            this.block[this.headStop..this.headStop + n].copyFrom(this.block[this.at..this.filled])
-            this.at = this.headStop
-            this.filled = this.headStop + n
+        this.resize(size)
+    }
+
+    // The size of the block for a body that does not flow: no more than a connection has at all times, unless
+    // the head and what is not read yet leave too little room in that.
+    nint calmSize(read this) {
+        nint size = this.block.length()
+        if this.headStop + this.filled - this.at + HttpLeastRoom <= HttpBlockBytes {
+            return size.min(HttpBlockBytes)
         }
-        if this.block.length() - this.filled < HttpLeastRoom {
-            this.grow(httpMoreRoom(this.block.length()))
+        return size
+    }
+
+    // Gives the block `size` bytes: the head stays where it lies, and what is not read yet moves to where the
+    // body starts.
+    void resize(ref this, nint size) {
+        nint kept = this.filled - this.at
+        if size == this.block.length() {
+            if this.at > this.headStop {
+                this.block[this.headStop..this.headStop + kept].copyFrom(this.block[this.at..this.filled])
+            }
+        } else {
+            var block = List<byte>.repeat(0, size)
+            block[0..this.headStop].copyFrom(this.block[0..this.headStop])
+            block[this.headStop..this.headStop + kept].copyFrom(this.block[this.at..this.filled])
+            this.block = block
         }
+        this.at = this.headStop
+        this.filled = this.headStop + kept
     }
 
     // ---- refusing
@@ -1653,6 +1719,7 @@ struct HttpReading {
             return Ok(false)
         }
         this.filled += n
+        this.flows = this.filled == this.block.length() && this.filled >= HttpBlockBytes
         if this.filled == this.block.length() && this.filled < HttpBlockBytes {
             this.grow(HttpBlockBytes)
         }
@@ -2641,9 +2708,15 @@ const nint HttpFirstBytes = 1024
 // block moves to its start, or the block grows, so that the bytes the framing of chunks took do
 // not make reads of a few bytes.
 const nint HttpLeastRoom = 1024
+// The most of a body read at once into the block, where it comes faster than it is read (`roomForPart`).
+const nint HttpBodyBytes = 32768
+// The milliseconds a body is waited for with a block that has that room: a client that sends just enough for it
+// and stops holds no more for longer.
+const int HttpLargeWait = 100
 // Answers held for the next request are sent once they come to this many bytes (1777).
 const nint HttpHeldBytes = 65536
-// A part of an answer at least this large is sent as it lies, not copied into the block (`writeAsync`).
+// A part of an answer at least this large is sent as it lies, not copied into the block (`writeAsync`), and
+// a program's buffer for a body at least this large is read into (`directPart`).
 const nint HttpDirectBytes = 16384
 // How long a client may go on sending after the last answer (see `lingerAsync`), unless it closes before.
 const int HttpLingerMost = 2000

@@ -1,11 +1,10 @@
 A body of 200 KB, then a request that came with it:
   a read given 1024 bytes of room
   a read given 4096 bytes of room
-  a read given 2426 bytes of room
+  a read given 32768 bytes of room
 POST /upload: a body of 200000 bytes
-  a read given 4096 bytes of room
 GET /next: a body of 0 bytes
-  2 writes, 0 of pieces, 225 bytes
+  1 writes, 0 of pieces, 225 bytes
     200 OK
       content-length: 2
       body: ok
@@ -15,9 +14,9 @@ GET /next: a body of 0 bytes
 A body of 100 KB in chunks, then a request with a head of 6 KB that came with it:
   a read given 1024 bytes of room
   a read given 4096 bytes of room
-  a read given 4033 bytes of room
+  a read given 32768 bytes of room
 POST /chunked: a body of 100000 bytes
-  a read given 4908 bytes of room
+  a read given 4845 bytes of room
 GET /head: a body of 0 bytes
 GET /after: a body of 0 bytes
   a read given 4096 bytes of room
@@ -31,6 +30,132 @@ GET /after: a body of 0 bytes
     200 OK
       content-length: 2
       body: ok
+The two bodies, 3,000 bytes at a time:
+  a read given 1024 bytes of room
+  a read given 4096 bytes of room
+  a read given 4034 bytes of room
+  a read given 1034 bytes of room
+POST /upload: a body of 200000 bytes
+  a read given 4096 bytes of room
+GET /next: a body of 0 bytes
+  2 writes, 0 of pieces, 225 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+  a read given 1024 bytes of room
+  a read given 4096 bytes of room
+  a read given 3046 bytes of room
+  a read given 4033 bytes of room
+POST /chunked: a body of 100000 bytes
+  a read given 1033 bytes of room
+  a read given 4212 bytes of room
+GET /head: a body of 0 bytes
+GET /after: a body of 0 bytes
+  a read given 4096 bytes of room
+  2 writes, 0 of pieces, 309 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+A body of 50 KB at once but for its last 400 bytes, which come slowly, with its length and in chunks:
+  a read given 1024 bytes of room
+  a read given 4040 bytes of room
+  a read given 32768 bytes of room
+  a read given 4040 bytes of room
+POST /slows: a body of 50000 bytes
+  a read given 4096 bytes of room
+  1 writes, 0 of pieces, 103 bytes
+    200 OK
+      content-length: 2
+      body: ok
+  a read given 1024 bytes of room
+  a read given 4035 bytes of room
+  a read given 32768 bytes of room
+  a read given 4035 bytes of room
+POST /slows: a body of 50000 bytes
+  a read given 4096 bytes of room
+  1 writes, 0 of pieces, 103 bytes
+    200 OK
+      content-length: 2
+      body: ok
+The same two, whose client stops once the block has grown, and then sends the rest:
+  a read given 1024 bytes of room
+  a read given 4040 bytes of room
+  a read given 32768 bytes of room, and nothing comes
+  it ended within a second: true
+  a read given 4040 bytes of room
+  a read given 32768 bytes of room
+POST /slows: a body of 50000 bytes
+  a read given 4096 bytes of room
+  1 writes, 0 of pieces, 103 bytes
+    200 OK
+      content-length: 2
+      body: ok
+  a read given 1024 bytes of room
+  a read given 4035 bytes of room
+  a read given 32768 bytes of room, and nothing comes
+  it ended within a second: true
+  a read given 4035 bytes of room
+  a read given 32768 bytes of room
+POST /slows: a body of 50000 bytes
+  a read given 4096 bytes of room
+  1 writes, 0 of pieces, 103 bytes
+    200 OK
+      content-length: 2
+      body: ok
+The one in chunks, of which the program reads 500 bytes; its end comes slowly, or the client stops:
+  a read given 1024 bytes of room
+POST /part: a body of 500 bytes
+  a read given 4036 bytes of room
+  a read given 32768 bytes of room
+  a read given 4036 bytes of room
+  a read given 4096 bytes of room
+GET /after: a body of 0 bytes
+  2 writes, 0 of pieces, 225 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+  a read given 1024 bytes of room
+POST /part: a body of 500 bytes
+  a read given 4036 bytes of room
+  a read given 32768 bytes of room, and nothing comes
+  it ended within a second: true
+  a read given 4036 bytes of room
+  a read given 32768 bytes of room
+GET /after: a body of 0 bytes
+  2 writes, 0 of pieces, 225 bytes
+    200 OK
+      content-length: 2
+      body: ok
+    200 OK
+      content-length: 2
+      body: ok
+The same whose end comes slowly, from the calls that wait:
+  a read given 1024 bytes of room
+POST /part, waiting
+  a read given 4036 bytes of room
+  a read given 32768 bytes of room
+  a read given 4036 bytes of room
+  a read given 4096 bytes of room
+GET /after, waiting
+  2 writes, 0 of pieces, 249 bytes
+    200 OK
+      content-length: 14
+      body: 500 bytes read
+    200 OK
+      content-length: 12
+      body: 0 bytes read
 Answers of 20 KB, whole and in chunks, and to HEAD:
   a read given 1024 bytes of room
 GET /large: a body of 0 bytes

@@ -1,7 +1,7 @@
 A body of 64 KB in chunks of 1,000 bytes, all of it there at once:
   a body of 65536 bytes, as sent: true
   requests: 1
-  reads: 19, the least room 1024 bytes; answers of 200: 1
+  reads: 5, the least room 1024 bytes; answers of 200: 1
 The same body, 4,000 bytes at a time:
   a body of 65536 bytes, as sent: true
   requests: 1
