@@ -9,6 +9,8 @@ string hex(read byte[32] hash) {
 void main() {
     print(hex(Sha256.of("abc".asBytes())))
     print(hex(Sha256.of("".asBytes())))
+    // A list with nothing in it has no memory either.
+    print(hex(Sha256.of(List<byte>())))
     print(hex(Sha256.of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq".asBytes())))
     print(hex(Sha256.of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu".asBytes())))
     var million = byte[1_000_000]('a')

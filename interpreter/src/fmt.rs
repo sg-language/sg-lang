@@ -916,10 +916,13 @@ fn uses_in_order<T: Clone>(tokens: Vec<(Compared, T)>) -> Vec<(Compared, T)> {
     let mut at = 0;
     while at < tokens.len() {
         let mut run: Vec<Vec<(Compared, T)>> = Vec::new();
+        // What ends the last line may be the end of the file, and stays there whichever line comes last.
+        let mut ends = Vec::new();
         while tokens.get(at).is_some_and(|((tok, _, _), _)| *tok == Tok::Use) {
-            let end = tokens[at..].iter().position(|((tok, _, _), _)| *tok == Tok::Newline).map_or(tokens.len(), |end| at + end + 1);
+            let end = tokens[at..].iter().position(|((tok, _, _), _)| matches!(tok, Tok::Newline | Tok::Eof)).map_or(tokens.len(), |end| at + end);
             run.push(tokens[at..end].to_vec());
-            at = end;
+            ends.extend(tokens.get(end).cloned());
+            at = (end + 1).min(tokens.len());
         }
         if run.is_empty() {
             out.push(tokens[at].clone());
@@ -927,7 +930,11 @@ fn uses_in_order<T: Clone>(tokens: Vec<(Compared, T)>) -> Vec<(Compared, T)> {
             continue;
         }
         run.sort_by_key(|line| line.iter().map(|((tok, _, _), _)| format!("{tok:?}")).collect::<Vec<_>>());
-        out.extend(run.into_iter().flatten());
+        let mut ends = ends.into_iter();
+        for line in run {
+            out.extend(line);
+            out.extend(ends.next());
+        }
     }
     out
 }
