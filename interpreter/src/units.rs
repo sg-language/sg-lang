@@ -175,6 +175,10 @@ const EXPECT: u32 = 55;
 /// The functions an `await` of a channel starts with, names as any other: most of what is sent and received goes on at once, so
 /// that a round of a loop with one of them takes no longer than its calls. They are numbered after the words above.
 const AT_ONCE: &[&str] = &["sg_chan_start", "sg_sel_begin"];
+/// What stands at the top of a loop that waits in its head and nowhere else, `while await rows.nextAsync() { sum += ... }`: it takes
+/// one thing after another from where most of them lie already. One that waits in its body too, as that of a server which answers what
+/// it took, takes as long as that. It is said of this loop alone, and not of those around it, and is numbered after `AT_ONCE`.
+const PULLS: &str = "sg_pulls";
 
 /// A word or a sign of the head of an item: a sign has no name (`NONE`).
 #[derive(Clone, Copy)]
@@ -325,7 +329,7 @@ struct Loop {
     asked: usize,
     /// It has an `await` in it: a round of it takes as long as what it waits for.
     waits: bool,
-    /// One of them is of a channel (`AT_ONCE`).
+    /// One of them is of a channel (`AT_ONCE`), or it waits in its head alone (`PULLS`).
     at_once: bool,
     /// What is called in it, and in no loop inside it.
     calls: Vec<u32>,
@@ -566,7 +570,7 @@ fn scan(source: &[u8]) -> Result<Text, String> {
     // The words asked for stand in front of the text, so that every name lies in one place.
     let mut bytes: Vec<u8> = Vec::with_capacity(source.len() + 1024);
     let mut names = Vec::with_capacity(1 << 15);
-    for word in KNOWN.iter().chain(AT_ONCE) {
+    for word in KNOWN.iter().chain(AT_ONCE).chain([&PULLS]) {
         names.push((bytes.len() as u32, word.len() as u32));
         bytes.extend_from_slice(word.as_bytes());
         bytes.push(b'\n');
@@ -704,6 +708,8 @@ fn scan(source: &[u8]) -> Result<Text, String> {
                     reading.loops.iter_mut().for_each(|one| one.waits = true);
                 } else if (id as usize).checked_sub(KNOWN.len()).is_some_and(|after| after < AT_ONCE.len()) {
                     reading.loops.iter_mut().for_each(|one| one.at_once = true);
+                } else if id as usize == KNOWN.len() + AT_ONCE.len() {
+                    reading.loops.last_mut().into_iter().for_each(|one| one.at_once = true);
                 } else if let Some(last) = reading.loops.last_mut().filter(|last| last.at == LoopAt::Next) {
                     last.at = LoopAt::Statement;
                 }
@@ -2804,6 +2810,9 @@ mod tests {
             // A channel lets most of what waits for it go on at once.
             ("while (a()) { sg_chan_start(); sg_go: b(); }", "a b sg_chan_start", "a b sg_chan_start", true),
             ("while (a()) { sg_go: b(); while (c()) { sg_go: sg_sel_begin(); } }", "a b c sg_sel_begin", "a b c sg_sel_begin", true),
+            // So does what a loop takes one after another, and a loop around it waits as any other.
+            ("while (1) { sg_pulls(); sg_go: a(); if (!b) break; c(); }", "a c sg_pulls", "a c sg_pulls", true),
+            ("while (a()) { sg_go: b(); while (1) { sg_pulls(); sg_go: c(); } }", "c sg_pulls", "a b c sg_pulls", true),
             // A function given to another may be called in a loop there.
             ("sort(list, less);", "less list", "list sort less", false),
             ("x = y; __attribute__((cleanup(gone))) int z;", "", "cleanup", false),

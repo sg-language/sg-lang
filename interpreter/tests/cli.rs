@@ -1611,6 +1611,84 @@ fn a_call_of_c_gives_the_output_only_where_it_may_be_waiting() {
     assert!(!c.contains("sg_xq_say(v_") && !c.contains("_given("), "{c}");
 }
 
+/// A `while` that waits in its head and not in its body says so in the C, where the units of a
+/// release build read it (choice 4669). One that waits in its body too says nothing, nor does one
+/// that waits only in a loop inside it.
+#[test]
+fn a_loop_that_waits_in_its_head_alone_is_marked_for_the_units() {
+    let dir = work("a_loop_that_waits_in_its_head_alone_is_marked_for_the_units");
+    let source = "async bool more(int i, int n) {
+    return i < n
+}
+
+async int takes(int n) {
+    var i = 0
+    while await more(i, n) { // marked
+        i += 1
+    }
+    return i
+}
+
+async int answers(int n) {
+    var i = 0
+    while await more(i, n) {
+        if await more(i, 2) {
+            i += 1
+        }
+        i += 1
+    }
+    return i
+}
+
+async int asks(int n) {
+    var i = 0
+    while i < n {
+        if await more(i, n) {
+            i += 1
+        }
+    }
+    return i
+}
+
+async int around(int n) {
+    var i = 0
+    while i < n {
+        var j = 0
+        while await more(j, n) { // marked
+            j += 1
+        }
+        i += j
+    }
+    return i
+}
+
+async void main() {
+    print(await takes(3))
+    print(await answers(3))
+    print(await asks(3))
+    print(await around(3))
+}
+";
+    write(&dir, "p.sg", source);
+    assert_eq!(ran(&sg(&dir, &["p.sg"])), (0, "3\n3\n3\n3\n".to_string(), String::new()));
+    let (code, c, err) = ran(&sg(&dir, &["emit-c", "p.sg", "--release"]));
+    assert_eq!(code, 0, "{err}");
+    let (mut line, mut found) = (0, Vec::new());
+    for text in c.lines() {
+        match text.strip_prefix("#line ") {
+            Some(rest) => line = rest.split(' ').next().and_then(|number| number.parse().ok()).unwrap_or_else(|| panic!("{text}")),
+            None if text.ends_with(" sg_pulls();") => found.push(line),
+            None => {}
+        }
+    }
+    let marked: Vec<usize> = source.lines().enumerate().filter(|(_, text)| text.ends_with("// marked")).map(|(at, _)| at + 1).collect();
+    assert_eq!(found, marked, "{c}");
+    // A debug build has nothing of it: a debugger would step into it.
+    let (code, c, err) = ran(&sg(&dir, &["emit-c", "p.sg"]));
+    assert_eq!(code, 0, "{err}");
+    assert!(!c.contains(" sg_pulls();"), "{c}");
+}
+
 /// A `lock` block may read and write, and holds its lock while it does (choices 3156, 3157):
 /// a read whose other end is a task of the same program that needs the lock before it answers
 /// waits for ever, interpreted as compiled. Until 8 December 2026 the interpreter let the task
