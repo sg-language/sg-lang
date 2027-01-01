@@ -1354,9 +1354,15 @@ test "a reader of a batch left early has the rest read, and a batch cancelled ke
 }
 
 // How many times each statement prepared on the session of `db` ran, in the order they were prepared,
-// but for those that put the session back.
+// but for those that put the session back. A command with a `;` in a comment is not surely one
+// statement, so what reads the statements is none of them.
 async Result<List<long>, DbError> runsOf(ref DbConnection db) {
-    return await db.queryAsync<long>($"select generic_plans + custom_plans from pg_prepared_statements where name not like 'sg_reset_%' order by prepare_time, length(name), name", CancellationToken.None)
+    return await db.queryAsync<long>($"/* ; */ select generic_plans + custom_plans from pg_prepared_statements where name not like 'sg_reset_%' order by prepare_time, length(name), name", CancellationToken.None)
+}
+
+// The texts of those statements, in order.
+async Result<List<string>, DbError> keptOn(ref DbConnection db) {
+    return await db.queryAsync<string>($"/* ; */ select statement from pg_prepared_statements where name not like 'sg_reset_%' order by statement", CancellationToken.None)
 }
 
 async Result<void, DbError> preparedOnce() {
@@ -1366,7 +1372,7 @@ async Result<void, DbError> preparedOnce() {
     for id in 0..5 {
         _ = try await db.executeAsync($"insert into jobs values ({(long)id}, {"a"})", token)
     }
-    // Prepared the first time and run by its name after; a command without values is not prepared.
+    // Prepared the first time and run by its name after; the command that made the table is not.
     assert(try await runsOf(ref db) == List<long> { 5 })
     // A value of another kind is another statement, so that each goes as its kind.
     _ = try await db.executeAsync($"insert into jobs values ({(long)5}, {DbValue.Null})", token)
@@ -1392,8 +1398,7 @@ async Result<void, DbError> preparedAtMost() {
     _ = try await db.queryValueAsync<long>($"select {(long)1}", token)
     // A third closes the one used least long ago: the second, as the first ran again after it.
     assert(try await db.queryValueAsync<long>($"select {(long)3} + 1", token) == 4)
-    var kept = try await db.queryAsync<string>($"select statement from pg_prepared_statements order by statement", token)
-    assert(kept == List<string> { "select $1", "select $1 + 1" })
+    assert(try await keptOn(ref db) == List<string> { "select $1", "select $1 + 1" })
     try await db.closeAsync()
     var none = List<IDriver*> { new PostgresDriver { statements = 0 } }
     var plain = try await Sql.openAsync(none, server(), token)
@@ -1415,35 +1420,216 @@ async Result<nint, DbError> columnsOf(ref DbConnection db, SqlText command) {
     return Ok(rows.columns())
 }
 
-async Result<void, DbError> preparedAgain() {
+// The rows of `jobs` changed with their table: `command`, which reads them all, is prepared again by
+// itself out of a transaction, and is the error of its transaction in one.
+async Result<void, DbError> preparedAgain(SqlText command) {
     var token = CancellationToken.None
     var db = try await connect()
     _ = try await db.executeAsync($"create temporary table jobs (id bigint)", token)
     _ = try await db.executeAsync($"insert into jobs values ({(long)1})", token)
-    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 1)
-    // Its rows changed with its table: out of a transaction it is prepared again, and runs.
+    // The first of its rows come as texts and those after as bytes, which the change finds it at.
+    for _ in 0..2 {
+        assert(try await columnsOf(ref db, command.clone()) == 1)
+    }
     _ = try await db.executeAsync($"alter table jobs add column title text", token)
-    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 2)
+    _ = try await db.executeAsync($"update jobs set title = 'one'", token)
+    for _ in 0..2 {
+        assert(try await columnsOf(ref db, command.clone()) == 2)
+    }
     // In a transaction the server has ended it already: the error is the command's, and the
     // statement is prepared again after.
     _ = try await db.executeAsync($"alter table jobs add column done bool", token)
     var tx = db.begin()
-    match await tx.executeAsync($"select * from jobs where id = {(long)1}", token) {
+    match await tx.executeAsync(command, token) {
         Error(Statement(failure)) => assert(failure.code == "0A000")
         _ => panic("a statement whose rows changed, in a transaction")
     }
     try await tx.rollbackAsync(token)
-    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 3)
+    assert(try await columnsOf(ref db, command.clone()) == 3)
+    // A column of another kind: its values are read as what they are now, in both forms.
+    _ = try await db.executeAsync($"alter table jobs alter column id type numeric(10, 2), alter column title type bytea using title::bytea", token)
+    for _ in 0..3 {
+        var rows = db.reader(command.clone())
+        assert(try await rows.nextAsync(token))
+        assert(identical(rows.value(0), DbValue.Decimal(1.00)))
+        assert(identical(rows.value(1), DbValue.Bytes(List<byte> { 111, 110, 101 })) && rows.value(2) is Null)
+    }
     // One the program let go of is prepared again too.
     _ = try await db.executeAsync($"deallocate all", token)
-    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 3)
+    assert(try await columnsOf(ref db, command.clone()) == 3)
     assert(try await runsOf(ref db) == List<long> { 1 })
     try await db.closeAsync()
     return Ok()
 }
 
 test "a statement kept that changed with its table, or that the program let go of, is prepared again out of a transaction" {
-    try preparedAgain().wait()
+    try preparedAgain($"select * from jobs where id = {(long)1}").wait()
+    try preparedAgain($"select * from jobs").wait()
+}
+
+async Result<void, DbError> selectsKept() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id bigint, title text)", token)
+    // One that gives no rows of its own, one of two statements, and one that may be two are not kept.
+    _ = try await db.executeAsync($"insert into jobs values (1, 'a'), (2, 'b;c')", token)
+    _ = try await db.executeAsync($"update jobs set title = 'd' where id = 1", token)
+    _ = try await db.queryAsync<long>($"select 1; select 2", token)
+    _ = try await db.queryAsync<long>($"select id from jobs where title = 'b;c'", token)
+    _ = try await db.queryAsync<long>($"table jobs", token)
+    assert((try await keptOn(ref db)).length() == 0)
+    // A `select` is, with tables of its own before it or not, whatever stands before its first word.
+    for _ in 0..3 {
+        assert(try await db.queryAsync<string>($"select title from jobs order by id", token) == List<string> { "d", "b;c" })
+        assert(try await db.queryAsync<long>($"WITH late AS (select id from jobs where id > 1) SELECT id FROM late;", token) == List<long> { 2 })
+        assert(try await db.queryAsync<long>($"-- the jobs, /* all\n /* of */ (Select id from jobs) union all (select 3) order by 1", token) == List<long> { 1, 2, 3 })
+    }
+    assert(try await runsOf(ref db) == List<long> { 3, 3, 3 })
+    // A word that only begins as one does, in letters of any kind, is the server's to refuse.
+    for wrong in (List<string> { "selected", "withé", "sélect 1", "é", "co", "copé", "copy_all" }) {
+        match await db.executeAsync(SqlText.trusted(wrong), token) {
+            Error(Statement(failure)) => assert(failure.code == "42601")
+            _ => panic($"{wrong}: a command no server takes")
+        }
+        match await db.executeBatchAsync(List<SqlText> { SqlText.trusted(wrong) }, token) {
+            Error(Statement(failure)) => assert(failure.code == "42601")
+            _ => panic($"{wrong}: a command no server takes, in a batch")
+        }
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a select without values is kept prepared as a command with values is, and no other command without values" {
+    try selectsKept().wait()
+}
+
+// ---- values that come as the server's own bytes
+
+// The values of every row of `command`, and the error it ended with, if it did.
+async Result<(List<DbValue>, string), DbError> valuesOf(ref DbConnection db, SqlText command) {
+    var values = List<DbValue>()
+    var rows = db.reader(command)
+    while true {
+        match await rows.nextAsync(CancellationToken.None) {
+            Ok(true) => {
+                for column in 0..rows.columns() {
+                    values.add(rows.value(column).clone())
+                }
+            }
+            Ok(false) => return Ok((values, ""))
+            Error(error) => return Ok((values, $"{error}".toString()))
+        }
+    }
+}
+
+// The first value of `command`, which runs three times.
+async Result<List<double>, DbError> thrice(ref DbConnection db, SqlText command) {
+    var found = List<double>()
+    for _ in 0..3 {
+        found.add(try await db.queryValueAsync<double>(command, CancellationToken.None))
+    }
+    return Ok(found)
+}
+
+async Result<void, DbError> bytesAsked() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    // The server rounds a `float8` it writes out to five digits then, and never its bytes: so which of
+    // them came can be told.
+    _ = try await db.executeAsync($"set extra_float_digits to -10", token)
+    double rounded = 0.33333
+    double exact = 1.0 / 3.0
+    assert(try await thrice(ref db, $"select 1::float8 / {3.0}") == List<double> { rounded, exact, exact })
+    assert(try await thrice(ref db, $"select 1::float8 / 3, 'a', null::uuid") == List<double> { rounded, exact, exact })
+    // One column with no bytes the driver reads to the same value is enough for all to come as texts.
+    assert(try await thrice(ref db, $"select 1::float8 / 3, 0.5::float4, 1") == List<double> { rounded, rounded, rounded })
+    assert(try await thrice(ref db, $"select 1::float8 / 3, 'a'::\"char\", 1") == List<double> { rounded, rounded, rounded })
+    assert(try await thrice(ref db, $"select 1::float8 / 3, '[1]'::jsonb, 1") == List<double> { rounded, rounded, rounded })
+    // So do those of a command that is not kept.
+    assert(try await thrice(ref db, $"/* ; */ select 1::float8 / 3") == List<double> { rounded, rounded, rounded })
+    // Each of a batch asks by its own statement, the first of two in one trip by what is known before it.
+    var batch = List<SqlText> { $"select 1::float8 / 3", $"select 2::float8 / {3.0}, 1", $"select 1::float8 / 3" }
+    var found = List<double>()
+    for _ in 0..2 {
+        var rows = db.batchReader(batch.clone())
+        while true {
+            while try await rows.nextAsync(token) {
+                found.add(try rows.get<double>(0))
+            }
+            if !(try await rows.nextResultAsync(token)) {
+                break
+            }
+        }
+    }
+    assert(found == List<double> { rounded, 0.66667, rounded, exact, 2.0 / 3.0, exact })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a statement kept has its rows sent as bytes from its second run on, where each of its columns can be read from them" {
+    try bytesAsked().wait()
+}
+
+async Result<void, DbError> bytesAsTexts() {
+    var db = try await connect()
+    // Numbers that are the same in each run, as far apart as their kinds go.
+    var h = "hashint8extended(g, 7)"
+    var digits = "(hashint8(g) & 2147483647)::text"
+    var many = List<string> {
+        $"select {h}, {h} >> 20, ({h} % 2147483648)::int4, ({h} % 32768)::int2, {h} % 2 = 0".toString(),
+        $"select (case when g % 3 = 0 then '-' else '' end || {digits} || '.' || lpad((hashint8(g + 7) & 2147483647)::text, g % 13, '0'))::numeric".toString(),
+        $"select (case when g % 3 = 0 then '-' else '' end || '0.' || repeat('0', g % 17) || {digits})::numeric".toString(),
+        $"select ((hashint8(g) & 65535)::text || repeat('0', g % 20))::numeric, (g * 10000)::numeric, (g % 50)::numeric(20, 6), ('0.' || repeat('0', g % 27))::numeric, (g::text || '.0000')::numeric".toString(),
+        $"select {h}::float8 / 3.0, {h}::float8 * 1e-200, 1.0 / g, sqrt(g::float8), g::float8, -g::float8 / 7".toString(),
+        $"select timestamptz '1970-01-01 00:00:00+00' + ({h} % 9000000000000000) * interval '1 microsecond', timestamp '1999-12-31 23:59:59.999999' + ({h} % 7000000000000000) * interval '1 microsecond'".toString(),
+        $"select date '0001-01-01' + (abs({h}) % 3652058)::int, time '00:00' + (abs({h}) % 86400000000) * interval '1 microsecond'".toString(),
+        "select md5(g::text)::uuid, decode(repeat(md5(g::text), g % 4), 'hex'), repeat(md5(g::text), g % 3), (g::text)::varchar(9), (g::text)::char(7), ('n' || g)::name"
+    }
+    var commands = List<string>()
+    for command in read many {
+        commands.add($"{command} from generate_series(1, 300) g".toString())
+    }
+    // The ends of each kind, and what no value of it holds.
+    commands.addAll(List<string> {
+        "select 9223372036854775807::int8, (-9223372036854775808)::int8, 2147483647, (-2147483648)::int4, 32767::int2, (-32768)::int2, true, false",
+        "select 'NaN'::float8, -('NaN'::float8), 'Infinity'::float8, '-Infinity'::float8, '-0'::float8, 5e-324::float8, 1.7976931348623157e308::float8",
+        "select timestamptz '1677-09-21 00:12:43.145225+00', timestamptz '2262-04-11 23:47:16.854775+00', timestamp '2000-01-01', timestamptz '1999-12-31 23:59:59.999999+00'",
+        "select date '0001-01-01', date '9999-12-31', date '2000-01-01', date '1999-12-31', time '00:00', time '23:59:59.999999'",
+        "select null::int8, null::numeric, null::timestamptz, null::text, 1, null::bytea, ''::text, ''::bytea",
+        "select '79228162514264337593543950335'::numeric, '-79228162514264337593543950335'::numeric, '0.0000000000000000000000000001'::numeric, '1.10'::numeric, '0'::numeric, '0.00'::numeric, '-0.50'::numeric, '10000'::numeric, '100000000'::numeric, '0.00010000'::numeric"
+    })
+    // The errors say what the server holds, as its text does.
+    nint errors = commands.length()
+    for held in (List<string> {
+            "numeric '79228162514264337593543950336'", "numeric '1e40'", "numeric 'NaN'", "numeric 'Infinity'", "numeric '-Infinity'",
+            "timestamptz 'infinity'", "timestamptz '-infinity'", "timestamp 'infinity'", "timestamptz '1500-01-01 00:00+00'", "timestamp '3000-02-28 23:00:01.5'",
+            "timestamptz '0044-03-15 12:00:00.000001+00 BC'", "timestamptz '4713-01-01 00:00:00+00 BC'", "timestamptz '12000-02-29 09:08:07.120000+00'",
+            "timestamptz '1677-09-21 00:12:43.145224+00'", "timestamptz '2262-04-11 23:47:16.854776+00'", "timestamp '294276-12-31 23:59:59.999999'",
+            "date 'infinity'", "date '-infinity'", "date '10000-01-01'", "date '0001-12-31 BC'", "date '0005-02-29 BC'", "date '5874897-12-31'", "time '24:00'"
+    }) {
+        commands.add($"select {held} as held".toString())
+    }
+    for at in 0..commands.length() {
+        var command = read commands[at]
+        var (texts, error) = try await valuesOf(ref db, SqlText.trusted(command))
+        assert((error.length() > 0) == (at >= errors))
+        for _ in 0..2 {
+            var (bytes, again) = try await valuesOf(ref db, SqlText.trusted(command))
+            assert(again == error && bytes.length() == texts.length())
+            for value in 0..texts.length() {
+                if !identical(bytes[value], texts[value]) {
+                    panic($"{command}: value {value} is {bytes[value]} from its bytes and {texts[value]} from its text")
+                }
+            }
+        }
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a value read from the server's bytes is the one read from its text, and so is the error of one no kind of SG holds" {
+    try bytesAsTexts().wait()
 }
 
 async Result<void, DbError> preparedRefused() {
@@ -1453,7 +1639,7 @@ async Result<void, DbError> preparedRefused() {
         Error(Statement(failure)) => assert(failure.code == "42P01")
         _ => panic("a table that is not there")
     }
-    assert(try await db.queryValueAsync<long>($"select count(*) from pg_prepared_statements", token) == 0)
+    assert((try await keptOn(ref db)).length() == 0)
     // In a batch the error is its command's, and no statement after it is kept either.
     _ = try await db.executeAsync($"create temporary table jobs (id bigint)", token)
     var commands = List<SqlText> {
@@ -1463,8 +1649,7 @@ async Result<void, DbError> preparedRefused() {
         Error(Statement(failure)) => assert(failure.code == "42P01" && (failure.command ?? -1) == 1)
         _ => panic("a table that is not there, in a batch")
     }
-    var kept = try await db.queryAsync<string>($"select statement from pg_prepared_statements", token)
-    assert(kept == List<string> { "insert into jobs values ($1)" })
+    assert(try await keptOn(ref db) == List<string> { "insert into jobs values ($1)" })
     assert(try await db.queryValueAsync<long>($"select count(*) from jobs", token) == 0)
     _ = try await db.executeBatchAsync(List<SqlText> { $"insert into jobs (id) values ({(long)3})" }, token)
     assert(try await db.queryAsync<long>($"select id from jobs", token) == List<long> { 3 })
@@ -1486,8 +1671,7 @@ async Result<void, DbError> preparedInPool() {
     try await conn.closeAsync()
     // The session is put back with the statements kept: the driver's, and one the program prepared.
     var again = try await db.connectAsync(token)
-    var kept = try await again.queryAsync<string>($"select statement from pg_prepared_statements where name not like 'sg_reset_%' order by statement", token)
-    assert(kept == List<string> { "prepare mine as select 2", "select $1" })
+    assert(try await keptOn(ref again) == List<string> { "prepare mine as select 2", "select $1" })
     assert(try await again.queryValueAsync<long>($"select {(long)7}", token) == 7)
     assert(try await runsOf(ref again) == List<long> { 2, 0 })
     try await again.closeAsync()
@@ -1496,6 +1680,28 @@ async Result<void, DbError> preparedInPool() {
 
 test "a connection of a source taken again keeps the statements prepared on it" {
     try preparedInPool().wait()
+}
+
+async Result<void, DbError> refusedOnce() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    _ = try await db.executeAsync($"drop function if exists sg_refuses; drop sequence if exists sg_calls", token)
+    _ = try await db.executeAsync($"create sequence sg_calls", token)
+    _ = try await db.executeAsync($"create function sg_refuses(bigint) returns bigint language plpgsql as 'begin perform nextval(''sg_calls''); raise feature_not_supported; end'", token)
+    // The session is put back in the same trip, which alone would have the command sent again. No
+    // rollback takes back what a sequence gave, so it counts the calls.
+    match await db.queryValueAsync<long>($"select sg_refuses({(long)1})", token) {
+        Error(Statement(failure)) => assert(failure.code == "0A000")
+        _ => panic("a function that refuses")
+    }
+    assert(try await db.queryValueAsync<long>($"select last_value from sg_calls", token) == 1)
+    _ = try await db.executeAsync($"drop function sg_refuses; drop sequence sg_calls", token)
+    return Ok()
+}
+
+test "a command's own error, of the code a changed statement gives, does not have it run twice" {
+    try refusedOnce().wait()
 }
 
 // ---- a server that goes away
@@ -1558,13 +1764,8 @@ void say(ref List<byte> to, char letter, read List<byte> body) {
     }
 }
 
-// Greets the first that connects as PostgreSQL does one that needs no password, and says nothing more,
-// until it is left: what it was sent after its greeting. Whoever else connects is never taken, as by a
-// server that hangs.
-async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
-    var conn = try await listener.acceptAsync(CancellationToken.None)
-    var buffer = byte[4096]
-    _ = try await conn.readBytesAsync(ref buffer)
+// What PostgreSQL says to one that connects and needs no password.
+List<byte> greeting() {
     var hello = List<byte>()
     say(ref hello, 'R', List<byte> { 0, 0, 0, 0 })
     for setting in (List<string> { "server_version|18.0", "client_encoding|UTF8", "DateStyle|ISO, MDY", "TimeZone|UTC" }) {
@@ -1577,6 +1778,16 @@ async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
     }
     say(ref hello, 'K', List<byte> { 0, 0, 0, 1, 0, 0, 0, 1 })
     say(ref hello, 'Z', List<byte> { (byte)'I' })
+    return hello
+}
+
+// Greets the first that connects, and says nothing more, until it is left: what it was sent after its
+// greeting. Whoever else connects is never taken, as by a server that hangs.
+async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
+    var conn = try await listener.acceptAsync(CancellationToken.None)
+    var buffer = byte[4096]
+    _ = try await conn.readBytesAsync(ref buffer)
+    var hello = greeting()
     try await conn.writeBytesAsync(hello[..])
     var heard = List<byte>()
     while true {
@@ -1585,6 +1796,79 @@ async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
             return Ok(heard)
         }
         heard.addAll(buffer[..length])
+    }
+}
+
+// What a column holds: the number of its kind, its value as a text, and as the bytes the server sends.
+struct Held {
+    int kind
+    string text
+    List<byte> bytes
+}
+
+// The bytes of a number, the highest first, in so many of them.
+List<byte> highestFirst(long number, int count) {
+    var bytes = List<byte>()
+    for at in 0..count {
+        int shift = 8 * (count - 1 - at)
+        bytes.add(shift < 64 ? (byte)(number >> shift & 255) : (byte)0)
+    }
+    return bytes
+}
+
+// Greets the first that connects, and answers its commands two by two, each with a row of the one
+// column of `held`, `held` its name: the first, a statement prepared with it, with its text, the second
+// with its bytes. It ends when it is left.
+async Result<void, IoError> answerWith(TcpListener listener, List<Held> held) {
+    var conn = try await listener.acceptAsync(CancellationToken.None)
+    var buffer = byte[4096]
+    _ = try await conn.readBytesAsync(ref buffer)
+    var hello = greeting()
+    try await conn.writeBytesAsync(hello[..])
+    var heard = List<byte>()
+    nint answered = 0
+    while true {
+        nint length = try await conn.readBytesAsync(ref buffer)
+        if length == 0 {
+            return Ok()
+        }
+        heard.addAll(buffer[..length])
+        var (letters, _) = messagesOf(heard)
+        nint asked = 0
+        for letter in letters.asBytes() {
+            asked += letter == (byte)'S' ? 1 : 0
+        }
+        while answered < asked && answered / 2 < held.length() {
+            var column = read held[answered / 2]
+            bool first = answered % 2 == 0
+            var answer = List<byte>()
+            if first {
+                say(ref answer, '1', List<byte>())
+            }
+            say(ref answer, '2', List<byte>())
+            var described = List<byte> { 0, 1 }
+            described.addAll("held".asBytes())
+            described.addAll(List<byte> { 0, 0, 0, 0, 0, 0, 0 })
+            described.addAll(highestFirst(column.kind, 4))
+            described.addAll(List<byte> { 255, 255, 255, 255, 255, 255, 0, first ? (byte)0 : (byte)1 })
+            say(ref answer, 'T', described)
+            var value = column.bytes.clone()
+            if first {
+                value.clear()
+                value.addAll(column.text.asBytes())
+            }
+            var row = List<byte> { 0, 1 }
+            row.addAll(highestFirst(value.length(), 4))
+            row.addAll(value)
+            say(ref answer, 'D', row)
+            var done = List<byte>()
+            done.addAll("SELECT 1".asBytes())
+            done.add(0)
+            say(ref answer, 'C', done)
+            say(ref answer, 'Z', List<byte> { (byte)'I' })
+            try await conn.writeBytesAsync(answer[..])
+            answered += 1
+        }
     }
 }
 
@@ -1614,6 +1898,60 @@ async Result<void, DbError> silence() {
 
 test "a command of a server that hangs ends soon after its limit, and its connection with it" {
     try silence().wait()
+}
+
+async Result<void, DbError> bytesOfNoKind() {
+    var held = List<Held> {
+        Held { kind = 20, text = "1", bytes = highestFirst(1, 4) },
+        Held { kind = 23, text = "1", bytes = highestFirst(1, 8) },
+        Held { kind = 21, text = "1", bytes = highestFirst(1, 1) },
+        Held { kind = 701, text = "1", bytes = highestFirst(1, 7) },
+        Held { kind = 16, text = "t", bytes = List<byte>() },
+        Held { kind = 1184, text = "2000-01-01 00:00:00+00", bytes = highestFirst(0, 9) },
+        Held { kind = 1082, text = "2000-01-01", bytes = highestFirst(0, 2) },
+        Held { kind = 1083, text = "00:00:00", bytes = highestFirst(0, 4) },
+        Held { kind = 1083, text = "00:00:00", bytes = highestFirst(-1, 8) },
+        Held { kind = 1083, text = "00:00:00", bytes = highestFirst(long.MinValue, 8) },
+        Held { kind = 1083, text = "00:00:00", bytes = highestFirst(86400000001, 8) },
+        Held { kind = 2950, text = "00000000-0000-0000-0000-000000000000", bytes = highestFirst(0, 15) },
+        // A `numeric` that ends before its head does, that has fewer digits than it says, and more.
+        Held { kind = 1700, text = "1", bytes = List<byte>() },
+        Held { kind = 1700, text = "1", bytes = highestFirst(0, 7) },
+        Held { kind = 1700, text = "1", bytes = highestFirst(1 << 48, 8) },
+        Held { kind = 1700, text = "1", bytes = highestFirst(0xFFFF << 48, 8) },
+        Held { kind = 1700, text = "1", bytes = highestFirst(0, 10) }
+    }
+    nint unread = held.length()
+    // Moments no server holds are told as far as a calendar goes, and the last is a value again.
+    held.add(Held { kind = 1184, text = "2000-01-01 00:00:00+00", bytes = highestFirst(long.MinValue + 1, 8) })
+    held.add(Held { kind = 1114, text = "2000-01-01 00:00:00", bytes = highestFirst(long.MaxValue - 1, 8) })
+    held.add(Held { kind = 20, text = "7", bytes = highestFirst(7, 8) })
+    nint all = held.length()
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var served = answerWith(listener, held)
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, CancellationToken.None)
+    for at in 0..all {
+        var command = SqlText.trusted($"select held{at}".toString())
+        var (texts, none) = try await valuesOf(ref db, command.clone())
+        assert(texts.length() == 1 && none == "")
+        var (bytes, error) = try await valuesOf(ref db, command)
+        if at < unread {
+            assert(bytes.length() == 0 && error.endsWith("the column held holds bytes the driver cannot read"))
+        } else if at < all - 1 {
+            assert(bytes.length() == 0 && error.endsWith("which a DateTime does not hold"))
+        } else {
+            assert(bytes.length() == 1 && identical(bytes[0], DbValue.Integer(7)) && error == "")
+        }
+    }
+    try await db.closeAsync()
+    assert(await served is Ok)
+    return Ok()
+}
+
+test "bytes that are no value of their kind are an error of their command, and the next command runs" {
+    try bytesOfNoKind().wait()
 }
 
 // The letters of the messages a client sent, and the statements it had prepared, in their order.
