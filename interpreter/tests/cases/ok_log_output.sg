@@ -14,9 +14,10 @@ struct Kept : ILogOutput, IDisposable {
                 fields.write($" {field.name}={field.value}")
             }
             var category = record.category() ?? "-"
+            var age = DateTime.now().since(record.time()).totalSeconds()
             lock this.lines as lines {
                 lines.add($"{record.level()} {category} {record.message()} [{record.template().text()}]{fields}".toString())
-                lines.add($"{text.length() > 40} {record.time().year()}".toString())
+                lines.add($"{text.length() > 40} {age > -60.0 && age < 3600.0}".toString())
             }
         }
         return Ok()
