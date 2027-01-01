@@ -194,10 +194,10 @@ through it has no place in the table (4678), so a contract costs a program what 
 A value of an interface of the program (`read IShape`, `ref IShape`, `IShape*`, choices 2915 to 2929) is two words
 passed by value: where the value lies and the table of its type for the interface. The table is one static block
 for each pair of a type and an interface the code makes a value of: the size and the alignment of the type, what
-drops a value of it, its name, one address for each method called so, and the addresses of the tables of the same type for
-the interfaces under that one. A call loads the address and calls it; what it reaches is a function made for the
-method of the type, which takes the value where it lies. An `IShape*` owns the value, and its drop counts how
-deep it is, as the drop of a type that holds itself does. The head of `src/emit_c.rs` says how each part is
+drops a value of it, its name, one address for each method called so, and the addresses of the tables of the same
+type for the interfaces under that one. A call loads the address and calls it; what it reaches is a function made
+for the method of the type, which takes the value where it lies. An `IShape*` owns the value, and its drop counts
+how deep it is, as the drop of a type that holds itself does. The head of `src/emit_c.rs` says how each part is
 written.
 
 An async method of an interface (choice 2940) has four entries in the table: the size and the alignment of the
