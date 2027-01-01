@@ -127,13 +127,13 @@ Result<shared HttpListenSetup, IoError> httpSetupOf(ListenOptions options, read 
 }
 
 // Serves a connection whose listener reads a PROXY header, runs links or logs bytes: the header
-// within the time of a head, then the chain. A connection without a header, or with one that does not
-// read, is closed.
+// within the time of a head, then the chain. A connection without a header, with one that does not
+// read, or whose header has not come a second after the server's stop is closed.
 async void httpServeChained<A>(shared HttpServerCore<A> core, ISplitStream* stream, shared HttpListenSetup setup, HttpConnectionFacts info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
     var given = stream
     var ending = CancellationSource.linked(core.cut.token())
     if setup.proxy {
-        var limit = CancellationSource.linked(ending.token())
+        var limit = CancellationSource.linked(core.opening.token())
         if core.options.connection.headTimeout > 0 {
             limit.cancelAfter(core.options.connection.headTimeout)
         }

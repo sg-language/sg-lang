@@ -2,7 +2,8 @@
 // client that was slow to look for the answer, or never looks, is not broken off while it sends. So
 // it is after a body past its limit, known by its length or only as its chunks come, after a body
 // the program did not read, and after the `GOAWAY` of HTTP/2. A client that never stops is let go
-// of after 2 s.
+// of after 2 s. After a 413, 414 or 431 a pause is not its end either (choice 4692): the packets of a
+// client far away come with more between them.
 
 struct Refusing : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -50,8 +51,8 @@ async Result<void, IoError> sendOn(int port, read string head, read string answe
     return Ok()
 }
 
-// Whether the 8 MB were taken. The server also ends after 100 ms in which nothing comes, which a
-// busy machine can make of a client that does not pause: it is tried up to ten times.
+// Whether the 8 MB were taken. After a body not read, and after `GOAWAY`, the server also ends once nothing has
+// come for 100 ms, which a busy machine can make of a client that does not pause: it is tried up to ten times.
 async bool taken(int port, read string head, read string answer) {
     for _ in 0..10 {
         if await sendOn(port, head, answer) is Ok {
@@ -59,6 +60,28 @@ async bool taken(int port, read string head, read string answer) {
         }
     }
     return false
+}
+
+// Whether a client that reads its refusal and sends on with 300 ms between its pieces has them all taken: with
+// its connection closed in the first pause, the second piece finds it reset. The four take 1.2 s of the 2 s
+// there are, which a busy machine can make more: it is tried up to five times.
+async bool pauses(int port, string head, string answer) {
+    for _ in 0..5 {
+        if await sendApart(port, head, answer) is Ok {
+            return true
+        }
+    }
+    return false
+}
+
+async Result<void, IoError> sendApart(int port, read string head, read string answer) {
+    var conn = try await answered(port, head, answer)
+    var piece = List<byte>.repeat('x', 1000)
+    for _ in 0..4 {
+        await Task.delay(300)
+        try await conn.writeBytesAsync(piece[..])
+    }
+    return Ok()
 }
 
 // Whether a client that sends on for 30 s, never stopping for long, is let go of.
@@ -89,6 +112,12 @@ async Result<void, IoError> asking(int port, CancellationSource stop) {
     print($"a body past its limit by its chunks, 8 MB more taken: {await taken(port, chunks, "413")}".toString())
     print($"a body the program did not read, 8 MB taken: {await taken(port, unread, "not read")}".toString())
     print($"after GOAWAY, 8 MB more taken: {await taken(port, WrongFrame, GoAway)}".toString())
+
+    var line = $"GET /{"x".repeat(9000)}".toString()
+    var header = $"GET / HTTP/1.1\r\nhost: x\r\nlong: {"x".repeat(40000)}".toString()
+    var apart = List<Task<bool>> { pauses(port, length.clone(), "413"), pauses(port, chunks, "413"), pauses(port, line, "414"), pauses(port, header, "431") }
+    var kept = await Task.whenAll(apart)
+    print($"pauses of 300 ms after 413: {kept[0]}, by its chunks: {kept[1]}, after 414: {kept[2]}, after 431: {kept[3]}".toString())
 
     var first = letGo(port, length, "413")
     var second = letGo(port, WrongFrame, GoAway)

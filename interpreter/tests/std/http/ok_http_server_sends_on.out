@@ -2,4 +2,5 @@ a body past its limit by its length, 8 MB more taken: true
 a body past its limit by its chunks, 8 MB more taken: true
 a body the program did not read, 8 MB taken: true
 after GOAWAY, 8 MB more taken: true
+pauses of 300 ms after 413: true, by its chunks: true, after 414: true, after 431: true
 a client that never stops is let go of after 413: true, after GOAWAY: true

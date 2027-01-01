@@ -2,7 +2,9 @@
 // `ctx.stopping` is; after `drainDelay` the listeners close, a connection that waits for a request
 // closes at once, and a request being served ends as it would, its answer saying
 // `connection: close`; after `shutdownTimeout`, `ctx.aborted` of a request still served is
-// cancelled. While the server drains it still takes connections and serves them.
+// cancelled. While the server drains it still takes connections and serves them. A request sent before the
+// stop is served, whether the server had read of it or not, or had even taken its connection; and a
+// connection that sends nothing holds the stop for a second at most (choice 4691).
 
 struct Waiter : IHttpApplication {
     Sender<string> told
@@ -117,6 +119,78 @@ async Result<void, IoError> draining(int port, CancellationSource stop) {
     return Ok()
 }
 
+const int Asking = 50
+
+// Sends one request, on a new connection or on one that has had an answer (`kept`), and tells when it has gone;
+// once the server was told to stop, whether an answer came.
+async bool sentBefore(int port, bool kept, Sender<int> gone, CancellationToken stopped) {
+    var heard = await sentAndHeard(port, kept, gone.clone(), stopped)
+    return heard ?? false
+}
+
+async Result<bool, IoError> sentAndHeard(int port, bool kept, Sender<int> gone, CancellationToken stopped) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    if kept {
+        try await conn.writeBytesAsync($"GET /hi{Get}".toString().asBytes())
+        _ = try await readUntil(ref conn, "hi")
+    }
+    try await conn.writeBytesAsync($"GET /hi{Get}".toString().asBytes())
+    _ = await gone.sendAsync(1)
+    _ = await Task.delay(60000, stopped)
+    return Ok((try await readAll(ref conn)).endsWith("hi"))
+}
+
+async int asksAndStops(int port, bool kept, CancellationSource stop) {
+    var gone = Channel<int>(Asking)
+    var calls = List<Task<bool>>()
+    for _ in 0..Asking {
+        calls.add(sentBefore(port, kept, gone.sender(), stop.token()))
+    }
+    for _ in 0..Asking {
+        _ = await gone.receiveAsync()
+    }
+    stop.cancel()
+    int answered = 0
+    for heard in await Task.whenAll(calls) {
+        answered += heard ? 1 : 0
+    }
+    return answered
+}
+
+// How many of `Asking` requests sent just before the stop are answered.
+async Result<int, IoError> answeredAtStop(HttpProtocols protocols, bool kept) {
+    var server = HttpServer(Waiter { told = Channel<string>(1).sender(), go = Channel<int>(1) }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = protocols })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = asksAndStops(server.ports()[0], kept, stop)
+    try await server.runAsync(token)
+    return Ok(await asking)
+}
+
+// Opens a connection that sends `first` and no more, and stops the server; gives back the connection and when.
+async Result<(TcpStream, Instant), IoError> silent(int port, CancellationSource stop, string first) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(first.asBytes())
+    await Task.delay(50)
+    var asked = Instant.now()
+    stop.cancel()
+    return Ok((conn, asked))
+}
+
+// Whether a server with a connection that has begun no request stops at once, and not after `shutdownTimeout`.
+async Result<bool, IoError> stopsAtOnce(ListenOptions options, string first) {
+    var server = HttpServer(Waiter { told = Channel<string>(1).sender(), go = Channel<int>(1) }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0", options)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = silent(server.ports()[0], stop, first)
+    try await server.runAsync(token)
+    var (conn, asked) = try await asking
+    _ = conn
+    return Ok(asked.elapsed().milliseconds() < 5000)
+}
+
 async Result<void, IoError> main() {
     var told = Channel<string>(4)
     var go = Channel<int>(1)
@@ -138,5 +212,14 @@ async Result<void, IoError> main() {
     try await drains.runAsync(ended)
     try await during
     print("drained")
+
+    var both = HttpProtocols.Http1 | HttpProtocols.Http2
+    print($"sent before the stop on connections that had an answer: {try await answeredAtStop(HttpProtocols.Http1, true)} of {Asking} answered")
+    print($"sent before the stop on new connections: {try await answeredAtStop(HttpProtocols.Http1, false)} of {Asking} answered")
+    print($"both versions, on connections that had an answer: {try await answeredAtStop(both, true)} of {Asking} answered")
+    print($"both versions, on new connections: {try await answeredAtStop(both, false)} of {Asking} answered")
+    print($"HTTP/1.1, nothing sent: {try await stopsAtOnce(ListenOptions {}, "")}")
+    print($"both versions, nothing sent: {try await stopsAtOnce(ListenOptions { protocols = both }, "")}")
+    print($"a PROXY header, the half of it sent: {try await stopsAtOnce(ListenOptions { proxyProtocol = true }, "PROXY TCP4 ")}")
     return Ok()
 }

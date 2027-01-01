@@ -8,3 +8,10 @@ stopped
 the stop is seen
 served while draining, stopping true
 drained
+sent before the stop on connections that had an answer: 50 of 50 answered
+sent before the stop on new connections: 50 of 50 answered
+both versions, on connections that had an answer: 50 of 50 answered
+both versions, on new connections: 50 of 50 answered
+HTTP/1.1, nothing sent: true
+both versions, nothing sent: true
+a PROXY header, the half of it sent: true

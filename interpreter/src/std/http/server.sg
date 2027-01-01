@@ -119,7 +119,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         }
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
-            app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
+            app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), opening = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
             ids = atomic 0, counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0, abusive = atomic 0 }, listeners = listeners
         }
         return HttpServer { core = core }
@@ -237,6 +237,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         }
         this.core.cut.cancelAfter(this.core.options.shutdownTimeout)
         this.core.ended.cancelAfter(this.core.options.shutdownTimeout + 1000)
+        this.core.opening.cancelAfter(HttpStopOpens.min(this.core.options.shutdownTimeout))
         this.core.closing.cancel()
         await listening.whenAll()
         return Ok()
@@ -269,9 +270,13 @@ struct HttpServerCore<A> where A : IHttpApplication {
     HttpServerOptions options
     // Cancelled when the server is told to stop: `ctx.stopping`.
     CancellationSource stopping
-    // Cancelled after `drainDelay`: the listeners close, a connection that waits for a request
-    // closes, and an answer says `connection: close`.
+    // Cancelled after `drainDelay`: the listeners close once they took those that had connected
+    // (`httpTaking`), a connection that waits for a request closes once what has come is read
+    // (`receiveHeadAsync`), and an answer says `connection: close`.
     CancellationSource closing
+    // Cancelled `HttpStopOpens` after that: a connection whose PROXY header, handshake of TLS or first
+    // bytes have not come closes.
+    CancellationSource opening
     // Cancelled `shutdownTimeout` after: `ctx.aborted` of the requests left.
     CancellationSource cut
     // Cancelled a second after: what is left is let go.
@@ -370,14 +375,27 @@ async void httpTakeTcp<A>(shared HttpServerCore<A> core, HttpTcpListening at) wh
     _ = await connections.whenAll(core.ended.token())
 }
 
+// What a listener waits with for its next connection once the server stops. Those that had connected by
+// then wait in the listener's queue, and its close would reset them with what they sent: they are taken
+// until none has come for `HttpStopTakes`, for `HttpStopOpens` at most (choice 4691).
+CancellationToken httpTaking<A>(shared HttpServerCore<A> core) where A : IHttpApplication {
+    var taking = CancellationSource.linked(core.opening.token())
+    taking.cancelAfter(HttpStopTakes)
+    return taking.token()
+}
+
 // The listener closes as this returns.
 async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening at, read TaskGroup connections) where A : IHttpApplication {
-    var closing = core.closing.token()
+    var taking = core.closing.token()
+    var stopped = false
     var asksAfter = core.options.connection.tcpKeepAlive
     // Where the system lets a connection have it from its listener, none has to be told.
     var told = asksAfter > 0 && System.listenerKeepAlive(at.listener, asksAfter)
     while true {
-        match await at.listener.acceptAsync(closing) {
+        if stopped {
+            taking = httpTaking(share core)
+        }
+        match await at.listener.acceptAsync(taking) {
             Ok(stream) => {
                 // One past the limit closes as it goes.
                 if !httpRoom(share core) {
@@ -403,7 +421,12 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                     }
                 }
             }
-            Error(Cancelled(_)) => return
+            Error(Cancelled(_)) => {
+                if stopped {
+                    return
+                }
+                stopped = true
+            }
             // A connection the system could not give (too many open files) is tried again.
             Error(_) => await Task.delay(10)
         }
@@ -417,9 +440,13 @@ async void httpTakeUnix<A>(shared HttpServerCore<A> core, HttpUnixListening at) 
 }
 
 async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening at, read TaskGroup connections) where A : IHttpApplication {
-    var closing = core.closing.token()
+    var taking = core.closing.token()
+    var stopped = false
     while true {
-        match await at.listener.acceptAsync(closing) {
+        if stopped {
+            taking = httpTaking(share core)
+        }
+        match await at.listener.acceptAsync(taking) {
             Ok(stream) => {
                 // One past the limit closes as it goes.
                 if !httpRoom(share core) {
@@ -438,7 +465,12 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
                 }
             }
-            Error(Cancelled(_)) => return
+            Error(Cancelled(_)) => {
+                if stopped {
+                    return
+                }
+                stopped = true
+            }
             Error(_) => await Task.delay(10)
         }
     }
@@ -488,7 +520,7 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream
     }
     var first = List<byte>()
     var preface = Http2Preface.asBytes()
-    var limit = CancellationSource.linked(ending)
+    var limit = CancellationSource.linked(core.opening.token())
     if core.options.connection.headTimeout > 0 {
         limit.cancelAfter(core.options.connection.headTimeout)
     }
@@ -519,7 +551,7 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, ISplitStream* stream
 }
 
 // Serves a connection of a listener of HTTPS: the handshake of TLS in the connection's own task,
-// within 10 seconds and until the stop's time runs out, then its requests (choice 3501). A
+// within 10 seconds and one more of the server's stop, then its requests (choice 3501). A
 // handshake that fails closes the connection.
 async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionFacts info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication where S : ISplitStream {
     await httpSecure(share core, stream, share options, info, aborted, core.cut.token(), false)
@@ -529,7 +561,7 @@ async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, share
 // The handshake of TLS, then the requests over it, their bytes logged when `logBytes`; `ending` as for
 // `httpServePlain`.
 async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionFacts info, CancellationSource aborted, CancellationToken ending, bool logBytes) where A : IHttpApplication where S : ISplitStream {
-    var limit = CancellationSource.linked(ending)
+    var limit = CancellationSource.linked(core.opening.token())
     limit.cancelAfter(HttpHandshakeMilliseconds)
     match await TlsStream.acceptAsync(stream, options, limit.token()) {
         Ok(tls) => {
@@ -548,6 +580,11 @@ async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsS
 
 // The time a handshake of TLS may take, as Kestrel's.
 const int HttpHandshakeMilliseconds = 10000
+
+// The time a connection that has begun no request has for it from the stop on, where its first bytes say
+// what it speaks (a PROXY header, TLS, a listener of both versions): one that sends nothing holds the stop
+// no longer (choice 4691).
+const int HttpStopOpens = 1000
 
 // The requests of a connection served in a row before its task lets the others of its thread go
 // first.

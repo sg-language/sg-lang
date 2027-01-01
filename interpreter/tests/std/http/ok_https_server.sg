@@ -9,6 +9,7 @@
 // no certificate and no source of them are refused at `listen`. A listener with a source of
 // certificates alone (choice 4030) serves the name it knows, and writes in the log what the source
 // failed with for another, which no client is told (choice 4033). Behind a balancer, the PROXY header comes before TLS.
+// A connection that never begins its handshake holds the stop for a second at most (choice 4691).
 
 struct Shop : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -164,12 +165,18 @@ struct Table : ICertificateSource {
     }
 }
 
-async void clients(int secure, int plain, int behind, int sourced, string root, CancellationSource stop) {
+// Talks to the server and then stops it while a connection is open that begins no handshake; gives back that
+// connection and when.
+async (Result<TcpStream, IoError>, Instant) clients(int secure, int plain, int behind, int sourced, string root, CancellationSource stop) {
     match await talk(secure, plain, behind, sourced, root) {
         Ok() => {}
         Error(e) => print($"the client failed: {e}")
     }
+    var silent = await TcpStream.connectAsync($"127.0.0.1:{secure}".toString())
+    await Task.delay(50)
+    var asked = Instant.now()
     stop.cancel()
+    return (silent, asked)
 }
 
 async Result<void, IoError> talk(int secure, int plain, int behind, int sourced, string root) {
@@ -241,7 +248,8 @@ async Result<void, IoError> main() {
     var token = stop.token()
     var asking = clients(ports[0], ports[1], ports[2], ports[3], pems["root"].clone(), stop)
     try await server.runAsync(token)
-    await asking
-    print("stopped")
+    var (silent, asked) = await asking
+    _ = try silent
+    print($"stopped, a connection that begins no handshake does not hold it: {asked.elapsed().milliseconds() < 5000}")
     return Ok()
 }
