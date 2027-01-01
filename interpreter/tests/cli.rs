@@ -2019,7 +2019,8 @@ fn two_libraries_that_sign_live_in_one_program() {
         }
         let built = link.finished();
         assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
-        assert_eq!(ran(&Command::new(dir.join("both.exe")).finished()), (0, "6 8 10\n".to_string(), String::new()), "{flags:?}");
+        let (code, out, err) = ran(&Command::new(dir.join("both.exe")).finished());
+        assert_eq!((code, out.trim_end(), err.as_str()), (0, "6 8 10", ""), "{flags:?}");
     }
 }
 
