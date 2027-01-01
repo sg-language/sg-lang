@@ -191,7 +191,7 @@ async Result<HttpAnswer, HttpClientError> send(shared HttpClient client, HttpReq
 async void fill(ref HttpContext ctx, Sender<Piece> out) {
     ctx.request.setMaxBodyBytes(null)
     var body = ctx.request.bodyReader()
-    var buffer = byte[PieceBytes](0)
+    var buffer = List<byte>.repeat(0, (nint)(ctx.request.contentLength() ?? PieceBytes).clamp(1, PieceBytes))
     while true {
         if await body.readBytesAsync(ref buffer[..], ctx.aborted) is not Ok(n) {
             return
@@ -234,7 +234,8 @@ async Result<void, IoError> give(ref HttpContext ctx, HttpAnswer answer) {
         return await ctx.response.respondAsync(status, type, "".asBytes())
     }
     try await ctx.response.beginAsync(answer.status(), type, length)
-    var buffer = byte[PieceBytes](0)
+    // No larger than the answer, where its length is told.
+    var buffer = List<byte>.repeat(0, (nint)(length ?? PieceBytes).clamp(1, PieceBytes))
     while true {
         match await answer.readBytesAsync(ref buffer[..], ctx.aborted) {
             Ok(0) => break
