@@ -1,6 +1,7 @@
 room to write: Write
 either, nothing to read: Write
 nothing to read: cancelled
+nothing to read: cancelled
 first wait: Read
 second wait: Read
 its own receives: hi, then again

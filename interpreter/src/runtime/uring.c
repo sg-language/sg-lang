@@ -36,6 +36,7 @@ _Static_assert(sizeof(sg_uring_ask) == 64 && sizeof(sg_uring_answer) == 16 && si
 #define SG_URING_SETUP 425
 #define SG_URING_ENTER 426
 #define SG_URING_REGISTER 427
+#define SG_URING_WATCH 6
 #define SG_URING_SEND 26
 #define SG_URING_RECEIVE 27
 /* How many may be asked for before the kernel is told, and answered before they are read: what is

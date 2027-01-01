@@ -463,13 +463,13 @@ one on the loop of the network (epoll on Linux, kqueue on macOS, the driver unde
 completion port on Windows), which a thread of the pool with nothing to do waits on. A task that computes keeps its
 thread, and what comes for the other connections of that thread is taken by one that is free, on Linux as soon as it
 comes if the program computes much, else within about a millisecond. `SystemSocket.waitAsync`
-puts a copy of the number on the loop once, for that wait alone; on Windows, where the driver answers one
-question for a socket at a time, it shares the question out for the socket with every other wait for it. A cancel
-ends a wait at once and loses nothing that came.
+asks the system for that wait alone; on Windows, where the driver answers one question for a socket at a time, it
+shares the question out for the socket with every other wait for it. A cancel ends a wait at once and loses nothing
+that came.
 
-On Linux an async call on a `TcpStream` or a `UnixStream` goes through io_uring where the kernel is 6.0 or later
-and allows it: one call of the system then serves several connections, which costs a busy server less of the
-processor. Elsewhere, as in a container that forbids io_uring (Docker does unless told otherwise), it goes
+On Linux an async call on a `TcpStream` or a `UnixStream`, and `SystemSocket.waitAsync`, goes through io_uring
+where the kernel is 6.0 or later and allows it: one call of the system then serves several connections, which costs
+a busy server less of the processor. Elsewhere, as in a container that forbids io_uring (Docker does unless told otherwise), it goes
 through epoll, and the program does the same either way. To turn io_uring off:
 
 ```console

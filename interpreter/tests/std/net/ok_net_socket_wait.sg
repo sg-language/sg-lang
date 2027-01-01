@@ -56,11 +56,15 @@ async Result<void, IoError> ownSocket() {
     var handle = socket.handle()
     print($"room to write: {try await SystemSocket.waitAsync(handle, SocketReady.Write)}")
     print($"either, nothing to read: {try await SystemSocket.waitAsync(handle, SocketReady.Either)}")
-    var stop = CancellationSource()
-    stop.cancelAfter(50)
-    match await SystemSocket.waitAsync(handle, SocketReady.Read, stop.token()) {
-        Ok(ready) => print($"nothing to read: {ready}")
-        Error(e) => print($"nothing to read: {e}")
+    // The second time the task has waited before, so it runs on a thread of the pool, which on Linux may have a
+    // ring of io_uring to watch the socket.
+    for _ in 0..2 {
+        var stop = CancellationSource()
+        stop.cancelAfter(50)
+        match await SystemSocket.waitAsync(handle, SocketReady.Read, stop.token()) {
+            Ok(ready) => print($"nothing to read: {ready}")
+            Error(e) => print($"nothing to read: {e}")
+        }
     }
     var sender = try UdpSocket.bind("127.0.0.1:0")
     var to = try SocketAddress.parse($"127.0.0.1:{socket.port()}".toString())

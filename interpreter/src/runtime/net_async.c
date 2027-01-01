@@ -608,16 +608,17 @@ static void sg_loop_round(int i, bool wait) {
 /* The rings of io_uring, one for each thread of the pool beside its loop, where the system gives them
    (choice 4419; NULL where it does not, or with `SG_IO_URING=off`). A receive goes to the ring of the
    thread its task runs on, a send too if that thread has more to do, and the answers come together:
-   on a server with many connections a call of the system for several tasks, not three for each. All
-   else waits on epoll as before: connections to be made or taken, datagrams, programs that end, sockets
-   of C. The thread sleeps on its epoll, which the file of its ring is on. A call finds no ring on a
-   thread that has none, or no room in it, and waits on epoll too.
+   on a server with many connections a call of the system for several tasks, not three for each. A
+   socket of C is watched there too, anew for each wait (`SOCKET_WAIT_RUNTIME`, choice 4672). All else
+   waits on epoll as before: connections to be made or taken, datagrams, programs that end. The thread
+   sleeps on its epoll, which the file of its ring is on. A call finds no ring on a thread that has
+   none, or no room in it, and waits on epoll too.
    What the kernel was asked for reads or writes the memory of the call, in the frame of the task or
    behind a borrow it holds, until it has answered. So whatever ends such a wait asks for its answer
    (`sg_ring_cut`), and the task goes on when that has come.
-   The ring only receives and sends. It could watch the epoll too, with a poll that goes on answering,
-   and the thread sleep on the ring; but a ring that two threads enter (see `sg_ring_round`) is not safe
-   with those on every kernel.
+   The ring could watch the epoll too, with a poll that goes on answering, and the thread sleep on the
+   ring; but a ring that two threads enter (see `sg_ring_round`) is not safe with those on every kernel.
+   A poll that answers once is.
    `state`: 0 until its thread opens it, 1 open, -1 none, and its thread goes on with epoll. `rounds`:
    those of its thread since it last looked at the epoll. Where the tasks are long nothing goes to the rings (`sg_pool_long`). */
 typedef struct { sg_uring u; int state; uint32_t rounds; } sg_ring_of;

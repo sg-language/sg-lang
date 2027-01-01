@@ -1,14 +1,19 @@
 /* `SystemSocket.waitAsync` (choice 3939): a task waits, without holding its thread, until a socket
    that a function of C made and keeps can be read (`wanted` 1), written (2) or either (3). It is
    asked as it is now, never since an edge: the library reads and writes the socket past what the
-   loop sees. A socket ready now is not put on the loop. Each wait stands alone and keeps nothing of
-   the socket after it, so a socket a type of `std` owns, whose number may be the one given, is not
-   harmed: on Linux and macOS a copy of the number (`dup`) goes on the first loop once, named by the
-   wait itself, as the end of a program is (`PROCESS_ASYNC_RUNTIME`), and comes off and is closed
-   when the wait ends. On Windows the driver under the sockets answers only one question out for a
-   socket, and one asked while another is out waits for ever, so the wait goes into the slot of the
-   socket, as a wait of a type of `std` does (`NET_ASYNC_RUNTIME`), and all share its one question;
-   a slot the wait put on a loop is let go of when no one waits in it. `state`: SG_WAITING, SG_OVER
+   loop sees. Each wait stands alone and keeps nothing of the socket after it, so a socket a type of
+   `std` owns, whose number may be the one given, is not harmed. On Linux the ring of the thread
+   watches it (choice 4672), told of it together with what the other tasks there ask for; the kernel
+   holds the socket meanwhile. What the ring answers only wakes the task, and the socket itself is
+   asked then: a byte is put into a socket before whoever waits for it is told, so one that was seen
+   and read in between has its telling still to come, and that ends the next wait of a ring with
+   nothing there. Without a ring, and on macOS, a socket ready now gives at once, and
+   for another a copy of the number (`dup`) goes on the first loop once, named by the wait itself, as
+   the end of a program is (`PROCESS_ASYNC_RUNTIME`), and comes off and is closed when the wait ends.
+   On Windows the driver under the sockets answers only one question out for a socket, and one asked
+   while another is out waits for ever, so the wait goes into the slot of the socket, as a wait of a
+   type of `std` does (`NET_ASYNC_RUNTIME`), and all share its one question; a slot the wait put on a
+   loop is let go of when no one waits in it. `state`: SG_WAITING, SG_OVER
    (with `code`, or what is ready in `w.got`) or SG_CANCELLED. */
 #if defined(_WIN32)
 /* `fd`: the socket whose slot the wait is in, -1 when it is in none. */
@@ -56,8 +61,8 @@ static bool sg_ready_wait_ready(sg_io_ready* x) {
     return true;
 }
 #else
-/* `copy`: the copy of the number on the loop, -1 when there is none. */
-typedef struct { sg_wait w; int state; int code; int wanted; int copy; } sg_io_ready;
+/* `fd`: the socket; `copy`: the copy of its number on the loop, -1 when there is none. */
+typedef struct { sg_wait w; int state; int code; int wanted; int fd; int copy; } sg_io_ready;
 /* The copy goes on the first loop, once, for what is wanted. On macOS a filter for each way, added
    off and then turned on, so a filter that went on before the other was refused never fires: the
    copy closed takes it off. */
@@ -101,23 +106,20 @@ static void sg_ready_cut(sg_delay* d) {
     sg_mtx_unlock(&sg_loop_lock);
     sg_loop_kick(0);
 }
-static void sg_ready_wait_start(sg_io_ready* x, int64_t handle, int wanted, sg_cancel* token, const char* loc) {
-    x->code = 0;
-    x->copy = -1;
-    x->wanted = wanted & 3;
+/* The socket is asked as it is now; one that is not ready is waited for without a ring. */
+static void sg_ready_wait_copy(sg_io_ready* x, sg_cancel* token, const char* loc) {
     sg_wait_init(&x->w, sg_ready_cut);
     x->state = SG_OVER;
     if (sg_cancelled(token) || sg_job_cut()) { x->state = SG_CANCELLED; return; }
-    int fd = (int)handle;
     /* Ready now, or not open: given at once. */
-    struct pollfd now = { fd, (short)(((wanted & 1) ? POLLIN : 0) | ((wanted & 2) ? POLLOUT : 0)), 0 };
+    struct pollfd now = { x->fd, (short)(((x->wanted & 1) ? POLLIN : 0) | ((x->wanted & 2) ? POLLOUT : 0)), 0 };
     int seen;
     while ((seen = poll(&now, 1, 0)) < 0 && errno == EINTR) {}
     if (seen < 0) { x->code = sg_os_error(); return; }
     if (now.revents & POLLNVAL) { x->code = EBADF; return; }
     int bits = ((now.revents & (POLLIN | POLLHUP | POLLERR)) ? 1 : 0) | ((now.revents & (POLLOUT | POLLHUP | POLLERR)) ? 2 : 0);
     if (bits & x->wanted) { x->w.got = (uint8_t)(bits & x->wanted); return; }
-    x->copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    x->copy = fcntl(x->fd, F_DUPFD_CLOEXEC, 0);
     if (x->copy < 0) { x->code = sg_os_error(); return; }
     sg_loop_open(loc);
     /* Always told, as the end of a program is: the loop and an end of the wait by its own task take
@@ -154,13 +156,36 @@ static void sg_ready_wait_start(sg_io_ready* x, int64_t handle, int wanted, sg_c
     }
     x->state = SG_WAITING;
 }
+/* In the tests with pauses (`SG_PAUSE_WAKES`) the ring is asked for room to write as well, which there is: it
+   wakes a wait to read for nothing. */
+#ifdef SG_PAUSE_WAKES
+#define SG_READY_VAIN EPOLLOUT
+#else
+#define SG_READY_VAIN 0
+#endif
+static void sg_ready_wait_start(sg_io_ready* x, int64_t handle, int wanted, sg_cancel* token, const char* loc) {
+    x->code = 0;
+    x->wanted = wanted & 3;
+    x->fd = (int)handle;
+    x->copy = -1;
+#if defined(__linux__)
+    x->state = sg_ring_wait(&x->w, (sg_uring_ask){ .op = SG_URING_WATCH, .fd = x->fd, .what = ((wanted & 1) ? EPOLLIN | EPOLLRDHUP : 0) | ((wanted & 2) ? EPOLLOUT : 0) | SG_READY_VAIN }, token, loc);
+    if (x->state != SG_NO_RING) return;
+#endif
+    sg_ready_wait_copy(x, token, loc);
+}
 /* Whether the wait is over; the copy then comes off the loop, where a wait of Linux leaves it, and
-   is closed. */
+   is closed. Whatever a ring answers, the socket says what it is ready for, or what is wrong with it:
+   the wait goes on without a ring where it is not ready after all. */
 static bool sg_ready_wait_ready(sg_io_ready* x) {
     if (x->state != SG_WAITING) return true;
     if (!sg_wait_settled(&x->w)) return false;
     x->state = sg_wait_state(&x->w);
 #if defined(__linux__)
+    if (x->w.ringed) {
+        if (x->state != SG_CANCELLED) sg_ready_wait_copy(x, x->w.told_by, "");
+        return x->state != SG_WAITING;
+    }
     epoll_ctl(sg_loops[0].fd, EPOLL_CTL_DEL, x->copy, NULL);
 #endif
     close(x->copy);

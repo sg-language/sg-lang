@@ -112,7 +112,8 @@ eighty-first slice that thread is one of the pool, 667-677, since the eighty-sec
 the loop once, 678-688, and since the hundred-and-fifty-seventh each thread of the pool has a loop of its
 own, which a socket stays on, and the clock's thread looks at the loop of a thread busy with one task,
 1708-1714; and since 28 December on Linux a ring of io_uring beside the loop, which connections receive and
-send through, `runtime/uring.c`, 4419, and where the tasks are long one sleep on all the loops together, 4426). So was the
+send through, `runtime/uring.c`, 4419, and a socket of C is watched by, 4672, and where the tasks are long one
+sleep on all the loops together, 4426). So was the
 sixty-sixth (lines over a connection): `conn.reader()` is a `StreamReader` that borrows the connection
 and keeps what has come in its block until a read can take all it needs, `send` goes through a `read`
 borrow, and `readSome` gives what is there (480-490). The sixty-seventh made no new feature: it checks the
