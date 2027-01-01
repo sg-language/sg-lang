@@ -525,9 +525,13 @@ SG over the best build of either, on the servers unless it says otherwise, for t
   `tokio` waits on one loop, whose thread runs both ends. Put on one loop, the sockets of `udpecho` take 0.45 s
   and those of `echo` on Linux 0.44 s, but then a server with outside clients is not spread over the cores, and
   putting a socket on the loop of the thread that first waits for it spreads neither (50 connections of the
-  store get 382,000 answers a second). Candidates: the two ends of a connection made inside the program put on
-  one loop, and a thread that looks at its loop a little longer before it sleeps while another thread works,
-  which a first try of 50 µs made the tail at a fixed rate worse with (below).
+  store get 382,000 answers a second). A socket that goes over to the thread its task waits on takes 60% off the
+  echo of one connection and 8% off datagrams without io_uring, gives a server that is asked from outside nothing,
+  and made a client with two connections nearly twice as slow on some machines, so it was not taken
+  ([4646](../design/decisions/2027-01-01.md#a-socket-stays-on-the-loop-of-its-first-thread)). With io_uring, which
+  Linux uses where it is allowed, connections do not wait on these loops. Candidate: a thread that looks at its
+  loop a little longer before it sleeps while another thread works, which a first try of 50 µs made the tail at a
+  fixed rate worse with (below).
 
 - **Each connection of async code holds 1.4 KB** (`net`, choice 1690): 1,000 connections at once, a task
   on each side, hold 3.8 MB as `tokio`'s, but each further connection costs 1.39 KB against 0.80 KB for
