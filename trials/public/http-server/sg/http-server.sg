@@ -58,7 +58,8 @@ async Result<void, IoError> main(List<string> args) {
         sum += await answers.receiveAsync() ?? 0
     }
     print(sum)
+    // Every answer is here: nothing is on its way that an orderly stop of the server would wait for.
     stop.cancel()
-    await tasks.whenAll()
+    _ = await tasks.whenAll(stop.token())
     return Ok()
 }

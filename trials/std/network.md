@@ -78,7 +78,7 @@ answer that comes late. The time, the processor and the memory are the client's 
 | `many` | Many tasks ask at once | A page that needs answers from many places, a worker with many jobs. The pool of connections hands out and takes back | 1,000 tasks over 100 connections at most, 200 calls each: nine in ten wait for a place | 64 tasks, as many connections as they need, 3,000 calls each: nobody waits, so the pool is only passed through |
 | `json` | An order read, summed up and sent on in JSON, and the receipt read | What services say to each other | 16 tasks, 64,000 orders of 1 KB | 16 tasks, 32,000 orders of 20 KB, of which one in four is refused with 404 or 500: the program counts them by their status and goes on |
 | `download` | A body read in pieces of 64 KB, and only counted | A package, a backup, a film. **The memory tells whether the body is held whole** | 1 GB | A log of 200 MB sent in gzip and opened by the client, which every one of the three asks for by itself |
-| `upload`, `parts` | Files sent as a body, read as they go | A backup stored, pictures of a form | A file of 1 GB | 20 files from 100 KB to 10 MB as the parts of one form, 71 MB, ten times |
+| `upload`, `parts` | Files sent as a body, none of them held whole | A backup stored, pictures of a form | A file of 1 GB | 20 files from 100 KB to 10 MB as the parts of one form, 71 MB, ten times |
 | `h2` | Many tasks on one connection of HTTP/2 | How services behind a gateway speak, and gRPC | 100 tasks, 200,000 answers of 1 KB | 10 tasks, 1,000 answers of 1 MB: the windows that hold a sender back have to be opened in time |
 | `limit` | Each call has a limit of time of its own | No service may wait for ever for another | 64 tasks, 192,000 calls within 30 s, which nobody needs: what the clock costs | 64 tasks, every other call to a server that says nothing, cut off after 100 ms: whether its connection and its memory are given back |
 | `rate` | 5,000 calls a second for 4 s, each at its own moment, and how long each took | What the client **adds** to an answer, which a user waits for, and not how much it can do at most. The middle call, the 99th of a hundred and the 999th of a thousand have a table of their own | Over HTTP/1.1 | Over TLS and HTTP/2, on a connection that is open |
@@ -92,7 +92,7 @@ Rust is built once more [tuned](../../benchmarks/method.md). All of them count.
 - **Go keeps two idle connections for a server unless told otherwise**, and closes the others after their answer. With that it would open a connection for most calls of `many`. A program that asks one server much sets `MaxIdleConnsPerHost`, and so does this one.
 - **reqwest has no limit on the connections to a server.** Its program has a `Semaphore` around each call, the usual way to hold them down. Go and SG have one in the pool (`MaxConnsPerHost`, `maxConnectionsPerOrigin`).
 - **SG holds every call to a limit of 30 s, which the others do not have** unless they are told: `http.Client` and reqwest wait for ever. That is left as it comes, in every operation, and is against SG. In `limit` all three have one, and SG its own beside it.
-- **`upload` favours Go.** It hands a file to the system, which sends it with no copy through the program (`sendfile`); SG and Rust read it and write it. Rust reads 64 KB at a time here, where reqwest given a file reads 4 KB, which would be slower.
+- **`upload` favours Go and SG.** The system sends their file with no copy through the program (`sendfile`): Go's client sees that the body is a file, and SG's is lent the open file (`sendFromAsync`). reqwest has no such way, so Rust reads the file and writes it, 64 KB at a time here, where reqwest given a file reads 4 KB, which would be slower.
 - **The first call of `h2` and of `rate` is made alone**, and opens the connection. Asked by many at once, Go opens one for each of those who find none, and in `h2` that would be another case than the one meant.
 - **`json` reads and writes as the people of each do**: `getJsonAsync` and `postJsonAsync`, `encoding/json/v2`, `serde`. An answer that is refused has a body too. Go's program reads it to its end, so that the connection is used again; reqwest and SG see to that by themselves.
 - **In `rate`, a call that is due while its task is still in the one before counts from when it was due.** One that its task slept until counts from when the task is awake: how late a sleep ends is the clock's doing, and Go, Tokio and SG round it differently.
@@ -110,3 +110,7 @@ python3 trials/measure.py std/net std/http_client --check    # only that every b
 ```
 
 The first run of `std/http_client` fetches the source of nginx, held to its SHA-256, and builds it into `trials/target/peers`; it needs PCRE2 and OpenSSL with their headers. Nothing is installed.
+
+## Changed since
+
+- **`http_client upload`**: since 2 January 2027 SG's program lends the open file to the client ([choice 4696](../../design/decisions/2027-01-02.md#two-trial-programs-do-what-their-users-would)). Before, it wrapped the file in a stream of its own, from before the client could be lent one, and the client read it and wrote it. Both inputs had been measured by then.
