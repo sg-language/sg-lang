@@ -50,6 +50,17 @@ impl Hasher for Quick {
     }
 }
 
+/// What tells one text from another: the same in every run and on every machine, since files of the cache hold it and the units
+/// of a program end by it.
+pub fn sum(bytes: &[u8]) -> u64 {
+    let mut state = Quick::default();
+    state.write(bytes);
+    if bytes.len().is_multiple_of(8) {
+        state.add(0);
+    }
+    state.0 ^ (state.0 >> 29)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

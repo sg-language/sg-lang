@@ -127,9 +127,7 @@ fn names_a_folder(flag: &OsStr) -> bool {
 
 /// A quick sum of what a file of the cache holds: it tells one a machine that lost its power left half written.
 fn summed(bytes: &[u8]) -> String {
-    let mut sum = crate::units::Quick::default();
-    std::hash::Hasher::write(&mut sum, bytes);
-    format!("{:016x}", std::hash::Hasher::finish(&sum))
+    format!("{:016x}", crate::quick::sum(bytes))
 }
 
 /// The files in a rule a C compiler wrote for `make`: `units.i: units.c /usr/include/stdio.h \` and on in the next line. In a name a

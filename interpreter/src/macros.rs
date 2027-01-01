@@ -9,8 +9,8 @@
 //! that needs more than that, an `#include`, `__LINE__` or a macro of a compiler's own kind, is not read at all (`None`): it goes
 //! through the C compiler's own preprocessor with all the rest.
 
+use crate::quick::HashMap;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The names a preprocessor answers for by itself, which no list of macros has.
@@ -53,7 +53,7 @@ struct Macro<'t> {
 
 /// The macros there are at a place of a text.
 struct Known<'t> {
-    numbers: HashMap<&'t [u8], u32, std::hash::BuildHasherDefault<crate::units::Quick>>,
+    numbers: HashMap<&'t [u8], u32>,
     written: Vec<Written<'t>>,
     /// How often one was defined or taken back so far.
     turn: u32,
