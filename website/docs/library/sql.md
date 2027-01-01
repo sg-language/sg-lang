@@ -856,9 +856,14 @@ What a driver keeps to:
   so that its database parses it once; the contract has no method for it. A connection keeps 256, the one used
   least long ago let go of past that, and a driver made with `statements = 0` keeps none, for a proxy in front of
   the database that keeps no statement of a session: `new PostgresDriver { statements = 0 }`. The PostgreSQL of
-  the example prepares each command with values, and each of a batch, in the same trip as its first run, by its
-  text and the kinds of its values; one the server says changed with its table, or is gone, is prepared again,
-  and out of a transaction its command sent again, once. The SQLite one keeps each text of one statement.
+  the example prepares each command with values, each `select` without any, and each of a batch, in the same trip
+  as its first run, by its text and the kinds of its values. One the server says changed with its table, a column
+  added to what a `select *` reads, or is gone, is prepared again: out of a transaction its command is sent again,
+  once, and in one the error is the command's, as the server has ended the transaction. The SQLite one keeps each
+  text of one statement.
+- A driver may ask for the rows in the form that costs its database the least, where each value is the one the
+  other form gives. The PostgreSQL of the example reads the first rows of a statement from the texts the server
+  writes, and from the second run on from the server's own bytes, where it knows the kind of each column.
 - A connection says with `isAtRest` that nothing of its commands goes on, so that a source keeps it: once the rows
   of a command of one result were read to their end, and after an error of the database. So a driver reads the
   whole answer with the last row, and what is left of it after an error. The SQLite of the example says it when no

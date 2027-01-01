@@ -37,13 +37,19 @@ while the server works.
   all or none, and an error of its commit is the batch's. A `COPY`, which libpq takes in no pipeline, is refused
   before any command goes. A kind to be named is asked once the rest of the batch is read, and the connection
   leaves pipeline mode at the sync.
-- **Statements prepared.** A command with values, and each of a batch, goes in pipeline mode by a statement the
-  connection keeps (3968): prepared before it in the same trip the first time, under a name of the driver's, by
-  its text and the kinds of its values, and run by its name after. A connection keeps `statements` of them, 256
-  unless the driver is made with another number, `0` for none (3970), and closes the one used least long ago at
-  the start of the next pipeline. The error of a statement the server refuses is its command's; one the server
-  says changed or is gone is prepared again, and out of a transaction its command sent again, once (3972). A
-  command without values goes as it did, a text that may hold several statements.
+- **Statements prepared.** A command with values, a `select` without any ([4682](../../decisions/2027-01-01.md#a-select-without-values-is-kept-prepared)),
+  and each of a batch, goes in pipeline mode by a statement the connection keeps (3968): prepared before it in the
+  same trip the first time, under a name of the driver's, by its text and the kinds of its values, and run by its
+  name after. A connection keeps `statements` of them, 256 unless the driver is made with another number, `0` for
+  none (3970), and closes the one used least long ago at the start of the next pipeline. The error of a statement
+  the server refuses is its command's; one the server says changed or is gone is prepared again, and out of a
+  transaction its command sent again, once (3972). Any other command without values goes as it is, a text that may
+  hold several statements, and so does a `select` with a `;` before its end, which may be two.
+- **The form of the rows.** The first rows of a statement kept come as texts, and say the kinds of its columns.
+  Where the driver reads each of them from PostgreSQL's own bytes to the value it reads from its text, the rows
+  come as bytes from the second run on ([4681](../../decisions/2027-01-01.md#rows-of-postgresql-come-as-its-own-bytes)):
+  the server writes no number and no moment out, and the driver reads none back. libpq asks for all the columns of
+  an answer in one form, so a `float4`, a `"char"` or a kind of `Other` among them keeps it in texts.
 - **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
@@ -196,7 +202,8 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    each connection and the least used closed past that ([`sql.md`, proposal 8](sql.md#commands)). With PgBouncer
    in front, which keeps prepared statements since its version 1.21, it works; `prepare = false` turns it off for
    a proxy that does not. *Built in the driver of the example ([choices 3968 to
-   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)): a command with values, and each of a
+   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)): a command with values, a `select`
+   without any ([4682](../../decisions/2027-01-01.md#a-select-without-values-is-kept-prepared)), and each of a
    batch, is prepared in the trip of its first run, in libpq's pipeline mode, by its text and the kinds of its
    values; the driver is made with `statements = 0` in place of `prepare = false`, which libpq would refuse in
    the address. One the server says changed with its table (`0A000`) or is gone (`26000`) is prepared again, and
