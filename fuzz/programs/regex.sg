@@ -1,0 +1,33 @@
+// What the target `regex` runs on each input (choice 1468): the input up to its first line break is
+// a pattern, the rest a text it is matched against every way there is. Each ends with a result or a
+// `RegexError`.
+
+List<byte> given() {
+    var bytes = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var count = Stdin.readBytes(ref buffer) ?? panic("the input cannot be read")
+        if count == 0 {
+            return bytes
+        }
+        bytes.addAll(buffer[..count])
+    }
+}
+
+void main() {
+    var bytes = given()
+    var input = string.fromUtf8(bytes) ?? panic("the input is not a text")
+    var end = input.indexOf('\n') ?? input.length()
+    var text = input[(end + 1).min(input.length())..]
+    match Regex.compile(input[..end]) {
+        Ok(re) => {
+            _ = re.isMatch(text)
+            _ = re.find(text)
+            _ = re.findAll(text)
+            _ = re.captures(text)
+            _ = re.replaceAll(text, "[$0]")
+            _ = re.split(text)
+        }
+        Error(e) => _ = $"{e}".toString()
+    }
+}

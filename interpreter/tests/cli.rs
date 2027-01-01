@@ -6252,10 +6252,18 @@ fn the_servers_of_the_server_lane() {
     }
 }
 
-/// A port that is free on every address, for a server that listens on all of them: one that is free on 127.0.0.1 alone may
-/// be that of a connection another program has over the network.
+/// A port for a server that listens on every address, of those the system gives to nobody who asks for any. One of its own would
+/// do, but that it may be given to another test before the server has it: on macOS both can listen, the other on 127.0.0.1 alone,
+/// and that is who is asked.
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("0.0.0.0:0").unwrap().local_addr().unwrap().port()
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    loop {
+        let next = std::process::id().wrapping_mul(64) + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = 20_000 + (next % 12_000) as u16;
+        if ["127.0.0.1", "0.0.0.0"].iter().all(|on| std::net::TcpListener::bind((*on, port)).is_ok()) {
+            return port;
+        }
+    }
 }
 
 /// The server of HTTP/1.1 that `trials/web.py` measures beside Go's and Rust's (choice 4409), built for release, and the load in C

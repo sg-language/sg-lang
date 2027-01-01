@@ -5,14 +5,4 @@
 //! stack run out. `sg::examine` runs on the stack `sg` gives.
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
-
-fuzz_target!(|data: &[u8]| {
-    // `sg` does not read a file that is not UTF-8.
-    let Ok(text) = std::str::from_utf8(data) else { return };
-    let sources = sg::Sources::single(text, sg_fuzz::PATH);
-    let examined = sg::examine(&sources, |prog, decls| sg::index::Index::build(prog, decls, &sources, &[]).symbols.len());
-    for diag in &examined.wrong {
-        let _ = diag.render_in(&sources);
-    }
-});
+libfuzzer_sys::fuzz_target!(|data: &[u8]| sg_fuzz::tried(data, sg_fuzz::examine));

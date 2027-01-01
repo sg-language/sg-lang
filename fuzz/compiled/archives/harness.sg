@@ -1,0 +1,87 @@
+// `ZipReader` and `ZipWriter` of `std.compression` fuzzed compiled (choice 4655), in memory: the input
+// is opened as an archive, which ends with its entries or a `ZipError`, never a panic. Each entry is
+// read with a limit of a megabyte by `readBytes` and by `copyTo`, which give the same bytes or both
+// fail. An input of up to 4 KB is also written as an archive, whole and a piece at a time, stored and
+// deflated, and the archive gives it back.
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+const nint Limit = 1 << 20
+
+// A writer whose bytes outlive it: `ZipWriter` owns what it writes to and closes it.
+struct Lasting : IWriter {
+    shared checked List<byte> bytes
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        ref this.bytes as held {
+            held.addAll(bytes)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+}
+
+void readAll(read ZipReader reader) {
+    for entry in read reader.entries() {
+        _ = $"{entry}".toString()
+        var target = MemoryWriter()
+        var copied = reader.copyTo(entry, ref target, Limit)
+        match reader.readBytes(entry, Limit) {
+            Ok(opened) => {
+                assert(opened.length() == entry.size)
+                assert(copied is Ok)
+                assert(target.take() == opened)
+            }
+            Error(e) => {
+                _ = $"{e}".toString()
+                _ = target.close()
+                assert(copied is Error(_))
+            }
+        }
+    }
+}
+
+Result<List<byte>, ZipError> written(read List<byte> data) {
+    var bytes = new shared checked List<byte>()
+    var writer = ZipWriter.create(new Lasting { bytes = share bytes })
+    var when = DateTime.fromUnixSeconds(1700000000)
+    try writer.addDirectory("a", when)
+    try writer.add("a/stored", data, ZipMethod.Stored, when)
+    try writer.add("a/deflated", data, ZipMethod.Deflated, when)
+    var source = MemoryReader(data.clone())
+    try writer.addFrom("a/stored from a reader", ref source, ZipMethod.Stored, when)
+    _ = source.seek(SeekFrom.Start(0))
+    try writer.addFrom("a/deflated from a reader", ref source, ZipMethod.Deflated, when)
+    try writer.close()
+    read bytes as held {
+        return Ok(held.clone())
+    }
+}
+
+export int sgFuzz(nint length) {
+    var data = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(data.pointer())
+    match ZipReader.of(new MemoryReader(data.clone())) {
+        Ok(reader) => readAll(reader)
+        Error(e) => _ = $"{e}".toString()
+    }
+    if length <= 4096 {
+        var archive = written(data) ?? panic("the archive is not written")
+        var back = ZipReader.of(new MemoryReader(archive)) ?? panic("the archive written is not read")
+        assert(back.entries().length() == 5)
+        for entry in read back.entries() {
+            var opened = back.readBytes(entry, 4096) ?? panic("an entry written is not read")
+            assert(entry.isDirectory ? opened.length() == 0 : opened == data)
+        }
+    }
+    return 0
+}

@@ -264,22 +264,28 @@ pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static, at_re
     let out: Out = Arc::new(Mutex::new(Box::new(output)));
     let state = Arc::new(Mutex::new(State::default()));
     let (changed, jobs) = mpsc::channel::<Job>();
-    let checker = {
-        let (state, out) = (state.clone(), out.clone());
-        std::thread::spawn(move || work(&jobs, &state, &out, at_rest))
-    };
+    // Nothing is sent here: it ends once both threads have let go of theirs.
+    let (running, ended) = mpsc::channel::<()>();
+    {
+        let (state, out, running) = (state.clone(), out.clone(), running.clone());
+        std::thread::spawn(move || {
+            work(&jobs, &state, &out, at_rest);
+            drop(running);
+        });
+    }
     // The requests answered from the text alone, with no check (the parts that fold, the
     // layout), are answered on a thread of their own: a long text keeps no message waiting
     // behind it here, not even `exit` (C2-F1).
     let (asked, quick_jobs) = mpsc::channel::<(Json, String, Json, Option<u64>)>();
-    let quick = {
+    {
         let (state, out) = (state.clone(), out.clone());
         std::thread::spawn(move || {
             for (id, method, params, revision) in quick_jobs {
                 send(&out, &answer_from_text(&state, id, &method, &params, revision));
             }
-        })
-    };
+            drop(running);
+        });
+    }
     let mut shut_down = false;
     let code = loop {
         let message = match read_message(&mut input) {
@@ -403,10 +409,7 @@ pub fn serve(mut input: impl BufRead, output: impl Write + Send + 'static, at_re
     drop(changed);
     drop(asked);
     // What is being done is finished, but a long check is not waited for (C2-F2).
-    let waited = std::time::Instant::now();
-    while !(checker.is_finished() && quick.is_finished()) && waited.elapsed() < LAST_WAIT {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let _ = ended.recv_timeout(LAST_WAIT);
     code
 }
 
