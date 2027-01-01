@@ -438,7 +438,7 @@ public struct DbConnection : IDisposable {
     // A reader of the rows of `command`, made without waiting: its first `nextAsync` sends the
     // command. It lends the connection until it is last used.
     public DbReader reader(ref this, SqlText command) from this {
-        return DbReader { connection = ref this, command = command, sent = false }
+        return DbReader { connection = ref this, command = command, sent = false, within = CancellationToken.None }
     }
 
     // A reader of the rows of `commands`, a result for each, which `nextResultAsync` goes to in turn
@@ -447,7 +447,7 @@ public struct DbConnection : IDisposable {
     // is reached, alone: it is a reader of rows, and a batch that changes them runs with
     // `executeBatchAsync`. It lends the connection until it is last used.
     public DbReader batchReader(ref this, List<SqlText> commands) from this {
-        return DbReader { connection = ref this, command = null, batch = commands, sent = false }
+        return DbReader { connection = ref this, command = null, batch = commands, sent = false, within = CancellationToken.None }
     }
 
     // A transaction, made without waiting: its `BEGIN` goes with its first command, so one that runs
@@ -547,18 +547,25 @@ public struct DbConnection : IDisposable {
     // 3962), which costs a tenth of a new one; another token is linked to a new one, as is the same one
     // where the time of the last command came by now.
     CancellationToken limit(ref this, read CancellationToken token) {
-        if this.commandTimeout < 1 {
-            panic($"DbConnection.commandTimeout is {this.commandTimeout}: it is at least 1")
-        }
-        if this.linkedTo == token {
-            this.timer.cancelAfter(this.commandTimeout)
-        }
-        if this.linkedTo != token || this.timer.isCancelled() {
+        if !this.limited(token) {
             this.timer = token.canBeCancelled() ? CancellationSource.linked(token) : CancellationSource()
             this.linkedTo = token.clone()
             this.timer.cancelAfter(this.commandTimeout)
         }
         return this.timer.token()
+    }
+
+    // Sets the source of the last command again for one with `token`, and says whether it stands: the
+    // token `limit` gave for that command is then the one of this.
+    bool limited(ref this, read CancellationToken token) {
+        if this.commandTimeout < 1 {
+            panic($"DbConnection.commandTimeout is {this.commandTimeout}: it is at least 1")
+        }
+        if this.linkedTo != token {
+            return false
+        }
+        this.timer.cancelAfter(this.commandTimeout)
+        return !this.timer.isCancelled()
     }
 
     // Sends `command`, whose rows `nextAsync` reads.
@@ -893,29 +900,37 @@ public struct DbReader<from connection> {
     bool alone = false
     bool over = false
     bool sent
+    // The token of the connection's limit, kept from one row to the next, which costs less than one
+    // taken and let go of for each.
+    CancellationToken within
 
     // Goes to the next row: `false` after the last one, at every call. The first call sends the
     // command, or the batch.
     // It takes the connection's `commandTimeout` at most, and the first the command with it.
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
-        var within = this.connection.limit(token)
+        this.limit(token)
         if !this.sent {
             this.sent = true
             var command = read this.command
             if command is not null {
-                try await this.connection.sendAsync(command, within)
+                try await this.connection.sendAsync(command, this.within)
             } else {
-                try await this.sendBatchAsync(within)
+                try await this.sendBatchAsync()
             }
-        }
-        if this.command is not null {
-            return await this.connection.nextAsync(within)
         }
         if this.over {
             return Ok(false)
         }
-        var next = await this.connection.nextAsync(within)
-        return this.ending(next)
+        var next = await this.connection.link().nextAsync(this.within)
+        var noted = this.connection.notedValue(next)
+        return this.command is null ? this.ending(noted) : noted
+    }
+
+    // The token of one call, `within`, its time set again.
+    void limit(ref this, read CancellationToken token) {
+        if !this.sent || !this.connection.limited(token) {
+            this.within = this.connection.limit(token)
+        }
     }
 
     // How many columns each row has, known once `nextAsync` has sent the command.
@@ -1004,9 +1019,9 @@ public struct DbReader<from connection> {
     // batch: `false` when there is none. The rows of the result before, read or not, are let go of.
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         this.mustBeSent()
-        var within = this.connection.limit(token)
+        this.limit(token)
         if this.command is not null {
-            return await this.connection.nextResultAsync(within)
+            return await this.connection.nextResultAsync(this.within)
         }
         if this.over {
             return Ok(false)
@@ -1018,11 +1033,11 @@ public struct DbReader<from connection> {
                 this.over = true
                 return Ok(false)
             }
-            var sent = await this.connection.sendAsync(this.batch[this.result], within)
+            var sent = await this.connection.sendAsync(this.batch[this.result], this.within)
             try this.endingSent(sent)
             return Ok(true)
         }
-        var reached = await this.connection.nextResultAsync(within)
+        var reached = await this.connection.nextResultAsync(this.within)
         var next = this.ending(reached)
         if next is Ok(more) {
             if more && this.result == count {
@@ -1038,17 +1053,17 @@ public struct DbReader<from connection> {
 
     // Sends the commands of the batch: together, or the first alone when the driver sends them one at
     // a time.
-    async Result<void, DbError> sendBatchAsync(ref this, read CancellationToken token) {
+    async Result<void, DbError> sendBatchAsync(ref this) {
         if this.batch.length() == 0 {
             this.over = true
             return Ok()
         }
-        var together = await this.connection.togetherAsync(this.batch, token)
+        var together = await this.connection.togetherAsync(this.batch, this.within)
         if try this.ending(together) {
             return Ok()
         }
         this.alone = true
-        var sent = await this.connection.sendAsync(this.batch[0], token)
+        var sent = await this.connection.sendAsync(this.batch[0], this.within)
         return this.endingSent(sent)
     }
 

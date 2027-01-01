@@ -1,0 +1,133 @@
+// A reader keeps the token of its connection's limit from one row to the next (choice 4666). Each call is held to the token it is
+// given all the same, whatever the one before it had, and to the whole of `commandTimeout`. The driver does at each call what the
+// command says of it: `row` gives a row, `slow` gives one after a while whatever its token says, and `until` waits for its token.
+
+struct StepDriver : IDriver {
+    public read string scheme(read this) {
+        return "steps"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        return Ok(new Steps { steps = List<string>(), at = 0, row = DbValue.Null })
+    }
+}
+
+struct Steps : IConnection {
+    List<string> steps
+    nint at
+    DbValue row
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(0)
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.steps.clear()
+        for step in command.pieces()[0].split(' ') {
+            this.steps.add(step.clone())
+        }
+        this.at = 0
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        if this.at == this.steps.length() {
+            return Ok(false)
+        }
+        if this.steps[this.at] == "slow" {
+            _ = await Task.delay(150, CancellationToken.None)
+        } else if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.at += 1
+        if this.steps[this.at - 1] == "until" {
+            _ = await Task.delay(60000, token)
+            return Error(DbError.Cancelled)
+        }
+        this.row = DbValue.Integer((long)this.at)
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "step"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.row
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+// Goes to the next row and says what came, and whether the wait was as long as `least` and no longer than the time of another token.
+async void next(ref DbReader rows, read string what, long least, read CancellationToken token) {
+    var started = Instant.now()
+    match await rows.nextAsync(token) {
+        Ok(more) => print(more ? $"  {what}: row {rows.value(0)}" : $"  {what}: the end")
+        Error(error) => print($"  {what}: {error}")
+    }
+    var took = started.elapsed().milliseconds()
+    if took < least || took > 20000 {
+        print($"    after {took} ms")
+    }
+}
+
+async void tokens(ref DbConnection db) {
+    var none = CancellationToken.None
+    var soon = CancellationSource.after(20)
+    var rows = db.reader($"row until row row row")
+    await next(ref rows, "none", 0, none)
+    await next(ref rows, "one that is cancelled as the row is waited for", 0, soon.token())
+    await next(ref rows, "none again", 0, none)
+    await next(ref rows, "the one that was cancelled", 0, soon.token())
+    await next(ref rows, "another", 0, CancellationSource().token())
+    await next(ref rows, "none", 0, none)
+    await next(ref rows, "none, after the last", 0, none)
+}
+
+async void times(ref DbConnection db, read CancellationToken token) {
+    var rows = db.reader($"slow until row")
+    await next(ref rows, "a row that takes half of it", 0, token)
+    await next(ref rows, "one that never comes", 250, token)
+    await next(ref rows, "the row after it", 0, token)
+}
+
+async Result<void, DbError> batch(ref DbConnection db) {
+    var soon = CancellationSource.after(20)
+    var rows = db.batchReader(List<SqlText> { $"row", $"until" })
+    await next(ref rows, "none", 0, CancellationToken.None)
+    print($"  the next result: {try await rows.nextResultAsync(CancellationSource().token())}")
+    await next(ref rows, "one that is cancelled as the row is waited for", 0, soon.token())
+    return Ok()
+}
+
+async Result<void, DbError> main() {
+    var db = try await Sql.openAsync(List<IDriver*> { new StepDriver {} }, "steps:", CancellationToken.None)
+
+    print("another token for each row")
+    await tokens(ref db)
+
+    print("a batch the driver sends one at a time")
+    try await batch(ref db)
+
+    print("the time begins again at each row, also with the token of the row whose time came by")
+    db.commandTimeout = 300
+    await times(ref db, CancellationToken.None)
+    var source = CancellationSource()
+    await times(ref db, source.token())
+    try await db.closeAsync()
+    return Ok()
+}
