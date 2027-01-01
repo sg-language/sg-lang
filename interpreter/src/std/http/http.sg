@@ -369,6 +369,12 @@ struct HttpGivenHead {
         var header = nint[4] { nameStart, nameEnd, valueStart, valueEnd }
         this.marks.addAll(header)
     }
+
+    // The head of a request whose head was too large to keep, which is answered 431: one mark, below 0. Its
+    // bytes are room for what the client still sends.
+    HttpGivenHead tooLarge() {
+        return HttpGivenHead { bytes = List<byte>.repeat(0, HttpFirstBytes), start = 0, marks = List<nint> { -1 } }
+    }
 }
 
 // What a connection has read: the request being served where it lies in the block, and the next
@@ -678,6 +684,9 @@ struct HttpReading {
     int headStep(ref this, ref HttpWriting writing) {
         // A head that was given: the length its request line would have, up to the line feed.
         if this.marks.length() > 0 {
+            if this.marks[0] < 0 {
+                return 431
+            }
             var line = this.marks[0] - this.start + this.marks[2] - this.marks[1] + 11
             return line < this.options.maxRequestLineBytes ? this.understand(this.filled, ref writing) : 414
         }

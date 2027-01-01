@@ -39,13 +39,16 @@ const nint Http2LeastFrameBytes = 16384
 const nint Http2MostFrameBytes = 16777215
 const long Http2MostWindow = 2147483647
 
-// The `CONTINUATION` frames a block of headers may take, beside one for each 16 KB a head may have: whoever
+// The `CONTINUATION` frames a block of headers may take, beside one for each 16 KB it may have: whoever
 // sends one fills its frames.
 const nint Http2MostContinuations = 8
 
-// Whether a block of headers is longer than a head may be, `bytes` of it come in `frames` of `CONTINUATION`.
+// Whether a block of headers, `bytes` of it come in `frames` of `CONTINUATION`, is too long to be read: twice
+// what a head may have, and 1 KB. One over the limit within that is refused alone, and the connection goes on,
+// as in Kestrel (choice 4673).
 bool http2BlockTooLong(nint bytes, nint frames, int maxHeadBytes) {
-    return bytes > (nint)maxHeadBytes + 1024 || frames > maxHeadBytes / Http2LeastFrameBytes + Http2MostContinuations
+    nint most = 2 * (nint)maxHeadBytes
+    return bytes > most + 1024 || frames > most / Http2LeastFrameBytes + Http2MostContinuations
 }
 
 // The codes of errors of a stream or a connection (section 7).

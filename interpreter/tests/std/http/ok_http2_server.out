@@ -23,6 +23,16 @@ a head in eleven pieces:
   1: 200 HTTP/2.0 GET /hi
 after 1,200 pieces of a body nobody waits for:
   the next request was answered
+a head of 40 KB, and a request whose cookie it put into the table behind that:
+  1: 431 Request Header Fields Too Large
+  3: 200 4 bytes of cookies
+one that asks for a head, one of 200 headers, and one whose body never comes:
+  5: 431
+  7: 431 Request Header Fields Too Large
+  9: 431 Request Header Fields Too Large reset NO_ERROR
+trailers of 40 KB, and a request after them:
+  11: reset ENHANCE_YOUR_CALM
+  13: 200 HTTP/2.0 GET /hi
 a client that keeps no table of headers:
   1: a field 0x20 HTTP/2.0 GET /hi
   3: 200 HTTP/2.0 GET /hi
@@ -38,6 +48,7 @@ a client that takes nothing in, served to its end: false
 all of it written before a byte is read: true; then 23 heads, 1000000 bytes of bodies, and '606208 bytes'
 rapid reset: GOAWAY ENHANCE_YOUR_CALM, then closed
 CONTINUATION without end: GOAWAY ENHANCE_YOUR_CALM, then closed
+a head that fills the table again and again: GOAWAY ENHANCE_YOUR_CALM, then closed
 CONTINUATION with nothing in it: GOAWAY ENHANCE_YOUR_CALM, then closed
 PING after PING: GOAWAY ENHANCE_YOUR_CALM, then closed
 DATA with nothing in it for a stream that ended: GOAWAY ENHANCE_YOUR_CALM, then closed
@@ -48,13 +59,13 @@ requests after GOAWAY: GOAWAY ENHANCE_YOUR_CALM, then closed
 a window opened a byte at a time: GOAWAY ENHANCE_YOUR_CALM, after more than 1,100 bytes: false
 DATA on a stream of the server's: GOAWAY PROTOCOL_ERROR, then closed
 then, counted:
-  1: 200 abusive 10
+  1: 200 abusive 11
 HTTP/1.1 on both: HTTP/1.1 200 OK, HTTP/1.1 GET /hi
 HTTP/2 on both:
   1: 200 HTTP/2.0 GET /hi
 over TLS, ALPN chose h2
   1: 200 echo:over TLS
-abusive connections: 10
+abusive connections: 11
 behind a download that was paused: 100000 bytes, and 'HTTP/2.0 GET /hi'
 two bursts behind a window opened at once: 400 bytes, whole
 a window of a byte, opened by 1 and 1:

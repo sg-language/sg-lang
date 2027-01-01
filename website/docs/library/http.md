@@ -346,7 +346,8 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 |---|---|
 | Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), a stream reset counts until its request ends. Refused as well is a stream opened while the answers of `maxStreams` others that ended wait to be sent, which a client that keeps to the bound never meets |
 | Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole; a stream reset once its whole answer went counts as answered |
-| Headers continued without end (`CONTINUATION`) | `maxHeadBytes` and 1 KB, checked at each frame, in 8 frames and one more for each 16 KB of `maxHeadBytes`; the headers decoded are held to `maxHeadBytes` and `maxHeaders` |
+| Headers continued without end (`CONTINUATION`) | Twice `maxHeadBytes` and 1 KB, checked at each frame, in 8 frames and one more for each 16 KB of that |
+| A head of few bytes that decodes to many | What is over `maxHeadBytes` or `maxHeaders` is kept no more and only gone through, for the table of headers that the next requests share; past as much again as `maxHeadBytes` of it the connection ends |
 | Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, `PRIORITY`, `GOAWAY`, empty `DATA`, and, for a stream that has ended, `HEADERS`, `RST_STREAM` and `DATA` of less than 1 KB) | More than 1,000 in 10 s, and more than the requests, the KB of bodies sent, and 3 for each frame of a body that the client's windows did not cut short |
 | Frames the server answers (`PING`, `SETTINGS`, a stream refused), from a client that does not read the answers | 64 KB of those answers that wait to be sent |
 
@@ -1312,7 +1313,7 @@ proxy in front of a server, and the ways a client makes a server hold more than 
 | A chunk size that is not hex, a chunk longer than it said | 400 |
 | A line that ends in a line feed alone among lines that end in `\r\n`, or the other way round, in a head; a line of chunks (a size, the end of a chunk's data, a trailer, the last line) that does not end in `\r\n` | 400 |
 | A request line that has not ended within `maxRequestLineBytes` (8 KB) or `maxHeadBytes` | 414 |
-| A head over `maxHeadBytes` (32 KB), or more than `maxHeaders` headers (100) | 431 |
+| A head over `maxHeadBytes` (32 KB), or more than `maxHeaders` headers (100) | 431; over HTTP/2 the other requests of the connection go on, unless the head is over twice that |
 | A body over `maxBodyBytes` (30,000,000 bytes), when it is read | 413 |
 | `CONNECT` | 501 |
 | A version that is not 1.x | 505 |

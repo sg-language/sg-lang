@@ -317,11 +317,34 @@ test "a block past the limits stops where it passes them" {
     assert(decoder.decode(block, ref fields, 32768, 100000) == HpackEnd.TooLarge)
     assert(fields.bytes.length() <= 32768)
     assert(fields.count() == 8)
+    assert(decoder.passOver(block, 1000000) == HpackEnd.Whole)
     // A string by Huffman whose length alone says it is past the room.
     var all = "ff".repeat(200)
     assert(decoded($"000161ff49{all}".toString(), 60) == HpackEnd.TooLarge)
     // With room for it, the same string is the code of the end of a string, and broken.
     assert(decoded($"000161ff49{all}".toString(), 1000) == HpackEnd.Broken)
+}
+
+test "the rest of a head over the limit makes no more of the table than it may" {
+    // A name of 4,000 bytes, then put into the table again by every two bytes.
+    var block = List<byte> { 0x40 }
+    hpackPutInteger(ref block, 4000, 7, 0)
+    block.addAll(List<byte>.repeat('n', 4000))
+    block.add(0)
+    for _ in 0..2000 {
+        block.add(0x7e)
+        block.add(0)
+    }
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    assert(decoder.decode(block, ref fields, 32768, 100000) == HpackEnd.TooLarge)
+    assert(fields.count() == 8)
+    // The 1,993 fields left are 4,032 bytes each, and the last is counted by what it makes before the end.
+    assert(decoder.passOver(block, 1993 * 4032) == HpackEnd.Whole)
+    assert(decoder.count == 1 && decoder.size == 4032)
+    fields.clear()
+    assert(decoder.decode(block, ref fields, 32768, 100000) == HpackEnd.TooLarge)
+    assert(decoder.passOver(block, 32768) == HpackEnd.TooLarge)
 }
 
 test "the cookies of a request are one header, however many fields bring them" {
@@ -400,7 +423,7 @@ test "a block that grew too large leaves the table as its sender has it" {
             var cut = narrow.decode(bytes, ref fields, 200 + seed % 3000, 6)
             if cut == HpackEnd.TooLarge {
                 stopped += 1
-                cut = narrow.passOver(bytes)
+                cut = narrow.passOver(bytes, 1000000)
             }
             assert(end == HpackEnd.Broken ? cut == end : cut != HpackEnd.Broken)
             if end == HpackEnd.Broken {

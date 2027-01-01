@@ -361,6 +361,16 @@ struct HpackFields {
         return this.cookies > 1 ? this.count() - this.cookies + 1 : this.count()
     }
 
+    // Whether they are a request that asks by `HEAD`.
+    bool asksHead(read this) {
+        for i in 0..this.count() {
+            if this.kinds[i].name == HpackName.Method {
+                return this.value(i) == "HEAD".asBytes()
+            }
+        }
+        return false
+    }
+
     read byte[] name(read this, nint i) from this {
         return this.bytes[this.marks[4 * i]..this.marks[4 * i + 1]]
     }
@@ -577,11 +587,18 @@ struct HpackDecoder {
     }
 
     // Goes through the rest of a block that `decode` found `TooLarge`, for what it puts into the table alone:
-    // the blocks after it point at that. `Broken` when the block is.
-    HpackEnd passOver(ref this, read byte[] block) {
+    // the blocks after it point at that. `Whole` when it did, `Broken` when the block is, and `TooLarge` once
+    // the rest made more than `most` bytes, 32 counted beside those of each field: two bytes of a block may put
+    // a name of 4 KB into the table again, a thousand times the work of what was sent (choice 4673).
+    HpackEnd passOver(ref this, read byte[] block, nint most) {
         nint at = this.stopped
+        nint made = 0
         var fields = HpackFields.create()
         while at < block.length() {
+            made += fields.bytes.length() + 32
+            if made > most {
+                return HpackEnd.TooLarge
+            }
             byte b = block[at]
             if b & 0xe0 == 0x20 {
                 return HpackEnd.Broken
@@ -620,7 +637,7 @@ struct HpackDecoder {
                 this.insert(fields)
             }
         }
-        return HpackEnd.TooLarge
+        return HpackEnd.Whole
     }
 }
 
