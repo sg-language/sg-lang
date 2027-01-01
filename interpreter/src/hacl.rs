@@ -16,8 +16,9 @@
 //! (choice 3312), and a C file inside a guard, so that two C files of `std` made of it give it
 //! once.
 //!
-//! One thing of the text is changed on the way: a mask made of a secret is hidden from the
-//! optimizer (`hidden`), which would otherwise be free to branch on it.
+//! Two things of the text are changed on the way: a mask made of a secret is hidden from the
+//! optimizer (`hidden`), which would otherwise be free to branch on it, and what its files show
+//! each other is given `sg_` before its own name (`ours`), as that of s2n-bignum is.
 //!
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
@@ -193,13 +194,41 @@ fn assembly(path: &str, text: &str, out: &mut String) {
         if line.starts_with(".section .note.GNU-stack") {
             continue;
         }
-        line_of(line, out);
+        line_of(&ours(line), out);
         if let (Some(hide), Some(name)) = (hide, line.strip_prefix(".global ")) {
-            line_of(&format!("{hide} {}", name.trim()), out);
+            line_of(&format!("{hide} {}", ours(name.trim())), out);
         }
     }
     line_of(".text", out);
     out.push_str(");\n");
+}
+
+/// A line of HACL\* with `sg_` before each name its files show each other, and in front of no other: a
+/// program linked with HACL\* itself, or with a library made of it, has no name twice, and a library
+/// of SG keeps to itself what starts so (`cc::hide`).
+fn ours(line: &str) -> String {
+    /// The functions of its assembly, without the underscore macOS puts before a name.
+    static ASSEMBLY: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        let lines = FILES.iter().filter(|(path, _)| path.ends_with(".S")).flat_map(|(_, text)| text.lines());
+        let mut names: Vec<&str> = lines.filter_map(|line| line.strip_prefix(".global ")).map(|name| name.trim().trim_start_matches('_')).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    });
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut rest = line;
+    while let Some(start) = rest.find(part) {
+        let end = rest[start..].find(|c| !part(c)).map_or(rest.len(), |length| start + length);
+        let word = &rest[start..end];
+        let name = word.trim_start_matches('_');
+        let shown = word.starts_with("Hacl_") || word.starts_with("EverCrypt_") || ASSEMBLY.binary_search(&name).is_ok();
+        out.push_str(&rest[..end - name.len()]);
+        out.push_str(if shown { "sg_" } else { "" });
+        out.push_str(name);
+        rest = &rest[end..];
+    }
+    out + rest
 }
 
 /// The name a C file of HACL\* is held to one reading by: two C files of `std` that a program
@@ -313,7 +342,7 @@ fn expand(path: &'static str, text: &'static str, written: &mut Written, out: &m
     for (at, line) in lines.into_iter().enumerate() {
         if at == start {
             for name in &kept {
-                out.push_str(&format!("#define {name} {}_{name}\n", once(path)));
+                out.push_str(&ours(&format!("#define {name} {}_{name}\n", once(path))));
             }
         }
         if guard.is_some() && line.trim() == "#pragma once" {
@@ -321,7 +350,7 @@ fn expand(path: &'static str, text: &'static str, written: &mut Written, out: &m
         }
         let Some(name) = included(line) else {
             past(line, &mut own, &mut branches, &mut written.read);
-            out.push_str(&hidden(line));
+            out.push_str(&ours(&hidden(line)));
             continue;
         };
         if ABSENT.contains(&name) {
@@ -375,7 +404,7 @@ fn expand(path: &'static str, text: &'static str, written: &mut Written, out: &m
         out.push('\n');
     }
     for name in &kept {
-        out.push_str(&format!("#undef {name}\n"));
+        out.push_str(&ours(&format!("#undef {name}\n")));
     }
     if guard.is_some() {
         out.push_str("#endif\n");
@@ -429,8 +458,18 @@ mod tests {
         }
     }
 
+    /// What the files of HACL\* show each other is written out with `sg_` before it, in C and in assembly, and nothing else is.
+    #[test]
+    fn every_name_shown_is_ours() {
+        assert_eq!(ours("  Hacl_Chacha20_chacha20_encrypt(len, out, text);\n"), "  sg_Hacl_Chacha20_chacha20_encrypt(len, out, text);\n");
+        assert_eq!(ours("#ifndef __Hacl_Chacha20_H // EverCrypt_AEAD_free\n"), "#ifndef __Hacl_Chacha20_H // sg_EverCrypt_AEAD_free\n");
+        assert_eq!(ours("_gcm128_encrypt_opt:"), "_sg_gcm128_encrypt_opt:");
+        assert_eq!(ours("  __m128i x = check_avx() + ___y;"), "  __m128i x = sg_check_avx() + ___y;");
+        assert_eq!(ours(""), "");
+    }
+
     /// Every mask HACL\* makes is written out hidden from the optimizer, and nothing else of its
-    /// text is changed: the C without what hides them is the C of the files.
+    /// text is changed but the names it shows (`ours`): the C without what hides them is the C of the files.
     #[test]
     fn every_mask_is_hidden() {
         assert_eq!(hidden("  uint64_t c2 = 0ULL - c00;\n"), "  uint64_t c2 = SG_HACL_HIDDEN(0ULL - c00);\n");
@@ -522,7 +561,7 @@ mod tests {
         }
         for (path, file) in FILES.iter().chain(FIAT.iter()) {
             let line = file.lines().find(|line| line.len() > 24 && !line.trim_start().starts_with(['#', '/', '*'])).unwrap_or_else(|| panic!("{path} has no line of its own"));
-            assert!(all.contains(line), "{path} is in no C file of `std`: nothing uses it");
+            assert!(all.contains(&ours(line)), "{path} is in no C file of `std`: nothing uses it");
         }
     }
 }

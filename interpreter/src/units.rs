@@ -2361,27 +2361,21 @@ impl Built {
     }
 
     /// The one object of a static library, at `object`, where `cc`, which compiles `c_file` to it, would write it: the
-    /// linker joins the objects there, and what they show each other is hidden in it, as all but the functions of the library
-    /// is in one text, so that a program may link two libraries of SG. What the last step came to.
-    pub fn joined(&self, cc: &Command, c_file: &Path, object: &Path) -> Result<std::process::Output, String> {
-        let run = |command: &mut Command| match command.stdin(std::process::Stdio::null()).output() {
-            Ok(output) if output.status.success() => Ok(output),
-            Ok(output) => Err(format!("{}: {}", command.get_program().to_string_lossy(), crate::cc::first_lines(&output.stderr))),
-            Err(error) => Err(format!("{} could not be run: {error}", command.get_program().to_string_lossy())),
-        };
-        // What the flags would link stays out: a library that is static names what the program it goes into has to link.
+    /// linker joins the objects there, with those the program has `besides`, and what they show each other is hidden in it
+    /// (`cc::hide`). What the linker came to.
+    pub fn joined(&self, cc: &Command, c_file: &Path, object: &Path, besides: &[PathBuf]) -> Result<std::process::Output, String> {
         let mut join = Command::new(cc.get_program());
-        join.args(crate::cc::compile_only(cc.get_args()).iter().filter(|flag| *flag != "-c")).args(["-r", "-nostdlib", "-o"]).arg(object);
+        // What the flags would link stays out: a library that is static names what the program it goes into has to link. Clang gives
+        // what it joins the functions of a sanitizer too, which the program has from its own link.
+        let flags = crate::cc::compile_only(cc.get_args());
+        join.args(flags.iter().filter(|flag| !flag.to_string_lossy().starts_with("-fsanitize="))).args(["-r", "-nostdlib", "-o"]).arg(object);
         self.give_to(&mut join, c_file);
-        let joined = run(&mut join)?;
-        // The linker of macOS hides them as it joins.
-        if cfg!(target_os = "macos") {
-            return Ok(joined);
+        let joined = crate::cc::done(join.args(besides))?;
+        // The linker of macOS hides what units show each other as it joins them.
+        if !cfg!(target_os = "macos") || !besides.is_empty() {
+            crate::cc::hide(cc.get_program(), object)?;
         }
-        // What the compiler itself hides (`DW.ref.__gcc_personality_v0`) every object has, and the linker takes that of the first: were it
-        // this one's alone, a panic would not unwind through the second library of SG in a program.
-        let named = run(Command::new(cc.get_program()).arg("-print-prog-name=objcopy"))?;
-        run(Command::new(String::from_utf8_lossy(&named.stdout).trim()).args(["--wildcard", "--localize-symbol=sg.*"]).arg(object))
+        Ok(joined)
     }
 }
 

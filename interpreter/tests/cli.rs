@@ -1970,6 +1970,60 @@ fn builds_a_library() {
     assert!(err.starts_with("error: a library has no `main`"), "{err}");
 }
 
+/// A static library has all in it that it calls, the C files of `std` too, and shows what C may call and nothing else: its `export`
+/// functions and those of its own C files (choice 862). A program of C links two that sign and seal, whatever they are built with:
+/// in units or in one text, for a debugger or not, with the sanitizers, whose own functions the program brings.
+#[test]
+fn two_libraries_that_sign_live_in_one_program() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("two_libraries_that_sign_live_in_one_program");
+    for name in ["first", "second"] {
+        let library = "extern \"./NAME.c\" {\n    int NAME_doubled(int number)\n}\n\n\
+             // A signature, half of a secret to share, and a text sealed by each cipher.\n\
+             export int NAME(int number) {\n    var secret = byte[32]\n    secret[0] = (byte)number\n    secret[31] = 1\n    var nonce = byte[12]\n\
+             \x20   if PrivateKey.ecdsaP256(secret) is not Ok(key) { return -1 }\n    if key.sign(Signature.EcdsaP256Sha256, secret) is not Ok(signed) { return -2 }\n\
+             \x20   var half = X25519(secret).publicValue()\n    var (one, other) = (byte[48], byte[48])\n\
+             \x20   ChaCha20Poly1305(secret).seal(nonce, secret, half, ref one)\n    Aes256Gcm(secret).seal(nonce, secret, half, ref other)\n\
+             \x20   return signed.length() > 60 && one[..] != other[..] ? unsafe NAME_doubled(number) : -3\n}\n";
+        write(&dir, &format!("{name}.sg"), &library.replace("NAME", name));
+        write(&dir, &format!("{name}.c"), &format!("int {name}_doubled(int number) {{ return number * 2; }}\n"));
+    }
+    write(&dir, "both.c", "#include <stdio.h>\n#include \"first.h\"\n#include \"second.h\"\n\nint first_doubled(int number);\n\nint main(void) {\n    printf(\"%d %d %d\\n\", first(3), second(4), first_doubled(5));\n    return 0;\n}\n");
+    let watched = "-fsanitize=address,undefined";
+    let builds: [&[&str]; 5] = [&[], &["--release"], &["--", "-fstack-usage"], &["--", watched], &["--release", "--", watched]];
+    // A C compiler may have come without the functions of its sanitizers, as Clang does on Debian.
+    write(&dir, "nothing.c", "int main(void) { return 0; }\n");
+    let watches = || Command::new(sg::cc::compiler().unwrap()).args(["nothing.c", watched, "-o", "nothing"]).current_dir(&dir).finished().status.success();
+    for flags in &builds[..if cfg!(windows) { 2 } else if watches() { 5 } else { 3 }] {
+        let mut link = Command::new(sg::cc::compiler().unwrap());
+        // On Windows the header of a library says it is a DLL until the program says it is not.
+        link.args(["-DFIRST_STATIC", "-DSECOND_STATIC", "both.c", "-o", "both.exe"]).args(flags.iter().filter(|flag| **flag == watched)).current_dir(&dir);
+        for name in ["first", "second"] {
+            let (code, out, err) = ran(&sg(&dir, &[&["build", &format!("{name}.sg"), "--library"], *flags].concat()));
+            assert_eq!((code, err.as_str()), (0, ""), "{flags:?}");
+            // What it says a program links it with.
+            let given: Vec<&str> = out.split('`').nth(1).unwrap().split(' ').collect();
+            link.args(&given);
+            if cfg!(windows) {
+                continue;
+            }
+            let shown = Command::new("nm").args(["-g", if cfg!(target_os = "macos") { "-U" } else { "--defined-only" }, given[0]]).current_dir(&dir).finished();
+            let shown = text(&shown.stdout);
+            // What the compiler itself writes for each object stays: a name that starts with `_` or has a `.`.
+            let names = shown.lines().filter_map(|line| line.split_whitespace().nth(2)).map(|name| name.strip_prefix('_').unwrap_or(name));
+            let mut names: Vec<&str> = names.filter(|name| !name.starts_with('_') && !name.contains('.')).collect();
+            names.sort_unstable();
+            assert_eq!(names, [name.to_string(), format!("{name}_doubled")], "{flags:?}");
+        }
+        let built = link.finished();
+        assert!(built.status.success(), "{flags:?}: {}", text(&built.stderr));
+        let (code, out, err) = ran(&Command::new(dir.join("both.exe")).finished());
+        assert_eq!((code, out.trim_end(), err.as_str()), (0, "6 8 10", ""), "{flags:?}");
+    }
+}
+
 #[test]
 fn builds_for_a_machine_without_a_system() {
     if !has_compiler() {
