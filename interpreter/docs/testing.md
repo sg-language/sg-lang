@@ -6,6 +6,9 @@ regenerate them with `UPDATE_GOLDEN=1 cargo test` and review the diff. What the 
 error comes after what it printed, and an exit code other than 0 and 1 is a last line (`exit code 3`). A
 `.args` file next to a program gives its command line, one word on each line, where `{dir}` is an empty folder
 of its own to write files into (it is written back as `{dir}` in the output); a `.in` file gives its input.
+A place in `std` that an output shows (`--> <built-in>/std/http/server.sg:400:49`) is held to the line that stands
+there and not to its number, which every line put above it moves: the program has to give the number the line has
+now, the `.out` file may have an older one.
 
 The tests of `tests/golden.rs` build and run their programs several at a time: together they keep as many
 programs going as the machine has threads, and a report lists what differs in the order of the files, as a run

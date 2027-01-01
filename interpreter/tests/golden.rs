@@ -888,6 +888,69 @@ fn log_times(text: &str) -> String {
     shown
 }
 
+/// Whether a program printed what it is held to. The two may give a line of `std` other numbers: what is put into a file
+/// of `std` moves every line under it, and changes nothing a program does.
+fn same_output(actual: &str, expected: &str) -> bool {
+    actual == expected || lines_of_std(actual, true) == lines_of_std(expected, false)
+}
+
+/// `text` with the number of each line of `std` it shows as `<line>`, where the source bears it out:
+/// ```text
+///   --> <built-in>/std/http/http2.sg:1937:27
+///  1937 |                 tasks.add(http2Stream(share core, share state, stream, share info, seed))
+///       |                           ^^^^^^^^^^^
+/// ```
+/// Of what a program `printed` that is so when the line of this number is the one shown, of what it is held to, which was
+/// written when the file was another, when the file has the line anywhere. Any other number stays, and shows in the
+/// difference.
+fn lines_of_std(text: &str, printed: bool) -> String {
+    const PLACE: &str = "  --> <built-in>/std/";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std");
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    for at in 0..lines.len().saturating_sub(2) {
+        let Some((file, number, column)) = lines[at].strip_prefix(PLACE).and_then(|place| {
+            let (file, place) = place.split_once(':')?;
+            let (number, column) = place.split_once(':')?;
+            Some((file.to_string(), number.to_string(), column.to_string()))
+        }) else {
+            continue;
+        };
+        let (edge, source) = (" ".repeat(number.len() + 2), std::fs::read_to_string(root.join(&file)).unwrap_or_default());
+        let (Some(code), Some(marks)) = (lines[at + 1].strip_prefix(&format!(" {number} |")), lines[at + 2].strip_prefix(&edge)) else { continue };
+        let is_it = |line: &str| line.trim() == code.trim();
+        let borne_out = match printed {
+            true => number.parse::<usize>().ok().and_then(|number| source.lines().nth(number.checked_sub(1)?)).is_some_and(is_it),
+            false => source.lines().any(is_it),
+        };
+        if borne_out {
+            (lines[at], lines[at + 1], lines[at + 2]) = (format!("{PLACE}{file}:<line>:{column}"), format!(" <line> |{code}"), format!("        {marks}"));
+        }
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn a_line_of_std_is_held_to_what_stands_there() {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/std/time.sg")).unwrap();
+    // A line that stands once, so that no other number is right for it.
+    let (before, code) = source.lines().enumerate().skip(12).find(|(_, line)| line.len() > 40 && source.matches(line).count() == 1).unwrap();
+    let shown = |number: usize, code: &str| {
+        let edge = " ".repeat(number.to_string().len() + 2);
+        format!("panic: it broke\n  --> a.sg:3:5\n 3 |     broken()\n   |     ^^^^^^\n  in the task started here:\n  --> <built-in>/std/time.sg:{number}:9\n {number} | {code}\n{edge}|         ^^^\nexit code 1\n")
+    };
+    let printed = shown(before + 1, code);
+    for written in [before + 1, before - 4, before + 90, 7, 12345] {
+        assert!(same_output(&printed, &shown(written, code)), "lines were put above it since {written}");
+    }
+    assert!(!same_output(&shown(before + 2, code), &printed), "the program gave the number of another line");
+    assert!(!same_output(&shown(before + 2, code), &shown(before + 2, code).replace("a.sg:3", "a.sg:4")), "nor is anything else passed over");
+    assert!(!same_output(&printed, &shown(before + 1, "no line of the file")), "another line is expected");
+    assert!(!same_output(&printed, &shown(before + 9, code).replace(":9\n", ":8\n")), "the column counts");
+    assert!(!same_output(&printed, shown(before + 9, code).trim_end()), "and so does the end");
+    // A program's own lines are held to their numbers.
+    assert!(!same_output(&printed, &printed.replace(" 3 |", " 4 |").replace("a.sg:3", "a.sg:4")));
+}
+
 /// A path in the folder of the test, `{dir}` and what follows it up to a `:`, a space or a `)`,
 /// written with `/`: an `IoError` names the path a call was given (choice 2443), which Windows
 /// joins with `\`.
@@ -1070,7 +1133,7 @@ fn modules() {
             return None;
         }
         let expected = std::fs::read_to_string(golden_of(golden)).unwrap_or_default();
-        (actual != expected).then(|| format!("--- {}\nexpected:\n{expected}\nactual:\n{actual}", golden.strip_prefix(root).unwrap().display()))
+        (!same_output(&actual, &expected)).then(|| format!("--- {}\nexpected:\n{expected}\nactual:\n{actual}", golden.strip_prefix(root).unwrap().display()))
     })
     .into_iter()
     .flatten()
@@ -1284,7 +1347,7 @@ fn golden() {
                 return None;
             }
             let expected = std::fs::read_to_string(golden_of(&golden)).unwrap_or_default();
-            (actual != expected).then(|| format!("--- {}\nexpected:\n{expected}\nactual:\n{actual}", path.strip_prefix(root).unwrap_or(path).display()))
+            (!same_output(&actual, &expected)).then(|| format!("--- {}\nexpected:\n{expected}\nactual:\n{actual}", path.strip_prefix(root).unwrap_or(path).display()))
         };
         let checked = match &mut memory {
             Some(told) => files.iter().map(|path| measured(told, cells, path.strip_prefix(root).unwrap_or(path), || check(path))).collect(),
@@ -1626,14 +1689,14 @@ fn compiled() {
         let unordered = path.with_extension("unordered").exists();
         let same = |actual: &str| match unordered {
             true => {
-                let lines = |text: &str| {
+                let lines = |text: String| {
                     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
                     lines.sort();
                     lines
                 };
-                lines(actual) == lines(&expected)
+                lines(lines_of_std(actual, true)) == lines(lines_of_std(&expected, false))
             }
-            false => actual == expected,
+            false => same_output(actual, &expected),
         };
         if !same(&actual) {
             done.failures.push(format!("--- {name}\nexpected:\n{expected}\nactual:\n{actual}"));
@@ -3766,7 +3829,7 @@ fn compiled_with(define: &str, cases: &[PathBuf], folder: &str) {
         let run = wait_within(child, &label);
         feeding.join().unwrap();
         let actual = format!("{}{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr), exit_line(run.status.code()));
-        (actual != expected).then(|| format!("--- {label}\nexpected:\n{expected}\nactual:\n{actual}"))
+        (!same_output(&actual, &expected)).then(|| format!("--- {label}\nexpected:\n{expected}\nactual:\n{actual}"))
     })
     .into_iter()
     .flatten()
@@ -3896,7 +3959,7 @@ fn compiled_tests() {
             let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
             let actual = with_slashes(&actual);
             let actual = under_tests(&if within.is_empty() { actual } else { actual.replace(within.as_str(), "").replace(&within.replace('\\', "/"), "") });
-            if actual != expected {
+            if !same_output(&actual, &expected) {
                 let which = if *binary == &checked { ", under the sanitizers" } else { "" };
                 failures.push(format!("--- {name}{which}\nexpected:\n{expected}\nactual:\n{actual}"));
             }
