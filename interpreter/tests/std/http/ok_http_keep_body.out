@@ -6,11 +6,14 @@
   HTTP/1.1 in chunks: 200, signed nothing: its end cannot seek, from 9 [pen",], nobody knows how many left; from 0 [{"item":"pen","count":3}]; its end 24; then 24 bytes, 436381
   HTTP/2 in chunks: 200, signed nothing: its end cannot seek, from 9 [pen",], nobody knows how many left; from 0 [{"item":"pen","count":3}]; its end 24; then 24 bytes, 436381
 /signed/empty: 200, signed 0 bytes, 7: then 0 bytes, 7
-/signed/little: 413, signed nothing: Content Too Large
-  by length: too long after 0; then cancelled after 0
-  in chunks: too long after 0; then cancelled after 0
-  by length, HTTP/2: too long after 0; then cancelled after 0
-  in chunks, HTTP/2: too long after 0; then cancelled after 0
+/signed/little by length: 413, signed nothing: Content Too Large
+  too long after 0; then cancelled after 0
+/signed/little in chunks: 413, signed nothing: Content Too Large
+  too long after 0; then cancelled after 0
+/signed/little by length, HTTP/2: 413, signed nothing: Content Too Large
+  too long after 0; then cancelled after 0
+/signed/little in chunks, HTTP/2: 413, signed nothing: Content Too Large
+  too long after 0; then cancelled after 0
 /signed/exact: 200, signed 24 bytes, 436381: then 24 bytes, 436381
 /signed/lifted: 413, signed nothing: Content Too Large
 /signed/narrow: 413, signed nothing: Content Too Large

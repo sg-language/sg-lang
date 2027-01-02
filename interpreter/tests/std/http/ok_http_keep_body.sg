@@ -263,9 +263,12 @@ async void asking(List<int> ports, CancellationSource stop, Channel<string> told
     await show(apis, origins, "/signed/places", json, Json.asBytes())
     await show(apis, origins, "/ahead", json, Json.asBytes())
     await show(apis, origins, "/signed/empty", json, "".asBytes())
-    await show(apis, origins, "/signed/little", json, Json.asBytes())
-    for way in (List<string> { "by length", "in chunks", "by length, HTTP/2", "in chunks, HTTP/2" }) {
-        print($"  {way}: {await told.receiveAsync() ?? "?"}; {await told.receiveAsync() ?? "?"}")
+    // What each of the two readers got is taken before the next request: the 413 goes out while they still read.
+    var ways = List<string> { "by length", "in chunks", "by length, HTTP/2", "in chunks, HTTP/2" }
+    for way in 0..4 {
+        var answer = await post(apis[way / 2], origins[way / 2], "/signed/little", json, Json.asBytes(), way % 2 == 1)
+        print($"/signed/little {ways[way]}: {answer}")
+        print($"  {await told.receiveAsync() ?? "?"}; {await told.receiveAsync() ?? "?"}")
     }
     for path in (List<string> { "/signed/exact", "/signed/lifted", "/signed/narrow", "/signed/fewer", "/more", "/once" }) {
         await show(apis, origins, path, json, Json.asBytes())
