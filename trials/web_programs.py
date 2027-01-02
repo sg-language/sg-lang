@@ -375,6 +375,40 @@ def hold_store(server):
             s.sendall(bytes([byte]))
         if (got := came.read(16)) != b"+OK\r\n$5\r\nvalue\r\n":
             server.fail(f"answers a command that comes a byte at a time with {got}")
+        # From 128 KB on a value is sent from where it lies (choice 4721): on both sides of that, one in the place of the other, and gone.
+        held = lambda value: b"$%d\r\n%s\r\n" % (len(value), value)
+        kinds = [bytes(97 + (at + size) % 26 for at in range(size)) for size in (131071, 131072, 131073, 5, 262144, 262144, 131071, MB)]
+        for value in kinds:
+            s.sendall(command(b"SET", b"kind", value) + command(b"GET", b"kind"))
+            if (got := came.read(5 + len(held(value)))) != b"+OK\r\n" + held(value):
+                server.fail(f"answers a value of {len(value)} bytes with {got[:60]}")
+        s.sendall(command(b"DEL", b"kind") + command(b"GET", b"kind"))
+        if (got := came.read(9)) != b":1\r\n$-1\r\n":
+            server.fail(f"answers a value of 1 MB that was taken out with {got}")
+        # Many at once, whose answers come in their order.
+        s.sendall(command(b"SET", b"large", kinds[4]) + command(b"SET", b"small", kinds[3]))
+        asked = [(b"large", kinds[4]), (b"small", kinds[3]), (b"large", kinds[4]), (b"large", kinds[4]), (b"none", None), (b"small", kinds[3])] * 5
+        s.sendall(b"".join(command(b"PING") + command(b"GET", key) for key, _ in asked))
+        wanted = b"+OK\r\n+OK\r\n" + b"".join(b"+PONG\r\n" + (b"$-1\r\n" if value is None else held(value)) for _, value in asked)
+        if (got := came.read(len(wanted))) != wanted:
+            server.fail("does not answer large and small values in the order they were asked for")
+        # More answers than are gathered before they are sent: the commands behind them are answered with no further byte from the client.
+        s.sendall(command(b"SET", b"page", kinds[6][:5000]) + command(b"GET", b"page") * 60 + command(b"PING"))
+        wanted = b"+OK\r\n" + held(kinds[6][:5000]) * 60 + b"+PONG\r\n"
+        if (got := came.read(len(wanted))) != wanted:
+            server.fail("does not answer 300 KB of small values in the order they were asked for")
+        # A value written anew, as long and shorter, while a client has asked for it many times and reads slowly: each answer is one value, whole.
+        letters = (b"a" * MB, b"b" * MB, b"c" * 5, b"d" * MB, b"e" * 200_000)
+        s.sendall(command(b"SET", b"anew", letters[0]))
+        came.read(5)
+        with socket.create_connection(("127.0.0.1", server.port), timeout=10) as slow, slow.makefile("rb") as told:
+            slow.sendall(command(b"GET", b"anew") * 12)
+            for turn in range(12):
+                size = int(told.readline()[1:])
+                s.sendall(command(b"SET", b"anew", letters[turn % len(letters)]))
+                came.read(5)
+                if (got := told.read(size)) not in letters or told.read(2) != b"\r\n":
+                    server.fail(f"answers a value that is written anew with {size} bytes that are not one value")
     for broken in (b"PING\r\n", b"*0\r\n", b"*1025\r\n", b"*1\r\n+PING\r\n", b"*1\r\n$1048577\r\n", b"*1\r\n$4\r\nPINGxx", b"*1\r\n$-1\r\n", b"*x\r\n"):
         with socket.create_connection(("127.0.0.1", server.port), timeout=10) as s, s.makefile("rb") as came:
             s.sendall(command(b"PING") + broken)

@@ -2,7 +2,10 @@
 //! RESP2 (PING, GET, SET, DEL) over 64 maps, each behind a lock of its own; each connection reads into a
 //! buffer of 4 KB, which grows when one command does not fit, answers every whole command the buffer
 //! holds and sends the answers together; a command of more than 1,024 parts or a part of more than
-//! 1 MB closes the connection.
+//! 1 MB closes the connection. Once 64 KB of answers are written they are sent, and the commands behind
+//! them are run after that, so that a client that asks for much and reads nothing holds so much of the
+//! server and not all it asked for. A value of 128 KB or more is not copied for a GET but sent from where
+//! it lies, after the answers before it and before the commands behind it (choice 4721).
 //!
 //!     resp PORT
 //!
@@ -21,8 +24,20 @@ const SHARDS: usize = 64;
 const FIRST_BUFFER: usize = 4096;
 const MOST_PARTS: usize = 1024;
 const MOST_PART: i64 = 1 << 20;
+/// From how many bytes on a value is large.
+const LARGE_FROM: usize = 131072;
+/// The answers one round of a connection holds before it sends them.
+const MOST_ANSWERS: usize = 65536;
 
-type Store = Vec<Mutex<HashMap<Vec<u8>, Vec<u8>>>>;
+/// What is held under a key. A small value is copied for each GET, and a later SET is written over it. A
+/// large one lies as its answer goes out, `$`, its length and the ends of the lines with it, and is never
+/// written again: a GET takes a share of it, and a later SET puts another in its place.
+enum Value {
+    Small(Vec<u8>),
+    Large(Arc<Vec<u8>>),
+}
+
+type Store = Vec<Mutex<HashMap<Vec<u8>, Value>>>;
 
 fn shard_of(key: &[u8]) -> usize {
     let mut h: u64 = 14695981039346656037;
@@ -35,6 +50,12 @@ fn shard_of(key: &[u8]) -> usize {
 fn put_number(out: &mut Vec<u8>, kind: u8, n: i64) {
     out.push(kind);
     out.extend_from_slice(n.to_string().as_bytes());
+    out.extend_from_slice(b"\r\n");
+}
+
+fn put_value(out: &mut Vec<u8>, value: &[u8]) {
+    put_number(out, b'$', value.len() as i64);
+    out.extend_from_slice(value);
     out.extend_from_slice(b"\r\n");
 }
 
@@ -72,7 +93,39 @@ fn is_word(part: &[u8], word: &[u8]) -> bool {
     part.len() == word.len() && part.iter().zip(word).all(|(a, b)| (a | 0x20) == *b)
 }
 
-fn run(store: &Store, bytes: &[u8], ranges: &[(usize, usize)], out: &mut Vec<u8>) {
+/// Puts `value` under `key`. What is copied of a large one is copied before the lock is taken, and what
+/// it takes the place of is let go of after it.
+fn put(store: &Store, key: &[u8], value: &[u8]) {
+    let shard = &store[shard_of(key)];
+    if value.len() >= LARGE_FROM {
+        let mut answer = Vec::with_capacity(value.len() + 16);
+        put_value(&mut answer, value);
+        let mut large = Value::Large(Arc::new(answer));
+        let mut shard = shard.lock().unwrap();
+        match shard.get_mut(key) {
+            Some(held) => std::mem::swap(held, &mut large),
+            None => {
+                shard.insert(key.to_vec(), large);
+            }
+        }
+        return;
+    }
+    let mut shard = shard.lock().unwrap();
+    match shard.get_mut(key) {
+        Some(Value::Small(held)) => {
+            held.clear();
+            held.extend_from_slice(value);
+        }
+        Some(held) => *held = Value::Small(value.to_vec()),
+        None => {
+            shard.insert(key.to_vec(), Value::Small(value.to_vec()));
+        }
+    }
+}
+
+/// Runs one command. Its answer is written to `out`, or is given back when it is a large value, which goes
+/// out after what is there.
+fn run(store: &Store, bytes: &[u8], ranges: &[(usize, usize)], out: &mut Vec<u8>) -> Option<Arc<Vec<u8>>> {
     let mut parts: [&[u8]; 3] = [&[]; 3];
     for (i, &(a, b)) in ranges.iter().take(3).enumerate() {
         parts[i] = &bytes[a..b];
@@ -84,25 +137,12 @@ fn run(store: &Store, bytes: &[u8], ranges: &[(usize, usize)], out: &mut Vec<u8>
     } else if is_word(name, b"get") && count == 2 {
         let shard = store[shard_of(parts[1])].lock().unwrap();
         match shard.get(parts[1]) {
-            Some(value) => {
-                put_number(out, b'$', value.len() as i64);
-                out.extend_from_slice(value);
-                out.extend_from_slice(b"\r\n");
-            }
+            Some(Value::Small(value)) => put_value(out, value),
+            Some(Value::Large(answer)) => return Some(answer.clone()),
             None => out.extend_from_slice(b"$-1\r\n"),
         }
     } else if is_word(name, b"set") && count == 3 {
-        let mut shard = store[shard_of(parts[1])].lock().unwrap();
-        match shard.get_mut(parts[1]) {
-            Some(value) => {
-                value.clear();
-                value.extend_from_slice(parts[2]);
-            }
-            None => {
-                shard.insert(parts[1].to_vec(), parts[2].to_vec());
-            }
-        }
-        drop(shard);
+        put(store, parts[1], parts[2]);
         out.extend_from_slice(b"+OK\r\n");
     } else if is_word(name, b"del") && count >= 2 {
         let mut gone = 0;
@@ -116,13 +156,20 @@ fn run(store: &Store, bytes: &[u8], ranges: &[(usize, usize)], out: &mut Vec<u8>
     } else {
         out.extend_from_slice(b"-ERR unknown command or wrong number of arguments\r\n");
     }
+    None
 }
 
-/// Answers every whole command in `bytes`; how many bytes it used, or `None` when the client broke
-/// the protocol.
-fn serve_all(store: &Store, bytes: &[u8], parts: &mut Vec<(usize, usize)>, out: &mut Vec<u8>) -> Option<usize> {
+/// Answers the whole commands in `bytes` until `MOST_ANSWERS` bytes of answers are written or one of them
+/// is `large`; how many bytes it used, or `None` when the client broke the protocol.
+fn serve_all(
+    store: &Store,
+    bytes: &[u8],
+    parts: &mut Vec<(usize, usize)>,
+    out: &mut Vec<u8>,
+    large: &mut Option<Arc<Vec<u8>>>,
+) -> Option<usize> {
     let mut used = 0;
-    while used < bytes.len() {
+    while used < bytes.len() && out.len() < MOST_ANSWERS && large.is_none() {
         if bytes[used] != b'*' {
             return None;
         }
@@ -156,7 +203,7 @@ fn serve_all(store: &Store, bytes: &[u8], parts: &mut Vec<(usize, usize)>, out: 
                 _ => return None,
             }
         }
-        run(store, bytes, parts, out);
+        *large = run(store, bytes, parts, out);
         used = at;
     }
     Some(used)
@@ -176,21 +223,29 @@ async fn serve(mut conn: TcpStream, store: Arc<Store>) -> io::Result<()> {
             return Ok(());
         }
         length += n;
-        out.clear();
-        match serve_all(&store, &buffer[..length], &mut parts, &mut out) {
-            None => {
-                out.extend_from_slice(b"-ERR Protocol error\r\n");
-                conn.write_all(&out).await?;
-                return Ok(());
-            }
-            Some(used) => {
-                if !out.is_empty() {
+        let mut used = 0;
+        loop {
+            out.clear();
+            let mut large = None;
+            match serve_all(&store, &buffer[used..length], &mut parts, &mut out, &mut large) {
+                None => {
+                    out.extend_from_slice(b"-ERR Protocol error\r\n");
                     conn.write_all(&out).await?;
+                    return Ok(());
                 }
-                buffer.copy_within(used..length, 0);
-                length -= used;
+                Some(more) => used += more,
+            }
+            if !out.is_empty() {
+                conn.write_all(&out).await?;
+            }
+            match large {
+                Some(answer) => conn.write_all(&answer).await?,
+                None if out.len() < MOST_ANSWERS => break,
+                None => {}
             }
         }
+        buffer.copy_within(used..length, 0);
+        length -= used;
     }
 }
 

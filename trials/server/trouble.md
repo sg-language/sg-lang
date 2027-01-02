@@ -54,7 +54,7 @@ they are named and never else.
 
 ## Whom it favours, and what to know
 
-- **SG's store stops at 64 KB of answers for one client** and Go's and Rust's, as they are written here, do not ([the store](resp/README.md#whom-it-favours-and-what-to-know)). `stand-store-noread` is for SG.
+- **The three stores hold 64 KB of answers for a client, or one value of 128 KB or more**, and go on when it has taken them ([the store](resp/README.md#whom-it-favours-and-what-to-know)). In the tables of 1 and 2 January 2027 only SG's did, and `stand-store-noread` is for SG there.
 - **SG has limits on a slow client that the others have only when they are told**, 30 seconds for the head of a request and a least rate for what it takes. They are left as they come. Here they are for SG in `noread` and could be against it in `trickle`, where a client that is cut has no answer.
 - **`half` is against hyper**, whose `half_close` is off by default: it takes a client that says it will send no more for one that is gone. A close with no answer is stood, an answer that is cut is not. How many clients a server left without every answer is a row of the table.
 - **Go's and hyper's limits against floods are theirs, as they ship today**, and so are SG's ([what it does](../../website/docs/library/http.md)). They were made after 2023, and each has mended this in its own way.
