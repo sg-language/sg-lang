@@ -1,0 +1,66 @@
+the first time: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+the second: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+the third, a megabyte: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+one of two at once: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com, back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+one of two at once: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com, back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+with a protocol: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com, h2
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+with another: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com, http/1.1
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+a client that wants none: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+a server that gives none: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+to one that does: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+another certificate: first, Aes128Gcm, X25519, RsaPssSha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, RsaPssSha256, server.example.com
+the same: back, Aes128Gcm, X25519, RsaPssSha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, RsaPssSha256, server.example.com
+a source of certificates, 1: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+a source of certificates, 2: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+a source of certificates, 3: first, Aes128Gcm, X25519, RsaPssSha256, 1 of server.example.com
+a source of certificates, 4: back, Aes128Gcm, X25519, RsaPssSha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+  the server: first, Aes128Gcm, X25519, RsaPssSha256, server.example.com
+  the server: back, Aes128Gcm, X25519, RsaPssSha256, server.example.com
+  asked 4 times
+== what checks the server
+another root: NoPathToRoot
+  the server: the other side sent the alert UnknownCa
+another root, again: NoPathToRoot
+  the server: the other side sent the alert UnknownCa
+the key pinned: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+the key pinned, again: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+another key pinned: NoPathToRoot
+  the server: the other side sent the alert BadCertificate
+another name: NotForName
+  the server: the other side sent the alert BadCertificate
+another name, again: NotForName
+  the server: the other side sent the alert BadCertificate
+by address: first, Aes128Gcm, X25519, Ed25519, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, Ed25519, no name
+by address, again: back, Aes128Gcm, X25519, Ed25519, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, Ed25519, no name
+== a secret that several machines have
+to one: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+to another: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: back, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+to one with another secret: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+a secret of 32 bytes: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of server.example.com
+  the server: first, Aes128Gcm, X25519, EcdsaP256Sha256, server.example.com
+a secret of 31 bytes: a read or a write failed: invalid input
+a secret of 5 bytes: a read or a write failed: invalid input
+== many servers
+257 servers, each for the first time
+the server 256 again: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of *.example.net
+the server 2 again: back, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of *.example.net
+the server 0 again: first, Aes128Gcm, X25519, EcdsaP256Sha256, 1 of *.example.net

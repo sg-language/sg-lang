@@ -20,12 +20,26 @@
 // - `lowest`: the oldest version spoken (choice 3505). `Tls12` by default, as most clients still
 //   speak it; `Tls13` refuses a client of TLS 1.2 with `ProtocolVersion`. TLS 1.2 is spoken with
 //   ECDHE, an AEAD and the extended master secret alone (choice 3120).
+// - `tickets`: a client of TLS 1.3 that comes back within a day opens its connection without the
+//   certificate being sent and signed with again (choice 4711): each handshake gives it tickets, which it
+//   shows as it comes back. A ticket is good for the same name and the same certificate alone, and this
+//   program alone reads it: the key it is sealed by is drawn anew each day and kept nowhere else. `false`
+//   gives none and takes none.
+// - `ticketSecret`: for a server that is several machines, or several programs, behind one name (choice
+//   4712): each is given the same text of 32 bytes or more, as `openssl rand -base64 32` writes one, and
+//   opens the tickets the others gave; the key of each day is made from it. Who has it can read the
+//   tickets, and pass for the server to clients that come back: it is kept as the certificate's key is.
 public struct TlsServerOptions {
     public List<TlsCertificate> certificates = List<TlsCertificate>()
     public ICertificateSource*? source = null
     public List<string> protocols = List<string>()
     public TlsVersion lowest = TlsVersion.Tls12
+    public bool tickets = true
+    public Secret? ticketSecret = null
 }
+
+// The fewest bytes of `TlsServerOptions.ticketSecret`, as many as the key made from it has.
+const nint LeastTicketSecret = 32
 
 // What a client asks for as it reaches a server, given to an `ICertificateSource`.
 public struct TlsHello {
@@ -75,8 +89,9 @@ public struct TlsCertificate {
     ISigner* signer
     KeyOf kind
     // The `certificate_list` of TLS 1.3's Certificate message, made once: each certificate with no
-    // extensions.
+    // extensions. Its digest says in a ticket which chain was shown (`ticketPlace`).
     List<byte> entries
+    byte[32] digest
 
     // `chain`, the server's certificate first and the CAs that lead towards a root after it, with
     // the key of the first. A chain with no certificate, a key that is not the first
@@ -109,7 +124,8 @@ public struct TlsCertificate {
         if entries.length() > MostHandshakeBytes - 8 {
             return Error(TlsError.Key("the chain is longer than a message of the handshake holds (64 KB)"))
         }
-        return Ok(TlsCertificate { certificates = chain, signer = signer, kind = kind, entries = entries })
+        var digest = Sha256.of(entries)
+        return Ok(TlsCertificate { certificates = chain, signer = signer, kind = kind, entries = entries, digest = digest })
     }
 
     // The chain in the PEM file `chainPath` (every block `CERTIFICATE`, the server's own first)
@@ -165,7 +181,8 @@ public struct TlsCertificate {
 }
 
 // The server's side, waiting for the client's hello; `InvalidInput` for options with no
-// certificate and no source of them, or a protocol of no bytes or of more than 255.
+// certificate and no source of them, a protocol of no bytes or of more than 255, or a secret of tickets
+// of fewer than 32.
 Result<TlsSide*, TlsError> acceptSide(read TlsServerOptions options) {
     if options.certificates.length() == 0 && options.source is null {
         return Error(TlsError.Io(IoError.InvalidInput))
@@ -174,6 +191,10 @@ Result<TlsSide*, TlsError> acceptSide(read TlsServerOptions options) {
         if protocol.length() == 0 || protocol.length() > 255 {
             return Error(TlsError.Io(IoError.InvalidInput))
         }
+    }
+    var secret = read options.ticketSecret
+    if secret is not null && secret.reveal().length() < LeastTicketSecret {
+        return Error(TlsError.Io(IoError.InvalidInput))
     }
     var side = TlsSide.blank(Step.ClientHello, "")
     side.only13 = options.lowest == TlsVersion.Tls13
@@ -196,6 +217,11 @@ struct HelloParts {
     nint shares = -1
     nint sharesLength = 0
     bool earlyData = false
+    // The tickets the client shows (`pre_shared_key`), and the ways it makes keys from one.
+    nint tickets = -1
+    nint ticketsLength = 0
+    nint modes = -1
+    nint modesLength = 0
     // TLS 1.2's.
     nint master = -1
     nint masterLength = 0
@@ -288,9 +314,16 @@ async void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions 
         } else if type == EcPointFormatsExtension {
             parts.points = at
             parts.pointsLength = length
-        } else if type == PreSharedKeyExtension && !list.atEnd() {
-            side.fail(TlsAlert.IllegalParameter)
-            return
+        } else if type == PskModesExtension {
+            parts.modes = at
+            parts.modesLength = length
+        } else if type == PreSharedKeyExtension {
+            if !list.atEnd() {
+                side.fail(TlsAlert.IllegalParameter)
+                return
+            }
+            parts.tickets = at
+            parts.ticketsLength = length
         }
     }
     // TLS 1.3 when `supported_versions` offers it; else TLS 1.2, which a client without the
@@ -462,20 +495,19 @@ async void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions 
         side.fail(TlsAlert.UnexpectedMessage)
         return
     }
-    bool wide = suiteWide(suite)
     side.suite = suite
     side.suiteKnown = true
-    side.transcript.choose(wide)
-    side.transcript.add(message)
+    side.transcript.choose(suiteWide(suite))
     if group == 0 {
+        side.transcript.add(message)
         retry(ref side, body[session..session + sessionLength], suite, wanted)
         return
     }
     if given is not null {
-        await flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, given, scheme, token)
+        await flight(ref side, message, parts, options, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, given, scheme, token)
         return
     }
-    await flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, options.certificates[index], scheme, token)
+    await flight(ref side, message, parts, options, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, options.certificates[index], scheme, token)
 }
 
 // Whether two hellos ask for one name, or both for none.
@@ -627,6 +659,15 @@ nint groupRank(ushort group) {
         return 2
     }
     return group == P384Group ? 3 : 0
+}
+
+// Says that the name the client asked for was used (RFC 6066 section 3): an empty `server_name`. A
+// connection that comes back by a ticket is told nothing, as by Go and rustls.
+void nameRead(read TlsSide side, ref List<byte> extensions) {
+    if side.serverName is not null {
+        put16(ref extensions, ServerNameExtension)
+        put16(ref extensions, 0)
+    }
 }
 
 // The name of DNS in `server_name` (RFC 6066 section 3), in small letters and without a last
@@ -836,11 +877,121 @@ List<byte> serverHelloOf(read byte[] random, read byte[] session, ushort suite, 
     return m
 }
 
+// What the tickets of TLS 1.3 are to one handshake.
+struct HelloTicket {
+    // The client takes tickets, and the options give them.
+    bool wanted
+    // The number of the ticket the client came back with among those it showed, or -1 for none: then the
+    // certificate is shown.
+    nint number
+    // Its early secret, and when the certificate was shown; now, for none.
+    TlsSecret early
+    long shownAt
+    // Whom the handshake shows, or would (`ticketPlace`).
+    byte[32] place
+}
+
+// Reads the tickets the client's hello shows and the ways it makes keys from one, and takes the hello into the
+// hash of the handshake. A ticket is taken that this server sealed within the day, for the hash of the suite
+// chosen, where the certificate chosen is what it showed; the first of them, and its binder must be right.
+// Anything else the client shows is passed over, and the certificate shown. False when the handshake failed.
+bool ticketOf(ref TlsSide side, read byte[] message, read HelloParts parts, read TlsServerOptions options, long now, ref HelloTicket ticket) {
+    var body = message[4..]
+    bool exchanges = false
+    if parts.modes >= 0 {
+        var modes = Wire.over(body[parts.modes..parts.modes + parts.modesLength])
+        nint count = modes.u8()
+        nint at = parts.modes + modes.take(count)
+        if modes.bad || !modes.atEnd() || count == 0 {
+            side.fail(TlsAlert.DecodeError)
+            return false
+        }
+        exchanges = body[at..at + count].contains(PskWithExchange)
+    }
+    ticket.wanted = options.tickets && exchanges
+    if parts.tickets < 0 {
+        side.transcript.add(message)
+        return true
+    }
+    if parts.modes < 0 {
+        side.fail(TlsAlert.MissingExtension)
+        return false
+    }
+    var data = body[parts.tickets..parts.tickets + parts.ticketsLength]
+    var wire = Wire.over(data)
+    nint shownLength = wire.u16()
+    nint shownAt = wire.take(shownLength)
+    nint bindersLength = wire.u16()
+    nint bindersAt = wire.take(bindersLength)
+    if wire.bad || !wire.atEnd() || shownLength == 0 || bindersLength == 0 {
+        side.fail(TlsAlert.DecodeError)
+        return false
+    }
+    bool wide = suiteWide(side.suite)
+    var shown = Wire.over(data[shownAt..shownAt + shownLength])
+    var binders = Wire.over(data[bindersAt..bindersAt + bindersLength])
+    nint number = 0
+    nint binderAt = 0
+    nint binderLength = 0
+    while !shown.atEnd() && !binders.atEnd() {
+        nint length = shown.u16()
+        nint at = shownAt + shown.take(length)
+        // The age the client says it has is for early data, which is not taken.
+        _ = shown.take(4)
+        nint size = binders.u8()
+        nint from = bindersAt + binders.take(size)
+        if shown.bad || binders.bad || length == 0 || size == 0 {
+            side.fail(TlsAlert.DecodeError)
+            return false
+        }
+        if ticket.wanted && ticket.number < 0 && number < MostTicketsTried {
+            var state = openTicket(data[at..at + length], options.ticketSecret, now)
+            if state is not null && suiteWide(state.suite) == wide && state.place == ticket.place && now - state.shownAt < TicketSeconds && state.shownAt - now < TicketSeconds {
+                ticket.number = number
+                ticket.early = earlySecret(wide, state.key.bytes[..state.key.length])
+                ticket.shownAt = state.shownAt
+                binderAt = from
+                binderLength = size
+            }
+        }
+        number += 1
+    }
+    if !shown.atEnd() || !binders.atEnd() {
+        // Each ticket has its binder.
+        side.fail(TlsAlert.IllegalParameter)
+        return false
+    }
+    if ticket.number < 0 {
+        side.transcript.add(message)
+        return true
+    }
+    // The binders end the hello, and are made over what is before them.
+    nint cut = message.length() - bindersLength - 2
+    side.transcript.add(message[..cut])
+    var hash = byte[48]
+    nint size = side.transcript.current(ref hash)
+    var expected = byte[48]
+    binderOf(wide, ticket.early, hash[..size], ref expected)
+    if !Bytes.equalInConstantTime(data[binderAt..binderAt + binderLength], expected[..size]) {
+        side.fail(TlsAlert.DecryptError)
+        return false
+    }
+    side.transcript.add(message[cut..])
+    return true
+}
+
 // The server's hello with its share of `group`, agreed with the client's `theirs`, then under the keys of the handshake its
-// extensions, its certificate, its signature over the handshake by the scheme `scheme`, and its
-// Finished, as one record; the keys of application data are made, the server's taken for what it
-// writes, the client's kept for when its Finished comes.
-async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ushort group, read TlsCertificate certificate, ushort scheme, read CancellationToken token) {
+// extensions, its certificate and its signature over the handshake by the scheme `scheme`, unless the client
+// came back by a ticket, and its Finished, as one record; the keys of application data are made, the server's
+// taken for what it writes, the client's kept for when its Finished comes. Then the tickets of the connection, sent
+// with the rest.
+async void flight(ref TlsSide side, read byte[] message, read HelloParts parts, read TlsServerOptions options, read byte[] session, read byte[] theirs, ushort group, read TlsCertificate certificate, ushort scheme, read CancellationToken token) {
+    long now = DateTime.now().unixSeconds()
+    var ticket = HelloTicket { wanted = false, number = -1, early = TlsSecret.none(), shownAt = now, place = ticketPlace(certificate, side.serverName) }
+    if !ticketOf(ref side, message, parts, options, now, ref ticket) {
+        return
+    }
+    side.resumed = ticket.number >= 0
     side.newShare(group)
     var agreedSecret = byte[48]
     var ours = List<byte>()
@@ -861,33 +1012,38 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     put16(ref extensions, group)
     put16(ref extensions, ours.length())
     extensions.addAll(ours)
+    if side.resumed {
+        put16(ref extensions, PreSharedKeyExtension)
+        put16(ref extensions, 2)
+        put16(ref extensions, ticket.number)
+    }
     var hello = serverHelloOf(side.random, session, suiteCode(side.suite), extensions)
     side.transcript.add(hello)
     side.send(RecordHandshake, hello)
     compatible(ref side, session)
-    // The schedule (RFC 8446 section 7.1), with no key shared before.
+    // The schedule (RFC 8446 section 7.1), from the key of the ticket or from none.
     bool wide = suiteWide(side.suite)
     nint size = hashBytes(wide)
     var zeros = byte[48]
-    var early = Secret.none()
-    extract(wide, zeros[..size], zeros[..size], ref early)
+    if !side.resumed {
+        ticket.early = earlySecret(wide, zeros[..size])
+    }
     var empty = byte[48]
     _ = emptyHash(wide, ref empty)
-    var derived = Secret.none()
-    deriveSecret(wide, early, "derived", empty[..size], ref derived)
+    var derived = TlsSecret.none()
+    deriveSecret(wide, ticket.early, "derived", empty[..size], ref derived)
     extract(wide, derived.bytes[..size], agreedSecret[..agreed], ref side.handshakeSecret)
     Memory.zeroSecurely(ref agreedSecret)
     var hash = byte[48]
     _ = side.transcript.current(ref hash)
-    var client = Secret.none()
-    var server = Secret.none()
+    var client = TlsSecret.none()
+    var server = TlsSecret.none()
     deriveSecret(wide, side.handshakeSecret, "c hs traffic", hash[..size], ref client)
     deriveSecret(wide, side.handshakeSecret, "s hs traffic", hash[..size], ref server)
     side.reading = Protection.of(side.suite, client)
     side.sender.writing = Protection.of(side.suite, server)
     // The rest of the flight, each message added to the hash as it is made.
-    var flight = List<byte>.withCapacity(certificate.entries.length() + 512)
-    nint at = 0
+    var flight = List<byte>.withCapacity(side.resumed ? 128 : certificate.entries.length() + 512)
     flight.add(EncryptedExtensionsMessage)
     put24(ref flight, 0)
     nint list = flight.length()
@@ -902,10 +1058,49 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
             flight.addAll(protocol.asBytes())
         }
     }
+    if !side.resumed {
+        nameRead(side, ref flight)
+    }
     set16(ref flight, list, flight.length() - list - 2)
-    set24(ref flight, at + 1, flight.length() - at - 4)
+    set24(ref flight, 1, flight.length() - 4)
+    side.transcript.add(flight)
+    side.serverSignature = signatureOf(scheme, certificate.kind)
+    if !side.resumed && !await certified(ref side, ref flight, certificate, scheme, token) {
+        return
+    }
+    _ = side.transcript.current(ref hash)
+    nint at = flight.length()
+    flight.add(FinishedMessage)
+    put24(ref flight, size)
+    for _ in 0..size {
+        flight.add(0)
+    }
+    finishedOf(wide, side.sender.writing.traffic, hash[..size], ref flight[at + 4..])
     side.transcript.add(flight[at..])
-    at = flight.length()
+    side.send(RecordHandshake, flight)
+    // The secrets of application data, from the hash through the server's Finished, and what the client's has
+    // to hold, which is made over the same.
+    deriveSecret(wide, side.handshakeSecret, "derived", empty[..size], ref derived)
+    var master = TlsSecret.none()
+    extract(wide, derived.bytes[..size], zeros[..size], ref master)
+    _ = side.transcript.current(ref hash)
+    deriveSecret(wide, master, "c ap traffic", hash[..size], ref side.clientApplication)
+    var serverApplication = TlsSecret.none()
+    deriveSecret(wide, master, "s ap traffic", hash[..size], ref serverApplication)
+    side.sender.writing = Protection.of(side.suite, serverApplication)
+    side.handshakeSecret = TlsSecret.none()
+    side.clientHandshake.length = size
+    finishedOf(wide, client, hash[..size], ref side.clientHandshake.bytes[..size])
+    if ticket.wanted {
+        giveTickets(ref side, options, ticket, master, now)
+    }
+    side.step = Step.ClientFinished
+}
+
+// Adds the server's certificate and its signature over the handshake, by the scheme `scheme`, to the `flight`
+// and to the hash of the handshake; false when the signer failed and the handshake with it.
+async bool certified(ref TlsSide side, ref List<byte> flight, read TlsCertificate certificate, ushort scheme, read CancellationToken token) {
+    nint at = flight.length()
     flight.add(CertificateMessage)
     put24(ref flight, 4 + certificate.entries.length())
     flight.add(0)
@@ -919,14 +1114,13 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     }
     signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
     signed.add(0)
-    _ = side.transcript.current(ref hash)
+    var hash = byte[48]
+    nint size = side.transcript.current(ref hash)
     signed.addAll(hash[..size])
-    var algorithm = signatureOf(scheme, certificate.kind)
-    var signature = await signedFor(ref side, certificate, algorithm, signed, token)
+    var signature = await signedFor(ref side, certificate, side.serverSignature, signed, token)
     if signature is null {
-        return
+        return false
     }
-    side.serverSignature = algorithm
     at = flight.length()
     flight.add(CertificateVerifyMessage)
     put24(ref flight, 4 + signature.length())
@@ -934,49 +1128,71 @@ async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ush
     put16(ref flight, signature.length())
     flight.addAll(signature)
     side.transcript.add(flight[at..])
-    _ = side.transcript.current(ref hash)
-    at = flight.length()
-    flight.add(FinishedMessage)
-    put24(ref flight, size)
-    for _ in 0..size {
-        flight.add(0)
-    }
-    finishedOf(wide, side.sender.writing.traffic, hash[..size], ref flight[at + 4..])
-    side.transcript.add(flight[at..])
-    side.send(RecordHandshake, flight)
-    // The secrets of application data, from the hash through the server's Finished.
-    deriveSecret(wide, side.handshakeSecret, "derived", empty[..size], ref derived)
-    var master = Secret.none()
-    extract(wide, derived.bytes[..size], zeros[..size], ref master)
-    _ = side.transcript.current(ref hash)
-    deriveSecret(wide, master, "c ap traffic", hash[..size], ref side.clientApplication)
-    var serverApplication = Secret.none()
-    deriveSecret(wide, master, "s ap traffic", hash[..size], ref serverApplication)
-    side.sender.writing = Protection.of(side.suite, serverApplication)
-    side.handshakeSecret = Secret.none()
-    side.step = Step.ClientFinished
+    return true
 }
 
-// The client's Finished, under the client's key of the handshake: the connection is made, and the
-// client's key of application data read from here.
-void clientFinished(ref TlsSide side, read byte[] message, read byte[] body) {
+// Gives the client the tickets of its connection, after the server's Finished: what the client's holds is known
+// before it comes, as no certificate is asked of the client, so the keys of the tickets are too (RFC 8446
+// section 4.6.1), and they go in the one send of the flight. Each is good until a day has gone since the certificate
+// was shown.
+void giveTickets(ref TlsSide side, read TlsServerOptions options, read HelloTicket ticket, read TlsSecret master, long now) {
     bool wide = suiteWide(side.suite)
     nint size = hashBytes(wide)
+    var finished = List<byte>.withCapacity(4 + size)
+    finished.add(FinishedMessage)
+    put24(ref finished, size)
+    finished.addAll(side.clientHandshake.bytes[..size])
+    side.transcript.add(finished)
     var hash = byte[48]
     _ = side.transcript.current(ref hash)
-    var expected = byte[48]
-    finishedOf(wide, side.reading.traffic, hash[..size], ref expected)
-    if body.length() != size || !Bytes.equalInConstantTime(body, expected[..size]) {
+    var resumption = TlsSecret.none()
+    deriveSecret(wide, master, "res master", hash[..size], ref resumption)
+    long day = now / TicketSeconds
+    var dayKey = byte[32]
+    if !ticketKey(options.ticketSecret, day, day, ref dayKey) {
+        return
+    }
+    var messages = List<byte>.withCapacity(384)
+    for i in 0..(ticket.number >= 0 ? TicketsAgain : TicketsAtFirst) {
+        var nonce = byte[1] { (byte)i }
+        // What its key is made with, then what hides its age.
+        var random = byte[20]
+        SecureRandom.fill(ref random)
+        var state = TicketState { suite = side.suite, shownAt = ticket.shownAt, place = ticket.place, key = TlsSecret.none() }
+        state.key.length = size
+        ticketSecretOf(wide, resumption, nonce, ref state.key.bytes[..size])
+        var made = sealTicket(state, dayKey, day, random[..TicketSaltBytes])
+        nint at = messages.length()
+        messages.add(NewSessionTicketMessage)
+        put24(ref messages, 0)
+        put32(ref messages, (uint)(ticket.shownAt + TicketSeconds - now).clamp(1, TicketSeconds))
+        messages.addAll(random[TicketSaltBytes..])
+        messages.add(1)
+        messages.addAll(nonce)
+        put16(ref messages, made.length())
+        messages.addAll(made)
+        put16(ref messages, 0)
+        set24(ref messages, at + 1, messages.length() - at - 4)
+    }
+    Memory.zeroSecurely(ref dayKey)
+    side.send(RecordHandshake, messages)
+}
+
+// The client's Finished, under the client's key of the handshake, held to what the flight worked out it has to hold:
+// the connection is made, and the client's key of application data read from here.
+void clientFinished(ref TlsSide side, read byte[] body) {
+    nint size = side.clientHandshake.length
+    if body.length() != size || !Bytes.equalInConstantTime(body, side.clientHandshake.bytes[..size]) {
         side.fail(TlsAlert.DecryptError)
         return
     }
-    side.transcript.add(message)
     if side.handshakeAt != side.handshake.length() {
         side.fail(TlsAlert.UnexpectedMessage)
         return
     }
     side.reading = Protection.of(side.suite, side.clientApplication)
-    side.clientApplication = Secret.none()
+    side.clientApplication = TlsSecret.none()
+    side.clientHandshake = TlsSecret.none()
     side.handshake = List<byte>()
     side.handshakeAt = 0
     side.step = Step.Connected
@@ -1197,6 +1413,7 @@ async void flight12(ref TlsSide side, ushort code, ushort group, read TlsCertifi
             extensions.addAll(protocol.asBytes())
         }
     }
+    nameRead(side, ref extensions)
     // No session is kept: the session's id is empty.
     var flight = serverHelloOf(side.random, List<byte>(), code, extensions)
     side.transcript.add(flight)
@@ -1298,7 +1515,7 @@ void clientFinished12(ref TlsSide side, read byte[] message, read byte[] body) {
     side.changeCipherSpec()
     side.sender.writing = side.pendingWriting.replace(Protection.clear())
     side.send(RecordHandshake, finished)
-    side.master = Secret.none()
+    side.master = TlsSecret.none()
     side.handshake = List<byte>()
     side.handshakeAt = 0
     side.step = Step.Connected

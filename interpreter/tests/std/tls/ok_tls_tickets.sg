@@ -1,0 +1,282 @@
+// A client that comes back to a server by a ticket (choices 4711 to 4719), both of `std`, over connections of the
+// loopback. The certificates and keys are those `server.sh` and `names.sh` made, given on the input; what the
+// two say to each other in bytes is in `ok_tls_tickets_raw`.
+//
+// What is said of a connection that came back is what was said of the first. Two at once; much data both ways;
+// another protocol of ALPN. Each side with `tickets = false`. A certificate that was replaced, in the options and by
+// a source. Another way of checking the server never comes back by what the first one checked, and a connection that
+// was refused leaves nothing. Several machines with one `ticketSecret`, another secret, and one too short. 257
+// servers, where the tickets of 256 are kept.
+
+PrivateKey keyOf(read string pem) {
+    return PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("a key")
+}
+
+TlsCertificate certificateOf(read HashMap<string, string> pems, read string name) {
+    var chain = Certificate.fromPem(pems[name]) ?? panic("a chain")
+    return TlsCertificate.create(chain, keyOf(pems[$"{name} key".toString()])) ?? panic("a certificate")
+}
+
+// How a server of a case is made; its certificate is read again each time, as a program that starts again does.
+struct Setting : IClonable {
+    string certificate = "p256"
+    bool tickets = true
+    string secret = ""
+    List<string> protocols = List<string>()
+}
+
+struct Asked {
+    int times
+}
+
+// A source that gives one certificate twice, and then another: it was renewed.
+struct Renewed : ICertificateSource {
+    shared TlsCertificate old
+    shared TlsCertificate other
+    shared locked Asked asked
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        lock this.asked as a {
+            a.times += 1
+            return Ok(a.times <= 2 ? share this.old : share this.other)
+        }
+    }
+}
+
+TlsServerOptions optionsOf(read Setting setting, read HashMap<string, string> pems) {
+    var options = TlsServerOptions { protocols = setting.protocols.clone(), tickets = setting.tickets, ticketSecret = setting.secret.length() > 0 ? Secret(setting.secret.clone()) : null }
+    options.certificates.add(certificateOf(pems, setting.certificate))
+    return options
+}
+
+// Takes one connection, sends back what comes until the client ends, and says what the server says of it.
+async Result<string, IoError> answers(read TcpListener listener, read TlsServerOptions options) {
+    var tcp = try await listener.acceptAsync()
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(tls) => {
+            var buffer = List<byte>.repeat(0, 20000)
+            while true {
+                var count = try await tls.readBytesAsync(ref buffer[..])
+                if count == 0 {
+                    break
+                }
+                try await tls.writeBytesAsync(buffer[..count])
+            }
+            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.cipher()}, {tls.group()}, {tls.signature()}, {tls.serverName() ?? "no name"}".toString()
+            said.write(tls.info().resumed() == tls.resumed() ? "" : ", and `info` says otherwise")
+            _ = await tls.closeAsync()
+            return Ok(said)
+        }
+        Error(e) => return Ok($"{e}".toString())
+    }
+}
+
+async Result<string, IoError> answered(TcpListener listener, TlsServerOptions options) {
+    return await answers(listener, options)
+}
+
+// Connects once, sends `bytes` bytes and reads them back, and says what the client says of the connection.
+async Result<string, IoError> connects(read string address, string host, TlsClientOptions options, nint bytes) {
+    var tcp = try await TcpStream.connectAsync(address)
+    match await TlsStream.connectAsync(tcp, host, options) {
+        Ok(tls) => {
+            var text = List<byte>()
+            for i in 0..bytes {
+                text.add((byte)(i % 251))
+            }
+            nint sent = 0
+            nint got = 0
+            bool same = true
+            var buffer = List<byte>.repeat(0, 20000)
+            while got < bytes {
+                if sent < bytes {
+                    nint count = (bytes - sent).min(16000)
+                    try await tls.writeBytesAsync(text[sent..sent + count])
+                    sent += count
+                }
+                var count = try await tls.readBytesAsync(ref buffer[..])
+                if count == 0 {
+                    break
+                }
+                same = same && buffer[..count] == text[got..got + count]
+                got += count
+            }
+            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.cipher()}, {tls.group()}, {tls.signature()}, {tls.peerCertificates().length()} of {tls.peerCertificates()[0].names()[0]}".toString()
+            match tls.protocol() {
+                null => {}
+                var protocol => said.write($", {protocol}")
+            }
+            said.write(same && got == bytes ? "" : ", and OTHER bytes back")
+            said.write(tls.info().resumed() == tls.resumed() ? "" : ", and `info` says otherwise")
+            _ = await tls.closeAsync()
+            return Ok(said)
+        }
+        Error(e) => return Ok($"{e}".toString())
+    }
+}
+
+// What a client of a case asks for.
+struct Wish : IClonable {
+    string host = "server.example.com"
+    // The root it trusts, and the certificate whose key alone it takes, by their names in the input.
+    string root = "root"
+    string pinned = ""
+    bool tickets = true
+    List<string> protocols = List<string>()
+    nint bytes = 5
+}
+
+TlsClientOptions wishOf(read Wish wish, read HashMap<string, string> pems) {
+    var options = TlsClientOptions { roots = Roots.fromPem(pems[wish.root]) ?? panic("the root"), protocols = wish.protocols.clone(), tickets = wish.tickets }
+    if wish.pinned.length() > 0 {
+        var chain = Certificate.fromPem(pems[wish.pinned]) ?? panic("a chain")
+        options.pinnedKey = chain[0].publicKey() ?? panic("its key")
+    }
+    return options
+}
+
+async Result<void, IoError> once(string name, Setting setting, Wish wish, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = answered(listener, optionsOf(setting, pems))
+    print($"{name}: {try await connects(address, wish.host.clone(), wishOf(wish, pems), wish.bytes)}")
+    print($"  the server: {try await serving}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    try await once("the first time", Setting {}, Wish {}, pems)
+    try await once("the second", Setting {}, Wish {}, pems)
+    try await once("the third, a megabyte", Setting {}, Wish { bytes = 1000000 }, pems)
+    try await atOnce(pems)
+    var both = List<string> { "h2", "http/1.1" }
+    try await once("with a protocol", Setting { protocols = both.clone() }, Wish { protocols = List<string> { "h2" } }, pems)
+    try await once("with another", Setting { protocols = both.clone() }, Wish { protocols = List<string> { "http/1.1" } }, pems)
+    try await once("a client that wants none", Setting {}, Wish { tickets = false }, pems)
+    try await once("a server that gives none", Setting { tickets = false }, Wish {}, pems)
+    try await once("to one that does", Setting {}, Wish {}, pems)
+    try await once("another certificate", Setting { certificate = "rsa" }, Wish {}, pems)
+    try await once("the same", Setting { certificate = "rsa" }, Wish {}, pems)
+    try await renewed(pems)
+    print("== what checks the server")
+    try await once("another root", Setting {}, Wish { root = "namesRoot" }, pems)
+    try await once("another root, again", Setting {}, Wish { root = "namesRoot" }, pems)
+    try await once("the key pinned", Setting {}, Wish { pinned = "p256" }, pems)
+    try await once("the key pinned, again", Setting {}, Wish { pinned = "p256" }, pems)
+    try await once("another key pinned", Setting {}, Wish { pinned = "rsa" }, pems)
+    try await once("another name", Setting {}, Wish { host = "other.example.com" }, pems)
+    try await once("another name, again", Setting {}, Wish { host = "other.example.com" }, pems)
+    try await once("by address", Setting { certificate = "ed25519" }, Wish { host = "127.0.0.1" }, pems)
+    try await once("by address, again", Setting { certificate = "ed25519" }, Wish { host = "127.0.0.1" }, pems)
+    print("== a secret that several machines have")
+    var secret = Setting { secret = "correct horse battery staple, and more of it" }
+    try await once("to one", secret.clone(), Wish {}, pems)
+    try await once("to another", secret.clone(), Wish {}, pems)
+    try await once("to one with another secret", Setting { secret = "another secret, as long as it has to be" }, Wish {}, pems)
+    try await once("a secret of 32 bytes", Setting { secret = "0123456789abcdef0123456789abcdef" }, Wish {}, pems)
+    try await refused(Setting { secret = "0123456789abcdef0123456789abcde" }, pems)
+    try await refused(Setting { secret = "short", tickets = false }, pems)
+    print("== many servers")
+    try await many(pems)
+    return Ok()
+}
+
+// Two connections at once after one: each has a ticket.
+async Result<void, IoError> atOnce(read HashMap<string, string> pems) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    for _ in 0..2 {
+        tasks.add(quietly(pems.clone()))
+    }
+    for one in await Task.whenAll(tasks) {
+        try one
+    }
+    return Ok()
+}
+
+async Result<void, IoError> quietly(HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = answered(listener, optionsOf(Setting {}, pems))
+    var said = try await connects(address, "server.example.com", wishOf(Wish {}, pems), 5)
+    var heard = try await serving
+    print($"one of two at once: {said}, {heard}")
+    return Ok()
+}
+
+// One server whose source gives another certificate from the third handshake on.
+async Result<void, IoError> renewed(read HashMap<string, string> pems) {
+    var asked = new shared locked Asked { times = 0 }
+    var source = Renewed { old = new shared certificateOf(pems, "p256"), other = new shared certificateOf(pems, "rsa"), asked = share asked }
+    var options = TlsServerOptions { source = new source }
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = served(listener, options, 4)
+    for i in 1..5 {
+        print($"a source of certificates, {i}: {try await connects(address, "server.example.com", wishOf(Wish {}, pems), 5)}")
+    }
+    for said in try await serving {
+        print($"  the server: {said}")
+    }
+    lock asked as a {
+        print($"  asked {a.times} times")
+    }
+    return Ok()
+}
+
+async Result<List<string>, IoError> served(TcpListener listener, TlsServerOptions options, int times) {
+    var said = List<string>()
+    for _ in 0..times {
+        said.add(try await answers(listener, options))
+    }
+    return Ok(said)
+}
+
+// A server that cannot be: it says so to each connection, and to `listen` of HTTP.
+async Result<void, IoError> refused(Setting setting, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = answered(listener, optionsOf(setting, pems))
+    var tcp = try await TcpStream.connectAsync(address)
+    print($"a secret of {setting.secret.length()} bytes: {try await serving}")
+    _ = tcp.closeSending()
+    return Ok()
+}
+
+// 257 servers of one certificate, each by a name of its own, then the first and the last of them again.
+async Result<void, IoError> many(read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = served(listener, optionsOf(Setting { certificate = "wild" }, pems), 260)
+    int first = 0
+    for i in 0..257 {
+        var said = try await connects(address, $"s{i}.example.net".toString(), wishOf(Wish { root = "namesRoot" }, pems), 5)
+        first += said.startsWith("first") ? 1 : 0
+        if i == 0 {
+            // The first is older than each of the others.
+            await Task.delay(5)
+        }
+    }
+    print($"{first} servers, each for the first time")
+    for i in (List<int> { 256, 2, 0 }) {
+        print($"the server {i} again: {try await connects(address, $"s{i}.example.net".toString(), wishOf(Wish { root = "namesRoot" }, pems), 5)}")
+    }
+    _ = try await serving
+    return Ok()
+}

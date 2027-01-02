@@ -5,7 +5,10 @@
 // root the runner gives (`-trust-cert`); a server (`-server`) answers with the certificates of
 // `-cert-file` and `-key-file`, one for each `-new-x509-credential` after the first. It checks
 // what the flags expect of the connection, then sends back what it reads with each byte flipped
-// (`^ 0xff`) until the runner closes, and closes with `CloseNotify`.
+// (`^ 0xff`) until the runner closes, and closes with `CloseNotify`. With `-resume-count` it does so again
+// as many times, in the one program that keeps the tickets and the key they are sealed by (choice
+// 4719), and each connection after the first must come back by a ticket, or must not
+// (`-expect-session-miss`).
 //
 // A flag it cannot obey, or a version it cannot keep to, ends it with 89, which the runner counts
 // as not implemented (`PORTING.md` of BoringSSL). A failure is written to the error output and
@@ -41,6 +44,10 @@ struct Flags {
     bool checkCloseNotify = false
     string initialWrite = "hello"
     nint readSize = 512
+    // How many connections follow the first, and whether they must not come back by a ticket.
+    int resumes = 0
+    bool expectsMiss = false
+    bool tickets = true
 }
 
 // The flags that only say what SG does anyway: BoringSSL's own ways of reading (`-async`), the
@@ -50,6 +57,38 @@ bool agreed(read string flag) {
         "-async" or "-expect-extended-master-secret" or "-expect-no-session" => return true
         _ => return false
     }
+}
+
+// The flags of one connection, the first or one after it (`again`): those said of the first alone
+// (`-on-initial-`) or of the others alone (`-on-resume-`) as if they were said of it, and left out of the others'.
+List<string> flagsFor(read List<string> args, bool again) {
+    var flags = List<string>()
+    nint i = 0
+    while i < args.length() {
+        var flag = args[i]
+        bool initial = flag.startsWith("-on-initial-")
+        bool later = flag.startsWith("-on-resume-")
+        if !initial && !later {
+            flags.add(flag.clone())
+            i += 1
+            continue
+        }
+        var plain = $"-{flag[(initial ? 12 : 11)..]}".toString()
+        nint count = 0
+        match read plain {
+            "-no-ticket" or "-expect-session-miss" or "-expect-no-session" or "-async" => count = 1
+            "-advertise-alpn" or "-expect-alpn" or "-select-alpn" or "-expect-curve-id" or "-expect-cipher" or "-expect-version" or "-min-version" or "-max-version" or "-host-name" or "-expect-server-name" or "-shim-initial-write" => count = 2
+            _ => unimplemented(flag)
+        }
+        if later == again {
+            flags.add(plain)
+            if count == 2 {
+                flags.add(args[i + 1].clone())
+            }
+        }
+        i += count
+    }
+    return flags
 }
 
 void unimplemented(read string why) {
@@ -127,6 +166,16 @@ Flags flagsOf(read List<string> args) {
             i += 1
             continue
         }
+        if flag == "-expect-session-miss" {
+            flags.expectsMiss = true
+            i += 1
+            continue
+        }
+        if flag == "-no-ticket" {
+            flags.tickets = false
+            i += 1
+            continue
+        }
         if i + 1 >= args.length() {
             unimplemented(flag)
         }
@@ -160,9 +209,7 @@ Flags flagsOf(read List<string> args) {
         } else if flag == "-write-settings" {
             // Transcripts of BoringSSL's own: nothing to write.
         } else if flag == "-resume-count" {
-            if value != "0" {
-                unimplemented("resuming")
-            }
+            flags.resumes = int.parse(value) ?? 0
         } else if flag == "-min-version" {
             int version = int.parse(value) ?? 0
             if version > 0x0304 {
@@ -357,7 +404,7 @@ async Result<TlsStream<Drained>, string> connected(read Flags flags, TcpStream t
         Ok(given) => given
         Error(e) => return Error($"the root of -trust-cert: {e}".toString())
     }
-    var options = TlsClientOptions { roots = roots, protocols = flags.protocols.clone() }
+    var options = TlsClientOptions { roots = roots, protocols = flags.protocols.clone(), tickets = flags.tickets }
     if flags.only13 {
         options.lowest = TlsVersion.Tls13
     }
@@ -369,7 +416,7 @@ async Result<TlsStream<Drained>, string> connected(read Flags flags, TcpStream t
 
 // The server's handshake over `tcp`, with the certificates of the flags.
 async Result<TlsStream<Drained>, string> accepted(read Flags flags, TcpStream tcp) {
-    var options = TlsServerOptions { protocols = flags.protocols.clone() }
+    var options = TlsServerOptions { protocols = flags.protocols.clone(), tickets = flags.tickets }
     if flags.only13 {
         options.lowest = TlsVersion.Tls13
     }
@@ -386,7 +433,19 @@ async Result<TlsStream<Drained>, string> accepted(read Flags flags, TcpStream tc
 }
 
 async Result<void, IoError> main(List<string> args) {
-    var flags = flagsOf(args)
+    var flags = flagsOf(flagsFor(args, false))
+    try await connection(flags, false)
+    if flags.resumes > 0 {
+        var later = flagsOf(flagsFor(args, true))
+        for _ in 0..flags.resumes {
+            try await connection(later, true)
+        }
+    }
+    return Ok()
+}
+
+// One connection of the test, the first or one that comes back (`again`).
+async Result<void, IoError> connection(read Flags flags, bool again) {
     var address = flags.ipv6 ? $"[::1]:{flags.port}".toString() : $"127.0.0.1:{flags.port}".toString()
     var tcp = try await TcpStream.connectAsync(address)
     var id = byte[8]
@@ -407,6 +466,12 @@ async Result<void, IoError> main(List<string> args) {
     }
     // What the flags expect of the connection.
     int version = tls.version() == TlsVersion.Tls12 ? 0x0303 : 0x0304
+    if flags.resumes > 0 && !flags.expectsMiss && version == 0x0303 {
+        unimplemented("coming back in TLS 1.2")
+    }
+    if tls.resumed() != (again && !flags.expectsMiss) {
+        failed(tls.resumed() ? "the connection came back by a ticket" : "the connection did not come back by a ticket")
+    }
     if flags.expectVersion != 0 && flags.expectVersion != version {
         failed($"version {version}, not {flags.expectVersion}".toString())
     }

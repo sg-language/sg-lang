@@ -187,7 +187,8 @@ async Result<void, IoError> run(nint piece, List<nint> sizes, bool waiting, read
     var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
     var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
     var theirs = new shared locked Reads { piece = piece, first = 0, most = 0 }
-    var answering = answers(listener, TlsServerOptions { certificates = List<TlsCertificate> { certificate } }, theirs, sizes.clone(), waiting)
+    // No tickets: theirs would be what comes first.
+    var answering = answers(listener, TlsServerOptions { certificates = List<TlsCertificate> { certificate }, tickets = false }, theirs, sizes.clone(), waiting)
     var options = TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") }
     var mine = new shared locked Reads { piece = piece, first = 0, most = 0 }
     var tcp = try await TcpStream.connectAsync(address)

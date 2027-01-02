@@ -44,12 +44,12 @@ nint hashBytes(bool wide) {
 }
 
 // A secret of the schedule: 32 or 48 bytes, by the hash of the suite. Wiped where it ends.
-struct Secret : IDisposable {
+struct TlsSecret : IDisposable {
     byte[48] bytes
     nint length
 
-    Secret none() {
-        return Secret { bytes = byte[48], length = 0 }
+    TlsSecret none() {
+        return TlsSecret { bytes = byte[48], length = 0 }
     }
 
     void dispose(ref this) {
@@ -83,14 +83,20 @@ struct Transcript {
         this.isWide = wide
     }
 
+    // The hash of what was added so far by SHA-384, `wide`, or SHA-256, for the binder of a hello that is not
+    // answered yet, when no suite says which.
+    void through(read this, bool wide, ref byte[48] into) {
+        if wide {
+            into.copyFrom(this.wide.finish())
+        } else {
+            into[..32].copyFrom(this.narrow.finish())
+        }
+    }
+
     // The hash of the messages so far, into the first 32 or 48 bytes of `into`; how many.
     nint current(read this, ref byte[48] into) {
-        if this.isWide {
-            into.copyFrom(this.wide.finish())
-            return 48
-        }
-        into[..32].copyFrom(this.narrow.finish())
-        return 32
+        this.through(this.isWide, ref into)
+        return hashBytes(this.isWide)
     }
 
     // After a request to try again (RFC 8446 section 4.4.1): the hash of the first hello takes
@@ -111,7 +117,7 @@ struct Transcript {
 }
 
 // HKDF-Extract with the hash of the suite: `secret` from `salt` and `input`.
-void extract(bool wide, read byte[] salt, read byte[] input, ref Secret secret) {
+void extract(bool wide, read byte[] salt, read byte[] input, ref TlsSecret secret) {
     if wide {
         secret.bytes.copyFrom(Hkdf.sha384Extract(salt, input))
         secret.length = 48
@@ -123,7 +129,7 @@ void extract(bool wide, read byte[] salt, read byte[] input, ref Secret secret) 
 
 // HKDF-Expand-Label (RFC 8446 section 7.1): `target` filled from `secret`, the label (`tls13 ` in
 // front of it) and `context`.
-void expandLabel(bool wide, read Secret secret, read string label, read byte[] context, ref byte[] target) {
+void expandLabel(bool wide, read TlsSecret secret, read string label, read byte[] context, ref byte[] target) {
     var info = List<byte>.withCapacity(10 + label.length() + context.length())
     info.add((byte)(target.length() >> 8))
     info.add((byte)(target.length() & 0xff))
@@ -141,7 +147,7 @@ void expandLabel(bool wide, read Secret secret, read string label, read byte[] c
 
 // Derive-Secret (RFC 8446 section 7.1): a secret from `secret`, a label and the hash of the
 // handshake given.
-void deriveSecret(bool wide, read Secret secret, read string label, read byte[] hash, ref Secret into) {
+void deriveSecret(bool wide, read TlsSecret secret, read string label, read byte[] hash, ref TlsSecret into) {
     into.length = hashBytes(wide)
     expandLabel(wide, secret, label, hash, ref into.bytes[..into.length])
 }
@@ -228,20 +234,20 @@ struct Protection {
     byte[12] iv
     ulong sequence
     Suite suite
-    Secret traffic
+    TlsSecret traffic
     bool legacy
 
     Protection clear() {
-        return Protection { key = RecordKey.Clear, iv = byte[12], sequence = 0, suite = Suite.Aes128GcmSha256, traffic = Secret.none(), legacy = false }
+        return Protection { key = RecordKey.Clear, iv = byte[12], sequence = 0, suite = Suite.Aes128GcmSha256, traffic = TlsSecret.none(), legacy = false }
     }
 
     // The protection of a traffic secret of the suite: its key and its nonce, as RFC 8446 section
     // 7.3 makes them.
-    Protection of(Suite suite, read Secret traffic) {
+    Protection of(Suite suite, read TlsSecret traffic) {
         bool wide = suiteWide(suite)
         var iv = byte[12]
         expandLabel(wide, traffic, "iv", List<byte>(), ref iv)
-        var held = Secret.none()
+        var held = TlsSecret.none()
         held.bytes.copyFrom(traffic.bytes)
         held.length = traffic.length
         var secret = byte[32]
@@ -256,7 +262,7 @@ struct Protection {
         nonce[..iv.length()].copyFrom(iv)
         var bytes = byte[32]
         bytes[..secret.length()].copyFrom(secret)
-        return Protection { key = recordKey(suite, ref bytes), iv = nonce, sequence = 0, suite = suite, traffic = Secret.none(), legacy = true }
+        return Protection { key = recordKey(suite, ref bytes), iv = nonce, sequence = 0, suite = suite, traffic = TlsSecret.none(), legacy = true }
     }
 
     bool isClear(read this) {
@@ -265,7 +271,7 @@ struct Protection {
 
     // The protection of the next traffic secret, after a key update (RFC 8446 section 7.2).
     Protection next(read this) {
-        var secret = Secret.none()
+        var secret = TlsSecret.none()
         secret.length = this.traffic.length
         expandLabel(suiteWide(this.suite), this.traffic, "traffic upd", List<byte>(), ref secret.bytes[..secret.length])
         return Protection.of(this.suite, secret)

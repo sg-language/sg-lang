@@ -10,6 +10,9 @@
 // certificates alone (choice 4030) serves the name it knows, and writes in the log what the source
 // failed with for another, which no client is told (choice 4033). Behind a balancer, the PROXY header comes before TLS.
 // A connection that never begins its handshake holds the stop for a second at most (choice 4691).
+//
+// A connection that comes back by a ticket (choice 4711) says so: the second of each name, of another `HttpClient`
+// too, and of another listener with the same certificate. A `ticketSecret` too short is refused at `listen`.
 
 struct Shop : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -25,7 +28,7 @@ struct Shop : IHttpApplication {
         string said = $"{ctx.request.scheme()} over HTTP".toString()
         match read ctx.connection.tls() {
             null => {}
-            var tls => said = $"{ctx.request.scheme()} over {tls.version()}, protocol {tls.protocol() ?? "none"}, name {tls.serverName() ?? "none"}".toString()
+            var tls => said = $"{ctx.request.scheme()} over {tls.version()}, protocol {tls.protocol() ?? "none"}, name {tls.serverName() ?? "none"}{(tls.resumed() ? ", back by a ticket" : "")}".toString()
         }
         var body = said.clone()
         while body.length() < 2000 {
@@ -179,8 +182,8 @@ async (Result<TcpStream, IoError>, Instant) clients(int secure, int plain, int b
     return (silent, asked)
 }
 
-async Result<void, IoError> talk(int secure, int plain, int behind, int sourced, string root) {
-    // The client of HTTP, which offers `h2` and `http/1.1` and reaches an address: no name.
+// The client of HTTP, which offers `h2` and `http/1.1` and reaches an address: no name.
+async void overHttps(string name, int secure, read string root) {
     var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false }
     options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
     var client = HttpClient(options)
@@ -188,10 +191,15 @@ async Result<void, IoError> talk(int secure, int plain, int behind, int sourced,
     match await client.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None) {
         Ok(answer) => {
             var text = await answer.readAllTextAsync(CancellationToken.None) ?? "?"
-            print($"HttpClient over HTTPS: {text[..text.indexOf(" and") ?? text.length()]}")
+            print($"{name}: {text[..text.indexOf(" and") ?? text.length()]}")
         }
-        Error(e) => print($"HttpClient over HTTPS: {e}")
+        Error(e) => print($"{name}: {e}")
     }
+}
+
+async Result<void, IoError> talk(int secure, int plain, int behind, int sourced, string root) {
+    await overHttps("HttpClient over HTTPS", secure, root)
+    await overHttps("another HttpClient", secure, root)
     print($"by name: {try await ask(secure, true, "server.example.com", "/", root)}")
     print($"over HTTP: {try await ask(plain, false, "server.example.com", "/", root)}")
     print($"h2 alone: {try await h2Alone(secure, root)}")
@@ -230,6 +238,14 @@ async Result<void, IoError> main() {
     match server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions {} }) {
         Ok() => print("no certificate: taken")
         Error(e) => print($"no certificate: {e}")
+    }
+    var short = match TlsCertificate.create(Certificate.fromPem(pems["p256"]) ?? panic("the chain"), keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    match server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { short }, ticketSecret = Secret("too short to be one") } }) {
+        Ok() => print("a secret too short: taken")
+        Error(e) => print($"a secret too short: {e}")
     }
     try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
     try server.listen("127.0.0.1:0")

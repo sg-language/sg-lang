@@ -1,0 +1,193 @@
+== a client against the server of std
+the first time: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+  the two differ: true, of 111 bytes, good for a day: true
+its ticket: back by the ticket 0, 1 given
+  the server: back by a ticket
+  good for what is left of the day: true
+the same again: back by the ticket 0, 1 given
+  the server: back by a ticket
+the ticket of a connection that came back: back by the ticket 0, 1 given
+  the server: back by a ticket
+after one of nobody's: back by the ticket 1, 1 given
+  the server: back by a ticket
+the first of two: back by the ticket 0, 1 given
+  the server: back by a ticket
+after five of nobody's: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+with ChaCha20-Poly1305, of its hash: back by the ticket 0, 1 given
+  the server: back by a ticket
+with AES-256-GCM, of another hash: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+the first time, AES-256-GCM: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its ticket, AES-256-GCM: back by the ticket 0, 1 given
+  the server: back by a ticket
+asked again: asked again, back by the ticket 0, 1 given
+  the server: back by a ticket
+asked again, AES-256-GCM: asked again, back by the ticket 0, 1 given
+  the server: back by a ticket
+asked again, then no ticket: asked again, the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+asked again, then a wrong binder: the server sent the alert DecryptError
+  the server: this side sent the alert DecryptError
+for another name: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+to another certificate: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+to a server that gives none: the certificate of server.example.com, the name taken, 0 given
+  the server: a certificate shown
+the first time, to a server that gives none: the certificate of server.example.com, the name taken, 0 given
+  the server: a certificate shown
+its byte 3 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 4 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 19 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 20 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 60 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 94 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 95 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its byte 110 changed: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+a byte shorter: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+of one byte: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+a byte longer: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+of no byte: the server sent the alert DecodeError
+  the server: this side sent the alert DecodeError
+no psk_key_exchange_modes: the certificate of server.example.com, the name taken, 0 given
+  the server: a certificate shown
+no psk_key_exchange_modes, and a ticket: the server sent the alert MissingExtension
+  the server: this side sent the alert MissingExtension
+the mode without an exchange: the certificate of server.example.com, the name taken, 0 given
+  the server: a certificate shown
+a wrong binder: the server sent the alert DecryptError
+  the server: this side sent the alert DecryptError
+a wrong binder of a ticket that is not taken: back by the ticket 1, 1 given
+  the server: back by a ticket
+a short binder: the server sent the alert DecryptError
+  the server: this side sent the alert DecryptError
+a binder too few: the server sent the alert IllegalParameter
+  the server: this side sent the alert IllegalParameter
+a wrong Finished: back by the ticket 0, the server sent the alert DecryptError
+  the server: this side sent the alert DecryptError
+== a secret that several machines have
+the first time: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+its ticket, to another with the secret: back by the ticket 0, 1 given
+  the server: back by a ticket
+to one with another secret: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+to one with no secret: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+one of no secret, to one with the secret: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+sealed here: back by the ticket 0, 1 given
+  the server: back by a ticket
+its certificate shown a day ago, less five minutes: back by the ticket 0, 1 given
+  the server: back by a ticket
+  good for what is left of the day: true
+its certificate shown a day ago: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+by a clock an hour ahead: back by the ticket 0, 1 given
+  the server: back by a ticket
+  good for a day: true
+by a clock a day ahead: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+by the key of yesterday: back by the ticket 0, 1 given
+  the server: back by a ticket
+by the key of tomorrow: back by the ticket 0, 1 given
+  the server: back by a ticket
+by the key of the day before yesterday: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+of another layout: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+of another certificate: the certificate of server.example.com, the name taken, 2 given
+  the server: a certificate shown
+== a server against the client of std
+the first time, a ticket given: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+the second: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 0 shown alone, modes [1], its binder right, its age right
+the third: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 2 shown alone, modes [1], its binder right, its age right
+the fourth: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 1 shown alone, modes [1], its binder right, its age right
+the fifth, each ticket used: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+a ticket given: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+not taken: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 3 shown alone, modes [1], its binder right, its age right
+nor shown again: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+a ticket of AES-256-GCM: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+taken: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 4 shown alone, modes [1], its binder right, its age right
+a client that wants none: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes []
+nothing kept: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+two tickets: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+asked again: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 7 shown alone, modes [1], its binder right, its age right; asked again: the ticket 7 shown alone, modes [1], its binder right, its age right
+asked again with another hash: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 6 shown alone, modes [1], its binder right, its age right; asked again: no ticket shown, modes [1]
+four tickets: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+taken by another number: this side sent the alert IllegalParameter
+  the server: the ticket 11 shown alone, modes [1], its binder right, its age right, the client sent the alert IllegalParameter
+taken with a certificate: this side sent the alert UnexpectedMessage
+  the server: the ticket 10 shown alone, modes [1], its binder right, its age right, the client sent the alert UnexpectedMessage
+taken with another hash: this side sent the alert IllegalParameter
+  the server: the ticket 9 shown alone, modes [1], its binder right, its age right, the client sent the alert IllegalParameter
+taken with ChaCha20-Poly1305, of its hash: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 8 shown alone, modes [1], its binder right, its age right
+taken, none shown: this side sent the alert UnsupportedExtension
+  the server: no ticket shown, modes [1], the client sent the alert UnsupportedExtension
+an empty ticket: the read failed, invalid data
+  the server: no ticket shown, modes [1], the client sent the alert DecodeError
+an extension twice: the read failed, invalid data
+  the server: no ticket shown, modes [1], the client sent the alert IllegalParameter
+a byte past its end: the read failed, invalid data
+  the server: no ticket shown, modes [1], the client sent the alert DecodeError
+good for no time: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+of 8,193 bytes: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+of 8,192 bytes, good for fifty days: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+the one kept: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 17 shown alone, modes [1], its binder right, its age right
+one good for a second, after it: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+ten tickets: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]
+use 1: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 28 shown alone, modes [1], its binder right, its age right
+use 2: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 27 shown alone, modes [1], its binder right, its age right
+use 3: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 26 shown alone, modes [1], its binder right, its age right
+use 4: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 25 shown alone, modes [1], its binder right, its age right
+use 5: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 24 shown alone, modes [1], its binder right, its age right
+use 6: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 23 shown alone, modes [1], its binder right, its age right
+use 7: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 22 shown alone, modes [1], its binder right, its age right
+use 8: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 21 shown alone, modes [1], its binder right, its age right
+use 9: a certificate checked, server.example.com, EcdsaP256Sha256, hello
+  the server: no ticket shown, modes [1]

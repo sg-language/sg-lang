@@ -61,8 +61,12 @@ const ushort PreSharedKeyExtension = 41
 const ushort EarlyDataExtension = 42
 const ushort SupportedVersionsExtension = 43
 const ushort CookieExtension = 44
+const ushort PskModesExtension = 45
 const ushort KeyShareExtension = 51
 const ushort RenegotiationInfoExtension = 0xff01
+
+// The way keys are made from a ticket (RFC 8446 section 4.2.9): with a new exchange, the one way SG speaks.
+const byte PskWithExchange = 1
 
 // The groups of the key exchange: X25519 first, its share in the first hello; P-256 when the server
 // asks for it.
@@ -410,8 +414,10 @@ struct TlsSide {
     Transcript transcript
     Suite suite
     bool suiteKnown
-    Secret handshakeSecret
-    Secret clientHandshake
+    TlsSecret handshakeSecret
+    // A client's: the secret of its traffic in the handshake, which makes its Finished. A server's: what the
+    // client's Finished has to hold.
+    TlsSecret clientHandshake
     // The key exchange of the hello sent: its group, and the secret of X25519, P-256 or P-384.
     ushort group
     X25519? x25519
@@ -423,10 +429,10 @@ struct TlsSide {
     byte[32] sessionId
     // TLS 1.2: the secret ECDHE agreed and the master secret made from it, and the key of the
     // server's records, taken when its change of cipher spec comes.
-    Secret agreed
+    TlsSecret agreed
     // The client's share of ECDHE, sent in its ClientKeyExchange.
     List<byte> point
-    Secret master
+    TlsSecret master
     // The key of the other side's records, taken when its change of cipher spec comes; a server's
     // own, taken when it sends its own.
     Protection pending
@@ -440,6 +446,14 @@ struct TlsSide {
     List<byte> requestContext
     List<Certificate> chain
     PublicKey? serverKey
+    // The connection came back by a ticket, and no certificate was shown on it (choice 4711).
+    bool resumed
+    // A client's side: the ticket its hello shows, until the server answers; what it keeps for the tickets
+    // that come on the connection, `null` for one that keeps none; and with either what the certificate
+    // showed, on this connection or on the one the first ticket came on, in place of `chain`.
+    OfferedTicket*? offered
+    TicketBook*? book
+    shared TlsPeer? peer
     string? protocol
     bool sentChangeCipherSpec
     // The server's record of compatibility, taken once in TLS 1.3.
@@ -459,7 +473,7 @@ struct TlsSide {
     bool helloWaiting
     List<byte> clientHello
     string? serverName
-    Secret clientApplication
+    TlsSecret clientApplication
     // The certificate the server's own source gave for the first hello (choice 4030), kept for a
     // second one.
     shared TlsCertificate? given
@@ -481,6 +495,14 @@ struct TlsSide {
         var client = TlsSide.blank(Step.ServerHello, lowerAscii(name))
         client.only13 = options.lowest == TlsVersion.Tls13
         client.hostIsAddress = isAddress
+        if options.tickets {
+            var server = ticketServer(client.host, options)
+            var ticket = takeTicket(server)
+            if ticket is not null {
+                client.offered = new ticket
+            }
+            client.book = new TicketBook { server = server, resumption = TlsSecret.none() }
+        }
         SecureRandom.fill(ref client.random)
         SecureRandom.fill(ref client.sessionId)
         client.newShare(X25519Group)
@@ -499,13 +521,13 @@ struct TlsSide {
             handshake = List<byte>(), handshakeAt = 0,
             reading = Protection.clear(), transcript = Transcript(),
             suite = Suite.Aes128GcmSha256, suiteKnown = false,
-            handshakeSecret = Secret.none(), clientHandshake = Secret.none(),
+            handshakeSecret = TlsSecret.none(), clientHandshake = TlsSecret.none(),
             group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], theirRandom = byte[32], sessionId = byte[32],
-            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0, renegotiations = 0,
+            agreed = TlsSecret.none(), point = List<byte>(), master = TlsSecret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0, renegotiations = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
-            chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
+            chain = List<Certificate>(), serverKey = null, resumed = false, offered = null, book = null, peer = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
             emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null,
-            helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = Secret.none(), given = null
+            helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = TlsSecret.none(), given = null
         }
     }
 
@@ -749,9 +771,49 @@ struct TlsSide {
             put16(ref m, this.cookie.length())
             m.addAll(this.cookie)
         }
+        if this.book is not null {
+            // Said with no ticket to show too: a server gives tickets to a client that says so.
+            put16(ref m, PskModesExtension)
+            put16(ref m, 2)
+            m.add(1)
+            m.add(PskWithExchange)
+        }
+        nint binder = 0
+        match read this.offered {
+            null => {}
+            var offered => {
+                // The ticket, last of the extensions, and the age it has, so that whoever sees both does not
+                // know it for the one that came then; then its binder, made once the lengths are written.
+                binder = hashBytes(suiteWide(offered.suite))
+                put16(ref m, PreSharedKeyExtension)
+                put16(ref m, offered.ticket.length() + binder + 11)
+                put16(ref m, offered.ticket.length() + 6)
+                put16(ref m, offered.ticket.length())
+                m.addAll(offered.ticket)
+                long age = (DateTime.now().unixMilliseconds() - offered.receivedAt).max(0)
+                put32(ref m, (uint)(age + offered.ageAdd & 0xffffffff))
+                put16(ref m, binder + 1)
+                m.add((byte)binder)
+                for _ in 0..binder {
+                    m.add(0)
+                }
+            }
+        }
         set16(ref m, extensions, m.length() - extensions - 2)
         set24(ref m, 1, m.length() - 4)
-        this.transcript.add(m)
+        match read this.offered {
+            null => this.transcript.add(m)
+            var offered => {
+                bool wide = binder == 48
+                nint cut = m.length() - binder - 3
+                this.transcript.add(m[..cut])
+                var hash = byte[48]
+                this.transcript.through(wide, ref hash)
+                nint at = m.length() - binder
+                binderOf(wide, offered.early, hash[..binder], ref m[at..])
+                this.transcript.add(m[cut..])
+            }
+        }
         nint header = this.sender.outLength
         this.send(RecordHandshake, m)
         if !this.retried {
@@ -1261,7 +1323,7 @@ struct TlsSide {
                     this.fail(TlsAlert.UnexpectedMessage)
                     return
                 }
-                clientFinished(ref this, message, body)
+                clientFinished(ref this, body)
             }
             ClientKeyExchange12 => {
                 if kind != ClientKeyExchangeMessage {
@@ -1292,19 +1354,7 @@ struct TlsSide {
                     return
                 }
                 if kind == NewSessionTicketMessage && !this.server {
-                    // Tickets are not kept: SG does not resume (yet). Read as one, and passed over.
-                    var wire = Wire.over(body)
-                    _ = wire.take(4)
-                    _ = wire.take(4)
-                    nint nonce = wire.u8()
-                    _ = wire.take(nonce)
-                    nint ticket = wire.u16()
-                    _ = wire.take(ticket)
-                    nint extensions = wire.u16()
-                    _ = wire.take(extensions)
-                    if !wire.atEnd() {
-                        this.fail(TlsAlert.DecodeError)
-                    }
+                    this.ticket(body)
                     return
                 }
                 if kind == KeyUpdateMessage {
@@ -1319,6 +1369,54 @@ struct TlsSide {
     }
 
     // ---- the server's messages
+
+    // A ticket of the server (RFC 8446 section 4.6.1), kept for a connection to come: until the server lets it go
+    // or what the certificate showed ends, whichever is first. One for this connection is no use to it, so a
+    // ticket that is not kept is passed over.
+    void ticket(ref this, read byte[] body) {
+        var wire = Wire.over(body)
+        long lifetime = wire.u32()
+        uint ageAdd = wire.u32()
+        nint nonceLength = wire.u8()
+        nint nonce = wire.take(nonceLength)
+        nint length = wire.u16()
+        nint at = wire.take(length)
+        nint extensionsLength = wire.u16()
+        nint extensions = wire.take(extensionsLength)
+        if wire.bad || !wire.atEnd() || length == 0 {
+            this.fail(TlsAlert.DecodeError)
+            return
+        }
+        // What it allows besides, as early data, is not taken; an extension twice is not written so.
+        var seen = List<ushort>()
+        var list = Wire.over(body[extensions..extensions + extensionsLength])
+        while !list.atEnd() {
+            ushort type = list.u16()
+            nint size = list.u16()
+            _ = list.take(size)
+            if list.bad {
+                this.fail(TlsAlert.DecodeError)
+                return
+            }
+            if seen.contains(type) {
+                this.fail(TlsAlert.IllegalParameter)
+                return
+            }
+            seen.add(type)
+        }
+        var book = read this.book
+        var peer = read this.peer
+        if book is null || peer is null || lifetime == 0 || length > MostTicketBytes {
+            return
+        }
+        long now = DateTime.now().unixMilliseconds()
+        var ticket = List<byte>.withCapacity(length)
+        ticket.addAll(body[at..at + length])
+        var kept = KeptTicket { ticket = ticket, key = byte[48], suite = this.suite, ageAdd = ageAdd, receivedAt = now, until = (now / 1000 + lifetime).min(peer.until), peer = share peer }
+        bool wide = suiteWide(this.suite)
+        ticketSecretOf(wide, book.resumption, body[nonce..nonce + nonceLength], ref kept.key[..hashBytes(wide)])
+        keepTicket(book.server, kept)
+    }
 
     void serverHello(ref this, read byte[] message, read byte[] body, read TlsClientOptions options) {
         var wire = Wire.over(body)
@@ -1385,6 +1483,7 @@ struct TlsSide {
         nint shareLength = 0
         ushort group = 0
         bool hasGroup = false
+        bool returned = false
         var cookie = List<byte>()
         var seen = List<ushort>()
         var list = Wire.over(body[extensionsAt..extensionsAt + extensionsLength])
@@ -1421,6 +1520,13 @@ struct TlsSide {
                     return
                 }
                 cookie.addAll(extensions[at + cookieAt..at + cookieAt + cookieLength])
+            } else if type == PreSharedKeyExtension && !retry && this.offered is not null {
+                // The server takes the ticket: the first and only one shown.
+                if data.u16() != 0 {
+                    this.fail(TlsAlert.IllegalParameter)
+                    return
+                }
+                returned = true
             } else {
                 this.fail(TlsAlert.UnsupportedExtension)
                 return
@@ -1446,6 +1552,24 @@ struct TlsSide {
         this.suite = suite
         this.suiteKnown = true
         bool wide = suiteWide(suite)
+        nint size = hashBytes(wide)
+        // Where the keys begin (RFC 8446 section 7.1): at the key of the ticket, or at none.
+        var zeros = byte[48]
+        var early = TlsSecret.none()
+        var offered = this.offered.take()
+        if returned && offered is not null {
+            if suiteWide(offered.suite) != wide {
+                this.fail(TlsAlert.IllegalParameter)
+                return
+            }
+            this.resumed = true
+            this.serverSignature = offered.peer.signature
+            this.peer = share offered.peer
+            early.bytes.copyFrom(offered.early.bytes)
+            early.length = size
+        } else {
+            early = earlySecret(wide, zeros[..size])
+        }
         this.transcript.choose(wide)
         this.transcript.add(message)
         // The secret both sides agree on.
@@ -1456,20 +1580,15 @@ struct TlsSide {
             this.fail(TlsAlert.IllegalParameter)
             return
         }
-        // The schedule (RFC 8446 section 7.1), with no key shared before.
-        nint size = hashBytes(wide)
-        var zeros = byte[48]
-        var early = Secret.none()
-        extract(wide, zeros[..size], zeros[..size], ref early)
         var empty = byte[48]
         _ = emptyHash(wide, ref empty)
-        var derived = Secret.none()
+        var derived = TlsSecret.none()
         deriveSecret(wide, early, "derived", empty[..size], ref derived)
         extract(wide, derived.bytes[..size], agreedSecret[..agreed], ref this.handshakeSecret)
         Memory.zeroSecurely(ref agreedSecret)
         var hash = byte[48]
         _ = this.transcript.current(ref hash)
-        var server = Secret.none()
+        var server = TlsSecret.none()
         deriveSecret(wide, this.handshakeSecret, "c hs traffic", hash[..size], ref this.clientHandshake)
         deriveSecret(wide, this.handshakeSecret, "s hs traffic", hash[..size], ref server)
         this.reading = Protection.of(suite, server)
@@ -1500,9 +1619,15 @@ struct TlsSide {
         }
         this.suite = suite
         this.suiteKnown = true
-        this.transcript.choose(suiteWide(suite))
+        bool wide = suiteWide(suite)
+        this.transcript.choose(wide)
         this.transcript.restart()
         this.transcript.add(message)
+        var offered = read this.offered
+        if offered is not null && suiteWide(offered.suite) != wide {
+            // A ticket of a suite of the other hash cannot be taken with this one.
+            this.offered = null
+        }
         if this.handshakeAt != this.handshake.length() {
             this.fail(TlsAlert.UnexpectedMessage)
             return
@@ -1564,7 +1689,8 @@ struct TlsSide {
                 return
             }
         }
-        this.step = Step.CertificateOrRequest
+        // A server that took the ticket shows no certificate, and asks for none.
+        this.step = this.resumed ? Step.ServerFinished : Step.CertificateOrRequest
     }
 
     // The protocol of ALPN the server chose, in the extension's `data`: one name, and one the options
@@ -1690,6 +1816,9 @@ struct TlsSide {
             return
         }
         this.legacy = true
+        // Tickets are of TLS 1.3 alone.
+        this.offered = null
+        this.book = null
         this.ecdsaSuite = code == 0xc02b || code == 0xc02c || code == 0xcca9
         this.suite = suite
         this.suiteKnown = true
@@ -1828,7 +1957,7 @@ struct TlsSide {
         nint size = this.transcript.current(ref hash)
         this.master.length = 48
         prf12(wide, this.agreed.bytes[..this.agreed.length], "extended master secret", hash[..size], ref this.master.bytes)
-        this.agreed = Secret.none()
+        this.agreed = TlsSecret.none()
         this.keys12()
         this.changeCipherSpec()
         this.sender.writing = this.pendingWriting.replace(Protection.clear())
@@ -1887,7 +2016,7 @@ struct TlsSide {
             return
         }
         // What only the handshake needed goes.
-        this.master = Secret.none()
+        this.master = TlsSecret.none()
         this.handshake = List<byte>()
         this.handshakeAt = 0
         this.step = Step.Connected
@@ -2100,14 +2229,14 @@ struct TlsSide {
         // The secrets of application data, from the hash through the server's Finished.
         var empty = byte[48]
         _ = emptyHash(wide, ref empty)
-        var derived = Secret.none()
+        var derived = TlsSecret.none()
         deriveSecret(wide, this.handshakeSecret, "derived", empty[..size], ref derived)
         var zeros = byte[48]
-        var master = Secret.none()
+        var master = TlsSecret.none()
         extract(wide, derived.bytes[..size], zeros[..size], ref master)
         _ = this.transcript.current(ref hash)
-        var client = Secret.none()
-        var server = Secret.none()
+        var client = TlsSecret.none()
+        var server = TlsSecret.none()
         deriveSecret(wide, master, "c ap traffic", hash[..size], ref client)
         deriveSecret(wide, master, "s ap traffic", hash[..size], ref server)
         this.reading = Protection.of(this.suite, server)
@@ -2129,12 +2258,31 @@ struct TlsSide {
         finishedOf(wide, this.clientHandshake, hash[..size], ref finished[4..])
         this.send(RecordHandshake, finished)
         this.sender.writing = Protection.of(this.suite, client)
+        match ref this.book {
+            null => {}
+            var book => {
+                // What the tickets to come are made from, and what the certificate showed for them.
+                this.transcript.add(finished)
+                _ = this.transcript.current(ref hash)
+                deriveSecret(wide, master, "res master", hash[..size], ref book.resumption)
+                if !this.resumed {
+                    long now = DateTime.now().unixSeconds()
+                    long until = now + TicketSeconds
+                    // A certificate past its end was taken by its key alone, which looks at no time.
+                    long end = this.chain[0].validUntil
+                    if end > now {
+                        until = until.min(end)
+                    }
+                    this.peer = new shared TlsPeer { chain = this.chain.replace(List<Certificate>()), signature = this.serverSignature, until = until }
+                }
+            }
+        }
         // What only the handshake needed goes; the chain is kept for `peerCertificates()`.
         this.handshake = List<byte>()
         this.handshakeAt = 0
         this.cookie = List<byte>()
-        this.handshakeSecret = Secret.none()
-        this.clientHandshake = Secret.none()
+        this.handshakeSecret = TlsSecret.none()
+        this.clientHandshake = TlsSecret.none()
         this.step = Step.Connected
     }
 
@@ -2167,6 +2315,14 @@ struct TlsSide {
         }
     }
 
+    // The certificates the other side showed, on this connection or on the one its ticket came from.
+    read List<Certificate> shownChain(read this) from this {
+        match read this.peer {
+            null => return this.chain
+            var peer => return peer.chain
+        }
+    }
+
     // The protocol ALPN chose, or `null`.
     read string? chosenProtocol(read this) from this {
         return this.protocol
@@ -2194,9 +2350,9 @@ struct TlsSide {
 
 // The verify data of a Finished (RFC 8446 section 4.4.4): the HMAC of the hash under the key
 // `finished` makes of `base`.
-void finishedOf(bool wide, read Secret base, read byte[] hash, ref byte[] into) {
+void finishedOf(bool wide, read TlsSecret base, read byte[] hash, ref byte[] into) {
     nint size = hashBytes(wide)
-    var key = Secret.none()
+    var key = TlsSecret.none()
     key.length = size
     expandLabel(wide, base, "finished", List<byte>(), ref key.bytes[..size])
     if wide {
@@ -2292,6 +2448,12 @@ void put24(ref List<byte> m, nint value) {
     m.add((byte)(value & 0xff))
 }
 
+void put32(ref List<byte> m, uint value) {
+    for i in 0..4 {
+        m.add((byte)(value >> (24 - 8 * i) & 0xff))
+    }
+}
+
 void set16(ref List<byte> m, nint at, nint value) {
     m[at] = (byte)(value >> 8 & 0xff)
     m[at + 1] = (byte)(value & 0xff)
@@ -2342,5 +2504,10 @@ struct Wire<from data> {
     nint u24(ref this) {
         nint at = this.take(3)
         return this.bad ? 0 : (nint)this.data[at] << 16 | (nint)this.data[at + 1] << 8 | this.data[at + 2]
+    }
+
+    uint u32(ref this) {
+        nint at = this.take(4)
+        return this.bad ? 0 : uint.fromBigEndian(this.data[at..at + 4])
     }
 }

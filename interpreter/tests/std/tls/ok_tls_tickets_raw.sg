@@ -1,0 +1,1139 @@
+// Coming back by a ticket (choices 4711 to 4719) against a side this test plays, written here with the hashes,
+// HKDF, ciphers and signatures of `std`, over a connection of the loopback. The certificates and keys are those
+// `server.sh` and `names.sh` made, given on the input.
+//
+// First a client against the server of `std`: what a first handshake gives; a ticket shown, shown again, after
+// others, after five others, with another suite of its hash and of another, to a hello the server asks to have
+// again; for another name, another certificate; changed in each of its parts, cut, made longer; with no mode, or
+// with the mode without an exchange; with a wrong binder, one too few, one too short; a wrong Finished after it.
+// Then tickets this test seals itself, as another machine with the same `ticketSecret` would: shown a day ago and
+// less, of the days beside this one and before, of another layout.
+//
+// Then a server against the client of `std`: what the client shows, its binder and the age it says; a ticket used
+// once; not taken; taken by a number it did not show, or with another hash; a certificate after a taken ticket; a
+// request to try again; and the tickets a server should not give: empty, with an extension twice, longer than they
+// say, of no time, of a time that ends, of one kept too long.
+
+const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
+
+// ---- the schedule and the records, played here
+
+union Aead {
+    A128(Aes128Gcm key)
+    A256(Aes256Gcm key)
+    Cc(ChaCha20Poly1305 key)
+}
+
+struct Direction {
+    Aead key
+    byte[12] iv
+    ulong sequence
+
+    byte[12] nonce(read this) {
+        var nonce = this.iv
+        for i in 0..8 {
+            nonce[11 - i] ^= (byte)(this.sequence >> (8 * i) & 0xff)
+        }
+        return nonce
+    }
+}
+
+bool wideOf(nint suite) {
+    return suite == 0x1302
+}
+
+nint sizeOf(bool wide) {
+    return wide ? 48 : 32
+}
+
+List<byte> extract(bool wide, read byte[] salt, read byte[] input) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Hkdf.sha384Extract(salt, input))
+    } else {
+        out.addAll(Hkdf.sha256Extract(salt, input))
+    }
+    return out
+}
+
+List<byte> expandLabel(bool wide, read byte[] secret, read string label, read byte[] context, nint length) {
+    var info = List<byte>()
+    put16(ref info, length)
+    info.add((byte)(6 + label.length()))
+    info.addAll("tls13 ".asBytes())
+    info.addAll(label.asBytes())
+    info.add((byte)context.length())
+    info.addAll(context)
+    var out = List<byte>.repeat(0, length)
+    if wide {
+        Hkdf.sha384Expand(secret, info, ref out[..])
+    } else {
+        Hkdf.sha256Expand(secret, info, ref out[..])
+    }
+    return out
+}
+
+List<byte> hashOf(bool wide, read byte[] data) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Sha384.of(data))
+    } else {
+        out.addAll(Sha256.of(data))
+    }
+    return out
+}
+
+List<byte> hmacOf(bool wide, read byte[] key, read byte[] data) {
+    var out = List<byte>()
+    if wide {
+        out.addAll(Hmac.sha384(key, data))
+    } else {
+        out.addAll(Hmac.sha256(key, data))
+    }
+    return out
+}
+
+// What a Finished or a binder holds, by the traffic secret it is made from.
+List<byte> finishedOf(bool wide, read byte[] secret, read byte[] hash) {
+    return hmacOf(wide, expandLabel(wide, secret, "finished", List<byte>(), sizeOf(wide)), hash)
+}
+
+Direction directionOf(nint suite, read byte[] secret) {
+    bool wide = wideOf(suite)
+    var iv = byte[12]
+    iv.copyFrom(expandLabel(wide, secret, "iv", List<byte>(), 12))
+    if suite == 0x1301 {
+        var key = byte[16]
+        key.copyFrom(expandLabel(wide, secret, "key", List<byte>(), 16))
+        return Direction { key = Aead.A128(Aes128Gcm(key)), iv = iv, sequence = 0 }
+    }
+    var key = byte[32]
+    key.copyFrom(expandLabel(wide, secret, "key", List<byte>(), 32))
+    if suite == 0x1302 {
+        return Direction { key = Aead.A256(Aes256Gcm(key)), iv = iv, sequence = 0 }
+    }
+    return Direction { key = Aead.Cc(ChaCha20Poly1305(key)), iv = iv, sequence = 0 }
+}
+
+// The secrets of a connection's handshake and of what follows it, from the key of a ticket or from zeros.
+struct Schedule {
+    bool wide
+    List<byte> secret
+
+    Schedule of(bool wide, read byte[] key, read byte[] agreed) {
+        var zeros = List<byte>.repeat(0, sizeOf(wide))
+        var early = extract(wide, zeros, key.length() > 0 ? key : read zeros)
+        var derived = expandLabel(wide, early, "derived", hashOf(wide, List<byte>()), sizeOf(wide))
+        return Schedule { wide = wide, secret = extract(wide, derived, agreed) }
+    }
+
+    // On to the secret of application data.
+    void finish(ref this) {
+        var derived = expandLabel(this.wide, this.secret, "derived", hashOf(this.wide, List<byte>()), sizeOf(this.wide))
+        this.secret = extract(this.wide, derived, List<byte>.repeat(0, sizeOf(this.wide)))
+    }
+
+    List<byte> traffic(read this, read string label, read byte[] transcript) {
+        return expandLabel(this.wide, this.secret, label, hashOf(this.wide, transcript), sizeOf(this.wide))
+    }
+}
+
+void put16(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 8 & 0xff))
+    m.add((byte)(value & 0xff))
+}
+
+void put24(ref List<byte> m, nint value) {
+    m.add((byte)(value >> 16 & 0xff))
+    put16(ref m, value & 0xffff)
+}
+
+void put32(ref List<byte> m, long value) {
+    put16(ref m, (nint)(value >> 16 & 0xffff))
+    put16(ref m, (nint)(value & 0xffff))
+}
+
+List<byte> firstOf(read byte[] m, nint length) {
+    var out = List<byte>()
+    out.addAll(m[..length])
+    return out
+}
+
+nint at16(read byte[] m, nint at) {
+    return (nint)m[at] << 8 | (nint)m[at + 1]
+}
+
+long at32(read byte[] m, nint at) {
+    return (long)at16(m, at) << 16 | (long)at16(m, at + 2)
+}
+
+List<byte> messageOf(byte kind, read byte[] body) {
+    var m = List<byte>()
+    m.add(kind)
+    put24(ref m, body.length())
+    m.addAll(body)
+    return m
+}
+
+List<byte> extension(nint type, read byte[] data) {
+    var out = List<byte>()
+    put16(ref out, type)
+    put16(ref out, data.length())
+    out.addAll(data)
+    return out
+}
+
+struct Received {
+    byte kind
+    List<byte> text
+}
+
+// A side of one connection: what it sends waits in `out` until `flush`, so that a flight goes in one write.
+struct Side {
+    TcpStream conn
+    Direction? reading
+    Direction? writing
+    List<byte> out
+    List<byte> pending
+
+    async Result<Side, IoError> connectAsync(string address) {
+        var conn = try await TcpStream.connectAsync(address)
+        return Ok(Side { conn = conn, reading = null, writing = null, out = List<byte>(), pending = List<byte>() })
+    }
+
+    async Result<void, IoError> readExactly(ref this, ref byte[] into) {
+        nint got = 0
+        while got < into.length() {
+            var n = try await this.conn.readBytesAsync(ref into[got..])
+            if n == 0 {
+                return Error(IoError.ConnectionReset)
+            }
+            got += n
+        }
+        return Ok()
+    }
+
+    // The next record, opened when the other side's keys are set; a change of cipher spec is passed over.
+    async Result<Received, IoError> next(ref this) {
+        while true {
+            var header = byte[5]
+            try await this.readExactly(ref header)
+            var body = List<byte>.repeat(0, at16(header, 3))
+            try await this.readExactly(ref body[..])
+            if header[0] == 20 {
+                continue
+            }
+            if header[0] != 23 {
+                // Not sealed: an alert of a side that has no keys yet.
+                return Ok(Received { kind = header[0], text = body })
+            }
+            match this.reading.take() {
+                null => return Ok(Received { kind = header[0], text = body })
+                var direction => {
+                    var plain = List<byte>.repeat(0, body.length() - 16)
+                    var nonce = direction.nonce()
+                    Result<void, CryptoError> opened = Ok()
+                    match read direction.key {
+                        A128(key) => opened = key.open(nonce, body, header, ref plain[..])
+                        A256(key) => opened = key.open(nonce, body, header, ref plain[..])
+                        Cc(key) => opened = key.open(nonce, body, header, ref plain[..])
+                    }
+                    direction.sequence += 1
+                    this.reading = direction
+                    if opened is Error(_) {
+                        return Error(IoError.InvalidData)
+                    }
+                    nint end = plain.length()
+                    while end > 0 && plain[end - 1] == 0 {
+                        end -= 1
+                    }
+                    var text = List<byte>()
+                    text.addAll(plain[..end - 1])
+                    return Ok(Received { kind = plain[end - 1], text = text })
+                }
+            }
+        }
+    }
+
+    // `text` as one record of `kind`, sealed once this side's keys are set, added to what waits.
+    void send(ref this, byte kind, read byte[] text) {
+        match this.writing.take() {
+            null => {
+                this.out.add(kind)
+                put16(ref this.out, 0x0303)
+                put16(ref this.out, text.length())
+                this.out.addAll(text)
+            }
+            var direction => {
+                var inner = List<byte>()
+                inner.addAll(text)
+                inner.add(kind)
+                var header = List<byte> { 23 }
+                put16(ref header, 0x0303)
+                put16(ref header, inner.length() + 16)
+                var sealed = List<byte>.repeat(0, inner.length() + 16)
+                var nonce = direction.nonce()
+                match read direction.key {
+                    A128(key) => key.seal(nonce, inner, header, ref sealed[..])
+                    A256(key) => key.seal(nonce, inner, header, ref sealed[..])
+                    Cc(key) => key.seal(nonce, inner, header, ref sealed[..])
+                }
+                direction.sequence += 1
+                this.writing = direction
+                this.out.addAll(header)
+                this.out.addAll(sealed)
+            }
+        }
+    }
+
+    // Sends what waits; another side that closed first is not an error here, what it said is read.
+    async void flush(ref this) {
+        _ = await this.conn.writeBytesAsync(this.out)
+        this.out.clear()
+    }
+
+    // The next message of the handshake; an alert is `Other(1000 + its value)`.
+    async Result<List<byte>, IoError> message(ref this) {
+        while true {
+            if this.pending.length() >= 4 {
+                nint size = 4 + ((nint)this.pending[1] << 16 | at16(this.pending, 2))
+                if this.pending.length() >= size {
+                    var message = List<byte>()
+                    message.addAll(this.pending[..size])
+                    var rest = List<byte>()
+                    rest.addAll(this.pending[size..])
+                    this.pending = rest
+                    return Ok(message)
+                }
+            }
+            var record = try await this.next()
+            if record.kind == 21 {
+                return Error(IoError.Other(1000 + (int)record.text[1]))
+            }
+            if record.kind != 22 {
+                return Error(IoError.InvalidData)
+            }
+            this.pending.addAll(record.text)
+        }
+    }
+}
+
+// What a side says of how the other ended the connection.
+string ended(IoError e, read string other) {
+    match e {
+        Other(code) => {
+            if code >= 1000 {
+                return $"{other} sent the alert {TlsAlert.fromValue((byte)(code - 1000)) ?? TlsAlert.Unknown}".toString()
+            }
+            return $"stopped: {IoError.Other(code)}".toString()
+        }
+        ConnectionReset => return $"{other} closed the connection".toString()
+        var other13 => return $"stopped: {other13}".toString()
+    }
+}
+
+// ---- a client, against the server of std
+
+// A ticket, and the key it stands for; `added` hides its age.
+struct Shown : IClonable {
+    List<byte> ticket
+    List<byte> key
+    bool wide = false
+    long added = 0
+    // How long the server said it is good for, in seconds.
+    long lifetime = 0
+
+    // The ticket with its byte `at` changed.
+    Shown changed(read this, nint at) {
+        var other = this.clone()
+        other.ticket[at] ^= 1
+        return other
+    }
+
+    Shown cut(read this, nint length) {
+        var other = this.clone()
+        other.ticket = firstOf(this.ticket, length)
+        return other
+    }
+}
+
+// What the client sends, and breaks.
+struct Ask : IClonable {
+    string name = ""
+    string host = "server.example.com"
+    // Empty for AES-128-GCM alone.
+    List<nint> suites = List<nint>()
+    List<Shown> shows = List<Shown>()
+    bool noModes = false
+    byte mode = 1
+    // A share of no group, which the server asks to have again with one; then a hello that shows nothing.
+    bool retry = false
+    bool secondWithout = false
+    bool secondWrong = false
+    // The binders: one too few, the first changed or short.
+    bool fewer = false
+    bool wrong = false
+    bool short = false
+    bool badFinished = false
+}
+
+// What the client learned.
+struct Told {
+    string text
+    List<Shown> tickets
+    // The list of certificates of the server's message.
+    List<byte> entries
+}
+
+List<byte> askOf(read Ask ask, read byte[] value, bool second, read byte[] before) {
+    var body = List<byte>()
+    put16(ref body, 0x0303)
+    body.addAll(List<byte>.repeat(3, 32))
+    body.add(0)
+    var suites = ask.suites.length() > 0 ? ask.suites.clone() : List<nint> { 0x1301 }
+    put16(ref body, suites.length() * 2)
+    for suite in suites {
+        put16(ref body, suite)
+    }
+    body.add(1)
+    body.add(0)
+    var extensions = List<byte>()
+    var list = List<byte>()
+    put16(ref list, ask.host.length() + 3)
+    list.add(0)
+    put16(ref list, ask.host.length())
+    list.addAll(ask.host.asBytes())
+    extensions.addAll(extension(0, list))
+    extensions.addAll(extension(43, byte[3] { 2, 3, 4 }))
+    extensions.addAll(extension(10, byte[4] { 0, 2, 0, 0x1d }))
+    extensions.addAll(extension(13, byte[6] { 0, 4, 4, 3, 8, 4 }))
+    var shares = List<byte>()
+    if ask.retry && !second {
+        put16(ref shares, 0)
+    } else {
+        put16(ref shares, 36)
+        put16(ref shares, 0x1d)
+        put16(ref shares, 32)
+        shares.addAll(value)
+    }
+    extensions.addAll(extension(51, shares))
+    if !ask.noModes {
+        extensions.addAll(extension(45, byte[2] { 1, ask.mode }))
+    }
+    if ask.shows.length() == 0 || second && ask.secondWithout {
+        put16(ref body, extensions.length())
+        body.addAll(extensions)
+        return messageOf(1, body)
+    }
+    // The tickets, and room for their binders, which every length before them counts.
+    var shown = List<byte>()
+    nint size = 0
+    nint count = ask.shows.length() - (ask.fewer ? 1 : 0)
+    for i in 0..ask.shows.length() {
+        var one = read ask.shows[i]
+        put16(ref shown, one.ticket.length())
+        shown.addAll(one.ticket)
+        put32(ref shown, one.added + 5 & 0xffffffff)
+        if i < count {
+            size += 1 + (ask.short ? 20 : sizeOf(one.wide))
+        }
+    }
+    put16(ref extensions, 41)
+    put16(ref extensions, 4 + shown.length() + size)
+    put16(ref extensions, shown.length())
+    extensions.addAll(shown)
+    put16(ref body, extensions.length() + 2 + size)
+    body.addAll(extensions)
+    var hello = List<byte> { 1 }
+    put24(ref hello, body.length() + 2 + size)
+    hello.addAll(body)
+    var bound = List<byte>()
+    bound.addAll(before)
+    bound.addAll(hello)
+    put16(ref hello, size)
+    for i in 0..count {
+        var one = read ask.shows[i]
+        var early = extract(one.wide, List<byte>.repeat(0, sizeOf(one.wide)), one.key)
+        var secret = expandLabel(one.wide, early, "res binder", hashOf(one.wide, List<byte>()), sizeOf(one.wide))
+        var binder = finishedOf(one.wide, secret, hashOf(one.wide, bound))
+        if i == 0 && (ask.wrong || second && ask.secondWrong) {
+            binder[3] ^= 1
+        }
+        if ask.short {
+            binder = firstOf(binder, 20)
+        }
+        hello.add((byte)binder.length())
+        hello.addAll(binder)
+    }
+    return hello
+}
+
+async Result<void, IoError> asks(ref Side side, read Ask ask, ref Told told) {
+    var secret = byte[32]
+    SecureRandom.fill(ref secret)
+    var mine = X25519(secret)
+    var transcript = askOf(ask, mine.publicValue(), false, List<byte>())
+    side.send(22, transcript)
+    await side.flush()
+    var hello = try await side.message()
+    if hello[6..38] == RetryRandom[..] {
+        var hash = hashOf(wideOf(at16(hello, 39)), transcript)
+        transcript = messageOf(254, hash)
+        transcript.addAll(hello)
+        var second = askOf(ask, mine.publicValue(), true, transcript)
+        side.send(22, second)
+        await side.flush()
+        transcript.addAll(second)
+        hello = try await side.message()
+        told.text.write("asked again, ")
+    }
+    transcript.addAll(hello)
+    // The client sent no session: the suite is after its length.
+    nint suite = at16(hello, 39)
+    bool wide = wideOf(suite)
+    var theirs = byte[32]
+    nint chosen = -1
+    nint at = 44
+    while at < hello.length() {
+        nint type = at16(hello, at)
+        if type == 51 {
+            theirs.copyFrom(hello[at + 8..at + 40])
+        }
+        if type == 41 {
+            chosen = at16(hello, at + 4)
+        }
+        at += 4 + at16(hello, at + 2)
+    }
+    var agreed = byte[32]
+    _ = mine.agree(theirs, ref agreed)
+    var key = chosen < 0 ? List<byte>() : ask.shows[chosen].key.clone()
+    var schedule = Schedule.of(wide, key, agreed)
+    var ours = schedule.traffic("c hs traffic", transcript)
+    var server = schedule.traffic("s hs traffic", transcript)
+    side.reading = directionOf(suite, server)
+    var extensions = try await side.message()
+    transcript.addAll(extensions)
+    bool named = extensions.length() >= 10 && at16(extensions, 6) == 0 && at16(extensions, 8) == 0
+    if chosen >= 0 {
+        told.text.write($"back by the ticket {chosen}")
+    }
+    var message = try await side.message()
+    if message[0] == 11 {
+        nint length = (nint)message[8] << 16 | at16(message, 9)
+        var leaf = Certificate.fromDer(message[11..11 + length]) ?? panic("the server's certificate")
+        told.text.write($"the certificate of {leaf.names()[0]}")
+        told.entries.addAll(message[8..])
+        transcript.addAll(message)
+        var signed = List<byte>.repeat(0x20, 64)
+        signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
+        signed.add(0)
+        signed.addAll(hashOf(wide, transcript))
+        var verify = try await side.message()
+        var shown = leaf.publicKey() ?? panic("the server's key")
+        var algorithm = at16(verify, 4) == 0x0804 ? Signature.RsaPssSha256 : Signature.EcdsaP256Sha256
+        told.text.write(shown.verify(algorithm, signed, verify[8..]) is Ok ? "" : ", signed WRONGLY")
+        transcript.addAll(verify)
+        message = try await side.message()
+    }
+    told.text.write(named ? ", the name taken" : "")
+    told.text.write(message[0] == 20 && message[4..] == finishedOf(wide, server, hashOf(wide, transcript))[..] ? "" : ", finished WRONGLY")
+    transcript.addAll(message)
+    schedule.finish()
+    var clientText = schedule.traffic("c ap traffic", transcript)
+    side.reading = directionOf(suite, schedule.traffic("s ap traffic", transcript))
+    side.writing = directionOf(suite, ours)
+    var data = finishedOf(wide, ours, hashOf(wide, transcript))
+    if ask.badFinished {
+        data[0] ^= 1
+    }
+    var finished = messageOf(20, data)
+    side.send(22, finished)
+    transcript.addAll(finished)
+    side.writing = directionOf(suite, clientText)
+    side.send(23, "hello".asBytes())
+    side.send(21, byte[2] { 1, 0 })
+    await side.flush()
+    // The tickets come before the echo.
+    var resumption = schedule.traffic("res master", transcript)
+    while true {
+        var record = try await side.next()
+        if record.kind == 21 {
+            if record.text[1] != 0 {
+                return Error(IoError.Other(1000 + (int)record.text[1]))
+            }
+            break
+        }
+        if record.kind == 22 {
+            nint from = 0
+            while from < record.text.length() {
+                var m = record.text[from..]
+                nint end = 4 + ((nint)m[1] << 16 | at16(m, 2))
+                nint nonce = (nint)m[12]
+                nint length = at16(m, 13 + nonce)
+                var shown = Shown { ticket = List<byte>(), key = expandLabel(wide, resumption, "resumption", m[13..13 + nonce], sizeOf(wide)), wide = wide, added = at32(m, 8), lifetime = at32(m, 4) }
+                shown.ticket.addAll(m[15 + nonce..15 + nonce + length])
+                told.tickets.add(shown)
+                from += end
+            }
+        }
+    }
+    told.text.write($", {told.tickets.length()} given")
+    return Ok()
+}
+
+// The server of a case: its certificate, and its own word about tickets.
+struct Setting : IClonable {
+    string certificate = "p256"
+    bool tickets = true
+    string secret = ""
+}
+
+PrivateKey keyOf(read string pem) {
+    return PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("a key")
+}
+
+TlsServerOptions optionsOf(read Setting setting, read HashMap<string, string> pems) {
+    var chain = Certificate.fromPem(pems[setting.certificate]) ?? panic("a chain")
+    var certificate = TlsCertificate.create(chain, keyOf(pems[$"{setting.certificate} key".toString()])) ?? panic("a certificate")
+    return TlsServerOptions { certificates = List<TlsCertificate> { certificate }, tickets = setting.tickets, ticketSecret = setting.secret.length() > 0 ? Secret(setting.secret.clone()) : null }
+}
+
+// Takes one connection with the server of `std`, sends back what comes, and says how it was opened.
+async Result<string, IoError> answered(TcpListener listener, TlsServerOptions options) {
+    var tcp = try await listener.acceptAsync()
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(tls) => {
+            var buffer = byte[64]
+            var count = try await tls.readBytesAsync(ref buffer)
+            _ = await tls.writeBytesAsync(buffer[..count])
+            bool back = tls.resumed()
+            _ = await tls.closeAsync()
+            return Ok(back ? "back by a ticket" : "a certificate shown")
+        }
+        Error(e) => return Ok($"{e}".toString())
+    }
+}
+
+async Result<Told, IoError> ask(Ask ask, Setting setting, read HashMap<string, string> pems) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = answered(listener, optionsOf(setting, pems))
+    var side = try await Side.connectAsync(address)
+    var told = Told { text = "", tickets = List<Shown>(), entries = List<byte>() }
+    match await asks(ref side, ask, ref told) {
+        Ok => {}
+        Error(e) => told.text.write($"{(told.text.length() > 0 ? ", " : "")}{ended(e, "the server")}")
+    }
+    print($"{ask.name}: {told.text}")
+    print($"  the server: {try await serving}")
+    return Ok(told)
+}
+
+// A ticket as a machine whose `ticketSecret` is `secret` seals it on `day`.
+Shown sealed(read string secret, long day, long shownAt, byte layout, read byte[] place) {
+    var ticket = List<byte>()
+    put32(ref ticket, day)
+    var dayKey = byte[32]
+    Hkdf.sha256(secret.asBytes(), "sg tls ticket key of a day".asBytes(), ticket, ref dayKey)
+    ticket.addAll(List<byte>.repeat(0x55, 16))
+    var key = List<byte>.repeat(0x77, 32)
+    var text = List<byte> { layout }
+    put16(ref text, 0x1301)
+    put32(ref text, shownAt >> 32)
+    put32(ref text, shownAt & 0xffffffff)
+    text.addAll(place)
+    text.addAll(key)
+    var body = List<byte>.repeat(0, text.length() + 16)
+    ChaCha20Poly1305(Hmac.sha256(dayKey, ticket[4..])).seal(byte[12], text, ticket, ref body[..])
+    ticket.addAll(body)
+    return Shown { ticket = ticket, key = key }
+}
+
+async Result<void, IoError> clients(read HashMap<string, string> pems) {
+    print("== a client against the server of std")
+    var own = Setting {}
+    var first = try await ask(Ask { name = "the first time" }, own.clone(), pems)
+    var one = first.tickets[0].clone()
+    var two = first.tickets[1].clone()
+    print($"  the two differ: {one.ticket[..] != two.ticket[..] && one.key[..] != two.key[..] && one.added != two.added}, of {one.ticket.length()} bytes, good for a day: {one.lifetime == 86400 && two.lifetime == 86400}")
+    var back = try await ask(Ask { name = "its ticket", shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    print($"  good for what is left of the day: {back.tickets[0].lifetime > 86000 && back.tickets[0].lifetime <= 86400}")
+    _ = try await ask(Ask { name = "the same again", shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "the ticket of a connection that came back", shows = List<Shown> { back.tickets[0].clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "after one of nobody's", shows = List<Shown> { one.changed(30), two.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "the first of two", shows = List<Shown> { two.clone(), one.clone() } }, own.clone(), pems)
+    var many = List<Shown>()
+    for _ in 0..5 {
+        many.add(one.changed(40))
+    }
+    many.add(two.clone())
+    _ = try await ask(Ask { name = "after five of nobody's", shows = many }, own.clone(), pems)
+    _ = try await ask(Ask { name = "with ChaCha20-Poly1305, of its hash", shows = List<Shown> { one.clone() }, suites = List<nint> { 0x1303 } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "with AES-256-GCM, of another hash", shows = List<Shown> { one.clone() }, suites = List<nint> { 0x1302 } }, own.clone(), pems)
+    var wide = try await ask(Ask { name = "the first time, AES-256-GCM", suites = List<nint> { 0x1302 } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "its ticket, AES-256-GCM", suites = List<nint> { 0x1302 }, shows = List<Shown> { wide.tickets[0].clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "asked again", retry = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "asked again, AES-256-GCM", retry = true, suites = List<nint> { 0x1302 }, shows = List<Shown> { wide.tickets[1].clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "asked again, then no ticket", retry = true, secondWithout = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "asked again, then a wrong binder", retry = true, secondWrong = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "for another name", host = "other.example.com", shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "to another certificate", shows = List<Shown> { one.clone() } }, Setting { certificate = "rsa" }, pems)
+    _ = try await ask(Ask { name = "to a server that gives none", shows = List<Shown> { one.clone() } }, Setting { tickets = false }, pems)
+    _ = try await ask(Ask { name = "the first time, to a server that gives none" }, Setting { tickets = false }, pems)
+    // Changed: its day, what its key is made with, what is sealed, the tag; and its length.
+    nint length = one.ticket.length()
+    for at in (List<nint> { 3, 4, 19, 20, 60, length - 17, length - 16, length - 1 }) {
+        _ = try await ask(Ask { name = $"its byte {at} changed".toString(), shows = List<Shown> { one.changed(at) } }, own.clone(), pems)
+    }
+    _ = try await ask(Ask { name = "a byte shorter", shows = List<Shown> { one.cut(length - 1) } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "of one byte", shows = List<Shown> { one.cut(1) } }, own.clone(), pems)
+    var longer = one.clone()
+    longer.ticket.add(0)
+    _ = try await ask(Ask { name = "a byte longer", shows = List<Shown> { longer } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "of no byte", shows = List<Shown> { one.cut(0) } }, own.clone(), pems)
+    // The client breaks the protocol, or does not say how it comes back.
+    _ = try await ask(Ask { name = "no psk_key_exchange_modes", noModes = true }, own.clone(), pems)
+    _ = try await ask(Ask { name = "no psk_key_exchange_modes, and a ticket", noModes = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "the mode without an exchange", mode = 0, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "a wrong binder", wrong = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "a wrong binder of a ticket that is not taken", wrong = true, shows = List<Shown> { one.changed(30), two.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "a short binder", short = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "a binder too few", fewer = true, shows = List<Shown> { one.clone(), two.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "a wrong Finished", badFinished = true, shows = List<Shown> { one.clone() } }, own.clone(), pems)
+
+    print("== a secret that several machines have")
+    // No case here runs over the end of a day.
+    while DateTime.now().unixSeconds() % 86400 > 86380 {
+        await Task.delay(500)
+    }
+    string secret = "correct horse battery staple, and more of it"
+    var common = Setting { secret = secret.clone() }
+    var theirs = try await ask(Ask { name = "the first time" }, common.clone(), pems)
+    var given = theirs.tickets[0].clone()
+    _ = try await ask(Ask { name = "its ticket, to another with the secret", shows = List<Shown> { given.clone() } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "to one with another secret", shows = List<Shown> { given.clone() } }, Setting { secret = "another secret, as long as it has to be" }, pems)
+    _ = try await ask(Ask { name = "to one with no secret", shows = List<Shown> { given.clone() } }, own.clone(), pems)
+    _ = try await ask(Ask { name = "one of no secret, to one with the secret", shows = List<Shown> { one.clone() } }, common.clone(), pems)
+    long now = DateTime.now().unixSeconds()
+    long today = now / 86400
+    var whom = List<byte>()
+    whom.addAll(Sha256.of(theirs.entries))
+    whom.addAll("server.example.com".asBytes())
+    var place = Sha256.of(whom)
+    _ = try await ask(Ask { name = "sealed here", shows = List<Shown> { sealed(secret, today, now - 60, 1, place) } }, common.clone(), pems)
+    var late = try await ask(Ask { name = "its certificate shown a day ago, less five minutes", shows = List<Shown> { sealed(secret, today, now - 86100, 1, place) } }, common.clone(), pems)
+    print($"  good for what is left of the day: {late.tickets[0].lifetime > 200 && late.tickets[0].lifetime <= 300}")
+    _ = try await ask(Ask { name = "its certificate shown a day ago", shows = List<Shown> { sealed(secret, today, now - 86400, 1, place) } }, common.clone(), pems)
+    var early = try await ask(Ask { name = "by a clock an hour ahead", shows = List<Shown> { sealed(secret, today, now + 3600, 1, place) } }, common.clone(), pems)
+    print($"  good for a day: {early.tickets[0].lifetime == 86400}")
+    _ = try await ask(Ask { name = "by a clock a day ahead", shows = List<Shown> { sealed(secret, today, now + 86420, 1, place) } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "by the key of yesterday", shows = List<Shown> { sealed(secret, today - 1, now - 60, 1, place) } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "by the key of tomorrow", shows = List<Shown> { sealed(secret, today + 1, now - 60, 1, place) } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "by the key of the day before yesterday", shows = List<Shown> { sealed(secret, today - 2, now - 60, 1, place) } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "of another layout", shows = List<Shown> { sealed(secret, today, now - 60, 2, place) } }, common.clone(), pems)
+    _ = try await ask(Ask { name = "of another certificate", shows = List<Shown> { sealed(secret, today, now - 60, 1, Sha256.of(whom[1..])) } }, common.clone(), pems)
+    return Ok()
+}
+
+// ---- a server, against the client of std
+
+// A ticket the server gives, and what is wrong with it.
+struct Gift : IClonable {
+    long lifetime = 7200
+    nint length = 40
+    bool twice = false
+    bool longer = false
+}
+
+// What the server answers.
+struct Reply : IClonable {
+    // The suite; the other share asked for first.
+    nint suite = 0x1301
+    bool retry = false
+    // Whether it takes a ticket it knows, or says it took one in any case; what number it says it took, and whether it
+    // shows a certificate with it.
+    bool takes = true
+    bool always = false
+    nint says = 0
+    bool certificateToo = false
+    List<Gift> gives = List<Gift>()
+}
+
+// A ticket given: its bytes, its key, and when.
+struct Given {
+    List<byte> ticket
+    List<byte> key
+    bool wide
+    long added
+    Instant at
+}
+
+struct Book {
+    List<Given> given
+}
+
+// What the client's hello says.
+struct Offer {
+    List<byte> session
+    nint group
+    List<byte> share
+    List<byte> modes
+    List<byte> tickets
+    // Where the binders start, with their length.
+    nint bindersAt
+    List<byte> binders
+}
+
+Offer offerOf(read byte[] hello) {
+    var offer = Offer { session = List<byte>(), group = 0, share = List<byte>(), modes = List<byte>(), tickets = List<byte>(), bindersAt = 0, binders = List<byte>() }
+    nint at = 38
+    offer.session.addAll(hello[39..39 + (nint)hello[38]])
+    at += 1 + offer.session.length()
+    at += 2 + at16(hello, at)
+    at += 1 + (nint)hello[at]
+    at += 2
+    while at < hello.length() {
+        nint type = at16(hello, at)
+        nint length = at16(hello, at + 2)
+        var data = hello[at + 4..at + 4 + length]
+        if type == 51 {
+            offer.group = at16(data, 2)
+            offer.share.addAll(data[6..6 + at16(data, 4)])
+        }
+        if type == 45 {
+            offer.modes.addAll(data[1..])
+        }
+        if type == 41 {
+            nint identities = at16(data, 0)
+            offer.tickets.addAll(data[2..2 + identities])
+            offer.bindersAt = at + 4 + 2 + identities
+            offer.binders.addAll(data[4 + identities..])
+        }
+        at += 4 + length
+    }
+    return offer
+}
+
+List<byte> serverHello(read byte[] random, read byte[] session, nint suite, read byte[] extensions) {
+    var body = List<byte>()
+    put16(ref body, 0x0303)
+    body.addAll(random)
+    body.add((byte)session.length())
+    body.addAll(session)
+    put16(ref body, suite)
+    body.add(0)
+    put16(ref body, extensions.length())
+    body.addAll(extensions)
+    return messageOf(2, body)
+}
+
+// What the server saw of the tickets of `hello`, and the key of the first when it is one the server gave; `before`
+// is what the hash holds before the hello.
+List<byte>? judged(read Offer offer, read byte[] before, read byte[] hello, bool wide, read shared locked Book book, ref string saw) {
+    if offer.tickets.length() == 0 {
+        saw.write($"no ticket shown, modes {offer.modes}")
+        return null
+    }
+    nint length = at16(offer.tickets, 0)
+    bool alone = offer.tickets.length() == 2 + length + 4
+    long said = at32(offer.tickets, 2 + length)
+    List<byte>? key = null
+    lock book as b {
+        for i in 0..b.given.length() {
+            if b.given[i].ticket[..] == offer.tickets[2..2 + length] {
+                var one = read b.given[i]
+                var bound = List<byte>()
+                bound.addAll(before)
+                bound.addAll(hello[..offer.bindersAt])
+                nint size = sizeOf(one.wide)
+                var early = extract(one.wide, List<byte>.repeat(0, size), one.key)
+                var secret = expandLabel(one.wide, early, "res binder", hashOf(one.wide, List<byte>()), size)
+                bool right = offer.binders[1..] == finishedOf(one.wide, secret, hashOf(one.wide, bound))[..]
+                long age = said - one.added & 0xffffffff
+                long since = one.at.elapsed().milliseconds()
+                saw.write($"the ticket {i} shown{(alone ? " alone" : "")}, modes {offer.modes}, its binder {(right ? "right" : "WRONG")}, its age {(age <= since + 1000 && since <= age + 1000 ? "right" : "WRONG")}")
+                if one.wide == wide {
+                    key = one.key.clone()
+                }
+                return key
+            }
+        }
+    }
+    saw.write("a ticket shown that was not given")
+    return null
+}
+
+async Result<void, IoError> replies(ref Side side, read Reply reply, read shared locked Book book, read HashMap<string, string> pems, ref string saw) {
+    bool wide = wideOf(reply.suite)
+    var first = try await side.message()
+    var offer = offerOf(first)
+    var before = List<byte>()
+    if reply.retry {
+        _ = judged(offer, before, first, wide, book, ref saw)
+        saw.write("; asked again: ")
+        var asked = extension(43, byte[2] { 3, 4 })
+        asked.addAll(extension(51, byte[2] { 0, 0x17 }))
+        var retry = serverHello(RetryRandom, offer.session, reply.suite, asked)
+        before.addAll(messageOf(254, hashOf(wide, first)))
+        before.addAll(retry)
+        side.send(22, retry)
+        await side.flush()
+        first = try await side.message()
+        offer = offerOf(first)
+    }
+    var key = judged(offer, before, first, wide, book, ref saw)
+    bool taken = reply.takes && (key is not null || reply.always)
+    var transcript = before
+    transcript.addAll(first)
+    // The share, and the hello.
+    var secret = byte[32]
+    secret[0] = 1
+    secret[31] = 5
+    var agreed = List<byte>.repeat(0, 32)
+    var shares = List<byte>()
+    put16(ref shares, offer.group)
+    if offer.group == 0x1d {
+        var mine = X25519(secret)
+        put16(ref shares, 32)
+        shares.addAll(mine.publicValue())
+        var theirs = byte[32]
+        theirs.copyFrom(offer.share)
+        var into = byte[32]
+        _ = mine.agree(theirs, ref into)
+        agreed[..].copyFrom(into)
+    } else {
+        var mine = P256(secret) ?? panic("P-256")
+        put16(ref shares, 65)
+        shares.addAll(mine.publicValue())
+        var theirs = byte[65]
+        theirs.copyFrom(offer.share)
+        var into = byte[32]
+        _ = mine.agree(theirs, ref into)
+        agreed[..].copyFrom(into)
+    }
+    var extensions = extension(43, byte[2] { 3, 4 })
+    extensions.addAll(extension(51, shares))
+    if taken {
+        extensions.addAll(extension(41, byte[2] { 0, (byte)reply.says }))
+    }
+    var random = byte[32]
+    random[0] = 7
+    var hello = serverHello(random, offer.session, reply.suite, extensions)
+    transcript.addAll(hello)
+    side.send(22, hello)
+    var held = key ?? List<byte>()
+    if !taken {
+        held.clear()
+    }
+    var schedule = Schedule.of(wide, held, agreed)
+    var theirs = schedule.traffic("c hs traffic", transcript)
+    var ours = schedule.traffic("s hs traffic", transcript)
+    side.writing = directionOf(reply.suite, ours)
+    var flight = messageOf(8, byte[2])
+    transcript.addAll(flight)
+    if !taken || reply.certificateToo {
+        var chain = Certificate.fromPem(pems["p256"]) ?? panic("a chain")
+        var der = chain[0].toDer()
+        var body = List<byte> { 0 }
+        put24(ref body, der.length() + 5)
+        put24(ref body, der.length())
+        body.addAll(der)
+        put16(ref body, 0)
+        var certificate = messageOf(11, body)
+        transcript.addAll(certificate)
+        flight.addAll(certificate)
+        var signed = List<byte>.repeat(0x20, 64)
+        signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
+        signed.add(0)
+        signed.addAll(hashOf(wide, transcript))
+        var signature = keyOf(pems["p256 key"]).sign(Signature.EcdsaP256Sha256, signed) ?? panic("the signature")
+        var verify = List<byte>()
+        put16(ref verify, 0x0403)
+        put16(ref verify, signature.length())
+        verify.addAll(signature)
+        var message = messageOf(15, verify)
+        transcript.addAll(message)
+        flight.addAll(message)
+    }
+    var finished = messageOf(20, finishedOf(wide, ours, hashOf(wide, transcript)))
+    transcript.addAll(finished)
+    flight.addAll(finished)
+    side.send(22, flight)
+    await side.flush()
+    side.reading = directionOf(reply.suite, theirs)
+    var answer = try await side.message()
+    if answer[4..] != finishedOf(wide, theirs, hashOf(wide, transcript))[..] {
+        saw.write(", its Finished WRONG")
+    }
+    schedule.finish()
+    side.reading = directionOf(reply.suite, schedule.traffic("c ap traffic", transcript))
+    side.writing = directionOf(reply.suite, schedule.traffic("s ap traffic", transcript))
+    transcript.addAll(answer)
+    var resumption = schedule.traffic("res master", transcript)
+    for gift in read reply.gives {
+        // Each ticket of a run holds its number.
+        nint number = 0
+        lock book as b {
+            number = b.given.length()
+        }
+        var nonce = byte[3] { 1, 2, (byte)number }
+        var ticket = List<byte>.repeat((byte)number, gift.length)
+        var hides = byte[4]
+        SecureRandom.fill(ref hides)
+        var added = at32(hides, 0)
+        var body = List<byte>()
+        put32(ref body, gift.lifetime)
+        put32(ref body, added)
+        body.add(3)
+        body.addAll(nonce)
+        put16(ref body, ticket.length())
+        body.addAll(ticket)
+        // Early data allowed, which the client passes over.
+        var allowed = extension(42, byte[4] { 0, 0, 64, 0 })
+        if gift.twice {
+            allowed.addAll(extension(42, byte[4] { 0, 0, 64, 0 }))
+        }
+        put16(ref body, allowed.length())
+        body.addAll(allowed)
+        if gift.longer {
+            body.add(0)
+        }
+        side.send(22, messageOf(4, body))
+        lock book as b {
+            b.given.add(Given { ticket = ticket, key = expandLabel(wide, resumption, "resumption", nonce, sizeOf(wide)), wide = wide, added = added, at = Instant.now() })
+        }
+    }
+    side.send(23, "hello".asBytes())
+    await side.flush()
+    while true {
+        var record = try await side.next()
+        if record.kind == 21 {
+            if record.text[1] != 0 {
+                return Error(IoError.Other(1000 + (int)record.text[1]))
+            }
+            return Ok()
+        }
+    }
+}
+
+async Result<string, IoError> replied(TcpListener listener, Reply reply, shared locked Book book, HashMap<string, string> pems) {
+    var conn = try await listener.acceptAsync()
+    var side = Side { conn = conn, reading = null, writing = null, out = List<byte>(), pending = List<byte>() }
+    var saw = ""
+    match await replies(ref side, reply, book, pems, ref saw) {
+        Ok => {}
+        Error(e) => saw.write($", {ended(e, "the client")}")
+    }
+    return Ok(saw)
+}
+
+// The client of `std` connects once to a server that answers `reply`, and both say what they saw.
+async Result<void, IoError> connect(string name, Reply reply, read string roots, read shared locked Book book, read HashMap<string, string> pems, bool tickets = true) {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var serving = replied(listener, reply, share book, pems.clone())
+    var tcp = try await TcpStream.connectAsync(address)
+    var options = TlsClientOptions { roots = rootsOf(pems, roots), tickets = tickets }
+    match await TlsStream.connectAsync(tcp, "server.example.com", options) {
+        Ok(tls) => {
+            var buffer = byte[64]
+            match await tls.readBytesAsync(ref buffer) {
+                Ok(count) => print($"{name}: {(tls.resumed() ? "back by a ticket" : "a certificate checked")}, {tls.peerCertificates()[0].names()[0]}, {tls.signature()}, {string.fromUtf8(buffer[..count]) ?? "?"}")
+                Error(e) => print($"{name}: the read failed, {e}")
+            }
+            _ = await tls.closeAsync()
+        }
+        Error(e) => print($"{name}: {e}")
+    }
+    print($"  the server: {try await serving}")
+    return Ok()
+}
+
+// Roots that say the same and are written otherwise: no case is shown the tickets of another.
+Roots rootsOf(read HashMap<string, string> pems, read string name) {
+    return Roots.fromPem($"{pems["root"]}{name}\n".toString()) ?? panic("the root")
+}
+
+async Result<void, IoError> servers(read HashMap<string, string> pems) {
+    print("== a server against the client of std")
+    var book = new shared locked Book { given = List<Given>() }
+    var one = Reply { gives = List<Gift> { Gift {} } }
+    var none = Reply {}
+    var roots = "once"
+    try await connect("the first time, a ticket given", one.clone(), roots, book, pems)
+    try await connect("the second", Reply { gives = List<Gift> { Gift {}, Gift {} } }, roots, book, pems)
+    try await connect("the third", none.clone(), roots, book, pems)
+    try await connect("the fourth", none.clone(), roots, book, pems)
+    try await connect("the fifth, each ticket used", none.clone(), roots, book, pems)
+    roots = "not taken"
+    try await connect("a ticket given", one.clone(), roots, book, pems)
+    try await connect("not taken", Reply { takes = false }, roots, book, pems)
+    try await connect("nor shown again", none.clone(), roots, book, pems)
+    roots = "wide"
+    try await connect("a ticket of AES-256-GCM", Reply { suite = 0x1302, gives = List<Gift> { Gift {} } }, roots, book, pems)
+    try await connect("taken", Reply { suite = 0x1302 }, roots, book, pems)
+    roots = "off"
+    try await connect("a client that wants none", one.clone(), roots, book, pems, false)
+    try await connect("nothing kept", none.clone(), roots, book, pems)
+    roots = "again"
+    try await connect("two tickets", Reply { gives = List<Gift> { Gift {}, Gift {} } }, roots, book, pems)
+    try await connect("asked again", Reply { retry = true }, roots, book, pems)
+    try await connect("asked again with another hash", Reply { retry = true, suite = 0x1302 }, roots, book, pems)
+    // The server breaks the protocol.
+    roots = "broken"
+    var four = Reply {}
+    for _ in 0..4 {
+        four.gives.add(Gift {})
+    }
+    try await connect("four tickets", four, roots, book, pems)
+    try await connect("taken by another number", Reply { says = 1 }, roots, book, pems)
+    try await connect("taken with a certificate", Reply { certificateToo = true }, roots, book, pems)
+    try await connect("taken with another hash", Reply { suite = 0x1302, always = true }, roots, book, pems)
+    try await connect("taken with ChaCha20-Poly1305, of its hash", Reply { suite = 0x1303 }, roots, book, pems)
+    try await connect("taken, none shown", Reply { always = true }, roots, book, pems)
+    // Tickets a client keeps not, or refuses.
+    roots = "refused"
+    try await connect("an empty ticket", Reply { gives = List<Gift> { Gift { length = 0 } } }, roots, book, pems)
+    try await connect("an extension twice", Reply { gives = List<Gift> { Gift { twice = true } } }, roots, book, pems)
+    try await connect("a byte past its end", Reply { gives = List<Gift> { Gift { longer = true } } }, roots, book, pems)
+    try await connect("good for no time", Reply { gives = List<Gift> { Gift { lifetime = 0 } } }, roots, book, pems)
+    try await connect("of 8,193 bytes", Reply { gives = List<Gift> { Gift { length = 8193 } } }, roots, book, pems)
+    try await connect("of 8,192 bytes, good for fifty days", Reply { gives = List<Gift> { Gift { length = 8192, lifetime = 0xffffffff } } }, roots, book, pems)
+    try await connect("the one kept", Reply { gives = List<Gift> { Gift { lifetime = 1 } } }, roots, book, pems)
+    await Task.delay(1100)
+    try await connect("one good for a second, after it", none.clone(), roots, book, pems)
+    // The eight newest are kept, the newest shown first.
+    roots = "many"
+    var ten = Reply {}
+    for _ in 0..10 {
+        ten.gives.add(Gift {})
+    }
+    try await connect("ten tickets", ten, roots, book, pems)
+    for i in 1..10 {
+        try await connect($"use {i}".toString(), none.clone(), roots, book, pems)
+    }
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    try await clients(pems)
+    try await servers(pems)
+    return Ok()
+}
