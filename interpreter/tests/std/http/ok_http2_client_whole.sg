@@ -65,13 +65,13 @@ Result<string, HttpClientError> waited(shared HttpClient api, int port, string p
 }
 
 // The same by parts.
-async Result<string, HttpClientError> parts(read shared HttpClient api, int port, read string path) {
-    var answer = try await api.sendAsync(to(port, HttpMethod.Get, path), CancellationToken.None)
+async Result<string, HttpClientError> parts(read shared HttpClient api, HttpRequestMessage request, read CancellationToken token) {
+    var answer = try await api.sendAsync(request, token)
     var buffer = byte[10000](0)
     nint count = 0
     var inOrder = true
     while true {
-        var n = try await answer.readBytesAsync(ref buffer[..], CancellationToken.None)
+        var n = try await answer.readBytesAsync(ref buffer[..], token)
         if n == 0 {
             break
         }
@@ -91,7 +91,8 @@ string said(read Result<string, HttpClientError> got) {
 
 async bool one(shared HttpClient api, int port, int number, nint size) {
     var path = $"{(number % 2 == 0 ? "/told" : "/open")}?size={size}".toString()
-    var got = number < 2 ? await parts(api, port, path) : await whole(api, to(port, HttpMethod.Get, path), CancellationToken.None)
+    var request = to(port, HttpMethod.Get, path)
+    var got = number < 2 ? await parts(api, request, CancellationToken.None) : await whole(api, request, CancellationToken.None)
     return said(got) == $"{size} bytes".toString()
 }
 
@@ -102,7 +103,7 @@ async void served(int port) {
         for size in (List<nint> { 0, 1, 1000, 16384, 16385, 70000, 900000 }) {
             var at = $"{path}?size={size}".toString()
             var thread = Task.run(waited, share api, port, at.clone())
-            print($"  {said(await whole(api, to(port, HttpMethod.Get, at), CancellationToken.None))}; on the thread {said(await thread)}; by parts {said(await parts(api, port, at))}")
+            print($"  {said(await whole(api, to(port, HttpMethod.Get, at), CancellationToken.None))}; on the thread {said(await thread)}; by parts {said(await parts(api, to(port, HttpMethod.Get, at), CancellationToken.None))}")
         }
     }
     var asking = List<Task<bool>>()
@@ -271,11 +272,12 @@ async string serve(Scene scene, Sender<int> opened, CancellationToken token) {
 async string asks(Scene scene, int port) {
     var api = new shared client(HttpClientConnectionOptions { maxBodyBytes = 50000, idleTimeout = 600 })
     var out = $"{scene}:\n".toString()
-    for tells in (List<bool> { true, false }) {
+    for how in 0..4 {
         var began = Instant.now()
-        var got = said(await whole(api, to(port, tells ? HttpMethod.Get : HttpMethod.Post, "/"), CancellationToken.None))
+        var request = to(port, how % 2 == 0 ? HttpMethod.Get : HttpMethod.Post, "/")
+        var body = how < 2 ? await whole(api, request, CancellationToken.None) : await parts(api, request, CancellationToken.None)
         var waited = scene == Scene.Silent ? (began.elapsed().milliseconds() >= 600 ? ", after the time it may take" : ", too soon") : ""
-        out.write($"  {(tells ? "its length told" : "without a length")}: {got}{waited}\n")
+        out.write($"  {(how % 2 == 0 ? "its length told" : "without a length")}{(how < 2 ? "" : ", by parts")}: {said(body)}{waited}\n")
     }
     out.write($"  the next: {said(await whole(api, to(port, HttpMethod.Delete, "/"), CancellationToken.None))}\n")
     return out
