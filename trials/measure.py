@@ -3016,6 +3016,11 @@ TRIALS_CASES = {
             ("300 texts that differ, 3 times", ["statements", "{db-users-1000}", "300", "3"], None),
             ("10 users with addresses of 50 KB", ["users", "{db-large-10-50000}", "2"], None),
             ("40 runs of 2 MB, none kept", ["blobs", "{db-blobs-40-2000000}", "1"], None, "within 40 MB"),
+            # SQLite's copy of a value and the program's take 48 MB, and a third, the value of the row before, 24 more (choice 4722). Go's library makes each anew and leaves
+            # it to the collector, which lets several gather.
+            ("4 runs of 25 MB, none kept", ["blobs", "{db-blobs-4-25000000}", "1"], None, "within 62 MB", "no Go"),
+            # A connection that kept what it read last would hold 10 MB, and the 40 of them 400. Go's program takes up to some 130, most of it garbage.
+            ("40 connections that each read 10 MB and stay open", ["held", "{db-blobs-1-10000000}", "40"], None, "within 256 MB"),
             ("4 tasks read at once", ["together", "{db-users-1000}", "4"], None),
             ("4 tasks read beside one that writes", ["beside", "{files-out}", "4", "20", "100"], None, "copied db-wal-1000"),
             ("a file with nothing in it", ["users", "{empty}", "1"], None),

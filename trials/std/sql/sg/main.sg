@@ -16,6 +16,7 @@
 //     sql typed DB TIMES                           the same join, each row read into one struct
 //     sql statements DB COUNT TIMES                COUNT texts of a command that differ, in turn, TIMES times
 //     sql blobs DB TIMES                           large runs of bytes read one after another, none kept
+//     sql held DB CONNECTIONS                      CONNECTIONS connections each read one of those and stay open
 //     sql together DB TASKS                        TASKS tasks, each with a connection of its own, read all users
 //     sql beside DB TASKS TIMES TRANSACTIONS       TASKS tasks read all users TIMES times each, while one more puts
 //                                                  ten users in with each of TRANSACTIONS transactions
@@ -24,7 +25,7 @@
 
 use sqlite
 
-const string Usage = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS"
+const string Usage = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | held DB CONNECTIONS | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS"
 
 // 2023-10-01T10:00:00Z and 2025-08-17T00:00:00Z, where the moments of the rows begin.
 const long Start = 1696154400000
@@ -570,6 +571,20 @@ async Result<void, DbError> blobsAsync(string path, long times) {
     return Ok()
 }
 
+// Each connection stays open once it has read its value, as those of a pool do that nobody asks for a while.
+async Result<void, DbError> heldAsync(string path, long connections) {
+    var open = List<DbConnection>()
+    long bytes = 0
+    for _ in 0..connections {
+        var db = try await openAsync(path)
+        var data = try await db.queryValueAsync<List<byte>>($"select data from files where id = 1", CancellationToken.None)
+        bytes += data.length()
+        open.add(db)
+    }
+    print($"connections {open.length()}\nbytes {bytes}")
+    return Ok()
+}
+
 // ---- many at once
 
 // A call of SQLite holds its thread and never waits, so each task has a thread of `Task.run`: a task called without
@@ -718,6 +733,9 @@ async Result<void, DbError> runAsync(List<string> args) {
     }
     if command == "blobs" && given == 3 {
         return await blobsAsync(path, number(args, 2, 1000000000))
+    }
+    if command == "held" && given == 3 {
+        return await heldAsync(path, number(args, 2, 1000))
     }
     if command == "together" && given == 3 {
         return await togetherAsync(path, (int)number(args, 2, 1000))

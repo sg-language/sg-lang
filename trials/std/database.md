@@ -58,7 +58,7 @@ all three are linked with it: `-L` for SG, the tag `libsqlite3` for Go, no `bund
   a UUID that SQLite would keep as a text, and their programs write and read that text.
 - **`concurrent` reads into lists**, so 8 tasks hold 8,000,000 users at once and the memory is what the lists take. Allocating from many threads at once is a part of what is measured there.
 - **Each reading beside the writer sees the file at one moment**, and the programs hold the library to it: a whole number of transactions, never fewer than before. The writer has its own thread and most often ends first.
-- **The memory is SQLite's too.** It keeps up to 2 MB of the file for each connection, in every language. Two cases say how much is enough, `within N MB`, and a build that takes more fails the check.
+- **The memory is SQLite's too.** It keeps up to 2 MB of the file for each connection, in every language. Five cases say how much is enough, `within N MB`, and a build that takes more fails the check: four that read rows and keep none, and `held`, which is in the check alone: 40 connections each read 10 MB and stay open, as those of a pool do that nobody asks for a while. A driver that holds on to what it read shows there ([4722](../../design/decisions/2027-01-02.md#the-driver-of-sqlite-lets-go-sooner)). Go takes no part in the one of four runs of 25 MB: its library makes each value anew, and the collector lets several gather.
 
 **Left out:** `Sql.trusted` texts, functions of one's own called from SQL, the search of texts and JSON inside SQLite, all of which are SQLite's own work; the batch, which saves trips to a server and has none to save here; and the [pool](#pool), which has a trial of its own.
 

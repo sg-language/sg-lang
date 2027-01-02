@@ -670,7 +670,7 @@ same bytes (choice 1794): `trials/server/http/conformance/compare.py` sends each
 the golden test `ok_http_conformance` and seven more ways of smuggling a request, on a connection of its
 own to two servers that answer alike (`echo.sg` and `hyper/`, with the same limits: a head of 8 KB, 100
 headers, a body of 1 MB checked against its length first, as axum does), and writes the statuses that come
-back and whether the server closed. On a Mac, 23 November 2026, 42 cases are the same and 20 differ:
+back and whether the server closed. On a Mac, 2 January 2027, 41 cases are the same and 21 differ:
 
 | Requests | `std/http` | hyper | Why |
 |---|---|---|---|
@@ -681,15 +681,16 @@ back and whether the server closed. On a Mac, 23 November 2026, 42 cases are the
 | `HTTP/2.0` in the request line | 505 | 400 | both refuse; 505 says why |
 | `CONNECT` | 501 | given to the program | the module makes no tunnels |
 | A request line longer than 8 KB | 414 | 431 | RFC 9112 3 asks 414 for a target too long |
-| A header line longer than 8 KB | 431, closed | 431, closed or reset | the module reads what the client still sends before it closes (choice 1787); hyper closes at once, and the reset that sends can take the answer away; the client saw a reset in each of three runs here, and for the long request line in one |
+| A header line longer than 8 KB | 431, closed | 431, closed or reset | the module reads what the client still sends before it closes (choice 1787); hyper closes at once, and the reset that sends can take the answer away; the client saw a reset in each of four runs here, and for the long request line in three |
 | A chunk of 1 MB or more announced, its bytes not sent | 413 | waits for them | the module refuses the size as it reads it |
 | A chunk size of 19 hex digits | 413 | 400 | both refuse |
+| A request line that ends in a line feed alone, before a header that ends in CR LF | 400, closed | answered, closed | a proxy that ends a line only at CR LF sees other lines in the same bytes, and so another request ([a line feed alone](../design/decisions/2026-12-02.md#bare-line-feed)) |
 | `Expect: 100-continue` with the body sent with the head | 200 | 100, then 200 | the module does not ask for a body it already has (RFC 9110 10.1.1 lets it) |
 
 Where both refuse, what they refuse is the same: a length that differs, has a sign or is a list, a folded
 line, a space before the colon, a bare CR, a zero byte, a version that is no version, a method or a header
 name that is not a token, too many headers, a chunk size that is not hex. A `Host` of an IPv6 address is
-looked at for the bytes it may hold, not for its whole form. A run takes about two minutes:
+looked at for the bytes it may hold, not for its whole form. A run takes a quarter of a minute once both servers are built:
 
 ```sh
 python3 trials/server/http/conformance/compare.py

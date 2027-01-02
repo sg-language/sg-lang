@@ -300,7 +300,7 @@ SG's programs take the least time of the three to build from nothing. After an e
 | SQLite, rows read | 1.14 / 1.35 and 1.31 / 1.49 times Rust | Our library: the driver puts each column into a list of values, and the program reads it from there | Open, with a candidate |
 | SQLite, long texts kept | 1.31 / 1.31 times the memory, in 0.55 / 0.58 of the time | The allocator gives a text past 80 KB a size rounded up | Open |
 | SQLite, 300 texts in turn, second input | 1.20 / 1.41 times Rust | 256 statements are kept, so each is prepared anew, as Rust's are, and the oldest is looked for among them all | Open, with a candidate |
-| SQLite, values of 10 MB, second input | 1.21 / 1.22 times Rust, 3.17 / 3.27 in memory | A value is copied once, out of SQLite into the row; Rust reads SQLite's own memory | Open; not all of the memory is accounted for |
+| SQLite, values of 10 MB, second input | 1.21 / 1.22 times Rust, 3.17 / 3.27 in memory | Our driver: a value is copied once, out of SQLite into the row, where Rust reads SQLite's own memory; and the bytes of the row before were let go of only after that | The memory mended since, not in these numbers ([4722](../design/decisions/2027-01-02.md#the-driver-of-sqlite-lets-go-sooner)); the copy is open |
 | PostgreSQL, 300 and 600 texts in turn, second input | 1.51 / 1.89 and 1.16 / 1.43 times the best | 256 statements are kept where the others keep 512 or all | Open, with a candidate |
 | PostgreSQL, rows of ten kinds, second input | 1.58 / 1.22 times the best | Rust's reads the connection in a task of its own; and our work for a row | Open, with a candidate |
 | PostgreSQL, a thousand rows put in by a trip | 1.15 / 1.14 times Go, 1.34 / 1.54 in processor | Our library: values go as text | Open, with a candidate |
