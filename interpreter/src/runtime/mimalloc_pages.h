@@ -17,6 +17,8 @@
      32 pieces of 64 KB are all taken is looked at once two more places have been begun: whether the program touched every one of its 512
      pages of 4 KB (`mincore`). After two places in a row that it did, every place begun is asked for as a huge page, until a place that
      is looked at was not filled.
+   - Pages of 512 KB never fill a place: an end of each is left. Where one thread alone takes them, as one that makes a table whose rows
+     are lists does, two places in a row that are filled but for such ends are enough for the places that such pages begin (choice 4723).
 
    What mimalloc reserves after the first gigabyte it takes whole and in huge pages, by its own rule: a program that came so far is not one
    that holds little. */
@@ -50,8 +52,15 @@ void sg_give_back(void) {
 /* A place is full where the program touched every one of its 512 pages. One that many threads fill, each in pages of its own for
    several sizes, has some 290 to 500 of them touched when it is looked at, and is not: as huge pages such places made a server of many
    connections hold 6% to 9% more and take 2% to 5% less time, and the memory was chosen. Where the system's own pages are larger
-   than 4 KB a place has fewer than 512 of them, and none is full. */
+   than 4 KB a place has fewer than 512 of them, and none is full, nor dense. */
 #define SG_FULL 512
+/* A page of 512 KB has up to 64 KB left at its end, where no further block of its size fits. A place is dense where no more than that was
+   left in a row, and no more than a sixteenth in all. Blocks of 64 KB leave an eighth and so make none: with them, a store of such values
+   that one connection had filled held 10% to 14% more and was no quicker. Threads that fill pages of their own side by side leave dense
+   places too, by chance, so these count only once one thread has taken more than `SG_TAKEN_ALONE` pages of 512 KB in a row. */
+#define SG_DENSE 480
+#define SG_END 16
+#define SG_TAKEN_ALONE 16
 enum { SG_UNTOUCHED, SG_SMALL, SG_LOOKED_AT, SG_HUGE };
 static struct {
     /* Where the watched gigabyte starts, and whether a piece of it has been taken: until then a later reservation takes its place. */
@@ -64,6 +73,10 @@ static struct {
     uint32_t low;
     uint32_t top;
     uint32_t full;
+    /* The dense places in a row; the thread that took the last page of 512 KB, and how many it took in a row. */
+    uint32_t dense;
+    uint32_t taken;
+    uintptr_t taker;
 } sg_pages;
 #define SG_LOAD(place) __atomic_load_n(&(place), __ATOMIC_RELAXED)
 #define SG_STORE(place, value) __atomic_store_n(&(place), value, __ATOMIC_RELAXED)
@@ -86,12 +99,16 @@ static inline int sg_mimalloc_advise(void* start, size_t size, int advice) {
     return (madvise)(start, size, MADV_HUGEPAGE);
 }
 
-/* How many of the 512 pages of a place the program has touched. */
-static inline uint32_t sg_place_touched(uintptr_t at) {
+/* How many of the 512 pages of a place the program has touched, and the most in a row that it has not. */
+static inline uint32_t sg_place_touched(uintptr_t at, uint32_t* gap) {
     unsigned char held[SG_PLACE / 4096] = { 0 };
     if (mincore((void*)at, SG_PLACE, held) != 0) return 0;
-    uint32_t count = 0;
-    for (size_t i = 0; i < sizeof held; i++) count += held[i] & 1;
+    uint32_t count = 0, row = 0;
+    for (size_t i = 0; i < sizeof held; i++) {
+        count += held[i] & 1;
+        row = held[i] & 1 ? 0 : row + 1;
+        if (row > *gap) *gap = row;
+    }
     return count;
 }
 
@@ -99,6 +116,15 @@ static inline int sg_mimalloc_protect(void* start, size_t size, int how) {
     uintptr_t first = SG_LOAD(sg_pages.first), from = (uintptr_t)start;
     if (how != (PROT_READ | PROT_WRITE) || !first || from < first || from >= first + SG_WATCHED || size == 0) return (mprotect)(start, size, how);
     SG_STORE(sg_pages.begun, 1);
+    bool medium = size == SG_PAGE_OF_MEDIUM;
+    if (medium) {
+        static _Thread_local char mine;
+        if (SG_LOAD(sg_pages.taker) != (uintptr_t)&mine) {
+            SG_STORE(sg_pages.taker, (uintptr_t)&mine);
+            SG_STORE(sg_pages.taken, 0);
+        }
+        (void)__atomic_fetch_add(&sg_pages.taken, 1, __ATOMIC_RELAXED);
+    }
     uintptr_t starts = from - first, ends = starts + size > SG_WATCHED ? SG_WATCHED : starts + size;
     /* First the places that are whole and have two begun above them, the ones this call begins among those: what the program made of them. */
     uint32_t top = SG_LOAD(sg_pages.top), low = SG_LOAD(sg_pages.low), last = (uint32_t)((ends - 1) / SG_PLACE);
@@ -109,16 +135,19 @@ static inline int sg_mimalloc_protect(void* start, size_t size, int how) {
         if (state == SG_SMALL && SG_LOAD(sg_pages.pieces[place]) == SG_PIECES_ALL) {
             uint8_t small = SG_SMALL;
             if (__atomic_compare_exchange_n(&sg_pages.state[place], &small, SG_LOOKED_AT, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-                if (sg_place_touched(first + (uintptr_t)place * SG_PLACE) >= SG_FULL) (void)__atomic_fetch_add(&sg_pages.full, 1, __ATOMIC_RELAXED);
+                uint32_t gap = 0, touched = sg_place_touched(first + (uintptr_t)place * SG_PLACE, &gap);
+                if (touched >= SG_FULL) (void)__atomic_fetch_add(&sg_pages.full, 1, __ATOMIC_RELAXED);
                 else SG_STORE(sg_pages.full, 0);
+                if (touched >= SG_DENSE && gap <= SG_END) (void)__atomic_fetch_add(&sg_pages.dense, 1, __ATOMIC_RELAXED);
+                else SG_STORE(sg_pages.dense, 0);
             }
             state = SG_LOOKED_AT;
         }
         if (state == SG_SMALL || state == SG_UNTOUCHED) leading = false;
         else if (leading) SG_STORE(sg_pages.low, place + 1);
     }
-    bool alone = size != SG_PAGE_OF_SMALL && size != SG_PAGE_OF_MEDIUM;
-    bool filling = SG_LOAD(sg_pages.full) >= 2;
+    bool alone = size != SG_PAGE_OF_SMALL && !medium;
+    bool filling = SG_LOAD(sg_pages.full) >= 2 || (medium && SG_LOAD(sg_pages.dense) >= 2 && SG_LOAD(sg_pages.taken) > SG_TAKEN_ALONE);
     for (uintptr_t place = starts / SG_PLACE; place <= last; place++) {
         uintptr_t base = place * SG_PLACE, inside_from = starts > base ? starts : base, inside_to = ends < base + SG_PLACE ? ends : base + SG_PLACE;
         uint32_t from_piece = (uint32_t)((inside_from - base) / SG_PIECE), to_piece = (uint32_t)((inside_to - base + SG_PIECE - 1) / SG_PIECE);

@@ -9812,26 +9812,46 @@ fn memory_told(program: &Path, count: &str) -> String {
     maps
 }
 
-/// The KB a program holds, while it waits for a line, in the memory that asks for huge pages (`hg`) in such pages, and in the
-/// memory that asks for none (`nh`).
+/// What a program holds while it waits for a line: the KB of its memory that asks for huge pages (`hg`) and of what asks for none
+/// (`nh`), and whether any of the first was given them. What asks is the allocator's to decide, and comes out alike in every run.
+/// The system may refuse what is asked, and refuses all of it at times, where its free memory lies in pieces, as it does after a
+/// build; so where it refused anything meanwhile (`thp_fault_fallback`), to whatever program, `given` says nothing and is true.
 #[cfg(target_os = "linux")]
-fn held_in_pages(program: &Path, count: &str) -> (u64, u64) {
-    let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
-    for line in memory_told(program, count).lines() {
+struct Held {
+    asks: u64,
+    given: bool,
+    in_small: u64,
+}
+
+/// What `program`, told `count`, holds in which pages.
+#[cfg(target_os = "linux")]
+fn held_in_pages(program: &Path, count: &str) -> Held {
+    let refused = || {
+        let counts = std::fs::read_to_string("/proc/vmstat").unwrap();
+        counts.lines().find_map(|line| line.strip_prefix("thp_fault_fallback ")?.parse::<u64>().ok())
+    };
+    let before = refused();
+    let told = memory_told(program, count);
+    let mut held = Held { asks: 0, given: refused() != before, in_small: 0 };
+    let (mut rss, mut huge) = (0, 0);
+    for line in told.lines() {
         let mut words = line.split_whitespace();
         let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
         match name {
             "Rss:" => rss = first.parse::<u64>().unwrap(),
             "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
-            "VmFlags:" if line.contains(" hg") => in_huge += huge,
-            "VmFlags:" if line.contains(" nh") => in_small += rss,
+            "VmFlags:" if line.contains(" hg") => {
+                held.asks += rss;
+                held.given |= huge > 0;
+            }
+            "VmFlags:" if line.contains(" nh") => held.in_small += rss,
             _ => {}
         }
     }
-    (in_huge, in_small)
+    held
 }
 
-/// Whether the tests of choice 4436 have something to tell apart: a compiler, and a system that gives huge pages of 2 MB to a
+/// Whether the tests of choices 4436 and 4723 have something to tell apart: a compiler, and a system that gives huge pages of 2 MB to a
 /// program that asks for them. `mimalloc_pages.h` counts the pages of 4 KB of a place of 2 MB, so where the system's pages are
 /// of another size it leaves the first gigabyte in them.
 #[cfg(target_os = "linux")]
@@ -9873,10 +9893,10 @@ fn a_small_program_takes_no_huge_page() {
 }
 ";
     let names = built_for_pages("a_small_program_takes_no_huge_page", program);
-    let (in_huge, in_small) = held_in_pages(&names, "1000");
-    assert!(in_huge == 0 && in_small > 0, "a small program holds {in_huge} KB in huge pages, {in_small} KB in small ones");
-    let (in_huge, _) = held_in_pages(&names, "2000000");
-    assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
+    let Held { asks, in_small, .. } = held_in_pages(&names, "1000");
+    assert!(asks == 0 && in_small > 0, "a small program asks for huge pages for {asks} KB, and holds {in_small} KB in small ones");
+    let Held { asks, given, .. } = held_in_pages(&names, "2000000");
+    assert!(asks >= 16 << 10 && given, "a large program asks for huge pages for {asks} KB, some given: {given}");
 }
 
 /// Choice 4436: on Linux a program whose tasks start other programs takes none of its memory in huge pages either, though each
@@ -9921,8 +9941,8 @@ Result<void, ProcessError> main(List<string> args) {
 }
 ";
     let starts = built_for_pages("a_program_of_tasks_that_start_others_takes_no_huge_page", program);
-    let (in_huge, in_small) = held_in_pages(&starts, "80");
-    assert!(in_huge == 0 && in_small > 0, "a program that starts others holds {in_huge} KB in huge pages, {in_small} KB in small ones");
+    let Held { asks, in_small, .. } = held_in_pages(&starts, "80");
+    assert!(asks == 0 && in_small > 0, "a program that starts others asks for huge pages for {asks} KB, and holds {in_small} KB in small ones");
 }
 
 /// Choice 4436: on Linux a block the program asks for alone, as the room of a list or the table of a map is, lies in huge pages
@@ -9946,9 +9966,85 @@ fn a_large_block_lies_in_huge_pages() {
 }
 ";
     let numbers = built_for_pages("a_large_block_lies_in_huge_pages", program);
-    // 16 MB, of which the system may refuse a page or two.
-    let (in_huge, _) = held_in_pages(&numbers, "2000000");
-    assert!(in_huge >= 8 << 10, "a list of 16 MB holds {in_huge} KB in huge pages");
+    let Held { asks, given, .. } = held_in_pages(&numbers, "2000000");
+    assert!(asks >= 8 << 10 && given, "a list of 16 MB asks for huge pages for {asks} KB, some given: {given}");
+}
+
+/// Choice 4723: on Linux a table whose rows are lists of their own lies in huge pages once one thread has filled some of it. Its
+/// rows are of more than 10 KB, so they lie in the allocator's pages of 512 KB, which are never filled to their end: by the rule
+/// for places filled whole the table got none.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_table_one_thread_fills_lies_in_huge_pages() {
+    if !gives_huge_pages() {
+        return;
+    }
+    let program = "void main(List<string> args) {
+    var count = int.parse(args[0]) ?? 0
+    var table = List<List<double>>()
+    for _ in 0..count {
+        var row = List<double>.withCapacity(3000)
+        for column in 0..3000 {
+            row.add((double)column)
+        }
+        table.add(row)
+    }
+    print(table.length())
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+}
+";
+    let table = built_for_pages("a_table_one_thread_fills_lies_in_huge_pages", program);
+    // Of the 48 MB some 14 lie in small pages: the first places, which show that the program fills them, and those where the list
+    // of the rows grew, in blocks that it left.
+    let Held { asks, given, .. } = held_in_pages(&table, "2000");
+    assert!(asks >= 24 << 10 && given, "a table of 48 MB asks for huge pages for {asks} KB, some given: {given}");
+}
+
+/// Choice 4723: on Linux the same rows take no huge page where two threads fill them side by side, as those of a server fill a
+/// store: each then has pages of the allocator of its own, and how full the places of both come out is chance. Here the two take
+/// turns, row by row, and leave every place as full as one thread alone would, so what is held to is that the threads are told apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn rows_two_threads_fill_side_by_side_take_no_huge_page() {
+    if !gives_huge_pages() {
+        return;
+    }
+    let program = "List<List<double>> filled(int count, int mine, shared atomic int turn) {
+    var table = List<List<double>>()
+    while table.length() < count {
+        var now = turn.load()
+        if now % 2 != mine {
+            turn.wait(now)
+            continue
+        }
+        var row = List<double>.withCapacity(3000)
+        for column in 0..3000 {
+            row.add((double)column)
+        }
+        table.add(row)
+        _ = turn.fetchAdd(1)
+        turn.notifyAll()
+    }
+    return table
+}
+
+void main(List<string> args) {
+    var count = int.parse(args[0]) ?? 0
+    var turn = new shared atomic 0
+    var beside = Task.run(filled, count / 2, 1, share turn)
+    var table = filled(count / 2, 0, share turn)
+    var other = beside.wait()
+    print(table.length() + other.length())
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+}
+";
+    let rows = built_for_pages("rows_two_threads_fill_side_by_side_take_no_huge_page", program);
+    let Held { asks, in_small, .. } = held_in_pages(&rows, "2000");
+    assert!(asks == 0 && in_small >= 40 << 10, "rows of two threads ask for huge pages for {asks} KB, and hold {in_small} KB in small ones");
 }
 
 /// Choice 4436: what the allocator reserves after its first gigabyte it takes whole, as memory that can be written to and asks
