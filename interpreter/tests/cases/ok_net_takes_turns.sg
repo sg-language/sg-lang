@@ -1,0 +1,166 @@
+// A task whose calls of the network never have to wait holds up no other (choice 4705). Four tasks in
+// turn have a connection or a socket on which there is always more to do: one receives what a thread
+// sends as fast as it can, one reads its lines, one sends to a thread that takes all there is, and one
+// takes datagrams. Each computes a little for every call, so the other side is always ahead of it. Beside
+// each of them a second connection is asked ten times and answers. `compiled_small_pools` runs this on a
+// pool of one thread as well, which the first task kept until the other side gave up, after five seconds,
+// before it gave its turn away.
+const long GiveUp = 5000
+const int Asks = 10
+
+void compute() {
+    var start = Instant.now()
+    while start.elapsed().microseconds() < 300 {
+    }
+}
+
+// Threads of their own, until the other side closes.
+int feed(string address) {
+    var piece = List<byte>.repeat(120, 65536)
+    for i in 0..64 {
+        piece[i * 1024] = 10
+    }
+    var start = Instant.now()
+    var to = match TcpStream.connect(address) {
+        Ok(stream) => stream
+        Error(_) => return 1
+    }
+    while start.elapsed().milliseconds() < GiveUp {
+        match to.writeBytes(piece[..]) {
+            Ok => {}
+            Error(_) => return 0
+        }
+    }
+    return 2
+}
+
+int drain(string address) {
+    var buffer = List<byte>.repeat(0, 262144)
+    var start = Instant.now()
+    var from = match TcpStream.connect(address) {
+        Ok(stream) => stream
+        Error(_) => return 1
+    }
+    while start.elapsed().milliseconds() < GiveUp {
+        match from.readBytes(ref buffer[..]) {
+            Ok(0) => return 0
+            Ok(_) => {}
+            Error(_) => return 0
+        }
+    }
+    return 2
+}
+
+// Datagrams to `to`, until it is told to stop.
+int floods(SocketAddress to, CancellationToken stop) {
+    var piece = List<byte>.repeat(120, 1000)
+    var start = Instant.now()
+    var from = match UdpSocket.bind("127.0.0.1:0") {
+        Ok(socket) => socket
+        Error(_) => return 1
+    }
+    while start.elapsed().milliseconds() < GiveUp {
+        if stop.isCancelled() {
+            return 0
+        }
+        // What finds no room there is lost, as datagrams are.
+        _ = from.sendTo(piece[..], to)
+    }
+    return 2
+}
+
+async void receives(TcpStream from, CancellationToken stop) {
+    var buffer = List<byte>.repeat(0, 65536)
+    while true {
+        match await from.readBytesAsync(ref buffer[..], stop) {
+            Ok(0) => break
+            Ok(_) => compute()
+            Error(_) => break
+        }
+    }
+}
+
+async void readsLines(TcpStream from, CancellationToken stop) {
+    var reader = from.reader()
+    var line = ""
+    while true {
+        match await reader.readLineAsync(ref line, stop) {
+            Ok(true) => compute()
+            Ok(false) => break
+            Error(_) => break
+        }
+    }
+}
+
+async void sends(TcpStream to, CancellationToken stop) {
+    var piece = List<byte>.repeat(120, 65536)
+    while true {
+        match await to.writeBytesAsync(piece[..], stop) {
+            Ok => compute()
+            Error(_) => break
+        }
+    }
+}
+
+async void takesDatagrams(UdpSocket at, CancellationToken stop) {
+    var buffer = List<byte>.repeat(0, 2048)
+    while true {
+        match await at.receiveFromAsync(ref buffer[..], stop) {
+            Ok(_) => compute()
+            Error(_) => break
+        }
+    }
+}
+
+async Result<void, IoError> answers(TcpStream conn) {
+    var buffer = byte[16](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            return Ok()
+        }
+        try await conn.writeBytesAsync(buffer[0..n])
+    }
+}
+
+async Result<void, IoError> asks(TcpStream conn, string what) {
+    var buffer = byte[16](0)
+    var start = Instant.now()
+    for _ in 0..Asks {
+        try await conn.writeBytesAsync("asked".asBytes())
+        _ = try await conn.readBytesAsync(ref buffer)
+    }
+    print($"{Asks} answers beside one that {what}, {(start.elapsed().milliseconds() < GiveUp - 1000 ? "in time" : "late")}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    for way in 0..3 {
+        var other = way == 2 ? Task.run(drain, address.clone()) : Task.run(feed, address.clone())
+        var busy = try await listener.acceptAsync()
+        var client = try await TcpStream.connectAsync(address)
+        var answering = answers(try await listener.acceptAsync())
+        var stop = CancellationSource()
+        var working = way == 0 ? receives(busy, stop.token()) : way == 1 ? readsLines(busy, stop.token()) : sends(busy, stop.token())
+        try await asks(client, way == 0 ? "receives" : way == 1 ? "reads lines" : "sends")
+        stop.cancel()
+        await working
+        try await answering
+        print($"the other side {(await other == 0 ? "was there until the end" : "gave up")}")
+    }
+
+    var socket = try UdpSocket.bind("127.0.0.1:0")
+    var stop = CancellationSource()
+    var other = Task.run(floods, socket.localAddress(), stop.token())
+    var client = try await TcpStream.connectAsync(address)
+    var answering = answers(try await listener.acceptAsync())
+    var working = takesDatagrams(socket, stop.token())
+    try await asks(client, "takes datagrams")
+    stop.cancel()
+    await working
+    try await answering
+    print($"the other side {(await other == 0 ? "was there until the end" : "gave up")}")
+    return Ok()
+}

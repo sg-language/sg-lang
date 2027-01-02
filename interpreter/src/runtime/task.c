@@ -1664,6 +1664,11 @@ static bool sg_pool_long = false;
 static _Thread_local sg_worker* sg_worker_now = NULL;
 static _Thread_local bool sg_lifo_on = true;
 static _Thread_local bool sg_driving_now = false;
+/* How many calls of the network the task on this thread has had done without a wait since it went on,
+   when its first look at the clock was, and whether it has made way for the others (`sg_at_once`). */
+static _Thread_local uint32_t sg_at_once_now = 0;
+static _Thread_local int64_t sg_at_once_since = 0;
+static _Thread_local bool sg_made_way_now = false;
 #if SG_BLOCKS_KEPT
 /* A block of `units` for a thread of the pool that keeps none: the first of a run on its way, whose others it keeps, or a new one. */
 SG_COLD static void* sg_block_more(sg_worker* w, uint8_t units) {
@@ -2432,6 +2437,11 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
     bool searching = true;
     int skip = 0;
     for (uint32_t tick = 1;; tick++) {
+        /* After a task that made way, the look at the shared queue and the sockets of every 61 tasks. */
+        if (sg_made_way_now) {
+            sg_made_way_now = false;
+            tick += SG_POOL_EVERY - tick % SG_POOL_EVERY;
+        }
         sg_task* job = sg_pool_next(w, tick);
         /* Its own sockets before another thread's tasks, which run better where they are; after a
            look that found nothing, the next SG_LOOK_SKIP are left out, the call wasted. */
@@ -2726,6 +2736,26 @@ static inline bool sg_turn_ready(sg_turn* y) {
     sg_turn_now = true;
     return false;
 }
+/* Whether the task makes way for the others of its thread before one more call of the network (choice 4705).
+   Bytes can come as fast as they are read, and a task that never waits for them keeps its thread for as long
+   as they do: whoever had that thread waited for the end of somebody's upload. Once its calls have been done
+   without a wait for `SG_AT_ONCE_MOST` nanoseconds it goes behind them, as one that yields does. Only every
+   fourth call asks for the time: a task that makes a call or two and waits pays nothing. Some keep their
+   thread for `times` as long (`sg_net_times`). */
+#ifndef SG_AT_ONCE_MOST
+#define SG_AT_ONCE_MOST 100000
+#endif
+#ifndef SG_AT_ONCE_EVERY
+#define SG_AT_ONCE_EVERY 4
+#endif
+static bool sg_at_once(int times) {
+    if (++sg_at_once_now % SG_AT_ONCE_EVERY != 0) return false;
+    int64_t now = sg_monotonic();
+    if (sg_at_once_now == SG_AT_ONCE_EVERY) sg_at_once_since = now;
+    if (now - sg_at_once_since < (int64_t)times * SG_AT_ONCE_MOST) return false;
+    sg_made_way_now = true;
+    return true;
+}
 #if SG_TURNS
 /* `await System.startInTurnAsync()` (choices 4416 and 4547): a task in its first run leaves its thread, as one
    that yields does, and goes on with a turn of `sg_turns` or waits for one (`sg_pool_queue`); one that has a
@@ -2743,8 +2773,11 @@ static void sg_pool_queue(sg_task* job) {
     sg_worker* w = sg_worker_now;
     if (w && !sg_driving_now) {
         const char* at = job->at;
+        /* One that made way goes on here where nobody waits, and no thread is woken to take it; not one in
+           its first run, beside which the task that started it goes on. */
+        bool alone = sg_made_way_now && !sg_job_now && sg_pool_idle();
         sg_ring_push(w, job);
-        sg_pool_notify(at);
+        if (!alone) sg_pool_notify(at);
         return;
     }
     if (w) {
@@ -2758,9 +2791,13 @@ static void sg_pool_queue(sg_task* job) {
 static const char* sg_job_run(sg_task* job) {
     sg_task* outer_job = sg_job_now;
     sg_task* outer_task = sg_task_now;
+    /* Of the task that starts this one: a call it has begun may be waiting for its turn (`sg_wait_turn`). */
+    bool outer_turn = sg_turn_now;
     for (;;) {
         sg_job_now = job;
         sg_task_now = job;
+        sg_at_once_now = 0;
+        sg_turn_now = false;
 #if SG_UNWIND
         /* It may be given to a group while it runs: asked when it panics (`sg_isolates`). */
         bool ended = sg_bounded_poll(job);
@@ -2769,6 +2806,8 @@ static const char* sg_job_run(sg_task* job) {
 #endif
         sg_job_now = outer_job;
         sg_task_now = outer_task;
+        bool yields = sg_turn_now;
+        sg_turn_now = outer_turn;
 #if SG_TURNS
         if (__builtin_expect(job->turn != SG_TURN_NONE, 0)) sg_turn_ran(job);
 #endif
@@ -2783,8 +2822,7 @@ static const char* sg_job_run(sg_task* job) {
         }
         const char* at = job->wait_at;
         /* Nothing else wakes a task that yields; one woken meanwhile (a cut) runs once queued. */
-        if (__builtin_expect(sg_turn_now, 0)) {
-            sg_turn_now = false;
+        if (__builtin_expect(yields, 0)) {
             __atomic_store_n(&job->state, SG_QUEUED, __ATOMIC_SEQ_CST);
             sg_pool_queue(job);
             return at;

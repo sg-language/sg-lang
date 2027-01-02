@@ -1728,10 +1728,6 @@ const nint HttpExpectBytes = 1048576
 const int HttpExpectWait = 1000
 // What is let go of of a body nobody read before the next request, at most (proposal 2).
 const nint HttpClientLetGo = 65536
-// The most a piece of a body grows to while its source fills it (choice 4674): each piece is a read and a
-// write, for which the tasks of both ends wake. An answer of a server keeps to `HttpCopyPiece`, for its
-// clients are many, and a slow one holds its piece until it has taken it.
-const nint HttpClientPiece = 262144
 // The most answers of 1xx before a final one.
 const int HttpClientMostInterim = 16
 // The longest line of a chunk's size, with its extensions.

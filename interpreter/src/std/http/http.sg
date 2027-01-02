@@ -2305,7 +2305,8 @@ struct HttpWriting {
         while true {
             var end = part.length()
             if this.rate() > 0 && end - at > HttpRatePiece {
-                end = at + HttpRatePiece
+                // With what waits it fills whole records of TLS.
+                end = at + HttpRatePiece - this.out.length() % 16384
             }
             var last = end == part.length() && this.answer == HttpAnswerState.Answered
             if !try await this.sendTimedAsync(ref stream, part[at..end], last, token) {
@@ -2467,7 +2468,7 @@ struct HttpWriting {
 // What `writeFromAsync` still takes of its source (choice 4675), for an answer and for the body of a
 // request. The source is looked at and read apart from the connection its bytes go to, since it may
 // be the body of the very request that is answered.
-struct HttpCopy {
+struct HttpCopy : IDisposable {
     // The bytes still to come; -1 for all there are.
     long left
     // A source that ends before they came is `InvalidInput`.
@@ -2545,9 +2546,17 @@ struct HttpCopy {
         if size >= 0 && this.most < HttpCopyPiece {
             this.most = HttpCopyPiece
         }
+        if this.block.isEmpty() && this.top == HttpClientPiece && size >= HttpClientPiece {
+            // One that is at hand costs nothing, so the source need not fill a smaller one first.
+            var kept = keptBlock()
+            if kept is not null {
+                this.block = kept
+                this.most = HttpClientPiece
+            }
+        }
         var room = size >= 0 ? (nint)size.min(this.most).max(1) : this.most
         if room > this.block.length() {
-            this.block = List<byte>.repeat(0, room)
+            this.block = (room == HttpClientPiece ? keptBlock() : null) ?? List<byte>.repeat(0, room)
         }
         var n = try await source.readBytesAsync(ref this.block[0..room], token)
         if n == 0 {
@@ -2571,6 +2580,20 @@ struct HttpCopy {
     // and goes with what waits, for which no time has to be taken first.
     bool asks(read this, long known) {
         return this.bySystem && known >= HttpSystemLeast
+    }
+
+    // A large block goes to the next copy, with zeros in it, as a new one has: what a source says it gave is
+    // believed, and bytes of another body are not to go out with it.
+    void dispose(ref this) {
+        if this.block.length() == HttpClientPiece {
+            var block = this.block.replace(List<byte>())
+            Memory.zeroSecurely(ref block[..])
+            lock KeptBlocks as kept {
+                if kept.length() < MostKeptBlocks {
+                    kept.add(block)
+                }
+            }
+        }
     }
 
     // Counts bytes that were read, or sent by the system.
@@ -2598,6 +2621,22 @@ struct HttpCopy {
 // The piece a source is read and sent in, and the first of one that does not say how much it has.
 const nint HttpCopyPiece = 65536
 const nint HttpCopyFirst = 4096
+// The most a piece of the body of a request grows to while its source fills it (choice 4674): each piece is a
+// read and a write, for which the tasks of both ends wake. An answer of a server keeps to `HttpCopyPiece`, for
+// its clients are many, and a slow one holds its piece until it has taken it.
+const nint HttpClientPiece = 262144
+
+// Blocks of `HttpClientPiece` no copy has now, for the next that needs one: a new one comes from the system
+// page by page, and is in no cache of the processor (choice 4704).
+static locked List<List<byte>> KeptBlocks = List<List<byte>>()
+const nint MostKeptBlocks = 8
+
+List<byte>? keptBlock() {
+    lock KeptBlocks as kept {
+        return kept.removeLast()
+    }
+}
+
 // The least of a file the system is asked to send, as `SG_FILE_LEAST` in `runtime/send_file.c` has it.
 const long HttpSystemLeast = 32768
 

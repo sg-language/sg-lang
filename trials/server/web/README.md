@@ -98,7 +98,8 @@ One connection carries many requests at once, each a stream of its own, and the 
   stands a quantum computer: Go and Rust take it, and SG does not have it. Rust takes the cipher a client names first, which is AES-256-GCM with `oha`. And with what `h2load` offers, Rust asks for the first message again to have P-384, a turn more for each
   handshake. So the two servers of Go are told the group (`CurvePreferences`), and the two of Rust the group and the cipher; SG takes these by itself. They are told in the servers and not in the tools, since `oha` has no word for either, and a server
   answers every tool the same so. It is what [the trials of TLS](../../std/crypto.md) do. What the exchange of keys that stands a quantum computer costs Go and Rust is not measured here.
-- **No session of TLS is taken up again**, in any of the five: `h2load` does not ask for it.
+- **A client that comes back takes its session of TLS up again where the server gave it a ticket for that**, and checks no certificate then. The servers of Go and Rust give tickets unless they are told not to, and `std.tls` gives none yet. `h2load` keeps the ticket, so in `https` every new connection to SG is a whole handshake, and to the others
+  only the first of each client. What asks is the one with no time left there, so that is what the row shows: hyper that was told to give no tickets had 0.95, 0.96 and 1.00 times the answers of SG (two Xeon 6975P-C and a Neoverse N2), and with them 1.15, 1.14 and 1.20 times.
 
 **Left out:** clients that break off, crawl or flood the server, and long runs, which have [a page of their own](../trouble.md); files, which have [a lane of their own](../files); a database behind the server, which has [a trial of its own](../sql/README.md); compression, which [`bytes`](../../std/bytes.md) has; bodies and events over HTTP/2, which `--check` holds to their bytes and nothing times; and a router, since `std` has none.
 

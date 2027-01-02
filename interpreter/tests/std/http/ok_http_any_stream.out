@@ -19,6 +19,13 @@ a byte at a read:
     x * 20000HTTP/1.1 200 OK
     /c body 2HTTP/1.1 200 OK
     /d body 0
+an answer of 150000 bytes:
+  closeAsync of the stream: 0 writes, 3 of pieces, 150125 bytes
+    65536 bytes at once
+    65536 bytes at once
+    19053 bytes at once
+    HTTP/1.1 200 OK
+    x * 150000
 a stream whose closing fails:
   closeAsync of the stream: 1 writes, 0 of pieces, 110 bytes
     HTTP/1.1 200 OK
