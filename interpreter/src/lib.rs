@@ -493,7 +493,7 @@ pub fn run(src: &str, out: &mut (dyn Write + Send)) -> Result<(), Stop> {
 /// and the standard error of this process.
 pub fn run_sources(sources: &Sources, out: &mut (dyn Write + Send)) -> Result<(), Stop> {
     let mut err = std::io::stderr();
-    run_sources_in(sources, out, World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err })
+    run_sources_in(sources, out, World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, own_streams: false, err: &mut err })
 }
 
 /// Parses, checks and runs the program in the world it is given: its command line, its input
@@ -507,7 +507,7 @@ pub fn run_sources_in(sources: &Sources, out: &mut (dyn Write + Send), world: Wo
 
 /// The test command for a program that is one text; `path` names it in the messages.
 pub fn run_tests(src: &str, path: &str, out: &mut (dyn Write + Send)) -> Result<bool, Stop> {
-    test_sources(&Sources::single(src, path), out)
+    test_sources(&Sources::single(src, path), out, false)
 }
 
 /// The names of the tests the test command would run, in the order they are written, when the
@@ -519,12 +519,13 @@ pub fn test_names(sources: &Sources) -> Option<Vec<String>> {
 }
 
 /// The test command: parses and checks the program with its `test` blocks and runs each of
-/// them. The report goes to `out`. Gives `true` if no test failed.
-pub fn test_sources(sources: &Sources, out: &mut (dyn Write + Send)) -> Result<bool, Stop> {
+/// them. The report goes to `out`, which is the output of the process where `own_streams` says so
+/// (see `World::own_streams`). Gives `true` if no test failed.
+pub fn test_sources(sources: &Sources, out: &mut (dyn Write + Send), own_streams: bool) -> Result<bool, Stop> {
     on_large_stack(|| {
         let prog = check_all(sources, true)?;
         let mut err = std::io::stderr();
-        let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };
+        let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, own_streams, err: &mut err };
         let (_, failed) = interp::run_tests(&prog, sources, out, world)?;
         Ok(failed == 0)
     })
@@ -908,7 +909,7 @@ pub(crate) fn on_large_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
 pub(crate) fn run_on_stack(src: &str, out: &mut (dyn Write + Send), bytes: usize) -> Result<(), Stop> {
     let sources = Sources::single(src, "");
     let mut err = std::io::stderr();
-    let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };
+    let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, own_streams: false, err: &mut err };
     on_stack(bytes, || {
         let prog = check_all(&sources, false)?;
         interp::run_program(&prog, &sources, out, world)

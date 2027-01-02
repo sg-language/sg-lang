@@ -1304,7 +1304,7 @@ test \"written before it\" {
         let json = STD_MODULES.iter().find(|inner| inner.name == "json").expect("std has json");
         sources.add("<built-in>/std/json/probe.sg".to_string(), json.module, probe, true, std_module_map(json));
         let mut out = Vec::new();
-        let passed = match crate::test_sources(&sources, &mut out) {
+        let passed = match crate::test_sources(&sources, &mut out, false) {
             Ok(passed) => passed,
             Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
             Err(_) => panic!("the tests stop"),
@@ -1378,7 +1378,7 @@ test \"random bytes as the draft puts them, over P-384\" {
         let crypto = STD_MODULES.iter().find(|inner| inner.name == "crypto").expect("std has crypto");
         sources.add("<built-in>/std/crypto/probe.sg".to_string(), crypto.module, probe, true, std_module_map(crypto));
         let mut out = Vec::new();
-        let passed = match crate::test_sources(&sources, &mut out) {
+        let passed = match crate::test_sources(&sources, &mut out, false) {
             Ok(passed) => passed,
             Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
             Err(_) => panic!("the tests stop"),
@@ -1398,7 +1398,7 @@ test \"random bytes as the draft puts them, over P-384\" {
         let internal = STD_MODULES.iter().find(|inner| inner.name == "internal").expect("std has internal");
         sources.add("<built-in>/std/internal/probe.sg".to_string(), internal.module, probe, true, std_module_map(internal));
         let mut out = Vec::new();
-        let passed = match crate::test_sources(&sources, &mut out) {
+        let passed = match crate::test_sources(&sources, &mut out, false) {
             Ok(passed) => passed,
             Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
             Err(_) => panic!("the tests stop"),
@@ -1418,7 +1418,7 @@ test \"random bytes as the draft puts them, over P-384\" {
         let http = STD_MODULES.iter().find(|inner| inner.name == "http").expect("std has http");
         sources.add("<built-in>/std/http/probe.sg".to_string(), http.module, probe, true, std_module_map(http));
         let mut out = Vec::new();
-        let passed = match crate::test_sources(&sources, &mut out) {
+        let passed = match crate::test_sources(&sources, &mut out, false) {
             Ok(passed) => passed,
             Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
             Err(_) => panic!("the tests stop"),

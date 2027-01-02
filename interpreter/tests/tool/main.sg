@@ -160,8 +160,11 @@ async Result<void, IoError> main(List<string> args) {
                 exit(5)
             }
             "child" => {
+                // It writes nothing, and holds no output of ours: who waits for the end of one is not held up by it.
                 var command = Command("sg-test-tool")
                 command.arg("sleep=60000")
+                command.discardOutput()
+                command.discardError()
                 var child = try command.start()
                 try await Stdout.writeLineAsync($"{child.id()}")
                 try await Stdout.flushAsync()
