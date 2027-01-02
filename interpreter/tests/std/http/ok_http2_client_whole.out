@@ -65,8 +65,17 @@ Long:
   the server saw 1 connection(s), resets: 1 1
 Slow:
   its length told: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Slow:
   without a length: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Slow:
   its length told, by parts: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Slow:
   without a length, by parts: 30000 bytes
   the next: 5 bytes
   the server saw 1 connection(s), resets: none

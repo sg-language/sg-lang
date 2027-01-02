@@ -205,7 +205,7 @@ async bool answers(ref TcpStream client, Scene scene, byte stream, bool tells) {
                     return false
                 }
                 out.clear()
-                await Task.delay(100)
+                await Task.delay(200)
             }
         }
         Silent => data(ref out, stream, ref at, 16000, false)
@@ -269,14 +269,26 @@ async string serve(Scene scene, Sender<int> opened, CancellationToken token) {
     }
 }
 
-async string asks(Scene scene, int port) {
-    var api = new shared client(HttpClientConnectionOptions { maxBodyBytes = 50000, idleTimeout = 600 })
+// How long the server of a scene may be silent: no limit that a slow machine comes to, but where the time is what the
+// scene is about.
+int limit(Scene scene) {
+    match scene {
+        Slow => return 1500
+        Silent => return 600
+        _ => return 30000
+    }
+}
+
+// Asks in the ways from `first` up to `end`: 0 and 1 whole, 2 and 3 by parts; 0 and 2 with the length told.
+async string asks(Scene scene, int port, int first, int end) {
+    var api = new shared client(HttpClientConnectionOptions { maxBodyBytes = 50000, idleTimeout = limit(scene) })
     var out = $"{scene}:\n".toString()
-    for how in 0..4 {
+    for how in first..end {
         var began = Instant.now()
         var request = to(port, how % 2 == 0 ? HttpMethod.Get : HttpMethod.Post, "/")
         var body = how < 2 ? await whole(api, request, CancellationToken.None) : await parts(api, request, CancellationToken.None)
-        var waited = scene == Scene.Silent ? (began.elapsed().milliseconds() >= 600 ? ", after the time it may take" : ", too soon") : ""
+        // On Linux a limit may come some milliseconds early (choice 3731).
+        var waited = scene == Scene.Silent ? (began.elapsed().milliseconds() >= 580 ? ", after the time it may take" : ", too soon") : ""
         out.write($"  {(how % 2 == 0 ? "its length told" : "without a length")}{(how < 2 ? "" : ", by parts")}: {said(body)}{waited}\n")
     }
     out.write($"  the next: {said(await whole(api, to(port, HttpMethod.Delete, "/"), CancellationToken.None))}\n")
@@ -295,12 +307,12 @@ async string leaves(int port) {
     return out
 }
 
-async string handWritten(Scene scene, bool leaving) {
+async string handWritten(Scene scene, int first, int end, bool leaving) {
     var opened = Channel<int>(1)
     var stop = CancellationSource()
     var serving = serve(scene, opened.sender(), stop.token())
     var port = await opened.receiveAsync() ?? panic("a port")
-    var out = leaving ? await leaves(port) : await asks(scene, port)
+    var out = leaving ? await leaves(port) : await asks(scene, port, first, end)
     stop.cancel()
     var saw = await serving
     // A request whose answer ends with its connection before its call reads the head is sent once more.
@@ -319,12 +331,16 @@ async void main() {
     await served(port)
     stop.cancel()
     await running
-    // All at once, since most of them wait.
-    var scenes = List<Task<string>>()
-    for scene in (List<Scene> { Scene.Odd, Scene.Trailers, Scene.Past, Scene.Reset, Scene.Closed, Scene.Short, Scene.Long, Scene.Slow, Scene.Silent }) {
-        scenes.add(handWritten(scene, false))
+    for scene in (List<Scene> { Scene.Odd, Scene.Trailers, Scene.Past, Scene.Reset, Scene.Closed, Scene.Short, Scene.Long }) {
+        print((await handWritten(scene, 0, 4, false))[..^1])
     }
-    scenes.add(handWritten(Scene.Silent, true))
+    // Those that wait, at once, and only when the others have ended: a machine busy with them is taken for a silent server.
+    var scenes = List<Task<string>>()
+    for how in 0..4 {
+        scenes.add(handWritten(Scene.Slow, how, how + 1, false))
+    }
+    scenes.add(handWritten(Scene.Silent, 0, 4, false))
+    scenes.add(handWritten(Scene.Silent, 0, 0, true))
     for out in await Task.whenAll(scenes) {
         print(out[..^1])
     }
