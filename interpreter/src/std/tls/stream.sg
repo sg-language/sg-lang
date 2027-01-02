@@ -127,6 +127,8 @@ public struct TlsInfo : IClonable {
 const int HandshakeMilliseconds = 10000
 // How long `closeAsync` waits for the stream to take the `CloseNotify`, as Go's `tls.Conn` does.
 const int CloseMilliseconds = 5000
+// How long a client that only wrote waits for its server to close (`hearOutAsync`), as a server of HTTP waits for its client.
+const int HearOutMilliseconds = 2000
 
 // A connection of TLS 1.3 or 1.2 over the stream `S`: what is written is sealed and sent, what is read
 // was opened and checked. It is opened by `TlsStream.connectAsync`, which checks the server, or by
@@ -344,6 +346,7 @@ public struct TlsStream<S> : IStream where S : IStream {
         if buffer.length() == 0 {
             return Ok(0)
         }
+        this.side.asked = true
         while true {
             if this.side.readable() > 0 {
                 return Ok(this.side.give(ref buffer))
@@ -374,6 +377,7 @@ public struct TlsStream<S> : IStream where S : IStream {
         if buffer.length() == 0 {
             return Ok(0)
         }
+        this.side.asked = true
         while true {
             if this.side.readable() > 0 {
                 return Ok(this.side.give(ref buffer))
@@ -511,11 +515,16 @@ public struct TlsStream<S> : IStream where S : IStream {
     }
 
     // Sends the `CloseNotify` of this side, within 5 seconds, then closes the stream under it; the
-    // first error of the two. The other side may have stopped reading, and is not waited for.
+    // first error of the two. The other side may have stopped reading, and is not waited for, but by a client
+    // that wrote and never read: it waits for its server to close, for 2 seconds at most (`hearOutAsync`).
     public async Result<void, IoError> closeAsync(this) {
+        var waits = this.side.waitsToClose()
         this.side.closeNotify()
         var limit = CancellationSource.after(CloseMilliseconds)
         var sent = await this.sendWaitingAsync(limit.token())
+        if waits && sent is Ok {
+            sent = await this.hearOutAsync()
+        }
         var closed = await this.stream.closeAsync()
         if sent is Error(_) {
             return sent
@@ -524,6 +533,10 @@ public struct TlsStream<S> : IStream where S : IStream {
     }
 
     public Result<void, IoError> close(this) {
+        if this.side.waitsToClose() {
+            // A read that holds the thread has no time limit.
+            return this.closeAsync().wait()
+        }
         this.side.closeNotify()
         var sent = this.sendWaiting()
         var closed = this.stream.close()
@@ -549,6 +562,27 @@ public struct TlsStream<S> : IStream where S : IStream {
         return StreamHalves {
             reader = new TlsReadHalf { stream = under.reader, side = side, notes = share notes },
             writer = new TlsWriteHalf { stream = under.writer, sender = sender, notes = notes }
+        }
+    }
+
+    // Reads until the server closes, for 2 seconds at most, and lets go of what comes but the tickets (choice 4725): what
+    // the server sends by itself would reset a connection closed over it, and what was written last would be lost. An
+    // error when the server broke the connection off in that time, since that may have been lost then too.
+    async Result<void, IoError> hearOutAsync(ref this) {
+        var limit = CancellationSource.after(HearOutMilliseconds)
+        _ = await this.stream.closeSendingAsync(limit.token())
+        var room = List<byte>.repeat(0, FirstReadBytes)
+        while true {
+            match await this.readBytesAsync(ref room[..], limit.token()) {
+                Ok(0) => return Ok()
+                Ok(_) => {}
+                Error(Cancelled(_)) => return Ok()
+                Error(e) => {
+                    // The end of the stream without a `CloseNotify` before it is the end all the same.
+                    var failure = read this.side.failure
+                    return failure is not null && failure is Io(_) ? Ok() : Error(e)
+                }
+            }
         }
     }
 

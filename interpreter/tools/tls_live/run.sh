@@ -9,7 +9,8 @@
 # and on Linux those of `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when the file changes, and
 # none found; 1 MiB each way through Go in each version; coming back by a ticket (choice 4713) to servers
 # of OpenSSL and Go, with each hash, asked to try again, to one that gives none, to one of 1.2, and never past
-# the end of the certificate the first connection showed. Each line is compared
+# the end of the certificate the first connection showed; 4 MiB from a client that only writes and closes
+# (choice 4725), every byte of which OpenSSL has to read. Each line is compared
 # with what it should be; any other ends the run with 1.
 #   bash tools/tls_live/run.sh [sg] [--system]
 # from interpreter/, with `sg` built (target/release/sg by default). With `--system`, only the
@@ -245,6 +246,32 @@ if $only_system; then
   fi
   exit $failed
 fi
+
+# A client that writes and closes, reading nothing (choice 4725): OpenSSL sends its tickets after the handshake, and
+# what was written last arrives all the same. The server prints what it reads, and ends once its input has.
+mkfifo held
+exec 9<>held
+bytes=4194304
+for how in interpreted built; do
+  port=$((port + 1))
+  openssl s_server -accept "127.0.0.1:$port" -naccept 1 -tls1_3 -cert p256.pem -key p256.key <&9 > "server-$port.log" 2>&1 &
+  server=$!
+  pids+=($server)
+  for _ in $(seq 50); do grep -q ACCEPT "server-$port.log" 2>/dev/null && break; sleep 0.1; done
+  if [ $how = interpreted ]; then
+    got=$(within 60 "$sg" client.sg only root.pem "127.0.0.1:$port" localhost $bytes 2>&1 || true)
+  else
+    got=$(within 60 ./client-built only root.pem "127.0.0.1:$port" localhost $bytes 2>&1 || true)
+  fi
+  for _ in $(seq 100); do kill -0 $server 2>/dev/null || break; sleep 0.1; done
+  arrived=$(LC_ALL=C tr -dc '\007' < "server-$port.log" | wc -c | tr -d ' ')
+  if [ "$got" = "wrote and closed" ] && [ "$arrived" = $bytes ]; then
+    echo "ok    a client that only writes ($how)"
+  else
+    echo "FAIL  a client that only writes ($how): $got, $arrived of $bytes bytes arrived"
+    failed=1
+  fi
+done
 
 # Go's server, 1 MiB each way, in each version.
 for version in 1.3 1.2; do

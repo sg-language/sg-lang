@@ -52,6 +52,9 @@ a request to renegotiate
 40,000 bytes each way, ChaCha20-Poly1305
   client: connected (Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
   server: the client's Finished is right, echoed 40000 bytes, then the alert CloseNotify
+a client that only writes
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, wrote and closed at once
+  server: the client's Finished is right, read 14 bytes
 a key pinned, no roots
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
   server: the client's Finished is right, then the alert CloseNotify

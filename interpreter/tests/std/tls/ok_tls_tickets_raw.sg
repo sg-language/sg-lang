@@ -12,7 +12,8 @@
 // Then a server against the client of `std`: what the client shows, its binder and the age it says; a ticket used
 // once; not taken; taken by a number it did not show, or with another hash; a certificate after a taken ticket; a
 // request to try again; and the tickets a server should not give: empty, with an extension twice, longer than they
-// say, of no time, of a time that ends, of one kept too long.
+// say, of no time, of a time that ends, of one kept too long. The server gives its tickets once the client's
+// Finished has come, as most do: a client that only writes takes them as it closes (choice 4725).
 
 const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
 
@@ -1028,7 +1029,7 @@ async Result<string, IoError> replied(TcpListener listener, Reply reply, shared 
 }
 
 // The client of `std` connects once to a server that answers `reply`, and both say what they saw.
-async Result<void, IoError> connect(string name, Reply reply, read string roots, read shared locked Book book, read HashMap<string, string> pems, bool tickets = true) {
+async Result<void, IoError> connect(string name, Reply reply, read string roots, read shared locked Book book, read HashMap<string, string> pems, bool tickets = true, bool onlyWrites = false) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var serving = replied(listener, reply, share book, pems.clone())
@@ -1036,6 +1037,14 @@ async Result<void, IoError> connect(string name, Reply reply, read string roots,
     var options = TlsClientOptions { roots = rootsOf(pems, roots), tickets = tickets }
     match await TlsStream.connectAsync(tcp, "server.example.com", options) {
         Ok(tls) => {
+            if onlyWrites {
+                try await tls.writeBytesAsync("the last words".asBytes())
+                var back = tls.resumed()
+                try await tls.closeAsync()
+                print($"{name}: {(back ? "back by a ticket" : "a certificate checked")}, wrote and closed")
+                print($"  the server: {try await serving}")
+                return Ok()
+            }
             var buffer = byte[64]
             match await tls.readBytesAsync(ref buffer) {
                 Ok(count) => print($"{name}: {(tls.resumed() ? "back by a ticket" : "a certificate checked")}, {tls.peerCertificates()[0].names()[0]}, {tls.signature()}, {string.fromUtf8(buffer[..count]) ?? "?"}")
@@ -1112,6 +1121,10 @@ async Result<void, IoError> servers(read HashMap<string, string> pems) {
     for i in 1..10 {
         try await connect($"use {i}".toString(), none.clone(), roots, book, pems)
     }
+    roots = "only writes"
+    try await connect("a client that only writes, two tickets", Reply { gives = List<Gift> { Gift {}, Gift {} } }, roots, book, pems, true, true)
+    try await connect("the same again", none.clone(), roots, book, pems, true, true)
+    try await connect("and one that reads", none.clone(), roots, book, pems)
     return Ok()
 }
 

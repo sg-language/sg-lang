@@ -191,3 +191,9 @@ use 8: back by a ticket, server.example.com, EcdsaP256Sha256, hello
   the server: the ticket 21 shown alone, modes [1], its binder right, its age right
 use 9: a certificate checked, server.example.com, EcdsaP256Sha256, hello
   the server: no ticket shown, modes [1]
+a client that only writes, two tickets: a certificate checked, wrote and closed
+  the server: no ticket shown, modes [1]
+the same again: back by a ticket, wrote and closed
+  the server: the ticket 30 shown alone, modes [1], its binder right, its age right
+and one that reads: back by a ticket, server.example.com, EcdsaP256Sha256, hello
+  the server: the ticket 29 shown alone, modes [1], its binder right, its age right

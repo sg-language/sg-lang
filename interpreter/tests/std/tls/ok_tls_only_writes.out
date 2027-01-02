@@ -1,0 +1,33 @@
+a client that writes: done at once
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+the same on the thread: done at once, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+one that ends its sending first: done at once, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+a server that does not close: done after 2 seconds, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+a connection that is reset: connection reset, at once, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+a record the server refuses: invalid data, at once, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 0 bytes, then invalid data
+a stream that ends with no CloseNotify: done at once, back by a ticket
+  the stream: write, end of sending, read, close
+  the server: 5000 bytes, then the end
+a client that read: done at once, back by a ticket
+  the stream: read, write, close
+  the server: 5000 bytes, then the end
+one that wrote nothing: done at once, back by a ticket
+  the stream: write, close
+  the server: 0 bytes, then the end
+one whose write is cut short: the write: connection refused; done at once, back by a ticket
+  the stream: write, close
+  the server: 0 bytes, then invalid data
+a server that writes: done at once
+HttpClient, a body that breaks: a read or a write failed: invalid data, at once
+  the stream at its end: write, close

@@ -466,6 +466,9 @@ struct TlsSide {
     long keyUpdates
     // A request for a key update was answered, and nothing written since.
     bool updateAnswered
+    // For `waitsToClose`: this side wrote, and the stream took all of it; a read was asked for.
+    bool wrote
+    bool asked
     TlsError? failure
     // A server's side: the client's hello that waits for the server's options
     // (`answerHello`), the name the client asked for (SNI), and the client's secret of
@@ -526,7 +529,7 @@ struct TlsSide {
             agreed = TlsSecret.none(), point = List<byte>(), master = TlsSecret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0, renegotiations = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, resumed = false, offered = null, book = null, peer = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
-            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, failure = null,
+            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, wrote = false, asked = false, failure = null,
             helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = TlsSecret.none(), given = null
         }
     }
@@ -851,16 +854,19 @@ struct TlsSide {
 
     void cut(ref this) {
         this.sender.cut()
+        this.wrote = false
     }
 
     // Seals the next record of application data (`TlsSender.sealNext`, `TlsSender.sealFrom`).
     nint sealNext(ref this, read List<read byte[]> pieces, ref TlsPlace from, nint left) {
         this.updateAnswered = false
+        this.wrote = true
         return this.sender.sealNext(pieces, ref from, left)
     }
 
     nint sealFrom(ref this, read byte[] bytes, nint at) {
         this.updateAnswered = false
+        this.wrote = true
         return this.sender.sealFrom(bytes, at)
     }
 
@@ -871,6 +877,13 @@ struct TlsSide {
         if this.connected() {
             this.sender.closeNotify()
         }
+    }
+
+    // Whether closing waits for the server to close first (choice 4725): on a client of TLS 1.3 that wrote and never
+    // asked for a read. Most servers send their tickets after the handshake, and a socket that is closed over bytes nobody
+    // read is reset, with what it has still to send thrown away. In TLS 1.2 a ticket comes within the handshake.
+    bool waitsToClose(read this) {
+        return this.wrote && !this.asked && !this.server && !this.legacy && this.connected()
     }
 
     // Ends the handshake or the connection with `alert`, sent to the other side: the error is
