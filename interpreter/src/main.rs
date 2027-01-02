@@ -1161,10 +1161,10 @@ fn main() -> ExitCode {
             let err_colour = std::io::stderr().is_terminal() && sg::colour_console();
             let program_args = words.into_iter().skip(skip + 1).map(bytes).collect();
             let (output_is_terminal, err_is_terminal) = (std::io::stdout().is_terminal(), std::io::stderr().is_terminal());
-            let world = sg::World { args: program_args, input: Box::new(std::io::stdin()), input_is_terminal, input_waits, err_colour, output_is_terminal, err_is_terminal, err: &mut err };
+            let world = sg::World { args: program_args, input: Box::new(std::io::stdin()), input_is_terminal, input_waits, err_colour, output_is_terminal, err_is_terminal, own_streams: true, err: &mut err };
             sg::run_sources_in(&sources, &mut out, world)
         }
-        true => sg::test_sources(&sources, &mut out).and_then(|passed| match passed {
+        true => sg::test_sources(&sources, &mut out, true).and_then(|passed| match passed {
             true => Ok(()),
             false => Err(Stop::TestsFailed),
         }),

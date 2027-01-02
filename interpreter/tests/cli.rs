@@ -251,6 +251,107 @@ fn both_ways(dir: &Path, programs: &[(&str, &str)]) -> Vec<(Command, String)> {
     ways
 }
 
+/// Starts `sh`, which leaves a program running that goes on once there is a file of the name of the way
+/// it is waited for, and writes to the same output and standard error.
+#[cfg(unix)]
+const LEFT: &str = "Result<void, ProcessError> main() {
+    for way in (List<string> { \"run\", \"wait\", \"change\" }) {
+        var command = Command(\"sh\")
+        command.args(List<string> { \"-c\", $\"(while [ ! -e {way} ]; do sleep 0.05; done; echo {way}: late; echo {way}: late >&2) & echo {way}: begun\".toString() })
+        if way == \"run\" {
+            try command.run()
+        } else {
+            var process = try command.start()
+            if way == \"change\" {
+                _ = try process.waitChange()
+            }
+            _ = try process.wait()
+        }
+        print($\"{way}: waited for\")
+        _ = File.writeText(way, \"\")
+    }
+    return Ok()
+}
+";
+
+/// What a program leaves running is not waited for with it, interpreted as compiled (choice 4702): here it
+/// goes on only once the wait has ended, so a wait for both would never end. What it writes then comes too.
+#[cfg(unix)]
+#[test]
+fn a_program_left_running_is_not_waited_for() {
+    let dir = work("a_program_left_running_is_not_waited_for");
+    for (mut command, way) in both_ways(&dir, &[("left", LEFT)]) {
+        for name in ["run", "wait", "change"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        let (code, out, err) = ran(&command.stdin(Stdio::null()).finished_within(std::time::Duration::from_secs(60)));
+        let sorted = |text: &str| {
+            let mut lines: Vec<String> = text.lines().map(String::from).collect();
+            lines.sort();
+            lines.join(", ")
+        };
+        let all = "change: begun, change: late, change: waited for, run: begun, run: late, run: waited for, wait: begun, wait: late, wait: waited for";
+        assert_eq!((code, sorted(&out).as_str(), sorted(&err).as_str()), (0, all, "change: late, run: late, wait: late"), "{way}");
+    }
+    // So in a test, whose program leaves one that goes on once the test is over.
+    write(&dir, "tests.sg", "test \"first\" {\n    var command = Command(\"sh\")\n    command.args(List<string> { \"-c\", \"(while [ ! -e over ]; do sleep 0.05; done; echo late) & echo begun\" })\n    \
+         try command.run()\n}\n\ntest \"second\" {\n    _ = File.writeText(\"over\", \"\")\n}\n");
+    let _ = std::fs::remove_file(dir.join("over"));
+    let (code, out, err) = ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(["test", "tests.sg"]).current_dir(&dir).stdin(Stdio::null()).finished_within(std::time::Duration::from_secs(60)));
+    assert!(code == 0 && err.is_empty() && out.starts_with("begun\nok    first\n") && out.contains("ok    second\n") && out.contains("late\n"), "{code} {out:?} {err:?}");
+}
+
+/// At a terminal a line that was printed is there at once, interpreted as compiled (1545), and so is the line of a test that
+/// has ended, wherever the lines go (choice 4702): the program, and the second test, go on once the first line was read.
+#[cfg(unix)]
+#[test]
+fn a_line_is_shown_as_it_is_printed() {
+    use std::io::BufRead;
+    let dir = work("a_line_is_shown_as_it_is_printed");
+    let waits = "while !File.exists(\"go\") {\n        Task.delay(10).wait()\n    }";
+    let program = format!("void main() {{\n    print(\"first\")\n    {waits}\n    _ = Stdout.write(\"second\")\n    print(\"\")\n}}\n");
+    let tests = format!("test \"first\" {{\n    assert(true)\n}}\n\ntest \"second\" {{\n    {waits}\n}}\n");
+    let shown = |mut command: Command, way: &str| {
+        let _ = std::fs::remove_file(dir.join("go"));
+        let mut child = command.current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (send, came) = std::sync::mpsc::channel();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let reading = std::thread::spawn(move || {
+            let mut line = String::new();
+            while out.read_line(&mut line).unwrap_or(0) > 0 {
+                let _ = send.send(std::mem::take(&mut line));
+            }
+        });
+        // The first line is waited for while the program still runs; then it is told to go on.
+        let first = came.recv_timeout(std::time::Duration::from_secs(60));
+        std::fs::write(dir.join("go"), "").unwrap();
+        let status = child.wait().unwrap();
+        reading.join().unwrap();
+        // macOS's `script` shows the end of its own input as `^D` in front.
+        let first = first.unwrap_or_else(|_| panic!("{way}: no line came before the program went on"));
+        assert!(first.trim_end().ends_with("first"), "{way}: {first:?}");
+        assert!(came.iter().any(|line| line.contains("second")), "{way}");
+        assert!(status.success(), "{way}");
+    };
+    write(&dir, "tests.sg", &tests);
+    let mut testing = Command::new(env!("CARGO_BIN_EXE_sg"));
+    testing.args(["test", "tests.sg"]);
+    shown(testing, "the tests");
+    if Command::new("script").arg("-V").stdin(Stdio::null()).output().is_err() {
+        eprintln!("no `script`: a line at a terminal is not tested");
+        return;
+    }
+    for (command, way) in both_ways(&dir, &[("shows", &program)]) {
+        let words = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| format!("'{}'", word.to_string_lossy())).collect::<Vec<_>>().join(" ");
+        let mut script = Command::new("script");
+        match cfg!(target_os = "macos") {
+            true => script.args(["-q", "/dev/null", "sh", "-c", &words]),
+            false => script.args(["-qefc", &words, "/dev/null"]),
+        };
+        shown(script, &way);
+    }
+}
+
 /// Choice 4644: a listener has the system keep as many connections as its own limit allows until they
 /// are taken, interpreted and compiled. `TCP_INFO` of a socket that listens gives that number in the
 /// field that counts segments of a connection.
@@ -6464,10 +6565,11 @@ fn the_servers_of_the_server_lane() {
             }
             run().map(|(_, again)| format!("{failed}\nand again:\n{again}"))
         });
-        child.kill().unwrap();
-        child.wait().unwrap();
+        let ended = child.try_wait().unwrap();
+        let _ = child.kill();
+        let out = child.wait_with_output().unwrap();
         if let Some(failed) = failed {
-            panic!("{failed}");
+            panic!("{failed}\nthe server {}, and said: {}", ended.map_or("ran still".to_string(), |status| format!("had ended, {status}")), text(&out.stderr));
         }
     }
 }

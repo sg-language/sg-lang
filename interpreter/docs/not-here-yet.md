@@ -170,10 +170,9 @@
   (`waitpid(-1)`: each `Process` is waited for by itself, 2039); a group stopped as one on Windows, where
   `killGroup` and a signal other than `Interrupt` reach only the first program (job objects, later); a stream of a program given an open `File` or a socket (Rust's `Stdio::from`; a
   path is given, 2017); a wait with a time limit is `waitAsync` with a token of
-  `CancellationSource.after(ms)`. A program let go of by `detach` in the interpreter writes what it
-  wrote to an output it shared with the run straight to the output of the process once it has ended. A program
-  run by the interpreter sees a pipe for its output and standard error (609), and what a started one
-  writes there comes out when it is waited for (629). A `Process` named by `is Ok(process)` is lent, so
+  `CancellationSource.after(ms)`. Where the interpreter keeps the output of a
+  run in memory, as the compiler's own tests do, a program it runs sees a pipe for its output and standard error, and what a started one
+  writes there comes out when it is waited for (609, 629; `sg program.sg` and `sg test` give it their own, 4702). A `Process` named by `is Ok(process)` is lent, so
   the rule that it is waited for does not see it; it is stopped where the value it is lent from ends.
 - **Of what a list takes in the interpreter (2654, 2655, 2658-2662)**: lists, arrays and slices of numbers,
   `bool` and `char` are kept as their bytes, and any other item in a cell of its own, about 85 bytes for an

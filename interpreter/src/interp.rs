@@ -1559,9 +1559,9 @@ struct Handle {
     lent_to: String,
 }
 
-/// A program `System.start` started. What it writes to an output it shares with the run is read
-/// by a thread of its own and written out to the run's when it is waited for, since the run's
-/// output need not be the stream of the process (`copies`, with whether it is the standard error).
+/// A program `System.start` started. Where the run's output is not the stream of the process
+/// (`World::own_streams`), what it writes to one it shares with the run is read by a thread of its
+/// own and written out there when it is waited for (`copies`, with whether it is the standard error).
 struct Kid {
     child: Child,
     copies: Vec<(std::thread::JoinHandle<Vec<u8>>, bool)>,
@@ -1642,8 +1642,9 @@ struct Streams {
 
 impl Streams {
     /// `terminal`: the end of the pseudo terminal made for the program (2043), for the streams
-    /// whose way is 7.
-    fn of(ways: &[i128], paths: &[String], terminal: Option<&std::fs::File>) -> std::io::Result<Streams> {
+    /// whose way is 7. `own`: the run's output and its standard error are those of the process, which
+    /// the program gets where it shares them.
+    fn of(ways: &[i128], paths: &[String], terminal: Option<&std::fs::File>, own: [bool; 2]) -> std::io::Result<Streams> {
         use std::process::Stdio;
         let os = crate::names::os_of;
         let at_terminal = |way: i128| -> std::io::Result<Option<Stdio>> {
@@ -1662,7 +1663,7 @@ impl Streams {
         };
         // Where an output goes: a pipe read here, nothing, a file, or the end of a pipe; with a
         // second handle of it when the standard error goes there too.
-        let outlet = |way: i128, path: &str, end: i128, twice: bool| -> std::io::Result<(Stdio, Option<Stdio>, Option<std::io::PipeReader>)> {
+        let outlet = |way: i128, path: &str, end: i128, twice: bool, own: bool| -> std::io::Result<(Stdio, Option<Stdio>, Option<std::io::PipeReader>)> {
             if let Some(first) = at_terminal(way)? {
                 let second = match twice {
                     true => at_terminal(way)?,
@@ -1671,6 +1672,7 @@ impl Streams {
                 return Ok((first, second, None));
             }
             Ok(match way {
+                0 if own => (Stdio::inherit(), twice.then(|| Stdio::from(std::io::stdout())), None),
                 2 => (Stdio::null(), twice.then(Stdio::null), None),
                 3 | 4 => {
                     let file = std::fs::OpenOptions::new().write(true).create(true).truncate(way == 3).append(way == 4).open(os(path))?;
@@ -1690,11 +1692,11 @@ impl Streams {
             })
         };
         let joined = ways[2] == 6;
-        let (output, second, out_pipe) = outlet(ways[1], &paths[1], ways[4], joined)?;
+        let (output, second, out_pipe) = outlet(ways[1], &paths[1], ways[4], joined, own[0])?;
         let (error, err_pipe) = match second {
             Some(second) => (second, None),
             None => {
-                let (error, _, pipe) = outlet(ways[2], &paths[2], -1, false)?;
+                let (error, _, pipe) = outlet(ways[2], &paths[2], -1, false, own[1])?;
                 (error, pipe)
             }
         };
@@ -3998,6 +4000,10 @@ pub struct World<'w> {
     /// program's own.
     pub output_is_terminal: bool,
     pub err_is_terminal: bool,
+    /// The output and the standard error are those of the process: a program it starts gets them as
+    /// they are, as one that compiled code starts (choice 4702). Where they are not, as in the tests,
+    /// it writes into pipes whose bytes are copied to them.
+    pub own_streams: bool,
     pub err: &'w mut (dyn Write + Send + 'static),
 }
 
@@ -4727,7 +4733,8 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
                 format!("FAIL  {name}\n{}", reason.trim_end())
             }
         };
-        match interp.write_line(&line) {
+        // The line goes out before the next test runs: one that takes long, or never ends, is known by what is above it.
+        match interp.write_line(&line).and_then(|()| interp.flush_out()) {
             Ok(()) => {}
             Err(Unwind::Stop(stop)) => return Err(*stop),
             Err(_) => unreachable!("writing a line does not leave a loop or a function"),
@@ -5033,7 +5040,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let sources = crate::source::Sources::single("", "");
     let mut sink = std::io::sink();
     let mut err = std::io::sink();
-    let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };
+    let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, own_streams: false, err: &mut err };
     let io = shared(&mut sink, world, crate::ffi::Library::default(), &sources);
     let mut consts = Consts { inits: HashMap::new(), given, embeds: &prog.embeds, cells: RefCell::new(HashMap::new()), finding: RefCell::new(Vec::new()), static_values: HashMap::new(), static_inits: HashMap::new(), statics: RefCell::new(HashMap::new()), static_waits: RefCell::new(Vec::new()) };
     consts.inits = decls.iter().map(|decl| (decl.name.as_str(), &decl.init)).collect();
@@ -12756,7 +12763,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// `SystemCall::Start`): its input is the run's, nothing, the text (written by a thread of its
     /// own), a pipe whose end the program keeps, a file or the end of a pipe of a `Pipeline`; its
     /// output and its standard error are pipes it keeps when asked for, files, nothing or the end
-    /// of a pipe, and otherwise pipes read by threads and written out to the run's when it is
+    /// of a pipe, and otherwise the run's, or pipes read by threads and written out there when it is
     /// waited for (see `Kid`).
     fn start_child(&mut self, values: Vec<Value>, at: Span) -> Res<Value> {
         use std::io::Read;
@@ -12774,7 +12781,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Err(error) => return Ok(failed(io_cause(Some(&error), error.raw_os_error()))),
             },
         };
-        let streams = match Streams::of(&ways, &texts_of(&values[9]), terminal.as_ref().map(|(_, theirs)| theirs)) {
+        let own = self.io.world.borrow().own_streams;
+        let streams = match Streams::of(&ways, &texts_of(&values[9]), terminal.as_ref().map(|(_, theirs)| theirs), [own, own]) {
             Ok(streams) => streams,
             Err(error) => return Ok(failed(io_cause(Some(&error), error.raw_os_error()))),
         };
@@ -13570,10 +13578,10 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     /// `System.run`: starts the program at the path and waits for it to end. What was printed
-    /// goes out first. Where its output and its standard error are this run's, the program writes
-    /// into pipes whose bytes are copied, as they come, to the output and the standard error of
-    /// the run (or into the text, for its output when it is kept), since those need not be the
-    /// streams of the process; a file, nothing or the end of a pipe it gets as they are. Its input
+    /// goes out first. Where its output and its standard error are this run's, and those are not the
+    /// streams of the process, the program writes into pipes whose bytes are copied there as they
+    /// come (or into the text, for its output when it is kept); what is a stream of the process, a
+    /// file, nothing or the end of a pipe it gets as they are. Its input
     /// is that of the process, nothing, a file, or the text, written by a thread of its own while
     /// the output is read.
     fn run_child(&mut self, values: Vec<Value>, at: Span) -> Res<Value> {
@@ -13584,7 +13592,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         };
         let mut command = command_of(&values);
         let ways = ways_of(&values[7]);
-        let streams = match Streams::of(&ways, &texts_of(&values[9]), None) {
+        let capture = matches!(values[10], Value::Bool(true));
+        let own = self.io.world.borrow().own_streams;
+        let streams = match Streams::of(&ways, &texts_of(&values[9]), None, [own && !capture, own]) {
             Ok(streams) => streams,
             Err(error) => return Ok(failed(io_cause(Some(&error), error.raw_os_error()))),
         };
@@ -13596,7 +13606,6 @@ impl<'a, 'e> Interp<'a, 'e> {
             Err(error) => return Ok(failed(io_cause(Some(&error), error.raw_os_error()))),
         };
         let fed = text(8);
-        let capture = matches!(values[10], Value::Bool(true));
         self.flush_out()?;
         let _ = self.io.world.borrow_mut().err.flush();
         let spawned = beside_closed_stacks(|| command.spawn());
@@ -14554,6 +14563,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         let writer = &mut *writer;
         let result = match &mut writer.sink {
             Sink::Stdout => {
+                // At a terminal each call goes out at once, as from compiled code (1545).
+                let flush = flush || self.io.world.borrow().output_is_terminal;
                 let mut out = self.io.out.borrow_mut();
                 match out.write_all(bytes).and_then(|()| if flush { out.flush() } else { Ok(()) }) {
                     Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => return Err(output_failed(error)),
@@ -14598,8 +14609,11 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
+    /// A line of `print`; at a terminal it goes out at once, as from compiled code (1545).
     fn write_line(&mut self, text: &str) -> Res<()> {
-        writeln!(self.io.out.borrow_mut(), "{text}").map_err(output_failed)
+        let at_once = self.io.world.borrow().output_is_terminal;
+        let mut out = self.io.out.borrow_mut();
+        writeln!(out, "{text}").and_then(|()| if at_once { out.flush() } else { Ok(()) }).map_err(output_failed)
     }
 }
 
@@ -15715,7 +15729,7 @@ mod let_go_tests {
                 let prog = crate::check_all(&sources, false).expect("the program is checked");
                 let mut out = Vec::new();
                 let mut err = std::io::sink();
-                let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, err: &mut err };
+                let world = World { args: Vec::new(), input: Box::new(std::io::empty()), input_is_terminal: false, input_waits: false, err_colour: false, output_is_terminal: false, err_is_terminal: false, own_streams: false, err: &mut err };
                 run_program(&prog, &sources, &mut out, world).expect("the program runs");
                 String::from_utf8(out).unwrap()
             })

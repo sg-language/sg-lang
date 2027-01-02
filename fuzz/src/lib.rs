@@ -201,6 +201,7 @@ fn run_once(prog: &sg::ast::Program, sources: &sg::Sources, input: Vec<u8>) {
         err_colour: false,
         output_is_terminal: false,
         err_is_terminal: false,
+        own_streams: false,
         err: &mut err,
     };
     match sg::interp::run_program(prog, sources, &mut out, world) {
