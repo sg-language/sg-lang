@@ -2000,14 +2000,21 @@ List<byte> greeting() {
     return hello
 }
 
-// Greets the first that connects, and says nothing more, until it is left: what it was sent after its
-// greeting. Whoever else connects is never taken, as by a server that hangs.
-async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
+// Takes the first that connects, and greets it.
+async Result<TcpStream, IoError> greeted(read TcpListener listener) {
     var conn = try await listener.acceptAsync(CancellationToken.None)
     var buffer = byte[4096]
     _ = try await conn.readBytesAsync(ref buffer)
     var hello = greeting()
     try await conn.writeBytesAsync(hello[..])
+    return Ok(conn)
+}
+
+// Greets the first that connects, and says nothing more, until it is left: what it was sent after its
+// greeting. Whoever else connects is never taken, as by a server that hangs.
+async Result<List<byte>, IoError> greetOnly(TcpListener listener) {
+    var conn = try await greeted(listener)
+    var buffer = byte[4096]
     var heard = List<byte>()
     while true {
         nint length = try await conn.readBytesAsync(ref buffer)
@@ -2096,11 +2103,8 @@ List<byte> failed(read string code, read string routine) {
 // Greets the first that connects, and answers each sync it sends with the next of `answers`, until it is
 // left: the letters of the messages it was sent after its greeting.
 async Result<string, IoError> answerInTurn(TcpListener listener, List<List<byte>> answers) {
-    var conn = try await listener.acceptAsync(CancellationToken.None)
+    var conn = try await greeted(listener)
     var buffer = byte[4096]
-    _ = try await conn.readBytesAsync(ref buffer)
-    var hello = greeting()
-    try await conn.writeBytesAsync(hello[..])
     var heard = List<byte>()
     nint answered = 0
     while true {
@@ -2144,6 +2148,95 @@ async Result<void, DbError> silence() {
 
 test "a command of a server that hangs ends soon after its limit, and its connection with it" {
     try silence().wait()
+}
+
+// Takes a request to stop a command, which comes over a connection of its own and is answered by its end.
+async Result<void, IoError> takeRequest(read TcpListener listener) {
+    var request = try await listener.acceptAsync(CancellationToken.None)
+    var buffer = byte[64]
+    assert(try await request.readBytesAsync(ref buffer) == 16)
+    return Ok()
+}
+
+// Nobody is taken at the port of `listener` from here on.
+void refuse(TcpListener listener) {}
+
+// Greets the first that connects, and says nothing more over that connection until it is left, as over one
+// that a firewall has forgotten. The request to stop its command is `taken`, or refused.
+async Result<void, IoError> forget(TcpListener listener, bool taken) {
+    var conn = try await greeted(listener)
+    if taken {
+        try await takeRequest(listener)
+    } else {
+        refuse(listener)
+    }
+    var buffer = byte[4096]
+    while try await conn.readBytesAsync(ref buffer) > 0 {}
+    return Ok()
+}
+
+async Result<void, DbError> forgotten(bool taken) {
+    var token = CancellationToken.None
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var served = forget(listener, taken)
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, token)
+    var begun = Instant.now()
+    var soon = CancellationSource.after(200)
+    var tx = db.begin()
+    assert(await tx.executeAsync($"select pg_sleep({5.0})", soon.token()) is Error(Cancelled))
+    match await tx.rollbackAsync(token) {
+        Error(Lost(failure)) => assert(failure.message.endsWith("which it was asked to stop"))
+        _ => panic("a rollback over a connection that says nothing")
+    }
+    // The rollback waited half a second for the answer, where a command may take thirty.
+    assert(begun.elapsed() < Duration.fromSeconds(10))
+    // The connection was let go of then, and not as its owner ends.
+    assert(await served is Ok)
+    assert(await db.executeAsync($"select 1", token) is Error(Lost(_)))
+    return Ok()
+}
+
+test "a rollback over a connection that has gone silent waits half a second, whether or not the request to stop the command was taken" {
+    try forgotten(true).wait()
+    try forgotten(false).wait()
+}
+
+// Greets the first that connects, takes the request to stop its command, and answers the command in eight
+// parts then, a tenth of a second before each, and the next one at once.
+async Result<void, IoError> answerInParts(TcpListener listener, List<byte> first, List<byte> second) {
+    var conn = try await greeted(listener)
+    try await takeRequest(listener)
+    var buffer = byte[4096]
+    _ = try await conn.readBytesAsync(ref buffer)
+    for at in 0..8 {
+        _ = await Task.delay(100, CancellationToken.None)
+        try await conn.writeBytesAsync(first[first.length() * at / 8..first.length() * (at + 1) / 8])
+    }
+    _ = try await conn.readBytesAsync(ref buffer)
+    try await conn.writeBytesAsync(second[..])
+    while try await conn.readBytesAsync(ref buffer) > 0 {}
+    return Ok()
+}
+
+async Result<void, DbError> slowEnd() {
+    var token = CancellationToken.None
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var served = answerInParts(listener, prepared(ran(20, 0, "6".asBytes())), prepared(ran(20, 0, "7".asBytes())))
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, token)
+    var soon = CancellationSource.after(200)
+    assert(await db.executeAsync($"select 6", soon.token()) is Error(Cancelled))
+    assert(try await db.queryValueAsync<long>($"select 7", token) == 7)
+    try await db.closeAsync()
+    assert(await served is Ok)
+    return Ok()
+}
+
+test "a connection goes on while the answer of a command that was stopped still comes, however long the whole of it takes" {
+    try slowEnd().wait()
 }
 
 async Result<void, DbError> bytesOfNoKind() {
