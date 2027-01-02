@@ -1,0 +1,84 @@
+/told:
+  0 bytes; on the thread 0 bytes; by parts 0 bytes
+  1 bytes; on the thread 1 bytes; by parts 1 bytes
+  1000 bytes; on the thread 1000 bytes; by parts 1000 bytes
+  16384 bytes; on the thread 16384 bytes; by parts 16384 bytes
+  16385 bytes; on the thread 16385 bytes; by parts 16385 bytes
+  70000 bytes; on the thread 70000 bytes; by parts 70000 bytes
+  900000 bytes; on the thread 900000 bytes; by parts 900000 bytes
+/open:
+  0 bytes; on the thread 0 bytes; by parts 0 bytes
+  1 bytes; on the thread 1 bytes; by parts 1 bytes
+  1000 bytes; on the thread 1000 bytes; by parts 1000 bytes
+  16384 bytes; on the thread 16384 bytes; by parts 16384 bytes
+  16385 bytes; on the thread 16385 bytes; by parts 16385 bytes
+  70000 bytes; on the thread 70000 bytes; by parts 70000 bytes
+  900000 bytes; on the thread 900000 bytes; by parts 900000 bytes
+eight at once, two of them by parts: true
+Odd:
+  its length told: 30000 bytes
+  without a length: 30000 bytes
+  its length told, by parts: 30000 bytes
+  without a length, by parts: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Trailers:
+  its length told: 30000 bytes
+  without a length: 30000 bytes
+  its length told, by parts: 30000 bytes
+  without a length, by parts: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Past:
+  its length told: the answer is larger than the limit
+  without a length: the answer is larger than the limit
+  its length told, by parts: 64000 bytes
+  without a length, by parts: 64000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: 8
+Reset:
+  its length told: a read or a write failed: connection reset
+  without a length: a read or a write failed: connection reset
+  its length told, by parts: a read or a write failed: connection reset
+  without a length, by parts: a read or a write failed: connection reset
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Closed:
+  its length told: a read or a write failed: connection reset
+  without a length: a read or a write failed: connection reset
+  its length told, by parts: a read or a write failed: connection reset
+  without a length, by parts: a read or a write failed: connection reset
+  the next: 5 bytes
+Short:
+  its length told: a read or a write failed: connection reset
+  without a length: 16000 bytes
+  its length told, by parts: a read or a write failed: connection reset
+  without a length, by parts: 16000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: 1 1 1
+Long:
+  its length told: a read or a write failed: connection reset
+  without a length: 32000 bytes
+  its length told, by parts: a read or a write failed: connection reset
+  without a length, by parts: 32000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: 1 1
+Slow:
+  its length told: 30000 bytes
+  without a length: 30000 bytes
+  its length told, by parts: 30000 bytes
+  without a length, by parts: 30000 bytes
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: none
+Silent:
+  its length told: the remote was silent past the time limit, after the time it may take
+  without a length: the remote was silent past the time limit, after the time it may take
+  its length told, by parts: a read or a write failed: cancelled, after the time it may take
+  without a length, by parts: a read or a write failed: cancelled, after the time it may take
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: 8 8 8 8
+let go of by its token:
+  its length told: the call was cancelled
+  without a length: the call was cancelled
+  the next: 5 bytes
+  the server saw 1 connection(s), resets: 8 8

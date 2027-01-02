@@ -1,0 +1,335 @@
+// A body read whole over HTTP/2 comes into the list its call gets, with one wait for the last of it
+// (choice 4700), with its length told and without. First against the server of `std.http`: bodies of
+// many sizes, one larger than the window of its stream, and several at once that are together larger than
+// the window of the connection, beside two that are read by parts; waiting on the thread and not. Then
+// against a server written here, which sends its frames as no good server would: of one byte, with
+// padding, with nothing in them, with trailers after them; more than the client takes; cut by a reset, by
+// the end of the connection, before the length it told and past it; one slower in all than the time a
+// server may be silent, and one that falls silent. What goes wrong with one answer is told to its call, and
+// the next goes on, on the connection that was there when that is whole.
+
+const string Letters = "abcdefghijklmnopqrstuvwxyz"
+
+// `count` bytes of a body, from the one at `from` on.
+string letters(nint from, nint count) {
+    return Letters.repeat((from % 26 + count) / 26 + 1)[from % 26..from % 26 + count].clone()
+}
+
+// Whether `bytes` are those of a body from the one at `from` on.
+bool right(read byte[] bytes, nint from) {
+    return bytes == letters(from, bytes.length()).asBytes()
+}
+
+// ---- the server of `std.http`
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var asked = ctx.request.query("size") ?? "0"
+        var size = nint.parse(asked) ?? 0
+        if ctx.request.path() == "/told" {
+            return await ctx.response.respondAsync(200, "text/plain", letters(0, size).asBytes())
+        }
+        try await ctx.response.beginAsync(200, "text/plain")
+        nint at = 0
+        while at < size {
+            var n = (size - at).min(30011)
+            try await ctx.response.writeAsync(letters(at, n).asBytes())
+            try await ctx.response.flushAsync()
+            at += n
+        }
+        return await ctx.response.endAsync()
+    }
+}
+
+HttpRequestMessage to(int port, HttpMethod method, read string path) {
+    return HttpRequestMessage(method, Url.parse($"http://127.0.0.1:{port}{path}".toString()) ?? panic("an address"))
+}
+
+HttpClient client(HttpClientConnectionOptions options) {
+    return HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connection = options })
+}
+
+string told(read List<byte> body) {
+    return $"{body.length()} bytes{(right(body, 0) ? "" : ", NOT in order")}".toString()
+}
+
+async Result<string, HttpClientError> whole(read shared HttpClient api, HttpRequestMessage request, read CancellationToken token) {
+    var answer = try await api.sendAsync(request, token)
+    return Ok(told(try await answer.readAllBytesAsync(token)))
+}
+
+// The same on the thread.
+Result<string, HttpClientError> waited(shared HttpClient api, int port, string path) {
+    var answer = try api.send(to(port, HttpMethod.Get, path), CancellationToken.None)
+    return Ok(told(try answer.readAllBytes()))
+}
+
+// The same by parts.
+async Result<string, HttpClientError> parts(read shared HttpClient api, HttpRequestMessage request, read CancellationToken token) {
+    var answer = try await api.sendAsync(request, token)
+    var buffer = byte[10000](0)
+    nint count = 0
+    var inOrder = true
+    while true {
+        var n = try await answer.readBytesAsync(ref buffer[..], token)
+        if n == 0 {
+            break
+        }
+        inOrder = inOrder && right(buffer[0..n], count)
+        count += n
+    }
+    try await answer.closeAsync()
+    return Ok($"{count} bytes{(inOrder ? "" : ", NOT in order")}".toString())
+}
+
+string said(read Result<string, HttpClientError> got) {
+    match got {
+        Ok(text) => return text.clone()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+async bool one(shared HttpClient api, int port, int number, nint size) {
+    var path = $"{(number % 2 == 0 ? "/told" : "/open")}?size={size}".toString()
+    var request = to(port, HttpMethod.Get, path)
+    var got = number < 2 ? await parts(api, request, CancellationToken.None) : await whole(api, request, CancellationToken.None)
+    return said(got) == $"{size} bytes".toString()
+}
+
+async void served(int port) {
+    var api = new shared client(HttpClientConnectionOptions {})
+    for path in (List<string> { "/told", "/open" }) {
+        print($"{path}:")
+        for size in (List<nint> { 0, 1, 1000, 16384, 16385, 70000, 900000 }) {
+            var at = $"{path}?size={size}".toString()
+            var thread = Task.run(waited, share api, port, at.clone())
+            print($"  {said(await whole(api, to(port, HttpMethod.Get, at), CancellationToken.None))}; on the thread {said(await thread)}; by parts {said(await parts(api, to(port, HttpMethod.Get, at), CancellationToken.None))}")
+        }
+    }
+    var asking = List<Task<bool>>()
+    for number in 0..8 {
+        asking.add(one(share api, port, number, 250000 + number))
+    }
+    var all = true
+    for answered in await Task.whenAll(asking) {
+        all = all && answered
+    }
+    print($"eight at once, two of them by parts: {all}")
+}
+
+// ---- a server written here
+
+enum Scene : ICopyable, IEquatable, IFormattable {
+    Odd
+    Trailers
+    Past
+    Reset
+    Closed
+    Short
+    Long
+    Slow
+    Silent
+}
+
+void frame(ref List<byte> out, byte kind, byte flags, byte stream, read byte[] payload) {
+    out.addAll(List<byte> { 0, (byte)(payload.length() >> 8), (byte)(payload.length() & 0xff), kind, flags, 0, 0, 0, stream })
+    out.addAll(payload)
+}
+
+// `:status: 200`, and the length when it is told.
+void head(ref List<byte> out, byte stream, nint length, bool tells) {
+    var block = List<byte> { 0x88 }
+    if tells {
+        var digits = $"{length}".toString()
+        block.addAll(List<byte> { 0x0f, 0x0d, (byte)digits.length() })
+        block.addAll(digits.asBytes())
+    }
+    frame(ref out, 1, 4, stream, block)
+}
+
+void data(ref List<byte> out, byte stream, ref nint at, nint count, bool ends) {
+    frame(ref out, 0, ends ? 1 : 0, stream, letters(at, count).asBytes())
+    at += count
+}
+
+// Answers a request: `false` when the connection is to be closed then.
+async bool answers(ref TcpStream client, Scene scene, byte stream, bool tells) {
+    var out = List<byte>()
+    nint at = 0
+    nint length = scene == Scene.Past ? 64000 : 30000
+    head(ref out, stream, length, tells)
+    match scene {
+        Odd => {
+            data(ref out, stream, ref at, 1, false)
+            frame(ref out, 0, 0, stream, "".asBytes())
+            // Padded: how long the padding is, the bytes, and the padding.
+            var padded = List<byte> { 200 }
+            padded.addAll(letters(at, 9999).asBytes())
+            padded.addAll(List<byte>.repeat(0, 200))
+            frame(ref out, 0, 8, stream, padded)
+            at += 9999
+            for _ in 0..1000 {
+                data(ref out, stream, ref at, 1, false)
+            }
+            data(ref out, stream, ref at, 16000, false)
+            data(ref out, stream, ref at, 3000, false)
+            frame(ref out, 0, 1, stream, "".asBytes())
+        }
+        Trailers => {
+            data(ref out, stream, ref at, 16000, false)
+            data(ref out, stream, ref at, 14000, false)
+            var block = List<byte> { 0, 5 }
+            block.addAll("x-sum".asBytes())
+            block.addAll(List<byte> { 1, '7' })
+            frame(ref out, 1, 5, stream, block)
+        }
+        Past => {
+            for i in 0..4 {
+                data(ref out, stream, ref at, 16000, i == 3)
+            }
+        }
+        Reset => {
+            data(ref out, stream, ref at, 16000, false)
+            frame(ref out, 3, 0, stream, List<byte> { 0, 0, 0, 2 })
+        }
+        Closed => data(ref out, stream, ref at, 16000, false)
+        Short => data(ref out, stream, ref at, 16000, true)
+        Long => {
+            data(ref out, stream, ref at, 16000, false)
+            data(ref out, stream, ref at, 16000, true)
+        }
+        Slow => {
+            for i in 0..10 {
+                data(ref out, stream, ref at, 3000, i == 9)
+                if await client.writeBytesAsync(out[..]) is Error(_) {
+                    return false
+                }
+                out.clear()
+                await Task.delay(100)
+            }
+        }
+        Silent => data(ref out, stream, ref at, 16000, false)
+    }
+    return await client.writeBytesAsync(out[..]) is Ok && scene != Scene.Closed
+}
+
+// Serves one connection after the other: a `GET` and a `POST` as the scene says, the answer to a `GET` with its
+// length, and anything else with a short answer. Gives how many connections came and the codes of the resets it
+// was sent.
+async string serve(Scene scene, Sender<int> opened, CancellationToken token) {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("a port")
+    _ = await opened.sendAsync(listener.port())
+    int connections = 0
+    var resets = ""
+    while true {
+        match await listener.acceptAsync(token) {
+            Ok(client) => {
+                connections += 1
+                var out = List<byte> { 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 0, 0, 0, 0 }
+                _ = await client.writeBytesAsync(out[..])
+                // The frames come after the preface of 24 bytes.
+                var got = List<byte>()
+                var buffer = byte[4096](0)
+                nint at = 24
+                while true {
+                    if got.length() >= at + 9 {
+                        nint length = ((nint)got[at + 1] << 8) + (nint)got[at + 2]
+                        if got.length() >= at + 9 + length {
+                            var kind = got[at + 3]
+                            var stream = got[at + 8]
+                            if kind == 3 {
+                                resets.write($" {got[at + 12]}")
+                            }
+                            // The first field of a request: `:method: GET`, `:method: POST`, or another.
+                            var first = kind == 1 ? got[at + 9] : (byte)0
+                            at += 9 + length
+                            if kind == 1 {
+                                if first != 0x82 && first != 0x83 {
+                                    out.clear()
+                                    nint short = 0
+                                    head(ref out, stream, 5, true)
+                                    data(ref out, stream, ref short, 5, true)
+                                    _ = await client.writeBytesAsync(out[..])
+                                } else if !await answers(ref client, scene, stream, first == 0x82) {
+                                    break
+                                }
+                            }
+                            continue
+                        }
+                    }
+                    match await client.readBytesAsync(ref buffer[..], token) {
+                        Ok(0) => break
+                        Ok(n) => got.addAll(buffer[0..n])
+                        Error(_) => break
+                    }
+                }
+            }
+            Error(_) => return $"{connections} connection(s), resets:{(resets.length() == 0 ? " none" : resets)}".toString()
+        }
+    }
+}
+
+async string asks(Scene scene, int port) {
+    var api = new shared client(HttpClientConnectionOptions { maxBodyBytes = 50000, idleTimeout = 600 })
+    var out = $"{scene}:\n".toString()
+    for how in 0..4 {
+        var began = Instant.now()
+        var request = to(port, how % 2 == 0 ? HttpMethod.Get : HttpMethod.Post, "/")
+        var body = how < 2 ? await whole(api, request, CancellationToken.None) : await parts(api, request, CancellationToken.None)
+        var waited = scene == Scene.Silent ? (began.elapsed().milliseconds() >= 600 ? ", after the time it may take" : ", too soon") : ""
+        out.write($"  {(how % 2 == 0 ? "its length told" : "without a length")}{(how < 2 ? "" : ", by parts")}: {said(body)}{waited}\n")
+    }
+    out.write($"  the next: {said(await whole(api, to(port, HttpMethod.Delete, "/"), CancellationToken.None))}\n")
+    return out
+}
+
+// A call let go of while the server is silent.
+async string leaves(int port) {
+    var api = new shared client(HttpClientConnectionOptions {})
+    var out = "let go of by its token:\n".clone()
+    for tells in (List<bool> { true, false }) {
+        var limit = CancellationSource.after(200)
+        out.write($"  {(tells ? "its length told" : "without a length")}: {said(await whole(api, to(port, tells ? HttpMethod.Get : HttpMethod.Post, "/"), limit.token()))}\n")
+    }
+    out.write($"  the next: {said(await whole(api, to(port, HttpMethod.Delete, "/"), CancellationToken.None))}\n")
+    return out
+}
+
+async string handWritten(Scene scene, bool leaving) {
+    var opened = Channel<int>(1)
+    var stop = CancellationSource()
+    var serving = serve(scene, opened.sender(), stop.token())
+    var port = await opened.receiveAsync() ?? panic("a port")
+    var out = leaving ? await leaves(port) : await asks(scene, port)
+    stop.cancel()
+    var saw = await serving
+    // A request whose answer ends with its connection before its call reads the head is sent once more.
+    if scene != Scene.Closed {
+        out.write($"  the server saw {saw}\n")
+    }
+    return out
+}
+
+async void main() {
+    var server = HttpServer(Site {}, HttpServerOptions { stopOnSignals = false })
+    _ = server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var port = server.ports()[0]
+    var stop = CancellationSource()
+    var running = run(server, stop.token())
+    await served(port)
+    stop.cancel()
+    await running
+    // All at once, since most of them wait.
+    var scenes = List<Task<string>>()
+    for scene in (List<Scene> { Scene.Odd, Scene.Trailers, Scene.Past, Scene.Reset, Scene.Closed, Scene.Short, Scene.Long, Scene.Slow, Scene.Silent }) {
+        scenes.add(handWritten(scene, false))
+    }
+    scenes.add(handWritten(Scene.Silent, true))
+    for out in await Task.whenAll(scenes) {
+        print(out[..^1])
+    }
+}
+
+async void run(HttpServer<Site> server, CancellationToken token) {
+    _ = await server.runAsync(token)
+}

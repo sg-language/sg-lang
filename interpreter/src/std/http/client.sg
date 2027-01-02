@@ -250,6 +250,8 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     bool chunkedOut
     // The time limits of the calls made without a token.
     CancellationSource limit
+    // The stream is one of HTTP/2, which says where a body without a length ends and brings it in no chunks.
+    bool ownEnd
 
     public HttpClientConnection<S> create(S stream, HttpClientConnectionOptions options = HttpClientConnectionOptions {}) {
         options.check()
@@ -259,7 +261,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             closeAsked = false, step = HttpClientStep.Ready, kind = HttpAnswerBody.NoBody, left = 0, trailers = 0, parts = false,
             wholeRead = false, whole = List<byte>(), failedAs = 0, failedIo = IoError.InvalidData, sendBroke = false,
             sendBrokeIo = IoError.InvalidData, continued = false, out = List<byte>(),
-            sending = HttpClientStep.Ready, owed = 0, chunkedOut = false, limit = CancellationSource()
+            sending = HttpClientStep.Ready, owed = 0, chunkedOut = false, limit = CancellationSource(), ownEnd = false
         }
     }
 
@@ -277,6 +279,17 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             panic("the body of an answer is read with `receiveBodyAsync()` before `body()`")
         }
         return this.whole[..]
+    }
+
+    // The same for the caller to keep, with nothing of it copied. The list of a body without a length may have
+    // room for twice its bytes: a short one is copied, and a long one never wrote to the memory past them.
+    List<byte> takeBody(ref this) {
+        if this.kind != HttpAnswerBody.OfLength && this.whole.length() < HttpClientLetGo {
+            var body = List<byte>()
+            body.addAll(this.whole)
+            return body
+        }
+        return this.whole.replace(List<byte>())
     }
 
     // The failure that ended the connection, which every call after it gives; `null` while there
@@ -1029,7 +1042,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
         if this.askedHead || code == 204 || code == 304 {
             this.kind = HttpAnswerBody.NoBody
         } else if chunked {
-            this.kind = HttpAnswerBody.InChunks
+            this.kind = this.ownEnd ? HttpAnswerBody.UntilClose : HttpAnswerBody.InChunks
             this.left = -1
         } else if lengths > 0 {
             this.kind = HttpAnswerBody.OfLength
@@ -1197,6 +1210,46 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 _ = try this.fill(true)
             } else {
                 return Error(this.broken(n))
+            }
+        }
+    }
+
+    // Of a body whose rest the stream brings at once: keeps what came of it, and gives how many bytes are still
+    // to come, -1 when nothing says how many and 0 once it is whole. `brought` takes the rest.
+    Result<long, HttpClientError> wholeLeft(ref this) {
+        if !try this.wholeBegins() {
+            return Ok(0)
+        }
+        while true {
+            var n = this.bodyStep(HttpClientLetGo, true)
+            if n > 0 {
+                try this.keepPart(n)
+            } else if n == 0 {
+                this.wholeRead = true
+                return Ok(0)
+            } else if n == -2 {
+                return Ok(this.kind == HttpAnswerBody.OfLength ? this.left : -1)
+            } else {
+                return Error(this.broken(n))
+            }
+        }
+    }
+
+    Result<void, HttpClientError> brought(ref this, Result<List<byte>, IoError> got, long left, read CancellationToken token) {
+        match got {
+            Ok(body) => {
+                this.whole = body
+                this.wholeRead = true
+                if left < 0 {
+                    this.finish()
+                } else {
+                    this.took((nint)left)
+                }
+                return Ok()
+            }
+            Error(e) => {
+                _ = try this.came(Error(e), token)
+                return Ok()
             }
         }
     }

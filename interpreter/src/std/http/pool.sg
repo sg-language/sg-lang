@@ -478,6 +478,7 @@ public struct NextHandler {
             conn = HttpClientConnection(HttpStream { inner = new Http2ClientPipe { line = share line, key = place.key } }, this.core.options.connection), since = now, born = now,
             gone = null, line = place.id
         }
+        held.conn.ownEnd = true
         var spent = false
         match await httpExchangeAsync(ref held.conn, ref request, this.lent, ref spent, token) {
             Ok(true) => {
@@ -1909,10 +1910,9 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         if held is null {
             return Ok(httpRest(this.memory, this.at))
         }
-        match await held.conn.receiveBodyAsync(limit.token()) {
+        match await httpReceiveAsync(ref held.conn, this.place, limit.token()) {
             Ok => {
-                var body = List<byte>()
-                body.addAll(held.conn.body())
+                var body = held.conn.takeBody()
                 await httpGiveBackAsync(ref this.place, held)
                 return Ok(body)
             }
@@ -1934,10 +1934,9 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         if held is null {
             return Ok(httpRest(this.memory, this.at))
         }
-        match held.conn.receiveBody() {
+        match httpReceive(ref held.conn, this.place) {
             Ok => {
-                var body = List<byte>()
-                body.addAll(held.conn.body())
+                var body = held.conn.takeBody()
                 httpGiveBack(ref this.place, held)
                 return Ok(body)
             }
@@ -2234,6 +2233,34 @@ CancellationSource httpLimit(Instant started, int timeout, read CancellationToke
         limit.cancelAfter(left > 0 ? (int)left : 0)
     }
     return limit
+}
+
+// Receives the body of an answer whole. What is still to come of one over HTTP/2 comes at once (choice 4700).
+async Result<void, HttpClientError> httpReceiveAsync(ref HttpClientConnection<HttpStream> conn, read HttpPlace place, read CancellationToken token) {
+    var line = read place.line
+    if line is null {
+        return await conn.receiveBodyAsync(token)
+    }
+    var left = try conn.wholeLeft()
+    if left == 0 {
+        return Ok()
+    }
+    var got = await http2ReadWhole(line, place.key, conn.whole.replace(List<byte>()), left, conn.options.maxBodyBytes, conn.options.idleTimeout, token)
+    return conn.brought(got, left, token)
+}
+
+// As `httpReceiveAsync`, waiting on the thread; without time limits.
+Result<void, HttpClientError> httpReceive(ref HttpClientConnection<HttpStream> conn, read HttpPlace place) {
+    var line = read place.line
+    if line is null {
+        return conn.receiveBody()
+    }
+    var left = try conn.wholeLeft()
+    if left == 0 {
+        return Ok()
+    }
+    var got = http2ReadWholeOwned(share line, place.key, conn.whole.replace(List<byte>()), left, conn.options.maxBodyBytes).wait()
+    return conn.brought(got, left, CancellationToken.None)
 }
 
 // The connection back to the pool when it may carry another request, closed otherwise; the

@@ -114,6 +114,9 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
    .NET's `EnableMultipleHttp2Connections`. A connection silent for 60 s while a request waits on it is asked with
    a `PING`, and closed if no answer comes in 10 s. *Choice 3517:* `HttpClientOptions.protocols`, the same
    `HttpProtocols`, both over https by default as Go's client, `Http2` alone over http by prior knowledge.
+10. **A body read whole waits once:** its frames are written to the list its call gets, whose windows open as they
+    come; a body read by parts opens them as it is read. *[Choice
+    4700](../../decisions/2027-01-02.md#a-body-read-whole-over-http2-comes-at-once).*
 
 ## Not taken
 

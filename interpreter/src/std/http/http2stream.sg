@@ -129,11 +129,19 @@ struct Http2Stream {
     // Cancelled when the stream is reset, or the connection ends: the source of the task's
     // `ctx.aborted`, on the server.
     shared CancellationSource abortion
-    // What comes in: on the client the head of the answer as HTTP/1.1 would have it, then a body, in
-    // chunks when the other side gave no length; `inputEnded` once it ended the stream.
+    // What comes in: on the client the head of the answer as HTTP/1.1 would have it, then its body as it
+    // came; on the server a body, in chunks when the client gave no length; `inputEnded` once the other side
+    // ended the stream.
     List<byte> input
     nint inputAt
     bool inputEnded
+    // The client's, whose call reads the rest of a body whole (`http2ReadWhole`): the bytes of `input` it waits
+    // for, the most it takes, and when some last came; 0 where a read takes what there is, and whether one took
+    // a part of the body so after another.
+    nint awaited = 0
+    long most = 0
+    Instant? heard = null
+    bool byParts = false
     bool chunked
     // The length the client gave, -1 for none, and the bytes of body that came.
     long declared
@@ -173,7 +181,7 @@ struct Http2Stream {
     bool reset
     Http2Code? resetWith
     bool resetSent
-    // The client reset it for a head past the limits: what its call is told.
+    // The client reset it for a head past the limits, or a body read whole: what its call is told.
     bool tooLarge = false
     // The client's stream the server did not take: reset with `REFUSED_STREAM`, or above the last
     // its `GOAWAY` names. Its request was not served, and may be sent again (RFC 9113 section
@@ -199,7 +207,7 @@ struct Http2Stream {
 
     // Whether a read of the stream goes on: bytes came, the other side ended it, or it was reset.
     bool readable(read this) {
-        return this.inputAt < this.input.length() || this.inputEnded || this.reset
+        return this.input.length() - this.inputAt >= this.awaited.max(1) || this.inputEnded || this.reset
     }
 
     // Gives what came, 0 at the end, `body` how many of those are of the body, whose windows open
@@ -226,6 +234,9 @@ struct Http2Stream {
         // The head and the framing of chunks open no window: of the body, what is not surely read yet is
         // as much as what is left here can hold.
         body = this.unread > left ? (nint)(this.unread - left) : 0
+        if body > 0 && this.received > this.unread {
+            this.byParts = true
+        }
         this.unread -= body
         this.credit += body
         return n
