@@ -24,10 +24,13 @@ public struct Roots {
     // a chain names it as its issuer: a set of a hundred or more costs a check the one or two it
     // meets, not all of them, which the interpreter would take seconds to read.
     List<UnreadRoot> unread
+    // What tells these roots from others, for the tickets a client keeps (`ticketServer`): the digest of the
+    // text they were read from, or a number of their own for those built in.
+    byte[32] digest
 
     // Every certificate in `pem`, as `Certificate.fromPem` reads them.
     public Result<Roots, CertificateError> fromPem(read string pem) {
-        return Ok(Roots { held = try Certificate.fromPem(pem), unread = List<UnreadRoot>() })
+        return Ok(Roots { held = try Certificate.fromPem(pem), unread = List<UnreadRoot>(), digest = Sha256.of(pem.asBytes()) })
     }
 
     // Mozilla's roots for servers of TLS, built into the program (choice 3390): for a machine that
@@ -38,12 +41,13 @@ public struct Roots {
     public Roots mozilla() {
         var roots = Roots.none()
         _ = roots.keepFromPem(MozillaRootsPem)
+        roots.digest[0] = 1
         return roots
     }
 
     // No roots.
     Roots none() {
-        return Roots { held = List<Certificate>(), unread = List<UnreadRoot>() }
+        return Roots { held = List<Certificate>(), unread = List<UnreadRoot>(), digest = byte[32] }
     }
 
     // Keeps each block of `CERTIFICATE` in `pem` unread, as a file of the system's roots holds

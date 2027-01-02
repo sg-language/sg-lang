@@ -78,9 +78,9 @@ The keys and the certificates are made by `openssl` the first time they are need
 **Whom it favours, and what to know.**
 
 - **Both sides are measured at once**, the client's and the server's, in one program of the same language. A server alone, with one client for all languages, is among [the servers](../server).
-- **It favours SG that nobody resumes.** A client that comes back to a server of Go or of `rustls` shows a ticket, and saves the signature and the chain. `std.tls` has none yet, so a visitor who comes back pays for a whole handshake. Here it is
-  turned off in the other two, with the tickets themselves, so that all three do the same work. Whoever has many short connections from the same clients should know it.
-- **It favours SG, too, that the agreement is X25519 alone.** Go and `rustls` would by themselves add ML-KEM to it, which holds against a quantum computer and costs more bytes and some time.
+- **Nobody resumes.** A client that comes back shows a ticket in each of the three, and saves the signature and the chain. That is turned off in all of them, with the tickets themselves, so that every connection is a whole handshake: the most a server has to do for a visitor, and what it does for a new one.
+  What is saved for one who comes back is in [the record of the tickets](../../design/decisions/2027-01-02.md#a-client-comes-back-by-a-ticket).
+- **It favours SG that the agreement is X25519 alone.** Go and `rustls` would by themselves add ML-KEM to it, which holds against a quantum computer and costs more bytes and some time.
 - **The server closes first**, so that the ports of the clients are free again. The clients of `refused` are turned away by the server for the same reason: one that broke off by itself would leave its port waiting, and a system has only
   so many.
 - **5,000 connections are 10,000 open files here**, since both sides are one program, and many a system allows 1,024. Go raises that by itself; `measure.py` raises it for the others.
@@ -143,7 +143,7 @@ once.
 - **The room each way is 16 KB in SG and Rust**, a record of TLS, and 32 KB in Go, which `io.Copy` takes by itself. Tokio's would be 8 KB with nothing said, and would cut each page in two.
 - **The visitors and the service are measured with the tunnel**, in one program of the same language. Half of the work of TLS is the visitors'.
 - **The service ends each connection**, the tunnel passes the end on, and the visitor closes last, so that the ports of the visitors are free again.
-- What favours SG in `tls` does so here: nobody resumes, and the agreement is X25519 alone.
+- What favours SG in `tls` does so here: the agreement is X25519 alone. Nobody resumes, as there.
 
 **Left out:** a tunnel that passes the bytes on as they are (by the name in the hello), which seals nothing; the headers a proxy of HTTP adds, which belong to the server of HTTP; and connections to the service kept for the next visitor, which are a pool.
 

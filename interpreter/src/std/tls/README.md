@@ -14,6 +14,8 @@ Then the server of TLS 1.3, which `HttpServer` speaks over as a listener of HTTP
 ([choices 3505 to 3508](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)).
 A connection is split in two by `TlsStream.split()`, for a task that reads and one that writes
 ([choices 4336 to 4339](../../../../design/decisions/2026-12-25.md#a-connection-split-in-two)).
+A client of TLS 1.3 that comes back shows a ticket in place of the whole handshake, on both sides
+([choices 4711 to 4719](../../../../design/decisions/2027-01-02.md#a-client-comes-back-by-a-ticket)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
 `TlsCertificate`, `TlsCertificateFiles`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
@@ -65,7 +67,7 @@ The types are seen from every file of a program, with no `require` line and no `
   version, its extensions, its certificates, checked by `Roots.check`, the key pinned or the system (the client
   stops there, and the stream has the system check them), a key its key usage does not let sign refused, its signature (in
   TLS 1.2 over its share of ECDHE), its Finished, then its own Finished. After the handshake: application data,
-  alerts (four warnings of TLS 1.2 in a row at most), tickets passed over, key updates in TLS 1.3, a request to
+  alerts (four warnings of TLS 1.2 in a row at most), tickets, given to `tickets.sg` to keep, key updates in TLS 1.3, a request to
   renegotiate answered with the warning `NoRenegotiation` in TLS 1.2. Every vector is read by `Wire`, which gives 0 past its end and remembers it; the
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in room of its own until the stream has sent it. A side has 2 KB to read into while
@@ -88,9 +90,17 @@ The types are seen from every file of a program, with no `require` line and no `
   server's hello (its random saying 1.3 was not taken), its certificates, its share of ECDHE signed and the end of
   its hellos go in one write; the client's share, its change of cipher spec and its Finished are read, then the
   server's change of cipher spec and Finished are sent. A request to renegotiate is answered with the warning
-  `NoRenegotiation`. The handshake waits in two places: for the source of certificates, asked once by the name of the
+  `NoRenegotiation`. A client of 1.3 that shows a ticket good for the name and the certificate chosen has the certificate
+  and the signature left out; the tickets a server gives go in the same write as the rest, the client's Finished
+  computed before it comes. The handshake waits in two places: for the source of certificates, asked once by the name of the
   first hello (a second hello for another name is refused), and for the signer of the certificate, a `PrivateKey`
   or a type of the program's own.
+- `tickets.sg`: the tickets of TLS 1.3 on both sides. The server's: the key of a day, its own or made from
+  `ticketSecret`, that of the day before kept to read by; a ticket sealed under a key made from the day's and its own
+  salt, so that no nonce is ever used twice under one key; its state, 75 bytes with a hash of 32 (what it was shown for, when, the suite and
+  the secret), and the check of a binder in constant time. The client's: what came with a ticket, kept under the name of
+  the server and what checks it, in a `static locked` value of 256 servers and eight tickets each, taken out as it is
+  shown; the secrets are wiped as they leave.
 - `files.sg`: `TlsCertificateFiles`, an `ICertificateSource` over pairs of files, each a chain and its key. A client
   that comes `lookEvery` after the last look or later compares each file's time and size with those it was last read
   at, on the loop, and reads what changed; the clients beside it go on with what there is. The time of the look is
@@ -134,6 +144,13 @@ The types are seen from every file of a program, with no `require` line and no `
   `std`, which wait, refuse, fail and sleep past the time of the handshake; the two servers above meet them too.
 - `tests/std/tls/ok_tls_certificate_files`: files that change under a server: a chain before its key, a file gone or
   not PEM, both written, pairs chosen by name, a change within `lookEvery`, and clients at once while they change.
+- `tests/std/tls/ok_tls_tickets`: both sides of `std` against each other: who comes back and who does not, with each
+  way a ticket is not good any more (another name, certificate, root, pinned key or secret, tickets off on either
+  side), two connections at once, machines with one `ticketSecret`, and 257 servers.
+- `tests/std/tls/ok_tls_tickets_raw`: each side against the other played by the test: tickets the test seals itself
+  for the server, too old, from tomorrow, cut, of another layout or suite, six of them at once, binders that do not
+  check; and for the client, servers that take a ticket it did not show, take it with another hash, or give tickets
+  that are wrong, too long or for no time.
 - `tests/std/tls/ok_tls_room`: the room a side reads into, seen by a stream of the test's own that gives what came in
   pieces, so that records are cut in their header and around the 2,048th byte, and long and short ones follow each
   other; what is written comes back the same.

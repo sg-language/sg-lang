@@ -288,6 +288,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("tls/files.sg", include_str!("std/tls/files.sg"), &["TlsCertificateFiles"]),
             ("tls/client.sg", include_str!("std/tls/client.sg"), &["TlsStream", "TlsServerOptions", "ICertificateSource", "TlsHello", "TlsCertificate", "TlsCertificateFiles"]),
             ("tls/records.sg", include_str!("std/tls/records.sg"), &["TlsStream", "TlsServerOptions", "ICertificateSource", "TlsHello", "TlsCertificate", "TlsCertificateFiles"]),
+            ("tls/tickets.sg", include_str!("std/tls/tickets.sg"), &["TlsStream", "TlsServerOptions", "ICertificateSource", "TlsHello", "TlsCertificate", "TlsCertificateFiles"]),
             ("tls/system.sg", include_str!("std/tls/system.sg"), &["TlsStream", "TlsServerOptions", "ICertificateSource", "TlsHello", "TlsCertificate", "TlsCertificateFiles"]),
             ("tls/mozilla.sg", include_str!("std/tls/mozilla.sg"), &["Roots", "TlsStream", "TlsServerOptions", "ICertificateSource", "TlsHello", "TlsCertificate", "TlsCertificateFiles"]),
         ],

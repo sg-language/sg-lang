@@ -30,6 +30,11 @@ public struct TlsClientOptions {
     // The oldest version the client speaks: TLS 1.2 by default, `TlsVersion.Tls13` for 1.3
     // alone. 1.3 is preferred whenever the server speaks it.
     public TlsVersion lowest = TlsVersion.Tls12
+    // Tickets the server gives are kept in the program's memory, and a connection that comes back to the server within
+    // a day opens by one, without the server's certificate being sent and checked again (choice 4713): on
+    // TLS 1.3, for a connection checked the same way, each ticket once. `false` keeps none and shows none:
+    // the certificate is checked on every connection.
+    public bool tickets = true
 }
 
 // A version of TLS (choice 3383). More may come, so a `match` outside `std` ends in `_`.
@@ -89,6 +94,7 @@ public struct TlsInfo : IClonable {
     TlsCipher sealedWith
     string? chosen
     string? asked
+    bool again
 
     // The version of TLS spoken.
     public TlsVersion version(read this) {
@@ -108,6 +114,12 @@ public struct TlsInfo : IClonable {
     // The name the client asked for (SNI), in small letters, or `null` when it named none.
     public read string? serverName(read this) from this {
         return this.asked
+    }
+
+    // Whether the client came back by a ticket of a connection before this one, and the certificate was not
+    // sent and signed with again.
+    public bool resumed(read this) {
+        return this.again
     }
 }
 
@@ -282,7 +294,7 @@ public struct TlsStream<S> : IStream where S : IStream {
 
     // What the connection agreed on, kept apart from it.
     public TlsInfo info(read this) {
-        return TlsInfo { spoken = this.side.chosenVersion(), sealedWith = this.side.chosenCipher(), chosen = this.side.protocol?.clone(), asked = this.side.serverName?.clone() }
+        return TlsInfo { spoken = this.side.chosenVersion(), sealedWith = this.side.chosenCipher(), chosen = this.side.protocol?.clone(), asked = this.side.serverName?.clone(), again = this.side.resumed }
     }
 
     // The version of TLS spoken.
@@ -300,16 +312,24 @@ public struct TlsStream<S> : IStream where S : IStream {
         return this.side.chosenGroup()
     }
 
+    // Whether the connection was opened by a ticket of one before it (`tickets` of the options): no
+    // certificate was sent, signed with or checked, and what one showed is that of the connection the first of the
+    // tickets came on, a day before at most.
+    public bool resumed(read this) {
+        return this.side.resumed
+    }
+
     // The algorithm the server signed the handshake with, by the key of its certificate: on a
-    // server's side, its own.
+    // server's side, its own. On a connection that was `resumed`, that of the handshake that was signed.
     public Signature signature(read this) {
         return this.side.serverSignature
     }
 
     // The certificates the other side sent, its own first, as it sent them: on a server's side,
-    // none (certificates of clients come after the preview).
+    // none (certificates of clients come after the preview). On a connection that was `resumed`, those of the
+    // handshake that showed them.
     public read List<Certificate> peerCertificates(read this) from this {
-        return this.side.chain
+        return this.side.shownChain()
     }
 
     // Why the connection broke, or `null` while it has not.

@@ -165,9 +165,10 @@ async Result<Counts, IoError> run(string certs, long connections, int clients, W
         Ok(made) => made
         Error(e) => panic($"the tunnel's certificate: {ended(e)}")
     }
-    var options = new shared TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+    // Nobody resumes here, so no ticket is made for it.
+    var options = new shared TlsServerOptions { certificates = List<TlsCertificate> { certificate }, tickets = false }
     var root = try await File.readTextAsync($"{certs}/root.pem".toString())
-    var mine = new shared TlsClientOptions { roots = Roots.fromPem(root) ?? panic("the root is a certificate") }
+    var mine = new shared TlsClientOptions { roots = Roots.fromPem(root) ?? panic("the root is a certificate"), tickets = false }
     var inside = try TcpListener.bind("127.0.0.1:0")
     var door = try TcpListener.bind("127.0.0.1:0")
     var service = $"127.0.0.1:{inside.port()}".toString()

@@ -338,13 +338,17 @@ HttpProtocols httpProtocolsOf(read ListenOptions options) {
 }
 
 // The options of TLS of a listener, shared by its connections, the protocols of `protocols` theirs
-// when they name none, `h2` first; `InvalidInput` for options with no certificate, no version of
-// HTTP, or a protocol of HTTP that `protocols` leaves out.
+// when they name none, `h2` first; `InvalidInput` for options with no certificate, a secret of tickets of
+// fewer than 32 bytes, no version of HTTP, or a protocol of HTTP that `protocols` leaves out.
 Result<shared TlsServerOptions?, IoError> httpTlsOf(TlsServerOptions? given, HttpProtocols protocols) {
     match given {
         null => return Ok(null)
         var options => {
             if (options.certificates.length() == 0 && options.source is null) || protocols.isEmpty() {
+                return Error(IoError.InvalidInput)
+            }
+            var secret = read options.ticketSecret
+            if secret is not null && secret.reveal().length() < 32 {
                 return Error(IoError.InvalidInput)
             }
             if options.protocols.length() == 0 {

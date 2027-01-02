@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `crypto`, `der`, `keys`, `model`, `mozilla`, `p256`, `p384`, `pem`, `records`, `roots`, `rsa`, `secret`, `signals`, `signature`, `stream`, `system`, `terminal`, `x25519`.
+Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `crypto`, `der`, `keys`, `model`, `mozilla`, `p256`, `p384`, `pem`, `records`, `roots`, `rsa`, `secret`, `signals`, `signature`, `stream`, `system`, `terminal`, `tickets`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.

@@ -10,6 +10,9 @@
 //   bits 0-1   the most a read gives: all there is room for, 1, 5 or 300 bytes
 //   bit 2      protocols the server speaks by ALPN, or none
 //   bit 3      a certificate of Ed25519 beside the one of P-256, or that one alone
+//   bit 4      the server has a `ticketSecret`, and 111 bytes `T` in the input are a ticket it sealed a minute ago for
+//              `localhost` (choice 4711), so that what is read past it is reached: the binders, which no input has
+//              right, as the key of the ticket is random
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -94,8 +97,60 @@ TlsCertificate certificateOf(read string chain, read string key) {
     }
 }
 
-async Result<void, IoError> handshake(Given stream, bool alpn, bool two) {
-    var options = TlsServerOptions {}
+const string Secret32 = "the secret of a server of a fuzzer"
+
+void put32(ref List<byte> m, long value) {
+    for i in 0..4 {
+        m.add((byte)(value >> (24 - 8 * i) & 0xff))
+    }
+}
+
+// A ticket as `tls/tickets.sg` writes it, for the certificate of P-256 and `localhost`.
+List<byte> ticketOf() {
+    var chain = Certificate.fromPem(P256Chain) ?? panic("the chain")
+    var der = chain[0].toDer()
+    var entries = List<byte>()
+    put32(ref entries, der.length())
+    _ = entries.removeAt(0)
+    entries.addAll(der)
+    entries.add(0)
+    entries.add(0)
+    var shown = List<byte>()
+    shown.addAll(Sha256.of(entries))
+    shown.addAll("localhost".asBytes())
+    long now = DateTime.now().unixSeconds()
+    var ticket = List<byte>()
+    put32(ref ticket, now / 86400)
+    var day = byte[32]
+    Hkdf.sha256(Secret32.asBytes(), "sg tls ticket key of a day".asBytes(), ticket, ref day)
+    ticket.addAll(List<byte>.repeat(0x55, 16))
+    var key = byte[32]
+    SecureRandom.fill(ref key)
+    var text = List<byte> { 1, 0x13, 0x01 }
+    put32(ref text, 0)
+    put32(ref text, now - 60)
+    text.addAll(Sha256.of(shown))
+    text.addAll(key)
+    var body = List<byte>.repeat(0, text.length() + 16)
+    ChaCha20Poly1305(Hmac.sha256(day, ticket[4..])).seal(byte[12], text, ticket, ref body[..])
+    ticket.addAll(body)
+    return ticket
+}
+
+// Writes `ticket` over each run of its length of the byte `T`.
+void putIn(ref List<byte> input, read List<byte> ticket) {
+    nint run = 0
+    for i in 0..input.length() {
+        run = input[i] == 0x54 ? run + 1 : 0
+        if run == ticket.length() {
+            input[i + 1 - run..i + 1].copyFrom(ticket)
+            run = 0
+        }
+    }
+}
+
+async Result<void, IoError> handshake(Given stream, bool alpn, bool two, bool tickets) {
+    var options = TlsServerOptions { ticketSecret = tickets ? Secret(Secret32.clone()) : null }
     options.certificates.add(certificateOf(P256Chain, P256Key))
     if two {
         options.certificates.add(certificateOf(Ed25519Chain, Ed25519Key))
@@ -128,7 +183,11 @@ export int sgFuzz(nint length) {
     if step == 0 {
         step = length
     }
+    bool tickets = (how & 16) != 0
+    if tickets {
+        putIn(ref bytes, ticketOf())
+    }
     var stream = Given { input = bytes, at = 1, step = step, written = 0 }
-    _ = handshake(stream, (how & 4) != 0, (how & 8) != 0).wait()
+    _ = handshake(stream, (how & 4) != 0, (how & 8) != 0, tickets).wait()
     return 0
 }

@@ -277,7 +277,9 @@ no certificate and no [source of them](./tls.md#a-certificate-as-its-name-is-ask
 a source fails with is written in the log. The protocols of ALPN are those `protocols` allows when the options name none, `h2` before
 `http/1.1`, so that a client that offers both speaks [HTTP/2](#http2); a client that offers protocols and none of
 them is refused, and options that name a protocol of HTTP `protocols` leaves out are `InvalidInput` from `listen`. A
-client that speaks HTTP to the port is sent an alert. The
+client that speaks HTTP to the port is sent an alert. One that [comes back by a ticket](./tls.md#coming-back-by-a-ticket) is
+answered without a certificate; where several machines answer for one name, they are given the same
+[`ticketSecret`](./tls.md#several-machines-with-one-name). The
 application reads what was agreed from `ctx.connection.tls()`, and the server ends each connection with its
 `CloseNotify`.
 
@@ -1399,7 +1401,7 @@ What a filter writes to: the filters outside it, then the connection.
 | `void setRemote(ref this, SocketAddress address)` | Writes the client of this request over the peer, as a link does with the client a proxy named, its port 0 when the proxy named none; let go of as the next request of the connection comes |
 | `SocketAddress? peer(read this)`, `SocketAddress? local(read this)` | The addresses of the other end of the connection and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise. No link writes them: a link that takes a client from a proxy's headers looks at `peer()` for the proxy |
 | `bool overUnixSocket(read this)` | Whether the connection came to a listener of a unix socket, whose peer is a process of the same machine and has no address |
-| `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()` and `serverName()`](./tls.md#the-servers-side); `null` over HTTP |
+| `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()`, `serverName()` and `resumed()`](./tls.md#the-servers-side); `null` over HTTP |
 
 ## `HttpServerCounters`
 
@@ -1711,7 +1713,8 @@ port of one that ended shortly before.
 An address of `https` is reached over [TLS 1.3 or 1.2](./tls.md), which the client opens itself on the connection
 Happy Eyeballs took, a connector's too, within what is left of `connectTimeout`. The server is checked as `tls` says:
 by the system's check unless it names roots or a key to pin. The client offers the versions of `protocols` by ALPN,
-`h2` before `http/1.1`, and sends the name of the host by SNI when it is a name. A handshake that fails is `Tls`, a certificate not taken among its
+`h2` before `http/1.1`, and sends the name of the host by SNI when it is a name. A new connection to a server it reached
+before [comes back by a ticket](./tls.md#coming-back-by-a-ticket), and no certificate is checked again on it. A handshake that fails is `Tls`, a certificate not taken among its
 reasons. A server that closes without `close_notify` ends a body of a known length, or an idle connection, with no
 error; a body that ends with the close is then `Io(InvalidData)`, since a cut there could be taken for its end.
 
@@ -1763,7 +1766,7 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 | `HttpClientConnectionOptions connection` | the defaults | The limits of each connection |
 | `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
 | `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
-| `TlsClientOptions tls` | the system's check | How the server of an `https` address is checked: `roots`, `pinnedKey`, `lowest`; `protocols` stays empty, the client offering its own |
+| `TlsClientOptions tls` | the system's check | How the server of an `https` address is checked: `roots`, `pinnedKey`, `lowest`, and whether its `tickets` are kept; `protocols` stays empty, the client offering its own |
 | `HttpProtocols protocols` | `Http1 \| Http2` | The versions of HTTP the client speaks: over `https` those the server agrees to by ALPN; over `http` HTTP/1.1, or HTTP/2 by prior knowledge when it is alone |
 
 ## `HttpRequestMessage`
@@ -2539,6 +2542,5 @@ writes the token.
 
 ## Not here yet
 
-For both sides: tickets of TLS, with which a client that comes back checks no certificate. For the client: a
-certificate of its own, trying again, and bodies in Brotli and zstd. For the server: a form read into a struct,
-and WebSocket.
+For the client: a certificate of its own, trying again, and bodies in Brotli and zstd. For the server: a form read into
+a struct, and WebSocket.

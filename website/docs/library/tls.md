@@ -1,6 +1,6 @@
 ---
 title: TLS
-description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, taken again when its files change, and TlsError and TlsAlert.
+description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, taken again when its files change, tickets by which a client comes back with no certificate checked again, and TlsError and TlsAlert.
 sidebar_position: 11.9
 ---
 
@@ -20,6 +20,7 @@ is an `IStream` itself. What is written goes out sealed, and what is read was op
 | `TlsGroup tls.group()` | The group the keys were agreed in: `X25519`, `P256` or `P384` |
 | `Signature tls.signature()` | The algorithm of [`crypto`](./crypto.md) the server signed the handshake with, as `EcdsaP256Sha256` or `RsaPssSha256` |
 | `read List<Certificate> tls.peerCertificates()` | The certificates the server sent, its own first, as it sent them |
+| `bool tls.resumed()` | Whether the client [came back by a ticket](#coming-back-by-a-ticket), and no certificate was sent on this connection |
 | `read TlsError? tls.error()` | Why the connection broke, once a read or a write gave `IoError.InvalidData` |
 | `readBytesAsync`, `writeBytesAsync`, `writePiecesAsync`, `flushAsync`, `closeAsync` | Those of [`IStream`](./files.md#the-contracts-of-a-stream), and the same without `Async`, on the thread |
 | `writeFromAsync` | Writes what a reader has, as [every writer does](./files.md#from-one-stream-to-another); a file is read and sealed on its way |
@@ -37,6 +38,7 @@ stream a program wrote, as one that sends a message first and then the handshake
 | `PublicKey? pinnedKey` | The key the server's first certificate must hold. Alone, it is the whole check, with no time, name or path, for a server whose certificate cannot be checked otherwise; with `roots`, both are checked |
 | `List<string> protocols` | The protocols offered by ALPN (RFC 7301), the one preferred first: `h2`, `http/1.1`. Each is 1 to 255 bytes |
 | `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the server speaks it |
+| `bool tickets` | Whether the tickets a server gives are kept, and shown when the program [comes back to it](#coming-back-by-a-ticket): `true` by default |
 
 Options with neither `roots` nor `pinnedKey`, as `TlsClientOptions {}`, have the server checked the way the
 system checks one (see below). There is no option that takes any certificate: a test reaches a server of its
@@ -181,8 +183,8 @@ The options are made once and lent to each connection.
   connection goes on, four times at most with no text between.
 - **SNI and ALPN.** The name reached goes in the hello, unless it is an address. A protocol the server chooses
   that was not offered ends the handshake.
-- **No early data and no resuming.** A ticket the server sends is passed over; each connection makes its own
-  keys.
+- **Tickets** of TLS 1.3, kept and shown once each ([below](#coming-back-by-a-ticket)), and in TLS 1.2 none. No early
+  data: nothing is sent before the server has answered.
 - **Key updates.** The client takes the server's, and updates its own when asked and after 2^24 records
   under one key.
 - **A certificate asked of the client.** The client has none to give, and says so with an empty one, as
@@ -236,7 +238,7 @@ connections and calls a task for each goes on taking them, while the handshakes 
 |---|---|
 | `async Result<TlsStream<S>, TlsError> TlsStream.acceptAsync(S stream, read TlsServerOptions options, read CancellationToken token)` | Answers the client over the stream with the certificate for the name it asks for; within 10 seconds when no token is given. Options with no certificate and no source of them are `Io(InvalidInput)`. A handshake that fails closes the stream and says why |
 | `read string? tls.serverName()` | The name the client asked for (SNI), in small letters, or `null` when it sent none; `null` on the client's side |
-| `TlsInfo tls.info()` | What was agreed, kept apart from the stream: `version()`, `cipher()`, `protocol()` and `serverName()` |
+| `TlsInfo tls.info()` | What was agreed, kept apart from the stream: `version()`, `cipher()`, `protocol()`, `serverName()` and `resumed()` |
 | `Result<TlsCertificate, TlsError> TlsCertificate.fromPemFiles(read string chainPath, read string keyPath)` | Reads a chain from the PEM file `chainPath`, the server's certificate first, and its key from `keyPath` (PKCS #8, SEC 1 or PKCS #1), and checks that the key is the first certificate's |
 | `async Result<TlsCertificate, TlsError> TlsCertificate.fromPemFilesAsync(read string chainPath, read string keyPath, read CancellationToken token)` | The same, waiting on the loop and not the thread |
 | `Result<TlsCertificate, TlsError> TlsCertificate.create(List<Certificate> chain, PrivateKey key)` | The same, from a chain and a key a program has |
@@ -251,6 +253,7 @@ connections and calls a task for each goes on taking them, while the handshakes 
 | `TlsCipher info.cipher()` | The cipher the records are sealed with |
 | `read string? info.protocol()` | The protocol chosen by ALPN, or `null` |
 | `read string? info.serverName()` | The name the client asked for, or `null` |
+| `bool info.resumed()` | Whether the client [came back by a ticket](#coming-back-by-a-ticket) |
 
 A key is of P-256, P-384, Ed25519 or RSA; any other, one that is not the first certificate's, or an empty chain is
 `TlsError.Key`, and a file that is not there or not PEM is `Io` or `Certificate`, when the program starts and not at
@@ -265,6 +268,8 @@ with.
 | `ICertificateSource*? source` | Gives the certificate of a name as its client asks for it, before `certificates` is looked in: [files that are read again](#certificates-that-are-renewed), or [a type of the program's own](#a-certificate-as-its-name-is-asked-for); `null` by default |
 | `List<string> protocols` | The protocols spoken by ALPN, the one preferred first. A client that offers some, none of them these, is refused with the alert `NoApplicationProtocol`; with none here, ALPN is passed over |
 | `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the client offers it |
+| `bool tickets` | Whether clients of TLS 1.3 are given tickets to [come back by](#coming-back-by-a-ticket), and those they show are taken: `true` by default |
+| `Secret? ticketSecret` | What the keys of the tickets are made from, the same on [every machine that answers for a name](#several-machines-with-one-name): 32 bytes or more. `null`, by default, for a key of this program's own |
 
 The program answers each client with what it sends, in capitals. It is given the files of a certificate and its
 key; without them it says so.
@@ -326,6 +331,61 @@ Tls13, the name localhost
 ```
 
 The options are made once and lent to each connection.
+
+## Coming back by a ticket
+
+A whole handshake costs the server a signature, and the client the check of a chain. In TLS 1.3 a server gives its
+client tickets for the connections to come. A client that shows one is answered without a certificate, and both sides still
+make new keys for the connection with the key exchange of every handshake. The client and the server here do so by themselves,
+with each other and with those of others; `tls.resumed()` says whether a connection came back.
+
+```sg nocheck
+// The first connection checks the server's certificates, and the second comes back by a ticket.
+for _ in 0..2 {
+    var tcp = try await TcpStream.connectAsync("example.com:443")
+    var tls = try await TlsStream.connectAsync(tcp, "example.com", options)
+    try await tls.writeBytesAsync("HEAD / HTTP/1.1\r\nhost: example.com\r\nconnection: close\r\n\r\n".asBytes())
+    var buffer = byte[4096]
+    while try await tls.readBytesAsync(ref buffer) > 0 {
+    }
+    print($"{tls.version()}, back by a ticket: {tls.resumed()}")
+    try await tls.closeAsync()
+}
+```
+
+A ticket comes with what the server sends after the handshake, so a client that reads nothing keeps none. An
+[`HttpClient`](./http.md#httpclient) keeps those of the servers it reaches when it makes a new connection to one.
+
+- **For a day at most.** A ticket is shown for no longer than the server says, a day at most, and never past the end of the server's
+  certificate. However often a client comes back, it checks the server's certificates again once a day.
+- **For one server, checked one way.** A ticket is shown to the name it was given for, over options that check that name by
+  the same roots and the same `pinnedKey`. A server takes it only for the name and the certificate it was given for: once a certificate is
+  renewed, each client checks the new one.
+- **Once.** Each ticket is shown on one connection, so that nobody on the way can tell by it that two connections are one client's.
+  The server that gave it can. With `tickets = false` a client keeps none and shows none, and no connection tells of another.
+- **What is told of the server** on such a connection, `peerCertificates()` and `signature()`, is what the connection told that checked them.
+- **What is kept.** The tickets of a program lie in its memory and nowhere else, those of 256 servers and eight for each at most; those of the
+  server that gave none for the longest time go first. A server keeps nothing: what it has to know is in the ticket, sealed.
+
+A ticket a server does not take, one too old or sealed by another key, costs the client nothing: the handshake goes on as a whole one.
+
+### Several machines with one name
+
+A server seals its tickets with a key it makes itself, anew each day, so a client has to come back to the same program, and one
+that was started again takes none from before. Where several machines answer for one name, each is given the same
+`ticketSecret`:
+
+```sg nocheck
+var secret = Environment.get("TICKET_SECRET") ?? panic("TICKET_SECRET is not set")
+var options = TlsServerOptions { source = new files, ticketSecret = Secret(secret) }
+```
+
+It is 32 bytes at least, drawn at random, as `openssl rand -base64 32` writes them, and one that is shorter is
+`InvalidInput` from `listen` and from `acceptAsync`. Every machine makes the key of the day from it by its own clock, and takes the tickets of the day before too, so nothing has to be
+changed from day to day. Given another secret, the machines take none of the tickets from before, and the clients that show them make a whole handshake.
+
+It is kept as the private key is. Whoever has it can answer in the server's place to a client that comes back; what was
+sent on connections they only recorded stays closed to them.
 
 ### Certificates that are renewed
 
@@ -428,7 +488,8 @@ What a source or a signer fails with is told to the server and not to the client
 - **The signatures** ECDSA over P-256 and P-384, Ed25519, and RSA-PSS for a key of RSA; in TLS 1.2 also RSA with
   PKCS #1 v1.5, the client's first scheme the key signs by, and a certificate of ECDSA only of a curve the client
   names. A client of TLS 1.2 that names no schemes would take SHA-1, and is sent `HandshakeFailure`.
-- **No early data, no resuming, no certificate asked of the client, no renegotiation.** A client that offers early
+- **The name** a client asks for is acknowledged, whatever certificate answers it.
+- **No early data, no certificate asked of the client, no renegotiation.** A client that offers early
   data is sent the alert `UnsupportedExtension`, as Go's server does; a client of TLS 1.2 that asks to renegotiate
   is sent the warning `NoRenegotiation`, and the connection goes on; one that asks a fifth time with no text
   between is sent `UnexpectedMessage`.

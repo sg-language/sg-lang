@@ -42,14 +42,15 @@ IoError ended(read TlsError e) {
 
 async TlsServerOptions serverOptions(string certs) {
     match await TlsCertificate.fromPemFilesAsync($"{certs}/chain.pem".toString(), $"{certs}/key.pem".toString()) {
-        Ok(certificate) => return TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+        // Nobody resumes here, so no ticket is made for it.
+        Ok(certificate) => return TlsServerOptions { certificates = List<TlsCertificate> { certificate }, tickets = false }
         Error(e) => panic($"the server's certificate: {ended(e)}")
     }
 }
 
 async Result<TlsClientOptions, IoError> clientOptions(string certs) {
     var pem = try await File.readTextAsync($"{certs}/root.pem".toString())
-    return Ok(TlsClientOptions { roots = Roots.fromPem(pem) ?? panic("the root is a certificate") })
+    return Ok(TlsClientOptions { roots = Roots.fromPem(pem) ?? panic("the root is a certificate"), tickets = false })
 }
 
 async Result<TlsStream<TcpStream>, IoError> accepted(TcpStream tcp, shared TlsServerOptions options) {

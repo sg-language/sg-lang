@@ -1,0 +1,325 @@
+// Coming back by a ticket (RFC 8446 sections 2.2 and 4.6.1, choices 4711 to 4719). After a handshake the
+// server gives the client tickets: each a key the two sides know, sealed so that the server alone can read
+// it and need keep nothing. A client that comes back shows one, and the two make the keys of the new
+// connection from it and from a new exchange (`psk_dhe_ke`, the one way SG speaks): no certificate is sent,
+// signed by or checked. Nothing is sent before the handshake is over (no early data), and TLS 1.2 does not
+// come back.
+//
+// What a certificate showed stands for a day at most, however often the client comes back in it: the server
+// says so in each ticket, and the client holds to it whatever the server says. This file has the keys a
+// server seals its tickets by, the ticket itself, and the store of the tickets a program's clients keep; the
+// handshakes that use them are in `server.sg` and `client.sg`.
+
+// A day in seconds: how long what a certificate showed stands, and how long tickets are sealed by one key.
+const long TicketSeconds = 86400
+// The tickets of a handshake that showed a certificate, and of one that came back by a ticket, each for one
+// connection to come: two, as a browser opens two at once, then one in the place of the one used.
+const int TicketsAtFirst = 2
+const int TicketsAgain = 1
+// How many of the tickets a client shows a server tries to open.
+const nint MostTicketsTried = 5
+
+// The layout of a ticket: the day of its key and the bytes its own key is made with, in the clear, then what
+// is sealed: this number, the suite, when the certificate was shown, whom it showed, the key.
+const byte TicketLayout = 1
+const nint TicketDayBytes = 4
+const nint TicketSaltBytes = 16
+const nint TicketStateBytes = 43
+
+// The keys this program seals its tickets by, when the options of a server name no secret: one for each day,
+// drawn when the first ticket of the day is made or read, and the one before it, by which the tickets of
+// yesterday are still read. They are in this program's memory alone and go with it. -1 is no day.
+struct TicketKeys {
+    long day
+    byte[32] key
+    long dayBefore
+    byte[32] keyBefore
+}
+
+static locked TicketKeys OwnTicketKeys = TicketKeys { day = -1, key = byte[32], dayBefore = -1, keyBefore = byte[32] }
+
+// The key of the tickets of `day`, into `key`; false for a day that has none, by the clock that says `today`. From
+// `secret`, when the options name one, each machine that has it makes the same key for the same day, the days
+// beside `today` with it, as the clock of another machine may be there already or still.
+bool ticketKey(read Secret? secret, long day, long today, ref byte[32] key) {
+    if secret is not null {
+        if day < today - 1 || day > today + 1 {
+            return false
+        }
+        var info = List<byte>.withCapacity(8)
+        put32(ref info, (uint)day)
+        Hkdf.sha256(secret.reveal().asBytes(), "sg tls ticket key of a day".asBytes(), info, ref key)
+        return true
+    }
+    lock OwnTicketKeys as keys {
+        // A handshake that began before midnight may come after one that began past it: its day is the one before.
+        if today > keys.day || today < keys.day - 1 {
+            keys.dayBefore = keys.day
+            keys.keyBefore = keys.key
+            keys.day = today
+            SecureRandom.fill(ref keys.key)
+        }
+        if day == keys.day {
+            key = keys.key
+            return true
+        }
+        if day == keys.dayBefore {
+            key = keys.keyBefore
+            return true
+        }
+    }
+    return false
+}
+
+// What a ticket of this server says.
+struct TicketState {
+    Suite suite
+    // When the certificate was shown, in seconds since 1970: at the first of the connections that came back
+    // one from the other.
+    long shownAt
+    // Whom it showed (`ticketPlace`).
+    byte[32] place
+    TlsSecret key
+}
+
+// Whom a handshake shows the server to be: its chain and the name the client asked for, `null` for none. A
+// ticket is taken only where the same would be shown, so a certificate that was replaced ends the tickets
+// given under it.
+byte[32] ticketPlace(read TlsCertificate certificate, read string? name) {
+    var hash = Sha256()
+    hash.update(certificate.digest)
+    if name is not null {
+        hash.update(name.asBytes())
+    }
+    return hash.finish()
+}
+
+// What seals one ticket: a key of its own, made from the key of its day and its `salt`, so that no number of
+// tickets wears the key of a day out.
+ChaCha20Poly1305Key ticketSeal(read byte[32] dayKey, read byte[] salt) {
+    var key = Hmac.sha256(dayKey, salt)
+    var seal = ChaCha20Poly1305Key.of(key)
+    Memory.zeroSecurely(ref key)
+    return seal
+}
+
+// The ticket that says `state`, sealed by `dayKey`, the key of `day`; `salt` is 16 random bytes.
+List<byte> sealTicket(read TicketState state, read byte[32] dayKey, long day, read byte[] salt) {
+    nint head = TicketDayBytes + TicketSaltBytes
+    var ticket = List<byte>.withCapacity(head + TicketStateBytes + state.key.length + TagBytes)
+    put32(ref ticket, (uint)day)
+    ticket.addAll(salt)
+    ticket.add(TicketLayout)
+    put16(ref ticket, suiteCode(state.suite))
+    for i in 0..8 {
+        ticket.add((byte)(state.shownAt >> (56 - 8 * i) & 0xff))
+    }
+    ticket.addAll(state.place)
+    ticket.addAll(state.key.bytes[..state.key.length])
+    for _ in 0..TagBytes {
+        ticket.add(0)
+    }
+    var clear = List<byte>.withCapacity(head)
+    clear.addAll(ticket[..head])
+    ticketSeal(dayKey, salt).sealInPlace(byte[12], clear, ref ticket[head..])
+    return ticket
+}
+
+// What `ticket` says, or `null` for one this server did not seal, or sealed by a key it has no more; `now` in
+// seconds since 1970.
+TicketState? openTicket(read byte[] ticket, read Secret? secret, long now) {
+    nint head = TicketDayBytes + TicketSaltBytes
+    nint length = ticket.length() - head - TagBytes
+    if length != TicketStateBytes + 32 && length != TicketStateBytes + 48 {
+        return null
+    }
+    var wire = Wire.over(ticket)
+    long day = wire.u32()
+    var dayKey = byte[32]
+    if !ticketKey(secret, day, now / TicketSeconds, ref dayKey) {
+        return null
+    }
+    var text = List<byte>.withCapacity(length + TagBytes)
+    text.addAll(ticket[head..])
+    bool right = ticketSeal(dayKey, ticket[TicketDayBytes..head]).openInPlace(byte[12], ticket[..head], ref text)
+    Memory.zeroSecurely(ref dayKey)
+    if !right {
+        return null
+    }
+    // One of a layout of another version of this library, which several machines with one secret may have.
+    var suite = text[0] == TicketLayout ? suiteOf((ushort)text[1] << 8 | text[2]) : null
+    if suite is null || length != TicketStateBytes + hashBytes(suiteWide(suite)) {
+        Memory.zeroSecurely(ref text)
+        return null
+    }
+    var state = TicketState { suite = suite, shownAt = 0, place = byte[32], key = TlsSecret.none() }
+    for i in 0..8 {
+        state.shownAt = state.shownAt << 8 | text[3 + i]
+    }
+    state.place.copyFrom(text[11..TicketStateBytes])
+    state.key.length = length - TicketStateBytes
+    state.key.bytes[..state.key.length].copyFrom(text[TicketStateBytes..length])
+    Memory.zeroSecurely(ref text)
+    return state
+}
+
+// The early secret the key of a ticket makes (RFC 8446 section 7.1).
+TlsSecret earlySecret(bool wide, read byte[] key) {
+    var zeros = byte[48]
+    var early = TlsSecret.none()
+    extract(wide, zeros[..hashBytes(wide)], key, ref early)
+    return early
+}
+
+// The binder of a hello that shows a ticket (RFC 8446 section 4.2.11.2), which says that the client has its
+// key: from its early secret and `hash`, that of the handshake through the hello without its binders.
+void binderOf(bool wide, read TlsSecret early, read byte[] hash, ref byte[] into) {
+    var empty = byte[48]
+    nint size = emptyHash(wide, ref empty)
+    var key = TlsSecret.none()
+    deriveSecret(wide, early, "res binder", empty[..size], ref key)
+    finishedOf(wide, key, hash, ref into)
+}
+
+// The key of a ticket (RFC 8446 section 4.6.1), from the secret of its connection and the `nonce` it came with.
+void ticketSecretOf(bool wide, read TlsSecret resumption, read byte[] nonce, ref byte[] key) {
+    expandLabel(wide, resumption, "resumption", nonce, ref key)
+}
+
+// ---- the tickets a program's clients keep
+
+// Servers whose tickets are kept, the tickets of each, and the bytes of one, at most. What a server gives past
+// them takes the place of its oldest, and a server past them that of the one that gave none for the longest time; a
+// longer ticket is not kept.
+const nint MostTicketServers = 256
+const nint MostTicketsKept = 8
+const nint MostTicketBytes = 8192
+
+// What a handshake with a certificate showed of the server, kept with the tickets of its connection: one that
+// comes back by them gives it as its own.
+struct TlsPeer {
+    List<Certificate> chain
+    Signature signature
+    // Until when it stands, in seconds since 1970: a day after the check, or the end of the certificate when
+    // that comes first.
+    long until
+}
+
+// A ticket in the store. It holds its key as plain bytes, which a `static` may, and `takeTicket` and `keepTicket`
+// write over them as it goes.
+struct KeptTicket {
+    List<byte> ticket
+    byte[48] key
+    Suite suite
+    // What the server added to the age it is shown with, and when it came, in milliseconds since 1970.
+    uint ageAdd
+    long receivedAt
+    // The second since 1970 it is shown no more.
+    long until
+    shared TlsPeer peer
+}
+
+// A ticket taken out of the store for the one connection it is shown on, with the early secret its key made in
+// the place of the key.
+struct OfferedTicket {
+    List<byte> ticket
+    Suite suite
+    uint ageAdd
+    long receivedAt
+    TlsSecret early
+    shared TlsPeer peer
+}
+
+// What a client's connection keeps for the tickets that come on it: whose they are (`ticketServer`), and the
+// secret their keys are made from, which the end of the handshake gives.
+struct TicketBook {
+    List<byte> server
+    TlsSecret resumption
+}
+
+static locked HashMap<List<byte>, List<KeptTicket>> KeptTickets = HashMap<List<byte>, List<KeptTicket>>()
+
+// Under what the tickets of a server are kept: its name and what checks it, so that a connection never takes for
+// checked what one with other roots or another key checked (choice 4715). The system's check has nothing before
+// the name; no name starts with 1 or 2.
+List<byte> ticketServer(read string host, read TlsClientOptions options) {
+    var server = List<byte>.withCapacity(66 + host.length())
+    match read options.roots {
+        null => {}
+        var roots => {
+            server.add(1)
+            server.addAll(roots.digest)
+        }
+    }
+    match read options.pinnedKey {
+        null => {}
+        var pinned => {
+            server.add(2)
+            server.addAll(Sha256.of(pinned.toDer()))
+        }
+    }
+    server.addAll(host.asBytes())
+    return server
+}
+
+// The newest ticket kept for `server` that may still be shown, taken out of the store: no two connections show one
+// ticket, by which whoever watches could tell that they are one client's (RFC 8446 appendix C.4).
+OfferedTicket? takeTicket(read byte[] server) {
+    long now = DateTime.now().unixMilliseconds()
+    lock KeptTickets as kept {
+        if !kept.contains(server) {
+            return null
+        }
+        var tickets = ref kept[server]
+        while true {
+            var last = tickets.removeLast()
+            if last is null {
+                break
+            }
+            // One that comes from the future came before the clock was set back: its age is not known.
+            bool good = now >= last.receivedAt && now / 1000 < last.until
+            bool wide = suiteWide(last.suite)
+            var early = earlySecret(wide, last.key[..hashBytes(wide)])
+            Memory.zeroSecurely(ref last.key)
+            if good {
+                return OfferedTicket { ticket = last.ticket, suite = last.suite, ageAdd = last.ageAdd, receivedAt = last.receivedAt, early = early, peer = last.peer }
+            }
+        }
+        _ = kept.remove(server)
+    }
+    return null
+}
+
+// Keeps `ticket` for the connections to `server` to come.
+void keepTicket(read byte[] server, KeptTicket ticket) {
+    lock KeptTickets as kept {
+        if !kept.contains(server) && kept.length() >= MostTicketServers {
+            forgetOldest(ref kept)
+        }
+        var tickets = kept.getOrAdd(server, List<KeptTicket>())
+        if tickets.length() >= MostTicketsKept {
+            var oldest = tickets.removeAt(0)
+            Memory.zeroSecurely(ref oldest.key)
+        }
+        tickets.add(ticket)
+    }
+}
+
+// Lets the tickets go of the server that gave none for the longest time.
+void forgetOldest(ref HashMap<List<byte>, List<KeptTicket>> kept) {
+    long oldest = long.MaxValue
+    var server = List<byte>()
+    for entry in read kept {
+        long at = entry.value.last()?.receivedAt ?? 0
+        if at < oldest {
+            oldest = at
+            server = entry.key.clone()
+        }
+    }
+    var tickets = kept.remove(server)
+    if tickets is not null {
+        for ticket in ref tickets {
+            Memory.zeroSecurely(ref ticket.key)
+        }
+    }
+}

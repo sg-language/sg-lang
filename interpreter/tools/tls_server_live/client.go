@@ -2,7 +2,7 @@
 // group, in TLS 1.3 and 1.2, each suite of 1.2 and each certificate, a protocol it does not speak,
 // TLS 1.2 to a server of 1.3 alone, and net/http over a kept connection (which offers no protocol
 // of ALPN when it is given its own configuration of TLS), with a body of 1 MiB each way, and over
-// TLS 1.2. One line for each case.
+// TLS 1.2; and coming back by tickets, three connections one after another. One line for each case.
 //
 //	go run . address address-of-1.3-alone root.pem
 package main
@@ -62,6 +62,31 @@ func main() {
 	dial("TLS 1.2, the RSA certificate", tls12(&tls.Config{ServerName: "rsa.test"}))
 	dial("TLS 1.2, the RSA certificate, ChaCha20-Poly1305", tls12(&tls.Config{ServerName: "rsa.test", CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256}}))
 	dial("TLS 1.2, the Ed25519 certificate", tls12(&tls.Config{ServerName: "ed.test"}))
+	comesBack := func(name string, config *tls.Config) {
+		config.RootCAs = roots
+		config.ServerName = "localhost"
+		config.ClientSessionCache = tls.NewLRUClientSessionCache(4)
+		fmt.Printf("%s:", name)
+		for i := 0; i < 3; i++ {
+			conn, err := tls.Dial("tcp", address, config)
+			if err != nil {
+				fmt.Printf(" %v\n", err)
+				return
+			}
+			// Go takes the tickets in as it reads.
+			fmt.Fprintf(conn, "GET /info HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+			_, err = io.ReadAll(conn)
+			fmt.Printf(" %v", conn.ConnectionState().DidResume)
+			if err != nil {
+				fmt.Printf(" (%v)", err)
+			}
+			conn.Close()
+		}
+		fmt.Println()
+	}
+	comesBack("back by tickets", &tls.Config{})
+	comesBack("back by tickets, tried again", &tls.Config{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.CurveP384}})
+	comesBack("back by tickets, TLS 1.2", tls12(&tls.Config{}))
 	dialTo(only13, "TLS 1.2 to a server of 1.3 alone", tls12(&tls.Config{}))
 	dialTo(only13, "TLS 1.3 to a server of 1.3 alone", &tls.Config{})
 

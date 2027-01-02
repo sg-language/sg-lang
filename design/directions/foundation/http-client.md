@@ -122,8 +122,8 @@ open: a bound on connections and on their life, a time on every call, and trying
    tried once more ([choice 4408](../../decisions/2026-12-27.md#an-address-that-says-nothing)). HTTPS by [`tls.md`](tls.md): SNI, the
    ALPN of the protocols the client speaks, tickets kept for each origin to resume. A certificate of the client and
    roots of its own are options of the client. *Built with SNI, ALPN, the roots and a pinned key ([choices 3419 to
-   3422](../../decisions/2026-12-13.md#the-client-over-https)); tickets and a certificate of the client come after
-   the preview.*
+   3422](../../decisions/2026-12-13.md#the-client-over-https)), and since 2 January 2027 with [tickets](../../decisions/2027-01-02.md#a-client-comes-back-by-a-ticket),
+   which `std.tls` keeps; a certificate of the client comes after the preview.*
 
 7. **A proxy only when named.** *Decided before the part started ([choice
    3129](../../decisions/2026-12-08.md#addresses-trying-again-and-what-a-client-may-reach)).*
