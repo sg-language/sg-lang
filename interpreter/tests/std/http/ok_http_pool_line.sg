@@ -95,19 +95,29 @@ async void inLine(shared HttpClient api, read string base, read string name, rea
     var held = get(share api, $"{base}/hold".toString(), CancellationToken.None)
     await lock seen as s when s.held {}
     var calls = List<Task<string>>()
-    var sources = List<CancellationSource>()
+    var leaving = List<Task<string>>()
+    var source = CancellationSource()
     for i in 1..9 {
-        sources.add(CancellationSource())
-        calls.add(get(share api, $"{base}/{name}{i}".toString(), sources[i - 1].token()))
+        var address = $"{base}/{name}{i}".toString()
+        if i == 3 || i == 6 {
+            leaving.add(get(share api, address, source.token()))
+        } else {
+            calls.add(get(share api, address, CancellationToken.None))
+        }
         await Task.delay(5)
     }
-    sources[2].cancel()
-    sources[5].cancel()
+    source.cancel()
+    // Both have left the line before the connection comes free: a call whose turn comes as it gives
+    // up asks the server all the same.
+    var left = await Task.whenAll(leaving)
     lock seen as s {
         s.held = false
     }
     print($"  {await held}")
-    for one in await Task.whenAll(calls) {
+    var texts = await Task.whenAll(calls)
+    texts.insert(2, left.removeAt(0))
+    texts.insert(5, left.removeAt(0))
+    for one in texts {
         print($"  {one}")
     }
     told(seen)
