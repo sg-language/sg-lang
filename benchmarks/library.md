@@ -7,13 +7,14 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `crypto`, `der`, `keys`, `model`, `mozilla`, `p256`, `p384`, `pem`, `read`, `records`, `roots`, `rsa`, `secret`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
+Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `crypto`, `der`, `keys`, `model`, `mozilla`, `p256`, `p384`, `pem`, `records`, `roots`, `rsa`, `secret`, `signals`, `signature`, `stream`, `system`, `terminal`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
 So were those of bytes, `compression`, `zip`, `hash` with `hmac`, `checksum`, `streams`, `random` and `log`, on 26 and 27 December 2026: [Bytes against Go and Rust](bytes.md). What is below of them is older too.
 And so were those of files and the system, `files`, `path`, `environment`, `commandline` and `process`, on 27 December 2026: [Files and the system against Go and Rust](system.md). What is below of `path`, `environment` and `commandline` is older too.
 And so were `net` and the files of `http`, on 1 and 2 January 2027: [The network against Go and Rust](network.md). What is below of `net` and `http` is older too, and was measured against Rust and Zig.
+And so was `sql` with its `pool`, on 1 and 2 January 2027: [A database against Go and Rust](database.md). What is below of `sql` is older too.
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
@@ -726,7 +727,7 @@ Forms with files and with many fields: [`form`](network.md#a-server-of-http).
 
 ## pool
 
-The connections a client of HTTP keeps, in [every case of the client](network.md#a-client-of-http). The pool of `sql` is measured with that module.
+The connections a client of HTTP keeps, in [every case of the client](network.md#a-client-of-http). The pool of `sql`, the connections to PostgreSQL that the tasks of a program share, is `trials/std/pool`, against `pgxpool` and `database/sql` and against `deadpool-postgres` and `sqlx`: [its cases](database.md#postgresql-through-a-pool).
 
 ## http2
 
@@ -886,7 +887,7 @@ Through the contracts the insert is 1.05 times C with the same lock: `execute` k
 runs it again when the next text is the same, so the statement is prepared once, as in C, and the values are an
 array lent where it stands. The read is 1.4 times: each row is a call through a table for `next` and one for
 each value, the UTF-8 of each text is checked, and the text is copied into the value the row keeps, over the
-text of the row before it. Both are in [slower than C](slower-than-c.md#the-library). The module called
+text of the row before it. The module called
 directly reads slower than the driver because it copies a text byte by byte, which the driver does not.
 
 These are the contracts of 6 December 2026, which waited on the thread. Since 20 December 2026 `std.sql` is
@@ -894,7 +895,15 @@ async alone, its rows read on the connection, and the driver opens its connectio
 one task uses it at a time ([choices 3862 to
 3870](../design/decisions/2026-12-20.md#the-doors-of-a-database)). `sh trials/std/sql/run.sh` runs that contract now. The module is
 measured against Go and Rust in place of C from here on, with other programs in the same folder, on SQLite in six
-operations ([the page of the trial](../trials/std/database.md), choice 4503); nothing of that is measured yet.
+operations, and on PostgreSQL ([the page of the trial](../trials/std/database.md), choices 4503 and 4505): [its cases](database.md#sqlite).
+
+## read
+
+The reader of the rows of `sql`, measured with it: [its cases](database.md#sqlite).
+
+## text
+
+The commands of `sql` and the values they carry, measured with it: [its cases](database.md#sqlite).
 
 ## decimal
 

@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md), [bytes](bytes.md), [files and the system](system.md) and [the network](network.md) are closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md), [bytes](bytes.md), [files and the system](system.md), [the network](network.md) and [a database](database.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -17,6 +17,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
 | [Files and the system against Go and Rust](system.md) | Files and folders, paths, the environment, the command line and other programs, 27 operations each alone, and two programs that use them together, one that keeps a folder the same as another and one that runs the jobs of a build: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](system-numbers.md) has a page of its own |
 | [The network against Go and Rust](network.md) | Connections and datagrams, a client of HTTP, servers of HTTP/1.1 and HTTP/2, a server of files with nginx beside it, a store, a gateway and rooms where all hear what one says, 79 cases, and the same servers under clients that are not good ones and under floods: time, time of the processor and memory, with two inputs each, on servers with Linux; [every number](network-numbers.md) has a page of its own |
+| [A database against Go and Rust](database.md) | SQLite in a file and PostgreSQL over one connection and through a pool, 29 operations each alone, and two programs that use them with the rest of the library, a load by night and the report of a month: time, time of the processor, memory and what PostgreSQL's own processors did, with two inputs each; servers that answer from PostgreSQL, and services whose database goes wrong; on servers with Linux; [every number](database-numbers.md) has a page of its own |
 | [Building a program against Go and Rust](build.md) | How long a build takes from nothing, on a machine that has built other programs, after an edit and with nothing changed, how large the program is and how soon a server answers: 57 programs, four of them more closely, and one of 146,000 lines, on servers with Linux |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
@@ -173,6 +174,35 @@ On [the line](method.md#the-rival-and-the-yardstick), within 5% of the best or b
 | Rooms where 5,000 hear what one says | 1.08 to 1.10 | 1.08 to 1.15 | 0.74 |
 
 While somebody floods a server of HTTP/2, SG's answers to others stay within 1.5 ms for 99 of a hundred; those of Go's library take 8.5 to 10.7 seconds in three of four floods, and hyper's 9.6 to 9.9 in one ([the floods](network.md#while-somebody-floods-it)).
+
+## At a glance: a database against Go and Rust
+
+SG's number divided by that of the best build of Go or Rust, on a server with x86-64 / on one with Arm, both with Linux and four processors, with the input SG was mended by; below 1 SG is better.
+Of 31 cases SG is within 5% or faster in 12 and 11, in 15 and 10 in time of the processor and in 6 and 6 in memory, where what asks PostgreSQL holds some 11 MB more, the libraries libpq brings along. With a
+second input, which nothing was mended for, it is so in 11 and 6 of 25 in time, 11 and 7 in time of the processor and 3 and 3 in memory ([all of them, and why the others are not](database.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| A million rows put into SQLite | 1.48 / 1.54 | 1.48 / 1.54 | 1.12 / 1.16 |
+| A million rows read from it into a list | 1.14 / 1.35 | 1.14 / 1.35 | 1.01 / 1.02 |
+| A join of 400,000 rows read | 1.05 / 1.19 | 1.05 / 1.19 | 0.59 / 0.60 |
+| A row of PostgreSQL by its key, 100,000 times | 0.73 / 0.95 | 0.48 / 1.06 | 3.68 / 5.23 |
+| A million rows read from PostgreSQL, ten times | 0.90 / 0.84 | 0.98 / 1.30 | 3.72 / 5.37 |
+| A hundred rows into a list of structs, 20,000 times | 0.72 / 0.96 | 0.60 / 0.81 | 3.55 / 5.13 |
+| A million rows put in, a thousand commands in a trip | 1.15 / 1.14 | 1.34 / 1.54 | 2.70 / 3.46 |
+| The transaction of `pgbench`, 20,000 times | 0.76 / 0.95 | 0.46 / 0.98 | 3.61 / 5.31 |
+| 1,000 tasks over 20 connections (SG puts the session back for each) | 2.18 / 1.59 | 1.70 / 1.51 | 3.00 / 3.79 |
+| 250 MB of orders read, checked and put in | 0.83 / 0.89 | 0.36 / 0.52 | 2.83 / 3.49 |
+| A report of five million sales | 0.85 / 1.26 | 0.72 / 1.09 | 1.83 / 2.05 |
+
+Servers with PostgreSQL behind them, how many times SG is behind the best of two of Go and two of Rust, and behind the better of Go's two; below 1 SG is better:
+
+| What a server answers, 50 clients | Answers a second | The same beside Go | Processor for an answer | Memory |
+|---|---:|---:|---:|---:|
+| One row by its key | 1.60 / 1.66 | 1.16 / 1.34 | 1.60 / 1.62 | 1.42 / 1.51 |
+| Twenty rows, a command each | 1.41 / 1.05 | 1.15 / 1.05 | 1.40 / 1.38 | 1.46 / 1.53 |
+| Twenty rows read, changed and written back | 1.24 / 1.07 | 1.24 / 1.07 | 1.23 / 1.11 | 1.46 / 1.55 |
+| Fifty rows of nine columns as JSON | 1.86 / 1.34 | 0.83 / 0.82 | 1.86 / 1.61 | 1.54 / 1.62 |
 
 ## At a glance: building a program against Go and Rust
 

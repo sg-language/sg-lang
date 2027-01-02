@@ -2,7 +2,7 @@
 
 `sql`, how a program reaches a database, in SG, Go and Rust, over SQLite (choice 4503), over one connection to PostgreSQL (choice 4505) and over a pool of them (choice 4507), and [two programs](#load-and-report) that use it with the rest of the library (choice 4510). [Servers with a database behind them](../server/sql/README.md) have a trial of their own (choice 4509).
 The modules of [text and data](README.md), those of [bytes](bytes.md), those of [the system](system.md), [cryptography and TLS](crypto.md) and [the network](network.md) have pages of their own, and how anything here is measured is in
-[How it is measured](../../benchmarks/method.md).
+[How it is measured](../../benchmarks/method.md). The numbers are in [A database against Go and Rust](../../benchmarks/database.md).
 
 ## Why SQLite, and why these
 
@@ -10,7 +10,7 @@ The modules of [text and data](README.md), those of [bytes](bytes.md), those of 
 - **SQLite is the plainest way to see it.** There is no network and no server: the database is a library of C inside the program, so whatever two programs differ by is what their language does around it.
 - **The tables, the operations and the first sizes are those of a benchmark people know**, [go-sqlite-bench](https://github.com/cvilsmeier/go-sqlite-bench) (commit `81205009`, in the public domain): users, articles and comments, six cases that its author took from programs of his own. The programs are ours,
   the same in each language.
-- **Each operation has a second input that we made**, of another shape, which is not run while SG is mended (choice 4057): rows of every kind instead of four plain columns, texts that differ, bytes too large to be held twice, a writer beside the readers.
+- **Each operation has a second input that we made**, of another shape, which was first run once SG had been mended by the first (choice 4057): rows of every kind instead of four plain columns, texts that differ, bytes too large to be held twice, a writer beside the readers.
 - They are in [`measure.py`](../measure.py), `std/sql`, with their inputs.
 
 **What had been seen before.** On 6 December 2026 a million rows of a text and a number were put into a database in memory and read back, in SG and in C, and [the library](../../benchmarks/library.md#sql) has the numbers. The contract of `std.sql` has changed since. `simple` is of the same shape, so of it
