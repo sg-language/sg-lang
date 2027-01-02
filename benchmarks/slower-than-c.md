@@ -218,6 +218,13 @@ Measured on 1 and 2 January 2027 on servers with Linux, of 4 processors each, te
 
 ## The library
 
+- **Down the columns of a table whose rows take 8 or 64 KB** (each row a `List<double>`, on Linux, medians of six rounds in
+  [4723](../design/decisions/2027-01-02.md#a-table-one-thread-fills-lies-in-huge-pages)): 1,000 rows of 1,000 take 4.2 ms where Rust
+  takes 1.4 on a Xeon 8573C, 4.2 against 0.7 on an EPYC 9V45 and 2.8 against 1.8 on a Neoverse N2; 500 rows of 8,000 take 8.9 against
+  3.9 on the EPYC and 19.3 against 4.6 on the Neoverse. Go takes about as long as SG. Candidate: none tried yet. **Why:** our library,
+  and not settled: the allocator lays every block of such a size at the same place of a page of 4 KB, so the numbers of a column may
+  push each other out of the processor's cache.
+
 - **The memory of watching on macOS** (`Directory.watchAll`, slice 199, choice 2064): 13.0 MB while 100,000
   files come, against `fswatch`'s 6.6 MB, and 13.3 MB with a tree of 110,000 names watched against 5.9 MB, whose
   start reads the tree (274 ms). The watcher keeps each name under the folder with its node, about 65 bytes a

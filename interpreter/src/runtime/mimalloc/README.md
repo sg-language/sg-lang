@@ -41,9 +41,11 @@ and changes which pages that asks for ([choice
 4436](../../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)). The first gigabyte mimalloc reserves stays
 in pages of the usual size, and a place of 2 MB in it is asked for as a huge page where the program fills it: at once where a
 block of more than 80 KB begins the place, and for the small blocks of a program once it has filled two places in a row; the
-first 4 MB stay small. For that mimalloc is compiled to take what it reserved piece by piece there
-(`MI_DEFAULT_ARENA_EAGER_COMMIT=0`), and what it reserves after the first gigabyte it takes whole, in huge pages, as it does
-without the file.
+first 4 MB stay small. Blocks of 10 to 80 KB never fill a place, since mimalloc leaves the end of each page it lays them in: for
+them it is enough that one thread alone has filled two but for those ends ([choice
+4723](../../../../design/decisions/2027-01-02.md#a-table-one-thread-fills-lies-in-huge-pages)). To see each piece taken, mimalloc is
+compiled to take what it reserved piece by piece there (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`), and what it reserves after the first
+gigabyte it takes whole, in huge pages, as it does without the file.
 
 On Linux a block that grows to 256 KB goes on in the C library's memory (`sg_grown` in `core.c`, [choice
 4079](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build-on-linux)): its `realloc` makes a
@@ -64,5 +66,5 @@ takes in on macOS, Linux or Windows), hold each to the hash git has for it in th
 `shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`; a new folder of C needs a part in `src/allocator.rs`. See too that the new version still
 reserves memory for blocks at a multiple of 256 MB (`MI_ARENA_ALIGNMENT`), a gigabyte at first, and still takes its own pages
 in pieces of 64 KB and of 512 KB (`MI_SMALL_PAGE_SIZE`, `MI_MEDIUM_PAGE_SIZE`), all of which `mimalloc_pages.h` counts on; the
-tests `a_small_program_takes_no_huge_page` and `a_program_of_tasks_that_start_others_takes_no_huge_page` fail on Linux where
-it does not. Then run the tests, and `trials/core` against the version before.
+tests `a_small_program_takes_no_huge_page`, `a_program_of_tasks_that_start_others_takes_no_huge_page` and
+`a_table_one_thread_fills_lies_in_huge_pages` fail on Linux where it does not. Then run the tests, and `trials/core` against the version before.
