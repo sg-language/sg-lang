@@ -103,7 +103,7 @@ roots where it has not.
    *Built with the second piece ([choices 3379 and 3381](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)),
    the client's side:* `TlsClientOptions` names `roots`, a `pinnedKey`, or both, and the `protocols` of ALPN; until
    proposal 12 is built, options that name neither are refused before anything is sent. `tls.protocol()` is a
-   `string?`. A ticket is passed over, a key update answered, and the records are each of 16 KB of text at most;
+   `string?`. A ticket was passed over until [16](#resuming) was built, a key update is answered, and the records are each of 16 KB of text at most;
    proposals 6 to 8 come with the server.
 
    *Built with the server ([choices 3497 and 3501](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* `TlsStream.acceptAsync(stream, options, token)`
@@ -229,6 +229,13 @@ roots where it has not.
     [several processes](http-server.md#several-processes) makes it and gives it to its workers, so a client that
     reaches another worker still resumes; several machines share one through the settings. A client keeps its
     tickets in the pool of its connections ([part 14](http-client.md#connections)), for each server.
+
+    *Built on 2 January 2027 ([choices 4711 to 4719](../../decisions/2027-01-02.md#a-client-comes-back-by-a-ticket)), on both sides and by default:*
+    `tickets` on the options of each side turns them off, and `tls.resumed()` says whether a connection came back by one.
+    Several machines are given one `ticketSecret`, from which each makes the key of the day by its own clock, so that
+    nobody has to turn it; the workers of one machine will take the same. A client keeps its tickets in `std.tls` and not
+    in the pool of `HttpClient`, by the name of the server and by what checks it, so that a program that speaks another
+    protocol over TLS comes back as well. The certificate is checked again a day after it was, however often a client comes back.
 
 ## Limits
 
