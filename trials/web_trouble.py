@@ -251,7 +251,7 @@ def read_stand(said, why, took):
 
 
 def told(seen, took):
-    """The bytes a server held idle after the last round, the most it held, how much it grew by for clients that do not read, and how many of those
+    """The bytes a server held once it rested after the last round, the most it held, how much it grew by for clients that do not read, and how many of those
     who closed their half it left without their answers."""
     numbers = {"took": took}
     if seen.get("idle_kb"):

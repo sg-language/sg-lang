@@ -15,9 +15,10 @@
    than the clients it holds once it took the plain client), the stand's own processor and turns,
    and the machine's load. The first round warms the server up: with --rounds
    3 or more, the memory the server holds idle after the last round must be within 10% and 2 MB of
-   what it held after the second (choices 1762, 1763: what a C library keeps after the first rounds
+   what it held after the second (choices 1762, 1763), each the least of the three seconds that
+   follow its round (choice 4701): what a C library keeps after the first rounds
    is let be, memory that stays behind after each round, as 100 bytes a connection do, is not; the
-   peak, which moves with how the connections of a round meet, is told and not held to it).
+   peak, which moves with how the connections of a round meet, is told and not held to it.
 
    Scenarios (choice 1751; every answer that comes is held to what it must be, byte for byte in
    RESP, status, length and body in HTTP):
@@ -1088,6 +1089,18 @@ static void pump_for(int64_t ms) {
     while (now_ns() < until) pump(until - now_ns());
 }
 
+/* What the server holds once it rests: the least it held in the three seconds after the round. An allocator or a runtime
+   gives memory back some time after the last client has gone, so what is held at that moment is not yet what it keeps. */
+static int64_t rested_kb(void) {
+    int64_t least = rss_kb(), until = now_ns() + 3000 * MS;
+    while (now_ns() < until) {
+        pump_for(100);
+        int64_t held = rss_kb();
+        if (held >= 0 && held < least) least = held;
+    }
+    return least;
+}
+
 /* Whether every connection of a group is open and has sent what it can send at once. */
 static bool settled(int g) {
     if (groups[g].started < groups[g].total) return false;
@@ -1684,7 +1697,7 @@ int main(int argc, char** argv) {
             fds_after[done_rounds] = fds_back(base);
             if (fds_after[done_rounds] > base) report("the server holds %d descriptors, %d before", fds_after[done_rounds], base);
             peaks[done_rounds] = peak_kb();
-            idle[done_rounds] = rss_kb();
+            idle[done_rounds] = memory ? rested_kb() : rss_kb();
             done_rounds++;
         }
         if (memory && done_rounds >= 3 && idle[done_rounds - 1] > idle[1] + idle[1] / 10 + 2048)
