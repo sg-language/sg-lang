@@ -18,7 +18,8 @@
 // each command a statement with its values apart and one sync after the last (choice 3966). A wait a token
 // cancels asks the server to stop the command, and its answer, which comes all the same, is read before the
 // next command; a server that does not take the request in half a second loses the connection (choice 4515),
-// and so does one whose answer is waited for then and that says nothing for as long (choice 4708).
+// and so does one whose answer is waited for then and that says nothing for as long (choice 4708), or that
+// takes nothing for as long of a command still on its way (choice 4720).
 //
 // A statement with values, a `select` without any (choice 4682), and each of a batch, is prepared the
 // first time a connection runs it, under a name of the driver's, in the same trip as its run, and run by
@@ -161,9 +162,10 @@ const int LastDay = 2921939
 // How many rows a part of the rows of a command holds.
 const int ChunkRows = 1000
 
-// How long a request to stop a command may take to reach the server, in milliseconds, and how long a
-// connection may say nothing after it while its answer is waited for, before the connection is given up
-// (choices 4515 and 4708).
+// How long a request to stop a command may take to reach the server, in milliseconds, how long a
+// connection may say nothing after it while its answer is waited for, and how long the server may take
+// nothing of a command whose token was cancelled, before the connection is given up (choices 4515, 4708
+// and 4720).
 const int CancelWait = 500
 
 public struct PostgresDriver : IDriver {
@@ -896,7 +898,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             var plans = this.plan(keys)
             try this.pipe(texts, values, keys, plans, false)
             this.left = commands.length() - 1
-            try await this.flushAsync()
+            try await this.flushAsync(token)
             var first = (try await this.receiveAsync(token)).result
             if first == null {
                 return Error(this.broken())
@@ -1211,7 +1213,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             var all = List<Params>()
             all.add(params)
             try this.pipe(commands, all, keys, plans, asks)
-            try await this.flushAsync()
+            try await this.flushAsync(token)
             return Ok(asks)
         }
         int sent = 0
@@ -1226,7 +1228,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
         this.owed = true
         _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
-        try await this.flushAsync()
+        try await this.flushAsync(token)
         return Ok(false)
     }
 
@@ -1334,8 +1336,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Sends what libpq holds of the command. libpq may wait for the server to read it, which may be
     // waiting for its own answer to be read: what it sends meanwhile is read too. A token does not
-    // stop it, so the command goes whole.
-    async Result<void, DbError> flushAsync(ref this) {
+    // stop it, so the command goes whole to a server that goes on taking it.
+    async Result<void, DbError> flushAsync(ref this, read CancellationToken token) {
         while true {
             var flushed = unsafe PQflush(this.conn)
             if flushed == 0 {
@@ -1344,11 +1346,27 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             if flushed < 0 {
                 return Error(this.lost())
             }
-            var ready = try await waitOn(unsafe PQsocket(this.conn), SocketReady.Either, CancellationToken.None)
+            var ready = try await this.waitRoomAsync(token)
             if ready != SocketReady.Write && unsafe PQconsumeInput(this.conn) == 0 {
                 return Error(this.lost())
             }
         }
+    }
+
+    // Waits until more of the command can go, or the server says something. Once its token is cancelled a
+    // server that does neither for `CancelWait` hangs, or works on the first commands of a batch: it is asked
+    // to stop, and the connection is let go of, as half a command cannot be taken back (choice 4720).
+    async Result<SocketReady, DbError> waitRoomAsync(ref this, read CancellationToken token) {
+        var ready = await waitOn(unsafe PQsocket(this.conn), SocketReady.Either, token)
+        if ready is Error(Cancelled) {
+            var limit = CancellationSource.after(CancelWait)
+            ready = await waitOn(unsafe PQsocket(this.conn), SocketReady.Either, limit.token())
+            if ready is Error(Cancelled) {
+                _ = await this.cancelAsync()
+                _ = this.broken()
+            }
+        }
+        return ready
     }
 
     // The next result of the command sent, from libpq, `null` once they have ended, and in a batch
@@ -1785,7 +1803,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             if unsafe PQputCopyEnd(this.conn, said) < 0 {
                 return Error(this.lost())
             }
-            return await this.flushAsync()
+            return await this.flushAsync(token)
         }
         while true {
             raw byte buffer = null

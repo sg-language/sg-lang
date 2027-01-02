@@ -1934,13 +1934,18 @@ async Result<void, DbError> slowly(DbConnection db) {
     return Ok()
 }
 
+// Whether the session `pid` of the server sleeps.
+async Result<bool, DbError> sleeps(ref DbConnection db, long pid) {
+    return Ok(try await db.queryValueAsync<long>($"select count(*) from pg_stat_activity where pid = {pid} and wait_event = 'PgSleep'", CancellationToken.None) > 0)
+}
+
 async Result<void, DbError> cutInside() {
     var token = CancellationToken.None
     var db = try await connect()
     var other = try await connect()
     long cut = try await db.queryValueAsync<long>($"select pg_backend_pid()", token)
     var work = slowly(db)
-    while try await other.queryValueAsync<long>($"select count(*) from pg_stat_activity where pid = {cut} and wait_event = 'PgSleep'", token) == 0 {
+    while !try await sleeps(ref other, cut) {
         _ = await Task.delay(10, token)
     }
     assert(try await other.queryValueAsync<bool>($"select pg_terminate_backend({cut}::int)", token))
@@ -2237,6 +2242,135 @@ async Result<void, DbError> slowEnd() {
 
 test "a connection goes on while the answer of a command that was stopped still comes, however long the whole of it takes" {
     try slowEnd().wait()
+}
+
+// A text of 16 MB, more than the system holds of it between the two ends of a connection.
+string tooLarge() {
+    return "x".repeat(16 * 1024 * 1024)
+}
+
+// Greets the first that connects, and takes the first part of its command and no more until `over`, or for 20
+// seconds: how long that was, and how much of the command had come when the connection was let go of.
+async Result<(Duration, nint), IoError> takeFirstPart(TcpListener listener, CancellationToken over) {
+    var conn = try await greeted(listener)
+    var buffer = byte[65536]
+    nint taken = try await conn.readBytesAsync(ref buffer)
+    var begun = Instant.now()
+    _ = await Task.delay(20000, over)
+    var waited = begun.elapsed()
+    while true {
+        nint length = try await conn.readBytesAsync(ref buffer)
+        if length == 0 {
+            return Ok((waited, taken))
+        }
+        taken += length
+    }
+}
+
+async Result<void, DbError> halfSent() {
+    var token = CancellationToken.None
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var over = CancellationSource()
+    var served = takeFirstPart(listener, over.token())
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, token)
+    db.commandTimeout = 300
+    var text = tooLarge()
+    assert(await db.executeAsync($"insert into texts values ({text})", token) is Error(Cancelled))
+    over.cancel()
+    match await served {
+        // The limit of the command, half a second in which nothing more of it was taken, and as long for the
+        // request to stop it, which nobody takes either. The connection was let go of then.
+        Ok((waited, taken)) => assert(waited < Duration.fromSeconds(10) && taken < text.length())
+        Error(error) => panic($"the server that takes one part: {error}".toString())
+    }
+    assert(await db.executeAsync($"select 1", token) is Error(Lost(_)))
+    return Ok()
+}
+
+test "a command half sent to a server that takes no more of it ends soon after its limit, and its connection with it" {
+    try halfSent().wait()
+}
+
+// Greets the first that connects, and takes what it sends slowly, 256 KB at most each fiftieth of a second,
+// up to the sync that ends its command. Then it takes the request to stop the command, answers it, and
+// answers the next one at once.
+async Result<void, IoError> takeSlowly(TcpListener listener, List<byte> first, List<byte> second) {
+    var conn = try await greeted(listener)
+    var sync = List<byte>()
+    say(ref sync, 'S', List<byte>())
+    var buffer = byte[262144]
+    while true {
+        _ = await Task.delay(20, CancellationToken.None)
+        nint length = try await conn.readBytesAsync(ref buffer)
+        if length == 0 {
+            return Ok()
+        }
+        if length >= 5 && buffer[length - 5..length] == sync[..] {
+            break
+        }
+    }
+    try await takeRequest(listener)
+    try await conn.writeBytesAsync(first[..])
+    _ = try await conn.readBytesAsync(ref buffer)
+    try await conn.writeBytesAsync(second[..])
+    while try await conn.readBytesAsync(ref buffer) > 0 {}
+    return Ok()
+}
+
+async Result<void, DbError> slowlyTaken() {
+    var token = CancellationToken.None
+    var listener = listening()
+    var address = $"postgres://sg@127.0.0.1:{listener.port()}/test?sslmode=disable&gssencmode=disable".toString()
+    var served = takeSlowly(listener, prepared(ran(20, 0, "6".asBytes())), prepared(ran(20, 0, "7".asBytes())))
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await Sql.openAsync(drivers, address, token)
+    var text = tooLarge()
+    db.commandTimeout = 200
+    assert(await db.executeAsync($"select length({text})", token) is Error(Cancelled))
+    db.commandTimeout = 30000
+    assert(try await db.queryValueAsync<long>($"select 7", token) == 7)
+    try await db.closeAsync()
+    assert(await served is Ok)
+    return Ok()
+}
+
+test "a command whose limit passes while it is sent goes whole to a server that takes it slowly, and its connection goes on" {
+    try slowlyTaken().wait()
+}
+
+// A batch whose first command sleeps for 20 seconds, and whose second the server has no room for meanwhile.
+async Result<void, DbError> largeAfterSleep(DbConnection db, CancellationToken token) {
+    var text = tooLarge()
+    _ = try await db.executeBatchAsync(List<SqlText> { $"select pg_sleep({20.0})", $"select length({text})" }, token)
+    return Ok()
+}
+
+async Result<void, DbError> stoppedWhileSent() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var other = try await connect()
+    long asked = try await db.queryValueAsync<long>($"select pg_backend_pid()", token)
+    var stop = CancellationSource()
+    var work = largeAfterSleep(db, stop.token())
+    while !try await sleeps(ref other, asked) {
+        _ = await Task.delay(10, token)
+    }
+    var stopped = Instant.now()
+    stop.cancel()
+    assert(await work is Error(Cancelled))
+    // The server was asked to stop, and does not sleep on for a client that is gone.
+    while try await sleeps(ref other, asked) {
+        _ = await Task.delay(10, token)
+    }
+    assert(stopped.elapsed() < Duration.fromSeconds(10))
+    try await other.closeAsync()
+    return Ok()
+}
+
+test "a batch stopped while the server works on its first command, with no room for the rest, is stopped at the server too" {
+    try stoppedWhileSent().wait()
 }
 
 async Result<void, DbError> bytesOfNoKind() {
