@@ -6,7 +6,7 @@ and while it is asked to stop. This page holds the two servers of the [server la
 that speaks a part of Redis's protocol and the HTTP server, each written in SG, Rust, Zig and C, to those
 clients (choices 1750 to 1763). The code is [`trials/server/load/stand.c`](../trials/server/load/stand.c).
 The same clients are asked of SG's servers beside Go's and Rust's, with floods of HTTP/2 and runs of half an hour, by `trials/web_trouble.py`
-([its page](../trials/server/trouble.md)); nothing of that has been measured yet.
+([its page](../trials/server/trouble.md)), and what came of it is in [The network against Go and Rust](network.md#clients-that-are-not-good-ones).
 
 **These are the numbers of a short try**: the heavy level of choice 1759 with every count at 2% of what it is
 to be (`ROBUST_SCALE=0.02`), taken on 23 November 2026 after the 160th slice. The heavy level itself (a

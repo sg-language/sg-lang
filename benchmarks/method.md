@@ -116,7 +116,7 @@ program to so much memory; `root` makes it before the trial goes on as its user,
 
 - **Servers, where a page names them.** [The tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) were measured on machines GitHub runs its jobs on, four at a time, two with x86-64 and two with
   arm64, by `measure.py` in a job of Actions without a container. They have four processors each and are shared with others, so a page gives each
-  machine a column of its own and says how far apart the runs lay. A run that is too long for one job is made in parts, each on a machine of its own, and the page says which processor each part met. A service is asked on the machine below, whose processors do not change from run to run.
+  machine a column of its own and says how far apart the runs lay. A run that is too long for one job is made in parts, each on a machine of its own, and the page says which processor each part met; [the network](network.md) is such a run. A service is asked on the machine below, whose processors do not change from run to run.
 - **Their table of connections is made larger first**, where a trial opens many. Those machines keep each connection in a table of 262,144
   (`nf_conntrack`) for two minutes after it ended. Ten thousand short ones a run fill it, and the system then drops what asks for a new one: a program
   of any language stands still for half a minute, or is told that the time to connect is over. So the job begins with

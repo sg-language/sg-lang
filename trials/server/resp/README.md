@@ -5,7 +5,7 @@ A server that speaks a part of RESP2, the protocol of Redis: PING, GET, SET and 
 It is in SG, Go, Rust, Zig and C. SG, Rust, Zig and C are measured by [`../measure.py`](../measure.py), whose numbers are in [Servers against Rust, Zig and C](../../../benchmarks/server.md). **SG, Go and Rust are measured by [`web_programs.py`](../../web_programs.py)** (choice 4634), in the way of
 [`web`](../web/README.md#how-they-are-asked) and with the processor and the memory beside the time; the rest of this page is of that.
 
-**Nothing of that has been measured yet.** The second input was chosen before a number of Go was seen, and is not run while SG is mended (choice 4057). The first inputs are for the most part those of `../measure.py`, whose numbers for SG and Rust have been known since November 2026.
+**The numbers are in [The network against Go and Rust](../../../benchmarks/network.md)**, of 1 and 2 January 2027. The second input was chosen before a number of Go was seen, and was first run once SG had been mended by the first (choice 4057). The first inputs are for the most part those of `../measure.py`, whose numbers for SG and Rust have been known since November 2026.
 
 ## The cases
 

@@ -7,12 +7,13 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `client`, `connection`, `content`, `context`, `crypto`, `der`, `form`, `frames`, `headers`, `hpack`, `http2`, `http2client`, `http2stream`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `read`, `records`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
+Not measured yet: `address`, `aead`, `aes`, `alert`, `atomic`, `certificate`, `chacha20poly1305`, `crypto`, `der`, `keys`, `model`, `mozilla`, `p256`, `p384`, `pem`, `read`, `records`, `roots`, `rsa`, `secret`, `signals`, `signature`, `stream`, `system`, `terminal`, `text`, `x25519`.
 
 The modules of text and data, `json`, `regex`, `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` with `Date` and `TimeOfDay`, were measured on 25 December 2026 against Go and Rust, with
 more cases and on Linux too: [Text and data against Go and Rust](data.md). What is below of `json`, `encoding`, `unicode` and `time` is older, of the dates written there, and against Rust and Zig.
 So were those of bytes, `compression`, `zip`, `hash` with `hmac`, `checksum`, `streams`, `random` and `log`, on 26 and 27 December 2026: [Bytes against Go and Rust](bytes.md). What is below of them is older too.
 And so were those of files and the system, `files`, `path`, `environment`, `commandline` and `process`, on 27 December 2026: [Files and the system against Go and Rust](system.md). What is below of `path`, `environment` and `commandline` is older too.
+And so were `net` and the files of `http`, on 1 and 2 January 2027: [The network against Go and Rust](network.md). What is below of `net` and `http` is older too, and was measured against Rust and Zig.
 
 JSON, regular expressions, compression, zip and HTTP were modules of `std` when they were measured; since the
 two-hundred-and-first slice (28 November 2026, choice 2266) they are the official packages `json`, `regex`,
@@ -571,7 +572,7 @@ sends this way: the store reads a value under the lock of its map, and the body 
 ## http
 
 `std/http` is measured as the HTTP server of the server lane ([server.md](server.md)), which is written on
-`HttpConnection` since the 162nd slice (`trials/server/http/sg-connection`; `trials/server/http/sg` is on `HttpServer` since choice 3429, not measured yet), against the server SG had before it, written
+`HttpConnection` since the 162nd slice (`trials/server/http/sg-connection`; `trials/server/http/sg` is on `HttpServer` since choice 3429), against the server SG had before it, written
 by hand on `TcpStream` (`trials/server/http/sg-by-hand`, choice 1771: no more than 3% behind it). Both answer
 GET /ping with connections kept open; the module also reads every header to the rules of RFC 9112, writes a
 `date`, and has its time limits on (10 s for a head, 60 s idle), which the hand-written server has only with
@@ -692,6 +693,64 @@ looked at for the bytes it may hold, not for its whole form. A run takes about t
 ```sh
 python3 trials/server/http/conformance/compare.py
 ```
+
+## client
+
+The client of HTTP, `trials/std/http_client`, against `net/http` and `reqwest`, and `trials/public/http-server`, where it asks a server of its own program: [its cases](network.md#a-client-of-http). The file of `tls` with that name is measured with
+[the module](../trials/std/crypto.md), whose numbers are not published yet.
+
+## server
+
+The server of HTTP, `trials/server/web`, against `net/http`, `fasthttp`, `hyper` and `actix-web`: [its cases](network.md#a-server-of-http), and those of [files](network.md#a-server-of-files), [a gateway](network.md#a-gateway) and [rooms](network.md#rooms),
+which stand on it. The file of `tls` with that name is measured with the module, as the client is.
+
+## connection
+
+What a server of HTTP/1.1 reads and writes on one connection, in every case of [the server](network.md#a-server-of-http).
+
+## headers
+
+The fields of a head, read and written in every case of the server; the one of a browser is [`headers`](network.md#a-server-of-http), and thirty of them over HTTP/2 [`http2-headers`](network.md#a-server-of-http2).
+
+## content
+
+The bodies of requests and answers, whole and as streams: [`upload`, `download` and `json`](network.md#a-server-of-http).
+
+## context
+
+What a request and its answer are to the program, in every case of [the server](network.md#a-server-of-http).
+
+## form
+
+Forms with files and with many fields: [`form`](network.md#a-server-of-http).
+
+## pool
+
+The connections a client of HTTP keeps, in [every case of the client](network.md#a-client-of-http). The pool of `sql` is measured with that module.
+
+## http2
+
+The server of HTTP/2: [its cases](network.md#a-server-of-http2), and what it does [while it is flooded](network.md#while-somebody-floods-it).
+
+## http2client
+
+The client of HTTP/2, among [the cases of the client](network.md#a-client-of-http).
+
+## http2stream
+
+The streams of HTTP/2, in the cases of its server and its client.
+
+## frames
+
+The frames of HTTP/2, in the cases of its server and its client.
+
+## hpack
+
+The heads of HTTP/2, in the cases of its server and its client; thirty fields in each are [`http2-headers`](network.md#a-server-of-http2).
+
+## options
+
+What a socket is told before it is used, among [the cases of `net`](network.md#connections-and-datagrams).
 
 ## commandline
 

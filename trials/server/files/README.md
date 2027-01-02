@@ -37,7 +37,7 @@ python3 trials/server/files/check.py --stand sg=trials/target/server-bin-darwin/
 What a server of files answers in a second and what that costs, in SG, Go and Rust (choice 4633). [`web_files.py`](../../web_files.py) starts each program, asks it and makes the tables, in the way of [`web`](../web/README.md#how-they-are-asked): one half of the processors for the
 server and one for what asks it, two seconds that do not count before the ten that do, three rounds in an order drawn anew.
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number of Go or of `ServeDir` was seen, and the second inputs are not run while SG is mended (choice 4057). The first inputs are those of the four versions above, whose numbers for SG and hyper have been known since 24 November 2026. Of the new servers one round of `huge` and of `fresh` was seen, first inputs, in a container on a Mac on 31 December 2026, to see that a run ends and makes its tables; of every other case only its small form in the check.
+**The numbers are in [The network against Go and Rust](../../../benchmarks/network.md)**, of 1 and 2 January 2027. The cases and both of their inputs were chosen before a number of Go or of `ServeDir` was seen, and the second inputs were first run once SG had been mended by the first (choice 4057). The first inputs are those of the four versions above, whose numbers for SG and hyper have been known since 24 November 2026. Of the new servers one round of `huge` and of `fresh` was seen, first inputs, in a container on a Mac on 31 December 2026, to see that a run ends and makes its tables; of every other case only its small form in the check.
 
 | Build | What it stands on |
 |---|---|

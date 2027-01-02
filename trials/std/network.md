@@ -14,7 +14,7 @@ The modules of [text and data](README.md), those of [bytes](bytes.md), those of 
 - A program that is not ours stands beside them: [`http-server`](../public/README.md) of a public benchmark, a server and a client of HTTP in one.
 
 **What had been seen before, of `net`.** The first inputs of `echo`, `connect`, `stream`, `lines`, `udp` and `address` were run in SG, Rust and Zig on 22 November 2026, and [the library](../../benchmarks/library.md#net) has their numbers. Go had not been run in any of them.
-In the case of 1,000 connections the first had done their rounds before the last was open, so it said little of so many at once. `both`, `limit`, `idle` and **all of the second inputs** are new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. The second ones are not run while SG is mended (choice 4057).
+In the case of 1,000 connections the first had done their rounds before the last was open, so it said little of so many at once. `both`, `limit`, `idle` and **all of the second inputs** were new, and nothing of them had been measured but how long SG takes, by which their sizes were chosen. The second ones were first run on 1 January 2027, once SG had been mended by the first (choice 4057).
 
 ## net
 
@@ -67,7 +67,7 @@ In the case of 1,000 connections the first had done their rounds before the last
 `HttpClient` of `std.http`; `http.Client` of Go's library; `reqwest` in Rust, which nearly every program takes and which stands on `hyper` and `tokio` (choice 4402). One client for the whole run, shared by its tasks, as the documentation of each asks for.
 
 **Why it is here.** Most services spend their day calling others: a store, a payment, a login, another service of the same house. A client differs from a server in what it has to do well: keep connections and hand them out, wait for many answers with little, and
-give all of it back when a call is cut off. Nothing of it had been measured before, but how long the runs take, by which their sizes were chosen.
+give all of it back when a call is cut off. Nothing of it had been measured before these trials, but how long the runs take, by which their sizes were chosen.
 
 **The other side is the same for every language, and is not measured.** [`peers.py`](../peers.py) starts nginx, built from its source of one version, and [`peer.c`](../peer.c), a small server in C for what nginx has no answer to: a check of what it was sent, and an
 answer that comes late. The time, the processor and the memory are the client's alone. On Linux the client has one half of the processors and the two servers the other; macOS has no call for that, and there they share them.

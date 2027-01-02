@@ -7,6 +7,8 @@ SG stands, including where it does not hold the line yet (choices 1698-1707): a 
 server of files, with nginx beside it ([Files](#files)). The code is in
 [`trials/server`](../trials/server).
 
+**Beside Go and with more cases** the servers were measured on 1 and 2 January 2027: [The network against Go and Rust](network.md). What is here is older, of November 2026, and keeps what that page does not have: Zig and C, the breaking point of each server, and the run of half an hour.
+
 The numbers of the store and of HTTP are those of one run of each case, taken on 22 November 2026 with the runtime of the 157th slice, a loop of the network on each thread of the pool (choices 1708-1714); the median of three runs will replace them. A cell of answers gives the answers a second, the p99 and the memory the server holds at the end; a cell of idle connections gives the memory each connection adds, the memory held, and the processor's time in 10 seconds of silence.
 
 <!-- Linux 7.1.3-200.fc44.aarch64 aarch64, 8 cores; rustc 1.99.1 (58cf8f9c3 2026-10-13); zig 0.17.1; cc (Debian 14.2.0-19) 14.2.0 -->
