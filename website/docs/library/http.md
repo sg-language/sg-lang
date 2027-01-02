@@ -1720,8 +1720,9 @@ another is made when it is full. The first request to such an origin makes the c
 while it is made wait for it rather than each making one. A stream the server did not take (`REFUSED_STREAM`, or
 above the last a `GOAWAY` names) is sent again on another, whatever its method, up to eight times, at once and then
 after 20 ms, twice as long each time, unless a body that is a stream was read; a connection that ended, that the
-server stopped, or that is idle or old as above, is left for a new one. An answer let go of before all of it came
-resets its stream instead of reading on. A connection silent for 60 s while a request waits on it is asked with a
+server stopped, or that is idle or old as above, is left for a new one. A body read whole, as bytes, text or JSON,
+comes into one list while its call waits for the last byte, so reading one that fits in memory whole costs less
+than reading it by parts. An answer let go of before all of it came resets its stream instead of reading on. A connection silent for 60 s while a request waits on it is asked with a
 `PING`, and closed if no answer comes in 10 s. The rest, the request and its body, the answer, compression, the
 limits and the errors, is as over HTTP/1.1.
 
