@@ -16,6 +16,8 @@ A connection is split in two by `TlsStream.split()`, for a task that reads and o
 ([choices 4336 to 4339](../../../../design/decisions/2026-12-25.md#a-connection-split-in-two)).
 A client of TLS 1.3 that comes back shows a ticket in place of the whole handshake, on both sides
 ([choices 4711 to 4719](../../../../design/decisions/2027-01-02.md#a-client-comes-back-by-a-ticket)).
+One that only wrote waits at its close until the server has closed
+([choice 4725](../../../../design/decisions/2027-01-02.md#a-client-that-only-writes-loses-nothing)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
 `TlsCertificate`, `TlsCertificateFiles`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
@@ -112,7 +114,10 @@ The types are seen from every file of a program, with no `require` line and no `
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
   stream a listener took, within the same 10 seconds; in a task called without `await` it is made beside
   the caller, as all of such a task is (choice 4547), so that the signature does not hold the loop that takes
-  the connections; `info()` gives the `TlsInfo` an application reads of it.
+  the connections; `info()` gives the `TlsInfo` an application reads of it. `closeAsync` and `close` of a client of
+  TLS 1.3 that wrote and never asked for a read (`TlsSide.waitsToClose`) read on until the server closes, for 2 seconds at most
+  (`hearOutAsync`, choice 4725), and keep the tickets that come. `HttpClient` marks its connections as read from
+  (`side.asked`), so that none of them waits.
 
 ## How it is tested
 
@@ -151,6 +156,11 @@ The types are seen from every file of a program, with no `require` line and no `
   for the server, too old, from tomorrow, cut, of another layout or suite, six of them at once, binders that do not
   check; and for the client, servers that take a ticket it did not show, take it with another hash, or give tickets
   that are wrong, too long or for no time.
+- `tests/std/tls/ok_tls_only_writes`: what a client does to the stream under it as it closes, call by call: one that
+  only wrote, in an async function and on the thread, to a server that closes, does not close, resets, refuses a
+  record or ends without a `CloseNotify`; and who does not wait: one that read, wrote nothing or had a write cut
+  short, a server, and `HttpClient`. `ok_tls12_client` has the one of TLS 1.2, which does not wait, and
+  `ok_tls_tickets_raw` the tickets one keeps that only wrote.
 - `tests/std/tls/ok_tls_room`: the room a side reads into, seen by a stream of the test's own that gives what came in
   pieces, so that records are cut in their header and around the 2,048th byte, and long and short ones follow each
   other; what is written comes back the same.

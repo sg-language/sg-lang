@@ -666,6 +666,8 @@ public struct NextHandler {
         match await TlsStream.connectAsync(plain, url.host(), options.tls, limit.token()) {
             Ok(tls) => {
                 agreed = (tls.protocol() ?? "") == "h2"
+                // A connection given up before its answer was read closes at once: nobody waits for what it sent (choice 4725).
+                tls.side.asked = true
                 return Ok(HttpStream { inner = new tls })
             }
             Error(Io(Cancelled(_))) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)

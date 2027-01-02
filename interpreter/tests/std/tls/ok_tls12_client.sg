@@ -16,7 +16,8 @@
 // of text before the Finished, a change of cipher spec too early, a ticket and a key update after the handshake, the
 // stream ended without `CloseNotify`. And what the client reports of the connection: the version,
 // the cipher, the group, the signature and the chain; and a key whose usage does not allow
-// signing, with roots and pinned.
+// signing, with roots and pinned. A client that only writes closes without waiting for its server, whose ticket
+// comes before the handshake is over (choice 4725).
 
 // What the server does, and breaks.
 struct Plan : IClonable {
@@ -47,6 +48,7 @@ struct Plan : IClonable {
     bool ticketAfter = false
     bool keyUpdateAfter = false
     bool echo = false
+    bool onlyWrites = false
     bool closeNotify = true
     // The client's side: the name it reaches, and how it checks.
     string host = "server.example.com"
@@ -361,10 +363,10 @@ Hello helloOf(read byte[] message) {
 
 // Plays the server of `plan` on the first connection of `listener`, and says what it saw of the
 // client.
-async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems) {
+async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems, CancellationToken leave) {
     var conn = try await listener.acceptAsync()
     var server = Server { conn = conn, reading = null, writing = null, pending = null, transcript = List<byte>(), changed = false }
-    var said = await play(ref server, plan, pems)
+    var said = await play(ref server, plan, pems, leave)
     match said {
         Ok(text) => return Ok(text)
         Error(Other(code)) => {
@@ -391,7 +393,7 @@ async Result<string, IoError> refused(ref Server server, read string what) {
     }
 }
 
-async Result<string, IoError> play(ref Server server, read Plan plan, read HashMap<string, string> pems) {
+async Result<string, IoError> play(ref Server server, read Plan plan, read HashMap<string, string> pems, read CancellationToken leave) {
     var pending = List<byte>()
     var first = try await server.message(ref pending)
     server.transcript.addAll(first)
@@ -675,6 +677,13 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
             return await refused(ref server, said)
         }
     }
+    if plan.onlyWrites {
+        // What the client wrote and its CloseNotify; the server closes once the client is done.
+        var last = try await server.next()
+        _ = try await server.next()
+        _ = await Task.delay(60000, leave)
+        return Ok($"{said}, read {last.text.length()} bytes".toString())
+    }
     if plan.echo {
         nint echoed = 0
         while echoed < 40000 {
@@ -743,6 +752,12 @@ async Result<string, IoError> connect(string address, Plan plan, HashMap<string,
     }
     nint chain = tls.peerCertificates().length()
     var said = $"connected ({tls.version()}, {tls.cipher()}, {tls.group()}, {tls.signature()}, a chain of {chain}), protocol {tls.protocol() ?? "none"}".toString()
+    if plan.onlyWrites {
+        try await tls.writeBytesAsync("the last words".asBytes())
+        var began = Instant.now()
+        _ = await tls.closeAsync()
+        return Ok($"{said}, wrote and closed {(began.elapsed().milliseconds() < 1000 ? "at once" : "LATE")}".toString())
+    }
     if plan.echo {
         var text = List<byte>()
         for i in 0..40000 {
@@ -783,10 +798,12 @@ async Result<void, IoError> run(Plan plan, read HashMap<string, string> pems) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var name = plan.name.clone()
-    var server = serve(listener, plan.clone(), pems.clone())
+    var leave = CancellationSource()
+    var server = serve(listener, plan.clone(), pems.clone(), leave.token())
     var client = connect(address, plan, pems.clone())
     print($"{name}")
     print($"  client: {try await client}")
+    leave.cancel()
     print($"  server: {try await server}")
     return Ok()
 }
@@ -829,6 +846,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a request to renegotiate", helloRequests = 1 }, pems)
     try await run(Plan { name = "40,000 bytes each way", echo = true, suite = 0xc02c }, pems)
     try await run(Plan { name = "40,000 bytes each way, ChaCha20-Poly1305", echo = true, suite = 0xcca9 }, pems)
+    try await run(Plan { name = "a client that only writes", onlyWrites = true }, pems)
     try await run(Plan { name = "a key pinned, no roots", roots = false, pin = "p256", host = "anything.example" }, pems)
     // The server breaks the protocol.
     try await run(Plan { name = "no extended master secret", noExtendedMaster = true }, pems)

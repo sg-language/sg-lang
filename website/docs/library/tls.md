@@ -85,7 +85,8 @@ neither names is `Unknown`.
 `split()` gives a connection of TLS up as an `IReadHalf*` and an `IWriteHalf*`, as [that of a
 `TcpStream`](./network.md#both-ways-at-once) does; it is there when the stream under it can be split, as a
 `TcpStream` and a `UnixStream` can. Closing the writing half sends the `CloseNotify` of this side and closes the
-sending side of the stream under it, and the reading half still reads until the other side's.
+sending side of the stream under it, and the reading half still reads until the other side's. A client reads its reading half to the
+end even when nothing is to come: closing it over bytes nobody read can cost it [the end of what it wrote](#the-end-of-a-connection).
 
 The reading half sends nothing. What a read finds that the other side has to be told, an alert or the answer to a
 request for a key update, the writing half sends before what it writes next, or as it closes. Once a read has given
@@ -217,7 +218,17 @@ that much room at a time; the others, and those whose other side reads slowly, s
 
 `closeAsync` sends this side's `CloseNotify`, for 5 seconds at most when the other side has stopped reading, and
 closes the stream under it. A write the stream took only a part of ends what this side sends: a write after it is
-`ConnectionReset`, and no `CloseNotify` follows it. After the other side's `CloseNotify` a read gives 0 and a write
+`ConnectionReset`, and no `CloseNotify` follows it.
+
+A client that only writes, one that sends its log for example, closes once its server has: over TLS 1.3, `closeAsync` and `close` of a client
+that wrote and never asked for a read wait for the server to close too, for 2 seconds at most, and let go of what it
+sends meanwhile. Most servers send [tickets](#coming-back-by-a-ticket) after the handshake, and a system resets a connection that is
+closed over bytes nobody read: what was written last would not arrive, with `Ok` from the write and from the close. The wait is as
+long as the server takes to read the rest and to close. When the server breaks the connection off in that time, the close gives
+`IoError.ConnectionReset`, since some of it may not have been read. A connection that was read from, as each one of an
+[`HttpClient`](./http.md#httpclient) is, closes at once, and so does a server's.
+
+After the other side's `CloseNotify` a read gives 0 and a write
 still goes out, until this side sends its own. A stream that ends without it gives `IoError.InvalidData`, with
 `TlsError.Io(IoError.InvalidData)` from `error()`: what came may have been cut short by someone between, and a
 client cannot tell. Some servers close that way after an answer (Google's front ends, as OpenSSL reports
@@ -353,7 +364,8 @@ for _ in 0..2 {
 }
 ```
 
-A ticket comes with what the server sends after the handshake, so a client that reads nothing keeps none. An
+A ticket comes with what the server sends after the handshake: a client keeps those that come as it reads, or as one that only
+wrote [waits for its server to close](#the-end-of-a-connection). An
 [`HttpClient`](./http.md#httpclient) keeps those of the servers it reaches when it makes a new connection to one.
 
 - **For a day at most.** A ticket is shown for no longer than the server says, a day at most, and never past the end of the server's

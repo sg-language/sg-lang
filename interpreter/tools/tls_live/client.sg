@@ -9,6 +9,8 @@
 //   sg client.sg back <roots.pem> <address> <name> <wait>...
 //                                     a connection, and one more after each wait, in milliseconds: how each was
 //                                     opened, by a certificate (`first`) or by a ticket (`back`)
+//   sg client.sg only <roots.pem> <address> <name> <bytes>
+//                                     writes so many bytes of 7 and closes, reading nothing
 // A file of roots written `-` checks the server by the system's roots.
 async string opened(read string address, string name, read TlsClientOptions options) {
     var tcp = await TcpStream.connectAsync(address) ?? panic("no connection")
@@ -62,6 +64,19 @@ async Result<void, IoError> main(List<string> args) {
             said.write($", {await opened(args[2], args[3].clone(), options)}")
         }
         print(said)
+        return Ok()
+    }
+    if args[0] == "only" {
+        nint size = nint.parse(args[4]) ?? panic("how many bytes")
+        var tcp = try await TcpStream.connectAsync(args[2])
+        match await TlsStream.connectAsync(tcp, args[3], options) {
+            Ok(tls) => {
+                var wrote = await tls.writeBytesAsync(List<byte>.repeat(7, size))
+                var closed = await tls.closeAsync()
+                print(wrote is Ok && closed is Ok ? "wrote and closed" : "not written")
+            }
+            Error(e) => print($"refused: {e}")
+        }
         return Ok()
     }
     for protocol in args[4..] {
