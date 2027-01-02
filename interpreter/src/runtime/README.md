@@ -83,8 +83,9 @@ the same way ([choices 4420](../../../design/decisions/2026-12-28.md#p-256-by-pr
 
 Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release build and of `sg` itself, whose files are carried byte for
 byte too, and compiled on their own, most often where `sg` itself is built (`build.rs`), else by `src/cc.rs`. `mimalloc_pages.h` is SG's part of it: on Linux it is compiled in front of
-those files, and says which pages they ask the system for: huge ones only where a program fills them ([choice
-4436](../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them)). A thread of the pool also gives back through it
+those files, and says which pages they ask the system for: huge ones only where a program fills them ([choices
+4436](../../../design/decisions/2026-12-29.md#huge-pages-where-a-program-fills-them) and
+[4723](../../../design/decisions/2027-01-02.md#a-table-one-thread-fills-lies-in-huge-pages)). A thread of the pool also gives back through it
 what a busy time left ([choice 4615](../../../design/decisions/2026-12-31.md#what-a-busy-time-left-goes-back)).
 `musl_memory.h` comes after it where the C library is not glibc, as in a program that musl is linked into: the functions of C for
 memory and the large blocks, which are slow in musl ([choice 4595](../../../design/decisions/2026-12-31.md#as-quick-with-musl)).
