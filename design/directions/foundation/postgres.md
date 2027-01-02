@@ -78,7 +78,10 @@ while the server works.
   protocol has it, and waits only until the request has gone; the command's answer is read before the next command
   (3940). A server that does not take the request in half a second hangs, and the connection is let go of
   ([4515](../../decisions/2026-12-28.md#a-server-that-hangs)); so is one that says nothing for half a second while
-  that answer is waited for ([4708](../../decisions/2027-01-02.md#the-driver-of-postgresql-lets-go-sooner)).
+  that answer is waited for ([4708](../../decisions/2027-01-02.md#the-driver-of-postgresql-lets-go-sooner)). A
+  command still on its way goes whole to a server that goes on taking it; one that takes nothing of it for half a
+  second once the token is cancelled is asked to stop, and the connection is let go of
+  ([4720](../../decisions/2027-01-02.md#a-command-half-sent-has-a-limit-too)).
 - **What it keeps.** The values of a row are written over those of the row before it, and let go of when the rows of
   their result have ended ([4707](../../decisions/2027-01-02.md#the-driver-of-postgresql-lets-go-sooner)): a connection
   that waits in its pool holds libpq's buffer, as large as the largest row it read, and no row.
@@ -90,9 +93,9 @@ Its tests (3941) run against a server whose address is in `SG_TEST_POSTGRES`: ev
 and at its limits, `Other`, rows into a struct, rows in parts, the codes of the errors, transactions with inner
 ones and one an error ended, the levels of isolation, `transactionAsync` tried again on a real `40001` and `40P01`,
 a cancel of a command that sleeps, batches in pipeline mode, a connection cut in a transaction and one cut while it
-is idle, a server that hangs, and a connection that falls silent while its command is stopped. The Linux workflow
-runs them against PostgreSQL 15 and 19 in containers, interpreted and compiled (3942); on macOS they are run by
-hand:
+is idle, a server that hangs, one that takes a part of a command and no more, and a connection that falls silent
+while its command is stopped. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
+and compiled (3942); on macOS they are run by hand:
 `SG_TEST_POSTGRES=postgres:///postgres sg test -L <the folder of libpq> examples/postgres`.
 
 ## What it is for
