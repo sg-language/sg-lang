@@ -395,7 +395,9 @@ class Witness(threading.Thread):
 
     def hold(self, conn):
         with conn.makefile("rb") as came:
-            assert came.read(24) == b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", "the preface"
+            preface = came.read(24)
+            assert len(preface) == 24, "the flood ended"
+            assert preface == b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", "the preface"
             kind, flags, stream, held = self.frame(came)
             assert (kind, flags, stream) == (4, 0, 0) and held[:6] == bytes([0, 2, 0, 0, 0, 0]), "the settings"
             assert self.frame(came)[0] == 8, "the room for the whole connection"
