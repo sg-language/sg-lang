@@ -1,9 +1,13 @@
 the limit given: 2
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 2, , hi
-the third, past the limit, was answered: false
-once the first went, the request read: true
-refused: the third and each try before the first's place came back, true
+once the first went, of three who waited were answered: 3
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 8, , 2 0 0 hi
+with nobody gone, of four were answered: 0, after a second: true, and not one after another: true
+one that came after them, once the second went: 1
+HTTP/1.1 200 OK, content-type: text/plain, content-length: 8, , 2 4 0 hi
+one that waited as the server stopped: 1
+closed for want of a place: 4
 the system's limit: true, a number past it: true
 the body came whole: true
 HTTP/1.1 200 OK, content-type: text/plain, content-length: 10, , 2000 bytes

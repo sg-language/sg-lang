@@ -1,5 +1,7 @@
-// The limits of `HttpServer` (choices 3426, 3430 to 3432). Past `maxConnections` a connection is
-// taken and closed at once, and counted; one that ends gives its place back. A number past what
+// The limits of `HttpServer` (choices 3426, 3430 to 3432, 4709). Past `maxConnections` a connection
+// waits for one of those open to end, in the order they came; where none has for a second it is closed
+// and counted, and so are those behind it. One that waits when the server stops has the place of one
+// that closes then. A number past what
 // the system allows is held to it. A body that comes slower than `minBodyRate` once its grace has
 // passed is answered 408 and closes the connection (choice 3474), and an answer the client takes
 // in slower than `minAnswerRate` is cut. A request reads what its server counts through
@@ -95,51 +97,67 @@ async Result<TcpStream, IoError> send(int port, read string request) {
 
 const string Get = " HTTP/1.1\r\nhost: x\r\n\r\n"
 
-// Gives how many tries after the first went were refused too, the server not having seen it go
-// yet.
-async Result<long, IoError> crowding(int port, CancellationSource stop) {
+// What a client that sent its request hears: an answer, or the close of a connection whose request was
+// not read, which may come as a reset.
+async bool answered(int port) {
+    match await send(port, $"GET /hi{Get}".toString()) {
+        Ok(came) => {
+            var conn = came
+            return (await readUntil(ref conn, "hi") ?? "").endsWith("hi")
+        }
+        Error(_) => return false
+    }
+}
+
+// `many` clients at once, each gone once it has heard: how many were answered.
+async nint answeredOf(int port, nint many) {
+    var all = List<Task<bool>>()
+    for _ in 0..many {
+        all.add(answered(port))
+    }
+    nint count = 0
+    for one in await Task.whenAll(all) {
+        count += one ? 1 : 0
+    }
+    return count
+}
+
+async Result<void, IoError> crowding(int port, CancellationSource stop) {
     var first = try await send(port, $"GET /hi{Get}".toString())
     print(try await readUntil(ref first, "hi"))
     var second = try await send(port, $"GET /hi{Get}".toString())
     print(try await readUntil(ref second, "hi"))
-    var third = try await send(port, $"GET /hi{Get}".toString())
-    // Closed with its request unread, which the client may hear as a reset.
-    var answered = false
-    if await readAll(ref third) is Ok(text) {
-        answered = text.length() > 0
-    }
-    print($"the third, past the limit, was answered: {answered}".toString())
-    // The first ends, and its place is given back once the server sees it go.
+    // Three come with no place left, and the first ends a moment later: they are served one after
+    // another in the place it gives back.
+    var waiting = answeredOf(port, 3)
+    await Task.delay(100)
     _ = first
-    var tries = 0
-    long turnedAway = 0
-    while true {
-        tries += 1
-        // A try refused may be closed with its request unread, which the client may hear as a reset.
-        var answer = ""
-        match await send(port, $"GET /counts{Get}".toString()) {
-            Ok(again) => {
-                var conn = again
-                answer = await readUntil(ref conn, "hi") ?? ""
-            }
-            Error(_) => {}
-        }
-        if answer.endsWith("hi") {
-            // The limit, the connections refused, the third and the tries before this one, and no
-            // request aborted.
-            print($"once the first went, the request read: {answer.endsWith($" 2 {1 + turnedAway} 0 hi".toString())}".toString())
-            break
-        }
-        turnedAway += 1
-        if tries == 100 {
-            print("the place of the first was never given back")
-            break
-        }
-        await Task.delay(20)
-    }
+    print($"once the first went, of three who waited were answered: {await waiting}".toString())
+    // The limit, the connections closed for want of a place, and the requests aborted.
+    var third = try await send(port, $"GET /counts{Get}".toString())
+    print(try await readUntil(ref third, "hi"))
+    // Nobody goes: the four are closed together once a second has passed, not one each second.
+    var start = Instant.now()
+    var none = await answeredOf(port, 4)
+    var took = start.elapsed().milliseconds()
+    print($"with nobody gone, of four were answered: {none}, after a second: {took >= 990}, and not one after another: {took < 3900}".toString())
+    // Who comes after them waits again.
+    await Task.delay(100)
+    var after = answeredOf(port, 1)
+    await Task.delay(100)
     _ = second
+    print($"one that came after them, once the second went: {await after}".toString())
+    // The third still has its place, and one more takes the other. The next waits as the server
+    // stops, which closes the two that are idle: it has the place of one.
+    var fourth = try await send(port, $"GET /counts{Get}".toString())
+    print(try await readUntil(ref fourth, "hi"))
+    var last = answeredOf(port, 1)
+    await Task.delay(100)
     stop.cancel()
-    return Ok(turnedAway)
+    print($"one that waited as the server stopped: {await last}".toString())
+    _ = third
+    _ = fourth
+    return Ok()
 }
 
 async Result<void, IoError> slowly(int port, CancellationSource stop, Channel<string> told) {
@@ -199,8 +217,8 @@ async Result<void, IoError> main() {
     var token = stop.token()
     var asking = crowding(crowded.ports()[0], stop)
     try await crowded.runAsync(token)
-    var turnedAway = try await asking
-    print($"refused: the third and each try before the first's place came back, {crowded.refusedConnections() == 1 + turnedAway}".toString())
+    try await asking
+    print($"closed for want of a place: {crowded.refusedConnections()}".toString())
 
     // The limit of the system: the files less 64 on Linux and macOS, where a number past it is held
     // to it; 16384 on Windows, which keeps a number given.

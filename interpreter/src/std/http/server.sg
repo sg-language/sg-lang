@@ -46,9 +46,10 @@ public struct HttpServerOptions : ICopyable {
     public int shutdownTimeout = 25000
     // Whether `runAsync` stops on `SIGTERM` and Ctrl-C as well as on its token.
     public bool stopOnSignals = true
-    // The most connections the listeners keep open at once; past it a connection is taken and
-    // closed at once, so that its client hears no instead of waiting, and counted
-    // (`refusedConnections`). `null` for the files the process may open less 64 for its own, the
+    // The most connections the listeners keep open at once. One that comes past it waits for one of
+    // them to end, in the order they came; where none has for a second it is closed, so that its
+    // client hears no and a balancer asks another server, and those behind it with it, each counted
+    // (`refusedConnections`, choice 4709). `null` for the files the process may open less 64 for its own, the
     // soft limit raised to the hard one, 16384 on Windows (choices 3431, 3432); a number past
     // what the system allows is held to it. Windows has no such limit on sockets, and keeps the
     // number given.
@@ -120,7 +121,8 @@ public struct HttpServer<A> where A : IHttpApplication {
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
             app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), opening = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
-            ids = atomic 0, counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0, abusive = atomic 0 }, listeners = listeners
+            ids = atomic 0, listeners = listeners,
+            counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, waiting = atomic 0, room = new shared locked HttpRoom { ended = 0 }, aborted = atomic 0, abusive = atomic 0 }
         }
         return HttpServer { core = core }
     }
@@ -155,7 +157,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         return this.core.counts.limit
     }
 
-    // How many connections were closed as they came, the limit reached.
+    // How many connections were closed with nothing read, no place having come free for them.
     public long refusedConnections(read this) {
         return this.core.counts.refused.load()
     }
@@ -292,10 +294,18 @@ struct HttpServerCounts {
     long limit
     atomic long open
     atomic long refused
+    // How many listeners wait for one of them to end, and where.
+    atomic int waiting
+    shared locked HttpRoom room
     // The requests whose client closed before their answer was whole.
     atomic long aborted
     // The connections of HTTP/2 a bound against an attack ended.
     atomic long abusive
+}
+
+struct HttpRoom {
+    // How many connections ended while a listener waited for one to.
+    long ended
 }
 
 struct HttpListeners {
@@ -375,32 +385,35 @@ async void httpTakeTcp<A>(shared HttpServerCore<A> core, HttpTcpListening at) wh
     _ = await connections.whenAll(core.ended.token())
 }
 
-// What a listener waits with for its next connection once the server stops. Those that had connected by
-// then wait in the listener's queue, and its close would reset them with what they sent: they are taken
-// until none has come for `HttpStopTakes`, for `HttpStopOpens` at most (choice 4691).
-CancellationToken httpTaking<A>(shared HttpServerCore<A> core) where A : IHttpApplication {
-    var taking = CancellationSource.linked(core.opening.token())
-    taking.cancelAfter(HttpStopTakes)
+// What a listener waits with for those that are in its queue. Once the server stops, those that had connected by
+// then wait there, and its close would reset them with what they sent: they are taken
+// until none has come for `HttpStopTakes`, for `HttpStopOpens` at most (choice 4691). Once one past the limit
+// found no place, those behind it are taken until none has come for `HttpFullTakes` (`httpRoomAsync`).
+CancellationToken httpTaking<A>(shared HttpServerCore<A> core, bool stopped) where A : IHttpApplication {
+    var most = stopped ? core.opening.token() : core.closing.token()
+    var taking = CancellationSource.linked(most)
+    taking.cancelAfter(stopped ? HttpStopTakes : HttpFullTakes)
     return taking.token()
 }
 
 // The listener closes as this returns.
 async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening at, read TaskGroup connections) where A : IHttpApplication {
-    var taking = core.closing.token()
+    var serving = core.closing.token()
     var stopped = false
+    var full = false
     var asksAfter = core.options.connection.tcpKeepAlive
     // Where the system lets a connection have it from its listener, none has to be told.
     var told = asksAfter > 0 && System.listenerKeepAlive(at.listener, asksAfter)
     while true {
-        if stopped {
-            taking = httpTaking(share core)
-        }
-        match await at.listener.acceptAsync(taking) {
+        var came = stopped || full ? await at.listener.acceptAsync(httpTaking(share core, stopped)) : await at.listener.acceptAsync(serving)
+        match came {
             Ok(stream) => {
-                // One past the limit closes as it goes.
-                if !httpRoom(share core) {
+                // One past the limit for which there is no place closes as it goes.
+                if !httpRoom(share core) && !await httpRoomAsync(share core, full) {
+                    full = true
                     continue
                 }
+                full = false
                 if asksAfter > 0 && !told {
                     // A connection that broke off already says so when it is read.
                     _ = stream.setKeepAlive(Duration.fromMilliseconds(asksAfter))
@@ -425,7 +438,9 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                 if stopped {
                     return
                 }
-                stopped = true
+                // The server stops, or nobody is left behind the one that found no place.
+                stopped = !full
+                full = false
             }
             // A connection the system could not give (too many open files) is tried again.
             Error(_) => await Task.delay(10)
@@ -440,18 +455,19 @@ async void httpTakeUnix<A>(shared HttpServerCore<A> core, HttpUnixListening at) 
 }
 
 async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening at, read TaskGroup connections) where A : IHttpApplication {
-    var taking = core.closing.token()
+    var serving = core.closing.token()
     var stopped = false
+    var full = false
     while true {
-        if stopped {
-            taking = httpTaking(share core)
-        }
-        match await at.listener.acceptAsync(taking) {
+        var came = stopped || full ? await at.listener.acceptAsync(httpTaking(share core, stopped)) : await at.listener.acceptAsync(serving)
+        match came {
             Ok(stream) => {
-                // One past the limit closes as it goes.
-                if !httpRoom(share core) {
+                // One past the limit for which there is no place closes as it goes.
+                if !httpRoom(share core) && !await httpRoomAsync(share core, full) {
+                    full = true
                     continue
                 }
+                full = false
                 var slot = HttpSlot { core = share core }
                 var info = HttpConnectionFacts { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), unix = true }
                 var aborted = CancellationSource.linked(core.cut.token())
@@ -469,22 +485,63 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                 if stopped {
                     return
                 }
-                stopped = true
+                // The server stops, or nobody is left behind the one that found no place.
+                stopped = !full
+                full = false
             }
             Error(_) => await Task.delay(10)
         }
     }
 }
 
-// Whether a connection a listener took is kept: one more open, or one more refused past the
-// limit.
+// Takes a place within the limit for a connection, which is then counted open; `false` where there is none. No
+// place is taken that is given back, which could hide one that came free from another listener.
 bool httpRoom<A>(shared HttpServerCore<A> core) where A : IHttpApplication {
-    if core.counts.open.fetchAdd(1) < core.counts.limit {
-        return true
+    var open = core.counts.open.load()
+    while open < core.counts.limit {
+        match core.counts.open.compareExchangeWeak(open, open + 1) {
+            Ok(_) => return true
+            Error(now) => open = now
+        }
     }
-    _ = core.counts.open.fetchSub(1)
-    _ = core.counts.refused.fetchAdd(1)
     return false
+}
+
+// How long a connection past the limit waits for one of those open to end, and how long none has come when
+// those behind one that waited in vain are gone: who comes after that waits anew.
+const int HttpRoomWait = 1000
+const int HttpFullTakes = 1
+
+// The same for a connection past the limit, which waits for a place until `HttpRoomWait` has passed or the stop
+// gives up those that have begun nothing; `false` counts it refused. The others wait in the listener's queue
+// meanwhile, and are taken in their turn. Where it waits in vain they have waited as long or less, and have no
+// wait of their own (`full`) until one finds room or none is left (choice 4709).
+async bool httpRoomAsync<A>(shared HttpServerCore<A> core, bool full) where A : IHttpApplication {
+    var late = full
+    if !late {
+        var limit = CancellationSource.linked(core.opening.token())
+        limit.cancelAfter(HttpRoomWait)
+        // It counts itself among those that wait before it looks for room, and a connection that ends looks for
+        // them after it gave its place back, so one of the two sees the other.
+        _ = core.counts.waiting.fetchAdd(1)
+        while !late {
+            long ended = 0
+            lock core.counts.room as r {
+                ended = r.ended
+            }
+            if httpRoom(share core) {
+                break
+            }
+            await lock (limit.token()) core.counts.room as r when r.ended != ended {} cancelled {
+                late = true
+            }
+        }
+        _ = core.counts.waiting.fetchSub(1)
+    }
+    if late {
+        _ = core.counts.refused.fetchAdd(1)
+    }
+    return !late
 }
 
 // A connection of a listener counted open: given back as it goes, also when a panic unwinds it.
@@ -493,6 +550,11 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
 
     void dispose(ref this) {
         _ = this.core.counts.open.fetchSub(1)
+        if this.core.counts.waiting.load() > 0 {
+            lock this.core.counts.room as r {
+                r.ended += 1
+            }
+        }
     }
 }
 
@@ -952,7 +1014,7 @@ public struct HttpServerCounters {
         return this.counts.limit
     }
 
-    // How many connections were closed as they came, the limit reached.
+    // How many connections were closed with nothing read, no place having come free for them.
     public long refusedConnections(read this) {
         return this.counts.refused.load()
     }

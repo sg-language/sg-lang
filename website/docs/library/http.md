@@ -190,7 +190,7 @@ not found
 | `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
 | `async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {})`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, as a listener with `options` serves one: its name, TLS, its versions of HTTP, the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), its links and the log of its bytes; ends when the connection ends. Over HTTP/2 such a stream is read and written in turn, where a socket is read while it is written to: its other end must read while it writes, and no time of a write is held against a body. It is not counted against `maxConnections`; a panic for options of TLS that `listen` would refuse |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
-| `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
+| `long refusedConnections(read this)` | How many connections were closed with nothing read, past the limit and with none of those open gone for a second |
 | `long abortedRequests(read this)` | How many requests had their client close its side of the connection, or break it off, before the answer was whole |
 | `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
@@ -198,8 +198,10 @@ The listeners keep as many connections open at once as the process may open file
 its log and its connections to databases: the server raises the soft limit of open files to the hard one when it is
 made, as Go does for every program (on macOS to `kern.maxfilesperproc` at most, past which the system refuses).
 Windows has no such limit on sockets, and keeps 16384. `maxConnections` sets a number, held to what the system
-allows when it is more. Past the limit a connection is taken and closed at once, so that its client hears no and
-can try elsewhere instead of waiting in the listener's queue, and it is counted.
+allows when it is more. Past the limit a connection waits in the listener's queue until one of those open ends, and
+is served in its turn. Where none ends for a second, the first in the queue is closed and those behind it with it, so
+that their clients hear no and can try elsewhere, and each is counted. In a long queue that moves, a client may wait
+longer than a second.
 
 When it is told to stop, the server cancels `ctx.stopping` and goes on taking and serving for `drainDelay`, for a
 balancer to send it no more; then its listeners close, a connection that waits for a request is closed,
@@ -250,7 +252,7 @@ after any task of a group panicked.
 | `int drainDelay` | 0 | Milliseconds the server goes on taking and serving once told to stop |
 | `int shutdownTimeout` | 25000 | Milliseconds the requests being served are given to end once the listeners close |
 | `bool stopOnSignals` | `true` | Whether `SIGTERM` and Ctrl-C stop it, as well as its token |
-| `long? maxConnections` | `null` | The most connections the listeners keep open at once; `null` for what the system allows |
+| `long? maxConnections` | `null` | The most connections the listeners keep open at once, one past it waiting for a place (see above); `null` for what the system allows |
 
 ## `ListenOptions`
 
@@ -1406,7 +1408,7 @@ What the server counts while it serves, read through `ctx.server`.
 | Signature | What it does |
 |---|---|
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
-| `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
+| `long refusedConnections(read this)` | How many connections were closed with nothing read, past the limit and with none of those open gone for a second |
 | `long abortedRequests(read this)` | How many requests had their client close its side of the connection, or break it off, before the answer was whole |
 | `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
