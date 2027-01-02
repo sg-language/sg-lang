@@ -7,7 +7,9 @@
 # in 1.2 PKCS #1 v1.5, and the refusals of a server without the extended master secret and of one
 # that signs with SHA-1 alone; in 1.3 a certificate whose key may not sign; the system's roots,
 # and on Linux those of `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when the file changes, and
-# none found; 1 MiB each way through Go in each version. Each line is compared
+# none found; 1 MiB each way through Go in each version; coming back by a ticket (choice 4713) to servers
+# of OpenSSL and Go, with each hash, asked to try again, to one that gives none, to one of 1.2, and never past
+# the end of the certificate the first connection showed. Each line is compared
 # with what it should be; any other ends the run with 1.
 #   bash tools/tls_live/run.sh [sg] [--system]
 # from interpreter/, with `sg` built (target/release/sg by default). With `--system`, only the
@@ -108,7 +110,8 @@ case_() {
   local mode=get accepts=1
   if [ "${client[0]}" = get13 ]; then mode=get13; client=("${client[@]:1}"); fi
   if [ "${client[0]}" = reread ]; then mode=reread accepts=2; client=("${client[@]:1}"); fi
-  for how in interpreted built; do
+  if [ "${client[0]}" = back ]; then mode=back accepts=$(($# - 2)); client=("${client[@]:1}"); fi
+  for how in ${modes:-interpreted built}; do
     port=$((port + 1))
     openssl s_server -accept "127.0.0.1:$port" -www -naccept $accepts "${server[@]}" > "server-$port.log" 2>&1 &
     pids+=($!)
@@ -146,6 +149,38 @@ case_ "a certificate asked of the client" "$(ok Tls13 Aes128Gcm X25519 EcdsaP256
 case_ "another name" "refused: NotForName" -tls1_3 -cert p256.pem -key p256.key -- root.pem example.com
 case_ "another root" "refused: NoPathToRoot" -tls1_3 -cert p256.pem -key p256.key -- other.pem localhost
 case_ "a key that may not sign" "refused: NotForServers" -tls1_3 -cert noSigning.pem -key noSigning.key -- root.pem localhost
+# Coming back by a ticket: one connection, then one after each wait of some milliseconds.
+case_ "back by tickets" "first, back, back" -tls1_3 -cert p256.pem -key p256.key -- back root.pem localhost 0 0
+case_ "back by tickets, SHA-384" "first, back, back" -tls1_3 -cert rsa.pem -key rsa.key -ciphersuites TLS_AES_256_GCM_SHA384 -- back root.pem localhost 0 0
+case_ "back by tickets, tried again" "first, back, back" -tls1_3 -cert p256.pem -key p256.key -groups P-384 -- back root.pem localhost 0 0
+case_ "a server that gives no tickets" "first, first" -tls1_3 -num_tickets 0 -cert p256.pem -key p256.key -- back root.pem localhost 0
+case_ "1.2, where nobody comes back" "first, first" -tls1_2 -cert p256.pem -key p256.key -- back root.pem localhost 0
+# A certificate that ends in some seconds, and a ticket it was shown for: `openssl ca` writes its end in every
+# version of OpenSSL.
+ending() {
+  : > index.txt
+  rm -f index.txt.attr
+  openssl ca -batch -config ca.cnf -cert root.pem -keyfile root.key -in p256.csr -out ending.pem -notext \
+    -startdate "$(date -u +%y%m%d)000000Z" -enddate "$(perl -MPOSIX -e 'print strftime("%y%m%d%H%M%SZ", gmtime(time + shift))' "$1")" -extfile ext.cnf -extensions server 2>/dev/null
+}
+cat > ca.cnf <<'CNF'
+[ca]
+default_ca=here
+[here]
+database=index.txt
+new_certs_dir=.
+default_md=sha256
+policy=names
+unique_subject=no
+rand_serial=yes
+[names]
+commonName=supplied
+CNF
+for how in interpreted built; do
+  ending 4
+  modes=$how case_ "no ticket past the end of its certificate" "first, back, refused: Expired" -tls1_3 -cert ending.pem -key p256.key -- back root.pem localhost 0 4500
+done
+
 case_ "TLS 1.2 to a client of 1.3 alone" "refused: the other side sent the alert ProtocolVersion" -tls1_2 -cert p256.pem -key p256.key -- get13 root.pem localhost
 
 # TLS 1.2.
@@ -230,6 +265,19 @@ for version in 1.3 1.2; do
       echo "ok    Go $version, 1 MiB each way ($how)"
     else
       echo "FAIL  Go $version, 1 MiB each way ($how): $got, not $expected"
+      failed=1
+    fi
+    expected_back="first, back, back"
+    if [ $version = 1.2 ]; then expected_back="first, first, first"; fi
+    if [ $how = interpreted ]; then
+      got=$(within 60 "$sg" client.sg back root.pem "127.0.0.1:$port" localhost 0 0 2>&1 || true)
+    else
+      got=$(within 60 ./client-built back root.pem "127.0.0.1:$port" localhost 0 0 2>&1 || true)
+    fi
+    if [ "$got" = "$expected_back" ]; then
+      echo "ok    Go $version, back by tickets ($how)"
+    else
+      echo "FAIL  Go $version, back by tickets ($how): $got, not $expected_back"
       failed=1
     fi
   done

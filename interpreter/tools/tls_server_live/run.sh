@@ -4,7 +4,9 @@
 # (choices 3496 to 3508), interpreted and built: each group, each suite of both versions, a request
 # to try again, the certificate the name asked for chooses (P-256, RSA-2048, Ed25519), `h2` chosen
 # by ALPN before `http/1.1` and `http/1.1` when asked alone, a protocol the server does not speak
-# refused, TLS 1.2 refused by a server of 1.3 alone, a connection kept, and 1 MiB each way. Each line is compared with what it should be; any other ends the run with 1.
+# refused, TLS 1.2 refused by a server of 1.3 alone, a connection kept, 1 MiB each way, and clients of Go and
+# OpenSSL that come back by a ticket (choice 4711): with each hash, asked to try again, for another name, with a
+# hash of another ticket. Each line is compared with what it should be; any other ends the run with 1.
 #   bash tools/tls_server_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default), Go, OpenSSL 3 and curl.
 set -euo pipefail
@@ -121,6 +123,9 @@ TLS 1.2, ALPN: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* "h2"
 TLS 1.2, the RSA certificate: TLS 1.2 TLS_ECDHE_RSA_WITH_* ""
 TLS 1.2, the RSA certificate, ChaCha20-Poly1305: TLS 1.2 TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 ""
 TLS 1.2, the Ed25519 certificate: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* ""
+back by tickets: false true true
+back by tickets, tried again: false true true
+back by tickets, TLS 1.2: false false false
 TLS 1.2 to a server of 1.3 alone: remote error: tls: protocol version not supported
 TLS 1.3 to a server of 1.3 alone: TLS 1.3 * ""
 net/http 1: HTTP/1.1 Tls13 * none localhost
@@ -142,6 +147,15 @@ net/http, 1 MiB each way: 1048576 bytes back, the same: true'
   check "s_client rsa.test ($how)" 'Tls13 * http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1)"
   check "s_client ed.test ($how)" 'Tls13 * http/1.1 ed.test' "$(ossl -servername ed.test -verify_hostname ed.test -alpn http/1.1)"
   check "s_client by address, no name ($how)" 'Tls13 * http/1.1 none' "$(ossl -verify_ip 127.0.0.1 -alpn http/1.1)"
+  # Coming back by a ticket: the first connection keeps it in a file.
+  for suite in TLS_AES_128_GCM_SHA256 TLS_AES_256_GCM_SHA384; do
+    ossl "${base[@]}" -ciphersuites $suite -sess_out "$suite.ticket" >/dev/null
+    check "s_client back by a ticket, $suite ($how)" "$info back" "$(ossl "${base[@]}" -ciphersuites $suite -sess_in "$suite.ticket")"
+  done
+  ticket=TLS_AES_128_GCM_SHA256.ticket
+  check "s_client back by a ticket, tried again with P-256 ($how)" "$info back" "$(ossl "${base[@]}" -groups ffdhe2048:P-256 -sess_in $ticket)"
+  check "s_client, a ticket of another hash ($how)" 'Tls13 Aes256Gcm http/1.1 localhost' "$(ossl "${base[@]}" -ciphersuites TLS_AES_256_GCM_SHA384 -sess_in $ticket)"
+  check "s_client, a ticket of another name ($how)" 'Tls13 * http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1 -sess_in $ticket)"
   check "s_client TLS 1.2, ECDSA with AES-128-GCM ($how)" 'Tls12 Aes128Gcm http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-AES128-GCM-SHA256)"
   check "s_client TLS 1.2, ECDSA with AES-256-GCM ($how)" 'Tls12 Aes256Gcm http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384)"
   check "s_client TLS 1.2, ECDSA with ChaCha20-Poly1305 ($how)" 'Tls12 ChaCha20Poly1305 http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305)"

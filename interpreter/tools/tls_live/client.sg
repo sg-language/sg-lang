@@ -6,7 +6,26 @@
 //   sg client.sg reread <file> <address> <name> <first.pem> <second.pem>
 //                                     the system's roots: <file>, which `SSL_CERT_FILE` names, holds
 //                                     <first.pem> for a first connection and <second.pem> for a second
+//   sg client.sg back <roots.pem> <address> <name> <wait>...
+//                                     a connection, and one more after each wait, in milliseconds: how each was
+//                                     opened, by a certificate (`first`) or by a ticket (`back`)
 // A file of roots written `-` checks the server by the system's roots.
+async string opened(read string address, string name, read TlsClientOptions options) {
+    var tcp = await TcpStream.connectAsync(address) ?? panic("no connection")
+    match await TlsStream.connectAsync(tcp, name, options) {
+        Ok(tls) => {
+            // The tickets come before the first bytes of an answer, or with them.
+            _ = await tls.writeBytesAsync("GET / HTTP/1.0\r\n\r\n".asBytes())
+            var buffer = byte[4096]
+            var got = (await tls.readBytesAsync(ref buffer)) ?? 0
+            string how = tls.resumed() ? "back" : "first"
+            _ = await tls.closeAsync()
+            return got > 0 ? how : $"{how}, no answer".toString()
+        }
+        Error(e) => return $"refused: {e}".toString()
+    }
+}
+
 async Result<void, IoError> main(List<string> args) {
     if args[0] == "reread" {
         for pem in args[4..6] {
@@ -35,6 +54,15 @@ async Result<void, IoError> main(List<string> args) {
     }
     if args[0] == "get13" {
         options.lowest = TlsVersion.Tls13
+    }
+    if args[0] == "back" {
+        var said = await opened(args[2], args[3].clone(), options)
+        for wait in args[4..] {
+            await Task.delay(int.parse(wait) ?? panic("how long"))
+            said.write($", {await opened(args[2], args[3].clone(), options)}")
+        }
+        print(said)
+        return Ok()
     }
     for protocol in args[4..] {
         options.protocols.add(protocol.clone())
