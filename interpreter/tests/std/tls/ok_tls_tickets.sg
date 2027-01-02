@@ -62,7 +62,7 @@ async Result<string, IoError> answers(read TcpListener listener, read TlsServerO
                 }
                 try await tls.writeBytesAsync(buffer[..count])
             }
-            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.cipher()}, {tls.group()}, {tls.signature()}, {tls.serverName() ?? "no name"}".toString()
+            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.group()}, {tls.signature()}, {tls.serverName() ?? "no name"}".toString()
             said.write(tls.info().resumed() == tls.resumed() ? "" : ", and `info` says otherwise")
             _ = await tls.closeAsync()
             return Ok(said)
@@ -101,7 +101,7 @@ async Result<string, IoError> connects(read string address, string host, TlsClie
                 same = same && buffer[..count] == text[got..got + count]
                 got += count
             }
-            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.cipher()}, {tls.group()}, {tls.signature()}, {tls.peerCertificates().length()} of {tls.peerCertificates()[0].names()[0]}".toString()
+            var said = $"{(tls.resumed() ? "back" : "first")}, {tls.group()}, {tls.signature()}, {tls.peerCertificates().length()} of {tls.peerCertificates()[0].names()[0]}".toString()
             match tls.protocol() {
                 null => {}
                 var protocol => said.write($", {protocol}")

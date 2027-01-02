@@ -143,11 +143,13 @@ TicketState? openTicket(read byte[] ticket, read Secret? secret, long now) {
     text.addAll(ticket[head..])
     bool right = ticketSeal(dayKey, ticket[TicketDayBytes..head]).openInPlace(byte[12], ticket[..head], ref text)
     Memory.zeroSecurely(ref dayKey)
-    if !right || text[0] != TicketLayout {
+    if !right {
         return null
     }
-    var suite = suiteOf((ushort)text[1] << 8 | text[2])
+    // One of a layout of another version of this library, which several machines with one secret may have.
+    var suite = text[0] == TicketLayout ? suiteOf((ushort)text[1] << 8 | text[2]) : null
     if suite is null || length != TicketStateBytes + hashBytes(suiteWide(suite)) {
+        Memory.zeroSecurely(ref text)
         return null
     }
     var state = TicketState { suite = suite, shownAt = 0, place = byte[32], key = TlsSecret.none() }
