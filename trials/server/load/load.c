@@ -17,7 +17,7 @@
      --pipeline P     requests in flight on each connection, closed loop only (1)
      --rate R         requests a second in all: open loop (0, closed)
      --duration S     seconds measured (10), after --warmup S seconds not counted (2)
-     --value BYTES    the value of a SET (64)
+     --value BYTES    the value of a SET (64), 1 MB at most
      --keys K         the keys, key:000000000000 and on, 16 bytes each (10000)
      --sets PERCENT   the share of SET among GET and SET (10)
      --close          HTTP: a connection for each request, `Connection: close`
@@ -112,6 +112,7 @@ static bool since_mode, missing_mode, in_order, deep;
 
 enum { OP_GET, OP_SET, OP_PING, OP_HTTP, OP_FILE };
 #define MOST_PIPELINE 256
+#define MOST_VALUE 1048576 /* as the stores take it */
 
 typedef struct {
     int64_t due; /* when it was due to go (open loop) or went (closed) */
@@ -180,7 +181,7 @@ typedef struct {
 } worker;
 
 /* Byte j of the value of key k is alphabet[k % 26 + j]: 'a' + (k + j) % 26. */
-static char alphabet[26 + 65536 + 64];
+static char alphabet[26 + MOST_VALUE + 64];
 /* files: byte j of `pattern` is j mod 251, so byte O of file F, (7F + O) mod 251, is
    pattern[(7F + O) % 251]. */
 static uint8_t pattern[251 + 65536];
@@ -1114,7 +1115,7 @@ int main(int argc, char** argv) {
             usage(why);
         }
     }
-    if (threads < 1 || pipeline < 1 || pipeline > MOST_PIPELINE || keys < 1 || value_size > 65536 || sources < 1 || sources > 250) usage("a value out of range");
+    if (threads < 1 || pipeline < 1 || pipeline > MOST_PIPELINE || keys < 1 || value_size > MOST_VALUE || sources < 1 || sources > 250) usage("a value out of range");
     if (close_each && (protocol == RESP || pipeline != 1 || rate > 0)) usage("--close is for HTTP, one request at a time, closed loop");
     if (protocol == FILES && (files_count < 1 || file_size < 1 || range_len < 0 || range_len > file_size || (since_mode + missing_mode + (range_len > 0)) > 1))
         usage("files: --files and --size above 0, --range no more than --size, and one of --range, --since, --missing");

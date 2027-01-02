@@ -13,7 +13,12 @@
    - a command of more than 1,024 parts or a part of more than 1 MB is an error that closes the
      connection, so that no client makes the server hold what it likes;
    - the hash of a key is SipHash-1-3 with a key drawn at the start, as Rust's and SG's maps
-     hash and as Redis does, so that no client can choose keys that fall together. */
+     hash and as Redis does, so that no client can choose keys that fall together.
+
+   Two things are not the same (choice 4721). The versions in SG, Go and Rust send a value of 128 KB or
+   more from where it lies, to however many clients ask for it; this one and Zig's copy it for each. And
+   those three send their answers once they are 64 KB, before the next command is run, where these two
+   answer all that the buffer holds first. */
 
 #define _GNU_SOURCE
 #include <errno.h>

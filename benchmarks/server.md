@@ -283,7 +283,8 @@ the long runs, `--runs 3` takes the median of three, and `--table` prints these 
   [`resp/c/resp.c`](../trials/server/resp/c/resp.c) and [`http/c/http.c`](../trials/server/http/c/http.c).
   The store: a part of RESP2 (PING, GET, SET, DEL), 64 maps each behind a lock, chosen by the FNV-1a of the
   key; a buffer of 4 KB for each connection that grows when one command does not fit; every whole command in
-  the buffer answered and the answers sent together. HTTP: GET /ping answered with `pong`, the request line and
+  the buffer answered and the answers sent together. All four copied a value among the answers when these numbers were taken; since 2 January 2027 SG's and Rust's send
+  one of 128 KB or more from where it lies, and Rust's sends its answers once they are 64 KB, as SG's did; Zig's and C's do neither ([4721](../design/decisions/2027-01-02.md#a-large-value-of-a-store-is-shared)). HTTP: GET /ping answered with `pong`, the request line and
   every header read. SG is built with `sg build --release`; Rust is `tokio` 1.54 with the runtime
   `#[tokio::main]` makes, and hyper 1.12 for HTTP; Zig is `std.Io` on `Io.Threaded`, a thread for each connection,
   and `std.http.Server`, built `ReleaseFast` (Zig 0.17.1's `Io.Evented` on io_uring has no `netAccept` yet);

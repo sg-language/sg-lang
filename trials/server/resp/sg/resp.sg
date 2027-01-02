@@ -7,7 +7,8 @@
 // whole), and the commands after them are run once they are sent, so that a client that asks for
 // much and reads nothing holds 64 KB of the server and the answer it stopped at, not what it asked
 // for (the stand of choice 1751 found 20 such clients holding 3 GB of the C version, and of this
-// one before).
+// one before). A value of 128 KB or more is not copied for a GET but sent from where it lies, and is the
+// last answer of its round (choice 4721).
 //
 //     resp PORT [--idle-limit MS] [--grace MS]
 //
@@ -21,8 +22,20 @@
 // with an error, where the C, Rust and Zig versions take any bytes (a map of SG is keyed by text,
 // a number or a type of its own).
 
+// What is held under a key. A small value is copied for each GET, and a later SET is written over it. A
+// large one lies as its answer goes out, `$`, its length and the ends of the lines with it, and is never
+// written again: a GET takes a share of it, and a later SET puts another in its place, while those who
+// are being sent the one before keep it until they have it.
+union Value {
+    Small(List<byte> bytes)
+    Large(shared List<byte> answer)
+}
+
+// From how many bytes on a value is large.
+const nint LargeFrom = 131072
+
 struct Shard {
-    HashMap<string, List<byte>> map
+    HashMap<string, Value> map
 }
 
 struct Store {
@@ -54,6 +67,12 @@ void putNumber(ref List<byte> out, byte kind, long n) {
 
 void putText(ref List<byte> out, read string text) {
     out.addAll(text.asBytes())
+}
+
+void putValue(ref List<byte> out, read byte[] value) {
+    putNumber(ref out, '$', value.length())
+    out.addAll(value)
+    putText(ref out, "\r\n")
 }
 
 // ---- reading a command
@@ -120,8 +139,34 @@ nint shardOf(read string key) {
     return (nint)(h & 63)
 }
 
-// Runs one command, its parts the ranges `starts[i]..ends[i]` of `bytes`.
-void run(read Store store, read byte[] bytes, read List<nint> starts, read List<nint> ends, ref List<byte> out) {
+// Puts `value` under `key`. What is copied of a large one is copied before the lock is taken, and what it
+// takes the place of is let go of after it.
+void put(read Store store, read string key, read byte[] value) {
+    if value.length() >= LargeFrom {
+        var answer = List<byte>.withCapacity(value.length() + 16)
+        putValue(ref answer, value)
+        var large = Value.Large(new shared answer)
+        lock store.shards[shardOf(key)] as shard {
+            var held = shard.map.getOrAdd(key, Value.Small(List<byte>()))
+            swap(ref held, ref large)
+        }
+        return
+    }
+    lock store.shards[shardOf(key)] as shard {
+        var held = shard.map.getOrAdd(key, Value.Small(List<byte>()))
+        if held is Large(_) {
+            held = Value.Small(List<byte>())
+        }
+        if held is Small(bytes) {
+            bytes.clear()
+            bytes.addAll(value)
+        }
+    }
+}
+
+// Runs one command, its parts the ranges `starts[i]..ends[i]` of `bytes`. The answer is written to `out`,
+// or is `large`, which goes out after what is there.
+void run(read Store store, read byte[] bytes, read List<nint> starts, read List<nint> ends, ref List<byte> out, ref shared List<byte>? large) {
     var parts = starts.length()
     var name = bytes[starts[0]..ends[0]]
     if isWord(name, "ping") && parts == 1 {
@@ -130,13 +175,10 @@ void run(read Store store, read byte[] bytes, read List<nint> starts, read List<
         match string.fromUtf8(bytes[starts[1]..ends[1]]) {
             Ok(key) => {
                 lock store.shards[shardOf(key)] as shard {
-                    var value = shard.map.get(key)
-                    if value is not null {
-                        putNumber(ref out, '$', value.length())
-                        out.addAll(value)
-                        putText(ref out, "\r\n")
-                    } else {
-                        putText(ref out, "$-1\r\n")
+                    match shard.map.get(key) {
+                        Small(value) => putValue(ref out, value)
+                        Large(answer) => large = share answer
+                        null => putText(ref out, "$-1\r\n")
                     }
                 }
             }
@@ -145,11 +187,7 @@ void run(read Store store, read byte[] bytes, read List<nint> starts, read List<
     } else if isWord(name, "set") && parts == 3 {
         match string.fromUtf8(bytes[starts[1]..ends[1]]) {
             Ok(key) => {
-                lock store.shards[shardOf(key)] as shard {
-                    var value = shard.map.getOrAdd(key, List<byte>())
-                    value.clear()
-                    value.addAll(bytes[starts[2]..ends[2]])
-                }
+                put(store, key, bytes[starts[2]..ends[2]])
                 putText(ref out, "+OK\r\n")
             }
             Error(_) => putText(ref out, "-ERR the key is not UTF-8\r\n")
@@ -174,11 +212,11 @@ void run(read Store store, read byte[] bytes, read List<nint> starts, read List<
 // The answers one round of a connection holds before it sends them.
 const nint MostAnswers = 65536
 
-// Answers the whole commands in `bytes` until `MostAnswers` bytes of answers are written; how many
-// bytes it used, or -1 when the client broke the protocol.
-nint serveAll(read Store store, read byte[] bytes, ref List<nint> starts, ref List<nint> ends, ref List<byte> out) {
+// Answers the whole commands in `bytes` until `MostAnswers` bytes of answers are written or one of them
+// is `large`; how many bytes it used, or -1 when the client broke the protocol.
+nint serveAll(read Store store, read byte[] bytes, ref List<nint> starts, ref List<nint> ends, ref List<byte> out, ref shared List<byte>? large) {
     nint used = 0
-    while used < bytes.length() && out.length() < MostAnswers {
+    while used < bytes.length() && out.length() < MostAnswers && large is null {
         if bytes[used] != '*' {
             return -1
         }
@@ -224,7 +262,7 @@ nint serveAll(read Store store, read byte[] bytes, ref List<nint> starts, ref Li
                 Wrong => return -1
             }
         }
-        run(store, bytes, starts, ends, ref out)
+        run(store, bytes, starts, ends, ref out, ref large)
         used = at
     }
     return used
@@ -255,7 +293,8 @@ async Result<void, IoError> serve(TcpStream conn, shared Store store, int idleLi
         }
         while true {
             out.clear()
-            var used = serveAll(store, reader.buffered(), ref starts, ref ends, ref out)
+            shared List<byte>? large = null
+            var used = serveAll(store, reader.buffered(), ref starts, ref ends, ref out, ref large)
             if used < 0 {
                 putText(ref out, "-ERR Protocol error\r\n")
                 try await conn.writeBytesAsync(out, token)
@@ -265,10 +304,13 @@ async Result<void, IoError> serve(TcpStream conn, shared Store store, int idleLi
             if out.length() > 0 {
                 try await conn.writeBytesAsync(out, token)
             }
+            if large is not null {
+                try await conn.writeBytesAsync(large[..], token)
+            }
             if idle is not null && used > 0 {
                 idle.cancelAfter(idleLimit)
             }
-            if out.length() < MostAnswers {
+            if out.length() < MostAnswers && large is null {
                 break
             }
         }
@@ -293,7 +335,7 @@ async void watch(SignalListener signals, CancellationSource stop) {
 async Result<void, IoError> listen(int port, int idleLimit, int grace) {
     var shards = List<shared locked Shard>()
     for _ in 0..64 {
-        shards.add(new shared locked Shard { map = HashMap<string, List<byte>>() })
+        shards.add(new shared locked Shard { map = HashMap<string, Value>() })
     }
     var store = new shared Store { shards = shards }
     var address = $":{port}".toString()
