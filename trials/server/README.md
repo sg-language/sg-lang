@@ -2,7 +2,7 @@
 
 Three servers, each written in SG, Rust, Zig and C, and one load that drives them all the same way
 (choices 1698-1707). The numbers, and what they say, are in
-[Servers against Rust, Zig and C](../../benchmarks/server.md).
+[Servers against Rust, Zig and C](../../benchmarks/server.md), and beside Go, with more cases, in [The network against Go and Rust](../../benchmarks/network.md).
 
 | Folder | What it is |
 |---|---|

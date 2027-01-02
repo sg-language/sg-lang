@@ -4,7 +4,7 @@ SG's promise is software that is safe and fast. These pages are where that is me
 numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
 in time of the processor and in memory, within 5% of the better of the two or better than both
 ([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
-from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md), [bytes](bytes.md) and [files and the system](system.md) are closed; a table with Zig in it was taken
+from 22 December 2026 on: [the core](core.md), [the tasks](tasks.md), [text and data](data.md), [bytes](bytes.md), [files and the system](system.md) and [the network](network.md) are closed; a table with Zig in it was taken
 before. A case SG loses is shown as plainly as one it wins ([the rules](method.md#fairness)).
 
 ## The pages
@@ -16,6 +16,7 @@ before. A case SG loses is shown as plainly as one it wins ([the rules](method.m
 | [Text and data against Go and Rust](data.md) | JSON, regular expressions, Unicode, hex and Base64, addresses, ids, `decimal`, time and dates, 54 operations each alone, two programs that use them together and two of a public benchmark: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](data-numbers.md) has a page of its own |
 | [Bytes against Go and Rust](bytes.md) | Compression, zip archives, hashes, checksums, streams, random numbers and the log, 34 operations each alone, and two programs that use them together, a backup and a service that takes uploads: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](bytes-numbers.md) has a page of its own |
 | [Files and the system against Go and Rust](system.md) | Files and folders, paths, the environment, the command line and other programs, 27 operations each alone, and two programs that use them together, one that keeps a folder the same as another and one that runs the jobs of a build: time, time of the processor and memory, with two inputs each, on servers with Linux and on macOS; [every number](system-numbers.md) has a page of its own |
+| [The network against Go and Rust](network.md) | Connections and datagrams, a client of HTTP, servers of HTTP/1.1 and HTTP/2, a server of files with nginx beside it, a store, a gateway and rooms where all hear what one says, 79 cases, and the same servers under clients that are not good ones and under floods: time, time of the processor and memory, with two inputs each, on servers with Linux; [every number](network-numbers.md) has a page of its own |
 | [Building a program against Go and Rust](build.md) | How long a build takes from nothing, on a machine that has built other programs, after an edit and with nothing changed, how large the program is and how soon a server answers: 57 programs, four of them more closely, and one of 146,000 lines, on servers with Linux |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
@@ -137,6 +138,41 @@ second input, which nothing was mended for, it is so in 17 or 18 in time, 18 to 
 | A program run and its output taken | 1.01 to 1.03 | 1.02 to 1.04 | 0.95 to 1.20 |
 | A folder of 49,500 files kept the same as another | 0.97 to 0.99 | 0.96 to 0.99 | 0.98 |
 | 2,000 jobs of a build, eight at once | 0.97 to 1.01 | 0.93 to 0.99 | 0.86 to 1.03 |
+
+## At a glance: the network against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, the lower and the higher of two servers with Linux, one with x86-64 and one with Arm, on 2 January 2027 with the input SG was mended by; below 1 SG is faster. Where a case has several times, this is the first of them: the answers a second, or the middle answer.
+On [the line](method.md#the-rival-and-the-yardstick), within 5% of the best or better, are 54 of 79 cases on x86-64 and 47 on Arm, and with the second inputs 33 and 29 of 59. Beside Go alone it is 64 and 60 of 79, and 47 and 44 of 59 ([all of them, and why the others are not](network.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| A message there and back on 8 connections, with `await` | 0.52 to 0.86 | 0.70 to 0.90 | 0.90 to 1.13 |
+| The same, a thread for each connection | 1.02 to 1.05 | 1.00 to 1.09 | 1.01 to 1.28 |
+| 50,000 connections made and closed | 0.71 to 0.83 | 0.71 to 0.85 | 0.94 to 1.09 |
+| 1 GB one way, 64 KB at a time | 1.00 to 1.05 | 1.09 to 1.14 | 0.93 to 1.17 |
+| The same, 4 KB at a time (Rust joins what SG and Go send at once) | 1.82 to 2.30 | 1.46 to 2.60 | 0.91 to 1.11 |
+| Datagrams there and back | 1.31 to 1.50 | 1.08 to 1.11 | 0.88 to 1.04 |
+| Calls of HTTP, one after another | 0.85 to 0.94 | 0.79 to 0.94 | 0.73 to 0.83 |
+| 1,000 tasks that call over 100 connections | 0.62 to 0.82 | 0.62 to 0.81 | 0.92 to 0.97 |
+| A file of 1 GB sent | 1.01 to 1.06 | 0.91 to 0.94 | 0.71 to 0.77 |
+| A server's small answers, 50 clients | 1.00 to 1.01 | 1.02 to 1.05 | 1.03 to 1.21 |
+| The same, 1,000 clients | 0.99 to 1.03 | 1.07 to 1.10 | 0.50 to 0.52 |
+| A connection for each request | 0.99 to 1.00 | 0.96 to 1.10 | 1.10 to 1.32 |
+| An order in JSON, and a receipt back | 0.88 to 1.05 | 0.88 to 1.05 | 1.20 to 1.40 |
+| Forms with a file of 1 MB | 0.80 to 1.01 | 0.80 to 1.01 | 0.92 to 0.94 |
+| An event for each of 1,000 clients ten times a second | 1.62 to 1.97 | 1.33 to 1.41 | 0.62 to 0.63 |
+| Small answers over TLS | 1.03 | 1.16 to 1.32 | 0.87 to 0.93 |
+| 100,000 silent clients | — | — | 0.43 |
+| Small answers over HTTP/2, 1,000 at once | 0.87 to 0.93 | 0.87 to 0.93 | 1.06 to 1.21 |
+| The 48 parts of a page over HTTP/2 | 0.64 to 0.76 | 0.92 to 1.05 | 1.72 to 2.29 |
+| Files of 1 KB served | 0.39 | 0.40 | 0.63 to 0.65 |
+| Files of 1 MB served | 0.92 to 1.17 | 0.63 to 0.69 | 0.24 to 0.26 |
+| A store in memory, 50 clients | 0.79 to 0.90 | 0.83 to 0.93 | 1.06 to 1.24 |
+| A gateway, small answers | 0.82 to 0.96 | 0.82 to 0.96 | 0.99 to 1.06 |
+| A gateway, 1 MB sent through it | 1.18 to 1.25 | 1.18 to 1.25 | 0.91 to 0.92 |
+| Rooms where 5,000 hear what one says | 1.08 to 1.10 | 1.08 to 1.15 | 0.74 |
+
+While somebody floods a server of HTTP/2, SG's answers to others stay within 1.5 ms for 99 of a hundred; those of Go's library take 8.5 to 10.7 seconds in three of four floods, and hyper's 9.6 to 9.9 in one ([the floods](network.md#while-somebody-floods-it)).
 
 ## At a glance: building a program against Go and Rust
 

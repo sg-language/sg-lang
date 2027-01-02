@@ -176,6 +176,24 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 - **Memory of 1.5 MB or more** (a folder of 100,000 names 14.6 to 15.0 MB against 11.1 to 11.7, 5,000 folders 5.1 to 5.5 against 2.5 to 3.2, files opened inside a root 5.0 to 5.5 against 2.5 to 3.2, a long command line of options 5.2 to 5.5 against 3.2 to 3.6; on the Mac outputs of 64 tasks
   7.2 against 2.7). **Why**: not looked into, none of them.
 
+## The network against Go and Rust
+
+Measured on 1 and 2 January 2027 on servers with Linux, of 4 processors each, one kind with x86-64 and one with Arm ([all the numbers](network.md)); each figure is SG over the best build of either, of the run of 2 January, for the first input / the second where both are given.
+
+- **Bytes sent in small pieces** (`stream` and `both`: 1 GB in pieces of 4 KB 1.82 to 2.30 times Rust, and 2.96 to 4.06 with a thread for each; of 1,000 bytes 1.55 to 1.64 and 4.38 to 7.10; both ways on 64 connections 2.70 to 2.81 and 1.57 to 1.59). **Why**: a trade: each piece goes at once, as in Go, where the connection of Rust waits for a full packet unless it is told not to. Kept so: who asks and waits for an answer must not wait for the packet.
+- **Datagrams** (of 64 bytes and 1 KB 1.31 to 1.51 times the best with `await` and 1.24 to 1.66 with a thread for each; of 8 KB 1.26 to 1.40 and 1.16 to 1.54; from 64 sockets 1.18 to 1.19 and 1.25 to 1.70). **Why**: our runtime: a socket stays on the loop of the thread that first waited for it, and a question and its answer wake two threads in turn. Three ways to bring them together made servers later, and were not taken
+  ([1 January](../design/decisions/2027-01-01.md#a-socket-stays-on-the-loop-of-its-first-thread)). Candidate: a loop that hands a socket over once the other side is seen on the same thread.
+- **Lines from a connection** (those of a log 1.13 to 1.29 times Go, 8 to 22 ms for 100 MB; of 10 bytes 1.36 to 1.56). **Why: a check safety needs**: a text is UTF-8, and a line is copied into the text of the program, as from a file.
+- **A thread for each connection** (`echo`, blocking: 1 byte 1.07 to 1.10 times the best, 64 bytes 1.02 to 1.05, 4 KB 1.03 to 1.08). **Why**: a thread of SG sleeps in the system for each message, as one of Rust does; in Go nobody holds one.
+- **The processor for a small answer** (1.10 to 1.20 times the processor of the best at a pace that is set, 0.96 to 1.14 as fast as they can). **Why**: our runtime: what the threads settle between them for each answer, where hyper keeps a connection on one. Three trials brought nothing.
+- **Orders in JSON of 20 KB** (1.41 to 1.57 times Rust (1 January 1.44 to 1.78); of 1 KB 0.88 to 1.05). **Why**: our library: reading JSON takes 1.6 times what `serde` takes, whose readers are made for each type as the program is compiled. Candidate, first in line.
+- **HTTP/2** (1.01 to 1.29 times hyper's processor at a pace that is set; 30 headers 0.98 to 1.31; 1 MB 0.62 to 1.28; the most memory 1.25 to 2.33 for large answers and whole pages). **Why**: our library: two tasks for each connection, one that reads and one that writes, where hyper has one, and room for each stream. Candidate: one task for both while neither has to wait.
+- **1 MB through a gateway** (1.18 to 1.25 times Rust (1 January 1.11 to 1.22)). **Why**: our runtime: the ring of io_uring copies 256 KB for each of the connections in turn before any of them goes on, so nothing of a body is in the processor's caches when it is sent on. The room each body took anew is [kept since](../design/decisions/2027-01-02.md#the-room-of-a-large-body-goes-to-the-next), for 0.92 to 0.96 of the processor. Candidate: `splice`, with which Linux passes the bytes on by itself.
+- **An event for each of a thousand clients ten times a second** (1.33 to 1.55 times the processor of the best; half of them 1.049 and 1.237 ms late, Go's 0.639 and 0.633). **Why**: our runtime: a wait is rounded up to a whole millisecond, as in Tokio, where Go does not round; and the clock is a thread of its own, which wakes the one that sends, where the loop of Tokio waits for its next moment itself. Candidate: a loop that sleeps until the next wait of its own tasks.
+- **Rooms** (half of the messages heard after 1.08 to 1.16 times Rust's time, 99% after 1.22 to 1.27, for 1.08 to 1.16 times its processor). **Why**: our library: a message wakes those who wait for it by one lock, one after another. Candidate: wake them in groups, one for each thread.
+- **Chunked bodies and TLS** (`upload` 64 KB in chunks 1.12 to 1.17 times hyper (1 January 1.51 to 1.54); 10 MB 1.12 to 1.15; `https` 1.18 to 1.26 times hyper, for 0.98 times its processor (1 January 1.11 to 1.25 and 1.27)). **Why**: of the first, our library: 10 µs for 64 KB and 0.8 to 1.5 ms for 10 MB are left since [larger parts are read](../design/decisions/2027-01-02.md#a-body-that-comes-fast-is-read-in-larger-parts), and were not looked into. Of the second, our library too: the others give a client that comes back a ticket with which it checks no certificate, and `std.tls` gives none yet; hyper without its tickets is not ahead of SG. Candidate: [the tickets](../design/directions/foundation/tls.md#resuming)
+- **The store's middle answer with 1,000 clients** (1.64 to 2.41 times Rust). **Why**: no slow place: SG serves all clients alike, and the mean, the clients by the answers a second, is 3.25 and 2.88 ms beside Rust's 3.38 and 3.17; in Tokio some are served at once again and again while one in a hundred waits 25.035 and 36.569 ms, where SG's wait 3.891 and 3.711.
+
 ## The library
 
 - **A pool of a database that a thousand tasks share** (`thousand` of [`trials/std/pool`](../trials/std/database.md#pool); measured on 1 January 2027 on two machines of GitHub with PostgreSQL 18, an EPYC 9V45 and a Neoverse V3): 100,000 rows over 20 connections take `DbSource` 1.75 and 2.55 s, and 2.38 and 2.19 s of the processor; Go's `pgxpool` 1.02 and 1.65 s, and 1.44 and 1.60; Rust's `deadpool-postgres` 1.00 and 1.63 s, and 1.36 and 1.25. Memory, looked at on an M3 Max: 30 MB, Go 32, Rust 10.
@@ -610,8 +628,8 @@ SG over the best build of either, on the servers unless it says otherwise, for t
 - **A range read through a reader** (the server lane, the 177th slice): 4 KB at random places of a file of 1 GB
   get 216,000 answers a second from SG against C's 511,000 and Zig's 393,000. SG's server seeks its reader and
   reads, and each range then read 64 KB where the others read the 4 KB they send. Since choice 4398 a reader
-  that was moved far reads what is asked for and no more; the server has not been measured since, and is with
-  the servers of module 7.
+  that was moved far reads what is asked for and no more, and a part of a file goes from the system's cache to the
+  socket with no copy: [`large-range`](network.md#a-server-of-files), beside Go, Rust and nginx.
 
 - **Eight tasks that spin on one queue** (`queue`, 1.39 times on macOS and 1.42 on Linux, choice 859): four producers and four
   consumers of `examples/queue`'s queue take 0.475 s against 0.341 s for the same queue in C. The loop of a

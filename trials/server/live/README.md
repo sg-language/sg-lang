@@ -3,7 +3,7 @@
 A program where what one says all the others in the room hear, at once: a chat, a game, the cursors of people who write in one document. In SG, Go and Rust (choice 4634). [`web_programs.py`](../../web_programs.py) starts it, asks it and makes the tables. How anything here is
 measured is in [How it is measured](../../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The case and its second input were chosen before a number was seen, and the second is not run while SG is mended (choice 4057).
+**The numbers are in [The network against Go and Rust](../../../benchmarks/network.md)**, of 1 and 2 January 2027. The case and its second input were chosen before a number was seen, and the second was first run once SG had been mended by the first (choice 4057).
 
 | Folder | What it stands on | How a room is written |
 |---|---|---|

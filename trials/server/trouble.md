@@ -3,7 +3,7 @@
 What a server does while its clients break off, crawl, send what is no request or keep it busy for nothing, and what it holds after half an hour of work, in SG, Go and Rust (choices 4635, 4636 and 4637). [`web_trouble.py`](../web_trouble.py) starts the servers, does it to them and makes the tables. How anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057), but for `flood-empty`, against which it was ([below](#whom-it-favours-and-what-to-know)). `stand-` was tried on SG, Rust, Zig and C in November 2026 with a fiftieth of the clients ([What the servers stand](../../benchmarks/robustness.md)), so what SG and Rust
+**The numbers are in [The network against Go and Rust](../../benchmarks/network.md)**, of 1 and 2 January 2027. The cases and both of their inputs were chosen before a number was seen, and the second inputs were first run once SG had been mended by the first (choice 4057), but for `flood-empty`, against which it was ([below](#whom-it-favours-and-what-to-know)). `stand-` was tried on SG, Rust, Zig and C in November 2026 with a fiftieth of the clients ([What the servers stand](../../benchmarks/robustness.md)), so what SG and Rust
 do then has been known since.
 
 The servers are those the other trials measure: the store of [`resp`](resp/README.md) in SG, Go and Rust, and the five servers of HTTP of [`web`](web/README.md), SG's `HttpServer`, Go's `net/http` and `fasthttp`, Rust's hyper and actix-web. None is told of a limit it does not have by itself.
@@ -11,7 +11,7 @@ The servers are those the other trials measure: the store of [`resp`](resp/READM
 ## What clients do that a server must stand
 
 [`stand.c`](load/stand.c) starts a server, does one thing to it many times over, and after each round holds it to this: it still runs, every answer that came was right, a plain client is answered within five seconds, it has no more files open than before, and it holds no more memory idle after the last round than after the second, but for a tenth
-and 2 MB. **The table says whether it stood, and where it did not, why**; beside that what it held and how long it took. What clients that reset had put into a store is taken out first (choice 4703). Each is done to the store (`stand-store-`) and to the servers of HTTP (`stand-web-`).
+and 2 MB. **The table says whether it stood, and where it did not, why**; beside that what it held and how long it took. What it holds idle is the least of the three seconds after a round (choice 4701). What clients that reset had put into a store is taken out first (choice 4703). Each is done to the store (`stand-store-`) and to the servers of HTTP (`stand-web-`).
 
 | Case | What the clients do | Why it is here | First input | Second input |
 |---|---|---|---|---|

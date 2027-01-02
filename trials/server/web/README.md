@@ -3,7 +3,7 @@
 What a server answers in a second, how long it lets its clients wait, and what that costs, in SG, Go and Rust, over HTTP/1.1 (choice 4409) and [over HTTP/2](#over-http2) (choice 4500). Each folder here is one program that answers every path below; [`web.py`](../../web.py) starts
 it, asks it and makes the tables. How anything here is measured is in [How it is measured](../../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
+**The numbers are in [The network against Go and Rust](../../../benchmarks/network.md)**, of 1 and 2 January 2027. The cases and both of their inputs were chosen before a number was seen, and the second inputs were first run once SG had been mended by the first (choice 4057).
 
 | Folder | What it stands on | Where it comes from |
 |---|---|---|
