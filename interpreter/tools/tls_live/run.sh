@@ -176,9 +176,10 @@ rand_serial=yes
 [names]
 commonName=supplied
 CNF
+# It is good through the whole of the second it names as its end, so the last connection waits for the one after.
 for how in interpreted built; do
   ending 4
-  modes=$how case_ "no ticket past the end of its certificate" "first, back, refused: Expired" -tls1_3 -cert ending.pem -key p256.key -- back root.pem localhost 0 4500
+  modes=$how case_ "no ticket past the end of its certificate" "first, back, refused: Expired" -tls1_3 -cert ending.pem -key p256.key -- back root.pem localhost 0 5200
 done
 
 case_ "TLS 1.2 to a client of 1.3 alone" "refused: the other side sent the alert ProtocolVersion" -tls1_2 -cert p256.pem -key p256.key -- get13 root.pem localhost

@@ -356,8 +356,8 @@ for _ in 0..2 {
 A ticket comes with what the server sends after the handshake, so a client that reads nothing keeps none. An
 [`HttpClient`](./http.md#httpclient) keeps those of the servers it reaches when it makes a new connection to one.
 
-- **For a day at most.** A ticket is shown for no longer than the server says, a day at most, and never past the end of a certificate
-  the client checked. However often a client comes back, it checks the server's certificates again once a day.
+- **For a day at most.** A ticket is shown for no longer than the server says, a day at most, and never past the end of the server's
+  certificate. However often a client comes back, it checks the server's certificates again once a day.
 - **For one server, checked one way.** A ticket is shown to the name it was given for, over options that check that name by
   the same roots and the same `pinnedKey`. A server takes it only for the name and the certificate it was given for: once a certificate is
   renewed, each client checks the new one.
