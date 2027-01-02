@@ -11,7 +11,7 @@ The servers are those the other trials measure: the store of [`resp`](resp/READM
 ## What clients do that a server must stand
 
 [`stand.c`](load/stand.c) starts a server, does one thing to it many times over, and after each round holds it to this: it still runs, every answer that came was right, a plain client is answered within five seconds, it has no more files open than before, and it holds no more memory idle after the last round than after the second, but for a tenth
-and 2 MB. **The table says whether it stood, and where it did not, why**; beside that what it held and how long it took. Each is done to the store (`stand-store-`) and to the servers of HTTP (`stand-web-`).
+and 2 MB. **The table says whether it stood, and where it did not, why**; beside that what it held and how long it took. What clients that reset had put into a store is taken out first (choice 4703). Each is done to the store (`stand-store-`) and to the servers of HTTP (`stand-web-`).
 
 | Case | What the clients do | Why it is here | First input | Second input |
 |---|---|---|---|---|
