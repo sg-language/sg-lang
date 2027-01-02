@@ -1071,7 +1071,21 @@ static void sg_lookup_lost(sg_far* f) {
    gives (`code`: 0, the code of the system, SG_HOST_NOT_FOUND, or SG_CUT for a cancel; `out`:
    the socket that `acceptAsync` and `connectAsync` give, `done`: the bytes of `receiveAsync`). */
 enum { SG_ACCEPT, SG_RECEIVE, SG_SEND, SG_CONNECT, SG_UDP_SEND, SG_UDP_RECEIVE, SG_UDP_PEEK, SG_SENDV, SG_FILL };
-enum { SG_NET_TRY, SG_NET_WAIT, SG_NET_LOOKUP, SG_NET_CONNECT, SG_NET_DONE, SG_NET_RING };
+/* For how many times `SG_AT_ONCE_MOST` a task keeps its thread with calls of this kind that never wait, 0 for as
+   long as they do not (`sg_at_once`). One that receives from a connection: once, so uploads beside each other go
+   evenly. One that sends is ahead of the one that reads and loses some of that whenever it makes way, and a reader
+   that has caught up sleeps and is woken for each piece. One with datagrams often serves everybody on one socket:
+   once it has gone to another thread the pool wakes more often for the same work, however seldom it makes way, so
+   it does where no other thread can take what waits. Whoever takes connections takes all there are (choice 3465). */
+static inline int sg_net_times(int kind) {
+    switch (kind) {
+        case SG_RECEIVE: case SG_FILL: return 1;
+        case SG_SEND: case SG_SENDV: return 10;
+        case SG_UDP_SEND: case SG_UDP_RECEIVE: case SG_UDP_PEEK: return __atomic_load_n(&sg_pool.most, __ATOMIC_RELAXED) == 1 ? 10 : 0;
+        default: return 0;
+    }
+}
+enum { SG_NET_TRY, SG_NET_WAIT, SG_NET_LOOKUP, SG_NET_CONNECT, SG_NET_DONE, SG_NET_RING, SG_NET_TURN };
 #define SG_CUT (-6)
 typedef struct {
     sg_wait w;
@@ -1296,6 +1310,12 @@ static bool sg_net_go(sg_net_op* op) {
     if (st == SG_WAITING) return false;
     if (st == SG_CANCELLED) return sg_net_finish(op, SG_CUT);
 #endif
+    int times = sg_net_times(op->kind);
+    if (times > 0 && sg_at_once(times)) {
+        sg_wait_turn(&op->w);
+        op->phase = SG_NET_TURN;
+        return false;
+    }
     for (bool first = true;; first = false) {
         int code = 0;
         op->seen = sg_slot_tick(op->fd);
@@ -1441,6 +1461,10 @@ static bool sg_net_answered(sg_net_op* op) {
 static bool sg_net_more(sg_net_op* op) {
     if (op->phase == SG_NET_DONE) return true;
     if (!sg_wait_settled(&op->w)) return false;
+    if (op->phase == SG_NET_TURN) {
+        op->phase = SG_NET_TRY;
+        return sg_net_go(op);
+    }
     int state = sg_wait_state(&op->w);
 #if defined(__linux__)
     if (op->phase == SG_NET_RING) return sg_net_answered(op);
@@ -1502,6 +1526,10 @@ static int sg_reader_net(sg_reader* r, int need, int64_t want, sg_wait* w, sg_ca
             if (st != SG_NO_RING) return st;
         }
 #endif
+        if (sg_at_once(1)) {
+            sg_wait_turn(w);
+            return SG_WAITING;
+        }
         int64_t got = 0;
         uint32_t seen = sg_slot_tick(s->fd);
 #if !defined(_WIN32)

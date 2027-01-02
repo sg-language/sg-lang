@@ -2537,5 +2537,6 @@ writes the token.
 
 ## Not here yet
 
-For the client: tickets of TLS and a certificate of the client, trying again,
-and bodies in Brotli and zstd. For the server: a form read into a struct, and WebSocket.
+For both sides: tickets of TLS, with which a client that comes back checks no certificate. For the client: a
+certificate of its own, trying again, and bodies in Brotli and zstd. For the server: a form read into a struct,
+and WebSocket.

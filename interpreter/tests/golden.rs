@@ -2758,7 +2758,7 @@ fn compiled_small_pools() {
     let work = root.join("target").join("compiled-pools");
     std::fs::create_dir_all(&work).unwrap();
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
-    let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_cancel_loses_nothing", "ok_net_reader_fill", "ok_net_slots", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
+    let stems = ["ok_net_wakes_from_thread", "ok_pool_queues", "ok_net_echo", "ok_net_cancel", "ok_net_cancel_loses_nothing", "ok_net_reader_fill", "ok_net_slots", "ok_net_takes_turns", "ok_udp_async", "ok_async_results", "ok_process_async", "ok_process_cancel", "ok_wake_races", "ok_lock_when_async", "ok_lock_when_handed_on", "ok_channel_async", "ok_select_async", "ok_channel_hand_over", "ok_limits_on_every_thread"];
     // Those with the most tasks also as a release build has them, with the blocks of ended tasks kept for the next ones.
     let kept_stems = ["ok_pool_queues", "ok_async_results", "ok_wake_races", "ok_channel_async", "ok_select_async", "ok_limits_on_every_thread"];
     // How long a long task is, how much more it takes than that to be sure (`sg_pool_lengths`), and the most events a round of
@@ -2794,7 +2794,8 @@ fn compiled_small_pools() {
             cc.arg("-DSG_BLOCKS_KEPT=1");
         }
         if paused {
-            cc.args(["-DSG_PAUSE_WAKES", "-DSG_CALM_LOOK=1000000"]);
+            // There every second call of the network in a run makes way for the other tasks first (choice 4705).
+            cc.args(["-DSG_PAUSE_WAKES", "-DSG_CALM_LOOK=1000000", "-DSG_AT_ONCE_MOST=0", "-DSG_AT_ONCE_EVERY=2"]);
         }
         if let Some((_, task, sure, events)) = length {
             cc.args([format!("-DSG_LONG_TASK={task}"), format!("-DSG_LONG_SURE={sure}"), format!("-DSG_LOOP_EVENTS={events}")]);
@@ -3153,7 +3154,15 @@ fn compiled_tables_go_over() {
         let mut cc = c_command();
         let built = cc.args(["-std=c11", "-g"]).args(flags).arg("-o").arg(&binary).args(c_input(&work.join(format!("{seeds}.c")))).args(system_libs(&work)).output().unwrap();
         assert!(built.status.success(), "the C compiler rejected the tables ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
-        let run = output_within(&mut std::process::Command::new(&binary), &format!("tables-{label}"));
+        // Two of ten thousand tables go over by chance (choice 4135), so one run in about 1,500: it is made again, with seeds of its own.
+        let mut left = if *seeds == "drawn" { 3 } else { 0 };
+        let run = loop {
+            let run = output_within(&mut std::process::Command::new(&binary), &format!("tables-{label}"));
+            if left == 0 || !run.stderr.starts_with(b"over ") {
+                break run;
+            }
+            left -= 1;
+        };
         let (printed, said) = (String::from_utf8_lossy(&run.stdout).replace('\r', ""), String::from_utf8_lossy(&run.stderr).replace('\r', ""));
         let over: std::collections::BTreeSet<&str> = said.lines().filter_map(|line| line.strip_prefix("over ")).collect();
         let all: std::collections::BTreeSet<&str> = if *seeds == "zero" { tables.iter().map(String::as_str).collect() } else { Default::default() };

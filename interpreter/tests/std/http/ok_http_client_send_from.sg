@@ -19,6 +19,10 @@ struct Echo : IHttpApplication {
         if path == "/blob" {
             return await ctx.response.respondAsync(200, "text/plain", "what the other server has".asBytes())
         }
+        if path == "/letters" {
+            var any = try await hasLetters(ref ctx)
+            return await ctx.response.respondAsync(200, "text/plain", any ? "letters".asBytes() : "no letters".asBytes())
+        }
         if path.startsWith("/pass") {
             return await this.passAsync(path == "/pass/kept", ref ctx)
         }
@@ -83,6 +87,20 @@ async Result<string, IoError> bodyOf(ref HttpContext ctx) {
         return Ok($"{count} [{string.fromUtf8(start[..]) ?? "?"}]".toString())
     }
     return Ok($"{count} bytes from {string.fromUtf8(start[..1]) ?? "?"}{(inOrder ? "" : " out of order")}".toString())
+}
+
+// Whether any letter came, as every other body here holds them.
+async Result<bool, IoError> hasLetters(ref HttpContext ctx) {
+    var body = ctx.request.bodyReader()
+    var some = byte[4096](0)
+    var any = false
+    while true {
+        var n = try await body.readBytesAsync(ref some[..])
+        if n == 0 {
+            return Ok(any)
+        }
+        any = any || some[..n].indexOf("a".asBytes()) is not null
+    }
 }
 
 // A body up to this long is told with its text.
@@ -159,6 +177,25 @@ struct Own : IAsyncReader {
             End(by) => this.at = this.has + by
         }
         return Ok(this.at)
+    }
+}
+
+// One that says it filled the room it was given, and wrote nothing there.
+struct Boast : IAsyncReader {
+    long left
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = (nint)this.left.min(buffer.length())
+        this.left -= n
+        return Ok(n)
+    }
+
+    public long? remainingBytes(read this) {
+        return this.left
+    }
+
+    public Result<long, IoError> seek(ref this, SeekFrom to) {
+        return Error(IoError.NotSeekable)
     }
 }
 
@@ -269,13 +306,19 @@ async Result<List<string>, IoError> all(shared HttpClient api, string origin, st
     said.add($"many at once: {await right(calls)} alike".toString())
 
     // The lengths where a piece that grows ends, which begins at 4 KB for a reader that does not tell how much it has and at
-    // 64 KB for one that does.
+    // 64 KB for one that does, or at 256 KB where a block of that size is left from another call and the body is as long.
     for end in (List<nint> { 4096, 20480, 86016, 348160, 610304 }) {
         said.add($"about {end}, untold: {await around(api, origin, end, false)} alike".toString())
     }
-    for end in (List<nint> { 65536, 327680, 589824 }) {
+    for end in (List<nint> { 65536, 262144, 327680, 524288, 589824 }) {
         said.add($"about {end}, told: {await around(api, origin, end, true)} alike".toString())
     }
+
+    // The room a large body was sent from goes to the next call (choice 4704), with nothing of that body in it.
+    var large = MemoryReader(letters(524288))
+    _ = await callAsync(api, HttpMethod.Put, $"{origin}/echo".toString(), ref large)
+    var boast = Boast { left = 524288 }
+    said.add($"filled with nothing: {await callAsync(api, HttpMethod.Put, $"{origin}/letters".toString(), ref boast)}".toString())
     return Ok(said)
 }
 

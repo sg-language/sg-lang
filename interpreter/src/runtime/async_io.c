@@ -188,7 +188,8 @@ static inline bool sg_wait_settled(sg_wait* w) {
         sg_yield();
         settled = __atomic_load_n(&w->settled, __ATOMIC_ACQUIRE);
     }
-    return true;
+    /* It waits for its turn alone (`sg_wait_turn`), and has not left its thread yet. */
+    return settled != 3 || !sg_turn_now;
 }
 static inline int sg_wait_state(sg_wait* w) { return __atomic_load_n(&w->d.state, __ATOMIC_ACQUIRE); }
 static void sg_wait_init(sg_wait* w, void (*over)(sg_delay*)) {
@@ -208,6 +209,13 @@ static void sg_wait_init(sg_wait* w, void (*over)(sg_delay*)) {
     w->told_by = NULL;
     w->held = false;
     w->ringed = false;
+}
+/* The task goes behind the others of its thread (`sg_at_once`), and its wait is over when it comes back. */
+static void sg_wait_turn(sg_wait* w) {
+    sg_wait_init(w, NULL);
+    w->d.state = SG_OVER;
+    w->settled = 3;
+    sg_turn_now = true;
 }
 /* The token's lock is held: the wait is put on the list of its token. */
 static void sg_wait_link_listed(sg_wait* w, sg_cancel* token) {
