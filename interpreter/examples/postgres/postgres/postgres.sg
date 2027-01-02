@@ -17,7 +17,8 @@
 // connection is UTC, in which a `timestamp` is read (choice 3944). A batch goes in libpq's pipeline mode,
 // each command a statement with its values apart and one sync after the last (choice 3966). A wait a token
 // cancels asks the server to stop the command, and its answer, which comes all the same, is read before the
-// next command; a server that does not take the request in half a second loses the connection (choice 4515).
+// next command; a server that does not take the request in half a second loses the connection (choice 4515),
+// and so does one whose answer is waited for then and that says nothing for as long (choice 4708).
 //
 // A statement with values, a `select` without any (choice 4682), and each of a batch, is prepared the
 // first time a connection runs it, under a name of the driver's, in the same trip as its run, and run by
@@ -160,8 +161,9 @@ const int LastDay = 2921939
 // How many rows a part of the rows of a command holds.
 const int ChunkRows = 1000
 
-// How long a request to stop a command may take to reach the server, in milliseconds, before it is
-// given up, and the connection with it (choice 4515).
+// How long a request to stop a command may take to reach the server, in milliseconds, and how long a
+// connection may say nothing after it while its answer is waited for, before the connection is given up
+// (choices 4515 and 4708).
 const int CancelWait = 500
 
 public struct PostgresDriver : IDriver {
@@ -667,8 +669,10 @@ string keyOf(read string text, read Params params) {
 // connection be used from any thread, one at a time.
 struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     raw PGconn conn
-    // A command was sent whose results libpq has not all given: the next command reads them first.
+    // A command was sent whose results libpq has not all given: the next command reads them first. Whether
+    // the server was asked to stop it: what is left of them comes soon then, or never.
     bool owed
+    bool stopping = false
     // The part of the rows of the result read now, the row of it `nextAsync` reads next, and whether
     // the rows of the result have ended.
     raw PGresult part
@@ -679,7 +683,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     List<raw PGresult> ahead
     // The names and the kinds of the columns of the result read now, and a value for each, those of
     // the row `nextAsync` stopped at while `live` is true. A text is written over the text of the
-    // row before it.
+    // row before it, and there are none once the rows have ended.
     List<string> names
     List<uint> kinds
     List<DbValue> row
@@ -1085,11 +1089,19 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return error
     }
 
-    // Lets go of the part of rows read now, of the results read ahead, and of the error of a statement
-    // not prepared, which a command of the program has not read.
-    void letGo(ref this) {
+    // The rows of the result read now end here. The part of them libpq gave and the values of the last one
+    // are let go of: a connection waits in its pool after it, and may have read a text of 10 MB (choice 4707).
+    void endRows(ref this) {
+        this.ended = true
         unsafe PQclear(this.part)
         this.part = null
+        this.row.clear()
+    }
+
+    // Lets go of the rows read now, of the results read ahead, and of the error of a statement not
+    // prepared, which a command of the program has not read.
+    void letGo(ref this) {
+        this.endRows()
         unsafe PQclear(this.refusal)
         this.refusal = null
         while this.ahead.length() > 0 {
@@ -1159,7 +1171,6 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // cancelled, and the transaction of a reset that failed or was stopped.
     async Result<void, DbError> leaveAsync(ref this, read CancellationToken token) {
         this.live = false
-        this.ended = true
         this.left = 0
         this.names.clear()
         this.kinds.clear()
@@ -1170,6 +1181,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 unsafe PQclear(result)
             }
         }
+        this.stopping = false
         if this.dirty && unsafe PQtransactionStatus(this.conn) != TransactionIdle {
             _ = try await this.askAsync("rollback", List<DbValue>(), token)
         }
@@ -1458,18 +1470,42 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
 
     // Waits for what the server sends, and gives it to libpq.
     async Result<void, DbError> readAsync(ref this, read CancellationToken token) {
-        match await waitOn(unsafe PQsocket(this.conn), SocketReady.Read, token) {
-            Ok(_) => {}
-            Error(Cancelled) => {
-                _ = await this.cancelAsync()
-                return Error(DbError.Cancelled)
+        if this.stopping {
+            try await this.waitStoppedAsync(token)
+        } else {
+            match await waitOn(unsafe PQsocket(this.conn), SocketReady.Read, token) {
+                Ok(_) => {}
+                Error(Cancelled) => {
+                    _ = await this.cancelAsync()
+                    return Error(DbError.Cancelled)
+                }
+                Error(e) => return Error(e)
             }
-            Error(e) => return Error(e)
         }
         if unsafe PQconsumeInput(this.conn) == 0 {
             return Error(this.lost())
         }
         return Ok()
+    }
+
+    // Waits for more of the answer of a command the server was asked to stop. A connection that says nothing
+    // for `CancelWait` never will, as one a firewall forgot or whose server is gone: it is let go of, so that
+    // neither a rollback nor the next command waits for it until its own time is up (choice 4708). Nobody is
+    // asked again.
+    async Result<void, DbError> waitStoppedAsync(ref this, read CancellationToken token) {
+        var limit = CancellationSource.linked(token)
+        limit.cancelAfter(CancelWait)
+        match await waitOn(unsafe PQsocket(this.conn), SocketReady.Read, limit.token()) {
+            Ok(_) => return Ok()
+            Error(Cancelled) => {
+                if token.isCancelled() {
+                    return Error(DbError.Cancelled)
+                }
+                _ = this.broken()
+                return Error(DbError.Lost(new DbFailure { message = "the server did not answer the command before, which it was asked to stop" }))
+            }
+            Error(e) => return Error(e)
+        }
     }
 
     // A result read ahead, or the next from libpq.
@@ -1484,7 +1520,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // error of the server when it ended them.
     async Result<bool, DbError> nextPartAsync(ref this, read CancellationToken token) {
         if unsafe PQresultStatus(this.part) != TuplesChunk {
-            this.ended = true
+            this.endRows()
             return Ok(false)
         }
         unsafe PQclear(this.part)
@@ -1494,12 +1530,12 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         match await this.resultAsync(token) {
             Ok(received) => next = received.result
             Error(error) => {
-                this.ended = true
+                this.endRows()
                 return Error(error)
             }
         }
         if next == null {
-            this.ended = true
+            this.endRows()
             return Ok(false)
         }
         var status = unsafe PQresultStatus(next)
@@ -1508,7 +1544,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             this.part = next
             return Ok(true)
         }
-        this.ended = true
+        this.endRows()
         var error = failureOf(this.conn, next)
         unsafe PQclear(next)
         return Error(await this.failedAsync(error, token))
@@ -1557,17 +1593,6 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         for column in 0..count {
             this.names.add(textAt(unsafe PQfname(first, column)))
             this.kinds.add(unsafe PQftype(first, column))
-        }
-        while this.row.length() > (nint)count {
-            _ = this.row.removeLast()
-        }
-        // `keepOther` writes over what the row before held, which was of the same kind.
-        for place in 0..this.row.length() {
-            if this.row[place] is Other(_) {
-                this.row[place] = DbValue.Null
-            }
-        }
-        while this.row.length() < (nint)count {
             this.row.add(DbValue.Null)
         }
         this.part = first
@@ -1784,6 +1809,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // rollback nor the next command waits for it (choice 4515). The command may run to its end at the
     // server. No task is left behind to send the request, since every task is waited for.
     async Result<void, DbError> cancelAsync(ref this) {
+        this.stopping = true
         var cancel = unsafe PQcancelCreate(this.conn)
         if cancel == null {
             return Ok()

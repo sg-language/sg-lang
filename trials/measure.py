@@ -3153,7 +3153,8 @@ TRIALS_CASES = {
             ("500 rows a second", ["rate", "{pg/numbers-10000}", "500", "1", "5", "{out}"], None, "rate", "connections 5"),
             ("100 rows a second, one in ten slow", ["slow", "{pg/numbers-10000}", "100", "1", "5", "{out}"], None, "rate", "connections 5"),
             ("20 connections given back", ["idle", "{pg/numbers-10000}", "20"], None, "connections 20"),
-            ("5 connections that each read a text of 1 MB", ["fat", "{pg/texts-20-1000000}", "5"], None, "connections 5"),
+            # What a connection read last is not held while it waits in the pool (4707): libpq keeps its buffer, 10 MB of it.
+            ("10 connections that each read a text of 10 MB", ["fat", "{pg/texts-1-10000000}", "10"], None, "connections 10", "within 190 MB"),
             ("a table that is not there", ["single", "{pg/events-1000}", "10"], None),
             # `sqlx` asks for 30 s whether the server is there now.
             ("a server that is not there", ["single", "postgres://sg@127.0.0.1:1/none?sslmode=disable", "10"], None, "no Rust sqlx"),
