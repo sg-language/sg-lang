@@ -3,7 +3,7 @@
 What a server of HTTP answers in a second when each answer comes from PostgreSQL, how long it lets its clients wait, and what that costs, in SG, Go and Rust (choice 4509). [`web_sql.py`](../../web_sql.py) starts each program of this folder, asks it and makes the tables. How anything here is
 measured is in [How it is measured](../../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
+**The numbers are in [A database against Go and Rust](../../../benchmarks/database.md#servers-with-a-database-behind-them).** The cases and both of their inputs were chosen before a number was seen, and the second inputs were first run once SG had been mended by the first (choice 4057).
 
 The [server](../web/README.md), the [connection](../../std/database.md#postgres) and the [pool](../../std/database.md#pool) each have a trial of their own. This is the three together, which is what most services are: a request comes, a connection is taken, a command or twenty go to the database, and the rows leave as JSON.
 

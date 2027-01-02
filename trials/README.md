@@ -8,7 +8,7 @@ when the turn of its module comes. Each difference found is a numbered choice in
 the [choices of each slice](../design/decisions/README.md), fixed and measured again.
 
 **The numbers are in [`benchmarks/`](../benchmarks/README.md)**: the trials in
-[Programs against Rust and Zig](../benchmarks/programs.md), [the core](../benchmarks/core.md), [the tasks](../benchmarks/tasks.md), [text and data](../benchmarks/data.md), [bytes](../benchmarks/bytes.md), [files and the system](../benchmarks/system.md) and [the network](../benchmarks/network.md) against Go and Rust, the modules of `std` in
+[Programs against Rust and Zig](../benchmarks/programs.md), [the core](../benchmarks/core.md), [the tasks](../benchmarks/tasks.md), [text and data](../benchmarks/data.md), [bytes](../benchmarks/bytes.md), [files and the system](../benchmarks/system.md), [the network](../benchmarks/network.md) and [a database](../benchmarks/database.md) against Go and Rust, the modules of `std` in
 [The library against Rust and Zig](../benchmarks/library.md), and how they are measured, with the rules
 that keep it fair, in [How it is measured](../benchmarks/method.md). This folder holds the code.
 

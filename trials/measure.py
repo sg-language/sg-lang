@@ -3052,7 +3052,8 @@ TRIALS_CASES = {
             ("the join of 400,000 rows, each into one struct, 5 times", ["typed", "{db-tree-200-100-20}", "5"], None),
             ("one user read 1,000,000 times", ["users", "{db-users-1}", "1000000"], None),
             ("300 texts that differ, 1,000 times", ["statements", "{db-users-1000}", "300", "1000"], None),
-            ("100 runs of 10 MB, 4 times, none kept", ["blobs", "{db-blobs-100-10000000}", "4"], None, "within 128 MB"),
+            # Each of the 4 times reads 1,000 MB. Go's program holds up to 131 of them at once, so the bound is 256 for every language.
+            ("100 runs of 10 MB, 4 times, none kept", ["blobs", "{db-blobs-100-10000000}", "4"], None, "within 256 MB"),
             ("8 tasks read 200,000 users 5 times beside one that writes 5,000 times", ["beside", "{files-out}", "8", "5", "5000"], None, "copied db-wal-200000"),
         ],
     },

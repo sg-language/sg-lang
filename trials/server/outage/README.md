@@ -3,7 +3,7 @@
 What a service does when PostgreSQL falls, stops answering, loses connections or has no room for more, and when a request panics in the middle of a transaction, in SG, Go and Rust (choice 4511). [`outage.py`](../../outage.py) starts the service of this folder, asks it, does the harm and makes the tables.
 How anything here is measured is in [How it is measured](../../../benchmarks/method.md).
 
-**Nothing here has been measured yet.** The cases and both of their inputs were chosen before a number was seen, and the second inputs are not run while SG is mended (choice 4057).
+**The numbers are in [A database against Go and Rust](../../../benchmarks/database.md#when-the-database-goes-wrong).** The cases and both of their inputs were chosen before a number was seen, and the second inputs were first run once SG had been mended by the first (choice 4057).
 
 The [server with a database behind it](../sql/README.md) is tried on a day on which all goes well. This is the other day. A pool of connections looks the same in every language until one of its connections is dead; what it does then decides whether a restart of the database is a blink or an evening.
 
