@@ -534,7 +534,11 @@ async Result<void, IoError> connection(read Flags flags, bool again) {
                     if ended {
                         break
                     }
+                    // The runner may still be writing: it is read to its end before the program ends,
+                    // or a broken pipe is what it sees in place of the alert (`Drained`).
+                    _ = await tls.closeAsync()
                     failed($"read: {e}".toString())
+                    return Ok()
                 }
             }
         }
