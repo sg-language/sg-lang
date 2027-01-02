@@ -60,6 +60,7 @@ ok    sqlite: a row SQLite cannot give ends the rows with what it met
 ok    sqlite: what follows the statement is read: a comment is nothing, a statement is an error
 ok    sqlite: the schema of SQLite cannot be written from SQL
 ok    sqlite: bytes of four megabytes
+ok    sqlite: a row holds its own values, whatever the row before it held
 ok    sqlite: a column declared boolean gives a bool, and one declared datetime or timestamp a moment
 ok    sqlite: a kind SQLite has not is written as its text
 ok    sqlite: a decimal is its text, which a column declared text keeps, and numeric turns into a fraction
@@ -82,4 +83,4 @@ ok    wire: a server that goes away leaves its connections lost
 ok    wire: a command longer than commandTimeout is cancelled on the wire, and the connection goes on
 ok    wire: a pool closes a connection its server dropped, and gives it no more
 ok    wire: a batch waits on the wire once, and one cancelled there runs none of its commands
-84 test(s) passed
+85 test(s) passed
