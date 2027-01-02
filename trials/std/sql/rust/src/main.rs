@@ -11,7 +11,7 @@ use chrono::{DateTime, Days, NaiveDate, TimeDelta, Utc};
 use rusqlite::{Connection, Params, Row, Statement, Transaction, params};
 use uuid::Uuid;
 
-const USAGE: &str = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS";
+const USAGE: &str = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | held DB CONNECTIONS | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS";
 
 // 2023-10-01T10:00:00Z and 2025-08-17T00:00:00Z, where the moments of the rows begin.
 const START: i64 = 1_696_154_400_000;
@@ -566,6 +566,19 @@ fn blobs(path: &str, times: i64) -> Result<(), Failure> {
     Ok(())
 }
 
+fn held(path: &str, connections: i64) -> Result<(), Failure> {
+    let mut kept = Vec::new();
+    let mut bytes = 0;
+    for _ in 0..connections {
+        let db = open(path)?;
+        let data: Vec<u8> = db.query_row("select data from files where id = 1", [], |row| row.get(0))?;
+        bytes += data.len();
+        kept.push(db);
+    }
+    println!("connections {}\nbytes {bytes}", kept.len());
+    Ok(())
+}
+
 // ---- many at once
 
 /// Runs each of `works` in a thread and adds up what they saw, or gives the first error.
@@ -681,6 +694,7 @@ fn main() {
         ["typed", path, times] => typed(path, number(times, MANY)),
         ["statements", path, count, times] => statements(path, number(count, FEW), number(times, MANY)),
         ["blobs", path, times] => blobs(path, number(times, MANY)),
+        ["held", path, connections] => held(path, number(connections, 1000)),
         ["together", path, tasks] => together(path, number(tasks, 1000)),
         ["beside", path, tasks, times, transactions] => beside(path, number(tasks, 1000), number(times, MANY), number(transactions, MANY)),
         _ => usage(),

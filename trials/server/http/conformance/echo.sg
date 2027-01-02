@@ -6,7 +6,7 @@
 //     echo PORT
 
 async Result<void, IoError> serve(TcpStream stream) {
-    var conn = HttpConnection(stream, HttpOptions { headTimeout = 5000, idleTimeout = 5000 })
+    var conn = HttpConnection(stream, HttpOptions { headTimeout = 5000, idleTimeout = 5000, maxHeadBytes = 8192 })
     while try await conn.receiveHeadAsync() {
         var reads = conn.request().target().startsWith("/body")
         long? length = 0

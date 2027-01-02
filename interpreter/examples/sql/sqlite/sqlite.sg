@@ -494,6 +494,11 @@ DateTime? momentOf(read string text) {
     }
 }
 
+// The longest value, in bytes, that a connection keeps once the rows have ended, for a row of the next
+// command to be written over (choice 4722). Most values are far shorter, and a short command took 4% to 6%
+// longer where they were made anew for each.
+const nint LargeValue = 65536
+
 // A connection of SQLite. One task uses it at a time, and it may go to another: it is opened without
 // SQLite's own lock, which SQLite allows when no two threads use a connection at once.
 struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
@@ -514,10 +519,12 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // `nextAsync` takes in place of a step of its own: 0 once it has.
     int stepped = 0
     // A value for each column, those of the row `nextAsync` stopped at while `live` is true. They are
-    // kept from row to row: a text is written over the text of the row before it, which takes no
-    // memory once the longest one was read.
+    // kept from row to row, and for the next command: a text is written over the text of the row before
+    // it, and bytes over its bytes, which takes no memory once the longest one was read. Where one was
+    // longer than `LargeValue`, `large` is true, and they are let go of when the rows have ended.
     List<DbValue> row
     bool live
+    bool large = false
     // The statements of the query that follow the one read now, which `nextResultAsync` prepares one by
     // one: the pieces of their text and their values. Empty when none follows.
     List<string> restPieces
@@ -1035,7 +1042,8 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         this.restValues.clear()
     }
 
-    // Lets go of the statement read now.
+    // Lets go of the statement read now, and of the values of its last row where one was large: a
+    // connection may wait for long after them, in a pool or for its program.
     void finishReading(ref this) {
         this.live = false
         this.stepped = 0
@@ -1043,10 +1051,15 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             this.giveBack(this.current)
         }
         this.reading = null
+        if this.large {
+            this.large = false
+            this.row.clear()
+        }
     }
 
     // Puts `text` at its place in `row`: over the text that is there, or as a text of its own.
     void keepText(ref this, nint place, read string text) {
+        this.large = this.large || text.length() > LargeValue
         match ref this.row[place] {
             Text(kept) => {
                 kept.clear()
@@ -1056,6 +1069,22 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             _ => {}
         }
         this.row[place] = DbValue.Text(text.clone())
+    }
+
+    // Puts `data` at its place in `row`: over the bytes that are there, or as bytes of their own.
+    void keepBytes(ref this, nint place, read byte[] data) {
+        this.large = this.large || data.length() > LargeValue
+        match ref this.row[place] {
+            Bytes(kept) => {
+                kept.clear()
+                kept.addAll(data)
+                return
+            }
+            _ => {}
+        }
+        var bytes = List<byte>()
+        bytes.addAll(data)
+        this.row[place] = DbValue.Bytes(bytes)
     }
 
     // Reads the column of the row the statement stands at into its place in `row`. What SQLite lends
@@ -1117,13 +1146,13 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         } else if kind == 5 {
             this.row[place] = DbValue.Null
         } else {
-            var bytes = List<byte>()
             var p = unsafe sqlite3_value_blob(value)
             nint count = unsafe sqlite3_value_bytes(value)
-            if p != null && count > 0 {
-                bytes.addAll(unsafe Memory.view(p, count))
+            if p == null || count == 0 {
+                this.keepBytes(place, "".asBytes())
+                return Ok()
             }
-            this.row[place] = DbValue.Bytes(bytes)
+            this.keepBytes(place, unsafe Memory.view(p, count))
         }
         return Ok()
     }

@@ -14,7 +14,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-const usage = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS"
+const usage = "usage: sql library | insert OUT USERS | users DB TIMES | insert-wide OUT ROWS | wide DB TIMES | insert-posts OUT USERS ARTICLES COMMENTS plain|other | posts DB USERS TIMES | insert-tree OUT USERS ARTICLES COMMENTS | tree DB TIMES | typed DB TIMES | statements DB COUNT TIMES | blobs DB TIMES | held DB CONNECTIONS | together DB TASKS | beside DB TASKS TIMES TRANSACTIONS"
 
 // 2023-10-01T10:00:00Z and 2025-08-17T00:00:00Z, where the moments of the rows begin.
 const (
@@ -797,6 +797,26 @@ func blobs(path string, times int64) error {
 	return nil
 }
 
+func held(path string, connections int64) error {
+	var kept []*sql.DB
+	var bytes int64
+	for range connections {
+		db, err := open(path)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		var data []byte
+		if err := db.QueryRow("select data from files where id = 1").Scan(&data); err != nil {
+			return err
+		}
+		bytes += int64(len(data))
+		kept = append(kept, db)
+	}
+	fmt.Printf("connections %d\nbytes %d\n", len(kept), bytes)
+	return nil
+}
+
 // ---- many at once
 
 // Runs each of `works` in a goroutine and adds up what they saw, or gives the first error.
@@ -994,6 +1014,8 @@ func main() {
 		err = statements(args[1], number(2, few), number(3, many))
 	case command == "blobs" && len(args) == 3:
 		err = blobs(args[1], number(2, many))
+	case command == "held" && len(args) == 3:
+		err = held(args[1], number(2, 1000))
 	case command == "together" && len(args) == 3:
 		err = readTogether(args[1], number(2, 1000))
 	case command == "beside" && len(args) == 5:
