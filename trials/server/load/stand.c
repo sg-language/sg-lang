@@ -36,7 +36,8 @@
                 is not made again; on Linux nothing is)
      reset      connections reset at random points: before a request, in the middle of one, while
                 the answer is awaited, in the middle of an answer of 1 MB (RESP) or of 2,000
-                (HTTP) (b)
+                (HTTP) (b); what a client had set in the store and, being reset, did not delete
+                is taken out after its round, or the store would hold more after each (choice 4703)
      half       requests, then the sending half closed: every answer must come, then the close (c);
                 an HTTP server may take the client for gone and close sooner, as nginx and Kestrel
                 do, unless --whole is given: the answers that came are held to what they must be,
@@ -1245,6 +1246,27 @@ static void make_reset(conn* c) {
     if (how == 2) c->reset_in = 0;
 }
 
+/* A client that resets leaves the keys it had set in the store, whose answer to "what do you hold?" would then grow with each round. So each of its
+   eight is set once more and deleted, which has the same answer whether it was there or not. */
+#define SWEPT 500
+static void make_sweep(conn* c) {
+    buf o = {0}, e = {0};
+    for (int k = c->index * SWEPT; k < (c->index + 1) * SWEPT && k < total; k++) {
+        char keys[8][48];
+        const char* del[9] = {"DEL"};
+        for (int j = 0; j < 8; j++) {
+            snprintf(keys[j], sizeof keys[j], "stand:%d:%d:%d:%d", round_no, c->group, k, j);
+            del[j + 1] = keys[j];
+            const char* set[3] = {"SET", keys[j], ""};
+            resp(&o, 3, set, NULL);
+            puts_(&e, "+OK\r\n");
+        }
+        resp(&o, 9, del, NULL);
+        puts_(&e, ":8\r\n");
+    }
+    give(c, &o, &e);
+}
+
 static void make_noread(conn* c) {
     if (!asked_much.p && kind == RESP) {
         const char* get[2] = {"GET", value_size ? "stand:value" : "stand:big"};
@@ -1696,6 +1718,7 @@ int main(int argc, char** argv) {
             if (!sane()) report("a plain client was not answered after the round");
             fds_after[done_rounds] = fds_back(base);
             if (fds_after[done_rounds] > base) report("the server holds %d descriptors, %d before", fds_after[done_rounds], base);
+            if (kind == RESP && strcmp(scenario, "reset") == 0) run(G_MAIN, (total + SWEPT - 1) / SWEPT, 8, make_sweep, 60000);
             peaks[done_rounds] = peak_kb();
             idle[done_rounds] = memory ? rested_kb() : rss_kb();
             done_rounds++;
