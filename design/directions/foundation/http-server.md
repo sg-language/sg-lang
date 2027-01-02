@@ -242,9 +242,11 @@ program.
 
 10. **A limit on connections, from the system's.** The default is the number of files the process may open
     less a reserve (64) for its files, its logs and its connections to databases, with the soft limit raised
-    to the hard one when the server starts, as Go raises it for every program. Past the limit a connection is
-    taken and closed at once, so that its client hears no and tries elsewhere, instead of waiting in the queue
-    of the listener until its own time runs out, and the refusal is counted. A program may set a number.
+    to the hard one when the server starts, as Go raises it for every program. Past the limit a connection waits
+    in the queue of the listener for one of those open to end; where none has for a second it is closed, and those
+    behind it with it, so that their clients hear no and try elsewhere instead of waiting until their own time runs
+    out, and each is counted ([4709](../../decisions/2027-01-02.md#a-full-server-has-its-clients-wait-a-second)). A
+    program may set a number.
 
 11. **One ceiling of memory, computed from the options.** The most a server can hold is the connections times
     the most each may hold (its block at the largest head or body, its answers waiting, its task), plus the
@@ -430,7 +432,7 @@ generics as the language has them (an async method through a table, 2936 to 2942
   worker that ends (requests failed: those it held), 1,000 clients that go during a request of 10 s (each token
   cancelled, and what each request held let go of, within milliseconds), the memory after a burst of 10,000 slow
   clients (it falls), 1,000 connections that each sent a body of 1 MB and then wait (they hold what idle ones
-  hold), connections past the limit (refused at once, counted), and the ceiling of [proposal 11](#limits) filled.
+  hold), connections past the limit (served as others go, or refused after a second and counted), and the ceiling of [proposal 11](#limits) filled.
 - **The tail** on a machine of its own.
 - **At the end,** in [`benchmarks.md`](benchmarks.md): against Kestrel bare (an `IHttpApplication`)
   and under ASP.NET Core's minimal API, hyper and axum, Go's `net/http`, Zig's `std.http.Server` and nginx
